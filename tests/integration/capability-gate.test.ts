@@ -11,7 +11,7 @@ async function gated(t: TestContext) {
   const made = await capabilityProject(t), { p, world, service } = made;
   const actorOf = new Map(Object.entries(p.sessions).map(([name, id]) => [id, p.actors[name]!.actorId]));
   const pump = new SessionLinePump({ workflow: p.workflow, credentials: async () => [p.lineDispatcher], enabled: async () => true, canWrite: () => true, pollIntervalMs: 1000,
-    onError: error => { throw error; }, recipientActorId: async (_project, sessionId) => actorOf.get(sessionId) ?? null, retryBackoffMs: () => 0,
+    onError: error => { throw error; }, recipientActorId: async (_project, sessionId) => actorOf.get(sessionId) ?? null, retryBackoffMs: () => 0, now: () => Date.now() + world.later * 60_000,
     capability: (projectId, sessionId, taskId, actorId) => service.verdict(projectId, { sessionId, taskId }, actorId, true) });
   // A Session that runs on a model of its own, which sees no pictures.
   const blind = p.sessions.check!, seeing = p.sessions.impl!;
@@ -94,6 +94,80 @@ test("work in a line whose Session turns out to lack something stops before the 
   await p.apply({ type: "line.resume", entryId: stopped.entry_id, expectedVersion: stopped.version, reason: "It sees now" }, line(g));
   await g.pump.tick();
   assert.equal((await g.entry(pictures)).state, "starting");
+});
+
+test("an engine's \"lacks\" may be another model's answer: it counts for a while, is tried again by itself, and the work comes back", async t => {
+  const g = await gated(t), { p, world, service, seeing } = g, works = world.engine;
+  const taskId = await p.createTask({ needs: ["see-images"] });
+  await p.apply(await g.append(seeing, taskId), line(g));
+  world.engine = ask => played(ask.cwd, ask.prompt, ask.reply, ["edit-code", "run-commands"]); // the gateway's stand-in; nothing tells it apart
+  await g.round(); await g.pump.tick();
+  const stopped = await g.entry(taskId), tried = async () => (await service.list(p.owner, p.projectId, null, 100)).length;
+  assert.equal(stopped.state, "suspended");
+  assert.match(stopped.suspend_reason, /也可能是网关临时换了模型，这个“没有”只算到北京时间 \d\d:\d\d，过后自动再试/);
+  world.later = 50;
+  await g.round();
+  assert.deepEqual([await tried(), (await g.entry(taskId)).state], [1, "suspended"], "it still counts");
+  const until = (await service.view(p.owner, p.projectId, { taskId })).items[2]!.result!.countsUntil!;
+  assert.ok(Math.abs(Date.parse(until) - Date.now() - 3_600_000) < 60_000);
+
+  // Still the other model: found again by itself, so it counts longer, 3 hours and then 6. The Leader is not told again.
+  for (const [minutes, count] of [[12, 2], [170, 2], [15, 3], [350, 3], [15, 4], [350, 4]] as const) {
+    world.later += minutes;
+    await g.round(); await g.round();
+    assert.equal(await tried(), count, `after another ${minutes} minutes`);
+  }
+  assert.equal((await p.pool.query("SELECT count(*)::int AS n FROM leader_result_notice WHERE task_id=$1 AND kind='line_entry_suspended'", [taskId])).rows[0].n, 1);
+
+  // The quota is back, and with it the model that was asked for.
+  world.engine = works;
+  world.later += 15;
+  await g.round();
+  assert.equal((await service.view(p.owner, p.projectId, { taskId })).items[2]!.state, "has");
+  world.later += 2;
+  await g.pump.tick(); await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "starting", "nobody had to put it back");
+});
+
+test("given out directly after a \"lacks\" stopped counting: tried again at once, then it goes; what the setup says stays", async t => {
+  const g = await gated(t), { p, world, service, seeing } = g, works = world.engine;
+  world.engine = ask => played(ask.cwd, ask.prompt, ask.reply, []);
+  await g.attempt({ sessionId: seeing }, ["see-images"]);
+  const taskId = await p.createTask({ needs: ["see-images"] });
+  const direct = { type: "task.assignment.set", operationId: randomUUID(), taskId, expectedTaskVersion: 1, target: { kind: "owned", sessionId: seeing }, recipientActorId: p.actors.impl!.actorId, expectedVersion: 0, reason: "Direct" };
+  assert.equal((await p.refuse(direct)).code, "CAPABILITY_LACKING");
+  world.engine = works; world.later = 61;
+  assert.equal((await service.view(p.owner, p.projectId, { taskId, sessionId: seeing })).items[2]!.state, "untried");
+  const refused = await p.refuse(direct);
+  assert.deepEqual([refused.code, /不再算数，正在再试/.test(refused.message)], ["CAPABILITY_UNTRIED", true]);
+  await service.tick();
+  await p.apply(direct);
+
+  // Could not be tried again: that waits like anything that cannot be tried, and does not ask on every look.
+  world.engine = ask => played(ask.cwd, ask.prompt, ask.reply, []);
+  await g.attempt({ sessionId: seeing }, ["run-commands"]);
+  world.engine = async () => refusal("rate_limited"); world.later = 130;
+  const next = await p.createTask({ needs: ["run-commands"] }), asked = world.asked, again = { ...direct, operationId: randomUUID(), taskId: next };
+  for (let i = 0; i < 3; i++) { assert.equal((await p.refuse(again)).code, "CAPABILITY_UNTRIED"); await service.tick(); }
+  assert.equal(world.asked, asked + 1);
+
+  world.setup = { hash: "bare", browserSkill: false, askInTurn: false };
+  await g.attempt({ sessionId: seeing }, ["open-pages"]);
+  world.later += 100_000;
+  const pages = (await service.view(p.owner, p.projectId, { sessionId: seeing })).items[3]!;
+  assert.deepEqual([pages.state, pages.result!.countsUntil], ["lacks", null], "no engine said so: it holds until the setup changes");
+});
+
+test("what stopped for a missing ability comes back when the Task no longer asks for it", async t => {
+  const g = await gated(t), { p, world, blind } = g;
+  const taskId = await p.createTask({ needs: ["see-images"] });
+  await p.apply(await g.append(blind, taskId), line(g));
+  await g.round(); await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "suspended");
+  await p.apply({ type: "task.update", taskId, expectedVersion: await g.version(taskId), title: "Change", content: "Make the fixed change.", acceptance: "1. The change works well.", owner: p.roleId, needs: null, reason: "No pictures" });
+  world.later = 2;
+  await g.pump.tick(); await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "starting");
 });
 
 test("what cannot be tried just now waits 10, 30, then 60 minutes, lets the work behind it go first, and is told to the Leader once", async t => {

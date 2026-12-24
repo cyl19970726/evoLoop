@@ -69,15 +69,18 @@ export interface CapabilityTrial extends CapabilityTarget {
   waitingFor?: string | null;
 }
 
-/** untried: no settled result for this key, and nothing under way. */
+/** untried: no settled result for this key that still counts, and nothing under way. */
 export type CapabilityStandingState = "has" | "lacks" | "untried" | "trying" | "unsure";
 export interface CapabilityStanding {
   capability: Capability;
   name: string;
   state: CapabilityStandingState;
   neededBy: Array<"role" | "task">;
-  /** The result the state rests on; null for untried and trying. */
-  result: (CapabilityResult & { trialId: string }) | null;
+  /**
+   * The last result, null when there is none. `countsUntil`: an engine that answered wrongly may have been another model that a gateway put in
+   * its place, which nobody here can see; so such a "lacks" counts only until then and is tried again. Null: it counts as long as the key does.
+   */
+  result: (CapabilityResult & { trialId: string; countsUntil: string | null }) | null;
 }
 /** What can be done about a missing capability; one of the four is chosen, nothing is chosen for you. */
 export interface CapabilityWayOut { way: "add" | "change-engine" | "change-person" | "stop"; words: string }

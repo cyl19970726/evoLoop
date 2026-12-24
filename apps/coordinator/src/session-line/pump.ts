@@ -64,6 +64,9 @@ export interface SessionLinePumpDeps {
   retryBackoffMs?(stepTry: number): number;
 }
 
+/** How often an entry that stopped for a missing ability is looked at again. */
+const LACKING_RECHECK_MS = 60_000;
+
 type Outcome = { kind: "ok" } | { kind: "wait" } | { kind: "stop" };
 
 /**
@@ -75,6 +78,7 @@ type Outcome = { kind: "ok" } | { kind: "wait" } | { kind: "stop" };
 export class SessionLinePump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
+  private readonly lackingSeen = new Map<string, number>();
   constructor(private readonly deps: SessionLinePumpDeps) {}
   start(): void {
     if (this.timer) return;
@@ -117,6 +121,7 @@ export class SessionLinePump {
           entryId: entry.id, expectedVersion: entry.version, runState: run.state as "completed" | "failed" | "interrupted" });
     }
     const live = entries.filter(e => e.state === "queued" || e.state === "suspended" || e.state === "starting");
+    await this.bringBack(projectId, live, lead);
     const starting = live.find(entry => entry.state === "starting");
     if (starting) return this.drive(projectId, starting, lead);
     const queued = live.filter(entry => entry.state === "queued");
@@ -146,6 +151,23 @@ export class SessionLinePump {
     }
     if (result.status === "rejected" && !["VERSION_CONFLICT", "SESSION_BUSY", "LINE_BUSY", "NOT_AT_HEAD"].includes(result.code))
       this.deps.onError(new DomainError(result.code, `session line begin ${result.code}`), projectId);
+  }
+  /**
+   * What stopped because its Session lacked something goes on by itself once that is no longer so: found on another try (a "lacks" may have been
+   * another model's answer, so it is tried again when it no longer counts), put right, or not needed any more. It keeps its place in the line.
+   */
+  private async bringBack(projectId: string, live: SessionLineEntry[], lead: Principal): Promise<void> {
+    const now = this.deps.now?.() ?? Date.now();
+    for (const entry of live.filter(item => item.state === "suspended" && item.suspendReason?.startsWith("CAPABILITY_LACKING:"))) {
+      if (!this.deps.capability || now - (this.lackingSeen.get(entry.id) ?? -Infinity) < LACKING_RECHECK_MS) continue;
+      this.lackingSeen.set(entry.id, now);
+      const verdict = await this.deps.capability(projectId, entry.sessionId, entry.taskId, lead.actorId);
+      if (verdict && verdict.state !== "ready") continue;
+      this.lackingSeen.delete(entry.id);
+      const result = await this.deps.workflow.execute(lead, { type: "line.resume", projectId, operationId: lineIntentId("resume-capable", entry.id, String(entry.version)),
+        entryId: entry.id, expectedVersion: entry.version, reason: verdict ? "再试一次，要的能力都有了" : "这份活现在不要能力了" });
+      if (result.status === "rejected" && result.code !== "VERSION_CONFLICT") this.deps.onError(new DomainError(result.code, `session line resume ${result.code}`), projectId);
+    }
   }
   private async sessionFree(projectId: string, sessionId: string, lead: Principal): Promise<boolean> {
     if (await this.deps.workflow.sessionHasLiveRun(lead, projectId, sessionId)) return false;

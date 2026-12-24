@@ -132,7 +132,7 @@ evoloop capability try see-images,open-pages --project "$PROJECT" --role "$ROLE"
 evoloop capability history --project "$PROJECT" --role "$ROLE"
 ```
 
-- `show`：`items` 里每项的 `state` 是 `has`（试出来有）、`lacks`（试出来没有）、`unsure`（暂时试不了，原因在 `result.reason`）、`untried`（没试过）、`trying`。缺东西时 `waysOut` 是最多四条路，`others` 是试出来都有的别的会话。
+- `show`：`items` 里每项的 `state` 是 `has`（试出来有）、`lacks`（试出来没有；`result.countsUntil` 是算到什么时候，过后回到 `untried`，有活要它就自动再试）、`unsure`（暂时试不了，原因在 `result.reason`）、`untried`（没试过，或上次的“没有”过期了）、`trying`。缺东西时 `waysOut` 是最多四条路，`others` 是试出来都有的别的会话。
 - `try`：要 `management` 决定权，会真的开一个 Turn、花额度。不写试哪几项，就试职责和任务写的那些。加 `--until-done` 等到结束，不加就立刻返回，之后用 `capability trial 编号` 看。`waitingFor` 写着它在等什么。
 - 任务要什么写在 `task.create`、`task.update` 的 `needs`，职责要什么写在 `role.yml` 的 `needs`，可选 `edit-code`、`run-commands`、`see-images`、`open-pages`、`ask-in-turn`。写了就会查：缺了不派（`CAPABILITY_LACKING`），没试过不能直接派（`CAPABILITY_UNTRIED`），但可以排进会话队伍，轮到时自己试。
 - 只给 `--task` 时，看这项任务现在在谁手里。`retry` 是试不成几次、下次什么时候试。

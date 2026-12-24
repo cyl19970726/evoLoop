@@ -60,6 +60,11 @@ const added = (a: RuntimeUsage | null, b: RuntimeUsage | null): RuntimeUsage | n
 /** After the first, the second and every later time something could not be tried. */
 const retryMinutes = [10, 30, 60];
 const failuresBeforeTelling = 3;
+/** Read off the setup, not answered by an engine: these stay true until the setup changes, and with it the key. */
+const certain = new Set(["NO_BROWSER_SKILL", "ASK_IN_TURN_OFF", "NO_ASK_IN_TURN"]);
+/** How long an engine's "lacks" counts: at first, and after it was found again once and more by itself. */
+const lackingHours = [1, 3, 6];
+type Settled = NonNullable<CapabilityStanding["result"]>;
 const same = (a: CapabilityKey, b: CapabilityKey) => a.roleId === b.roleId && a.provider === b.provider && a.engineVersion === b.engineVersion &&
   a.instanceVersion === b.instanceVersion && a.model === b.model && a.setupHash === b.setupHash;
 const usableModel = (session: RuntimeSessionRecord): string | null => session.executionProfile?.activeModel ?? session.model;
@@ -142,16 +147,29 @@ export class CapabilityTrialService {
     return { projectId, target, taskId: of.taskId ?? null, items, missing, open, retry: retry && { failures: retry.failures, at: retry.at }, trial: trial && await this.shown(trial), waysOut: missing.length ? waysOut(items.filter(item => missing.includes(item.capability)), others.length) : [], others };
   }
   private async standings(projectId: string, target: CapabilityTarget, needs: { role: Capability[]; task: Capability[] }): Promise<[CapabilityStanding[], CapabilityTrial | null]> {
-    const [latest, trial] = await Promise.all([store.latestCapabilityResults(this.deps.pool, projectId, target), store.openCapabilityTrial(this.deps.pool, projectId, target)]);
+    const [latest, trial] = await Promise.all([this.latest(projectId, target), store.openCapabilityTrial(this.deps.pool, projectId, target)]);
     const cut = trial && this.leftBehind(trial) ? this.endOf(trial) : null;
     return [capabilities.map(capability => {
       const ended = cut?.results.find(item => item.capability === capability), known = latest.find(item => item.capability === capability) ?? null;
-      const result = ended && (ended.outcome !== "unsure" || !known) ? { ...ended, trialId: trial!.id } : known;
+      const result = ended && (ended.outcome !== "unsure" || !known) ? { ...ended, trialId: trial!.id, countsUntil: null } : known;
       const trying = !cut && (trial?.capabilities.includes(capability) ?? false);
       return { capability, name: capabilityName[capability], neededBy: [...(needs.role.includes(capability) ? ["role" as const] : []), ...(needs.task.includes(capability) ? ["task" as const] : [])],
-        state: trying ? "trying" as const : result?.outcome ?? "untried" as const, result };
+        state: trying ? "trying" as const : !result || this.expired(result) ? "untried" as const : result.outcome, result };
     }), trial];
   }
+  /**
+   * The answers that stand, and how long. A gateway in front of an engine may answer with another model when a quota is spent, without saying so:
+   * the engine names the model that was asked for, and only the gateway's own records know better. So no engine's "lacks" is final here,
+   * whether or not there is a gateway, which cannot be told reliably either.
+   */
+  private async latest(projectId: string, target: CapabilityTarget): Promise<Settled[]> {
+    const latest = await store.latestCapabilityResults(this.deps.pool, projectId, target);
+    const doubtful = latest.filter(item => item.outcome === "lacks" && !certain.has(item.code));
+    const again = doubtful.length ? await store.lackingInARow(this.deps.pool, projectId, target, doubtful.map(item => item.capability)) : null;
+    return latest.map(item => ({ ...item, countsUntil: doubtful.includes(item)
+      ? new Date(Date.parse(item.at) + lackingHours[Math.min(Math.max(again!.get(item.capability) ?? 0, 1), lackingHours.length) - 1]! * 3_600_000).toISOString() : null }));
+  }
+  private expired(result: Settled): boolean { return result.countsUntil !== null && result.countsUntil <= this.deps.now(); }
   /** Open Sessions of the project whose own results already cover everything needed here. */
   private async others(principal: Principal, projectId: string, target: CapabilityTarget, needed: readonly Capability[]): Promise<CapabilityView["others"]> {
     const sessions = (await this.deps.service.listRuntimeSessions(principal, projectId)).filter(item => item.state === "ready" && item.id !== target.sessionId).slice(0, 50);
@@ -183,23 +201,28 @@ export class CapabilityTrialService {
     }
     const [items, trial] = await this.standings(projectId, target, needs), needed = items.filter(item => item.neededBy.length);
     // A trial under way may be somebody trying again what was found missing; the answer until then is the last one.
-    const settled = new Map((await store.latestCapabilityResults(this.deps.pool, projectId, target)).map(item => [item.capability, item]));
+    const latest = await this.latest(projectId, target), past = latest.filter(item => this.expired(item)).map(item => item.capability);
+    const settled = new Map(latest.filter(item => !past.includes(item.capability)).map(item => [item.capability, item]));
     const lacking = needed.filter(item => settled.get(item.capability)?.outcome === "lacks").map(item => ({ ...item, result: settled.get(item.capability)! }));
     if (lacking.length) {
       const others = await this.others(reader, projectId, target, needed.map(item => item.capability));
+      const until = lacking.flatMap(item => item.result.countsUntil ?? []).sort()[0];
       return { state: "lacks", words: `缺能力，不派：${lacking.map(item => `${item.name}（${item.result.reason}）`).join("；")}。四条路选一条：${
         waysOut(lacking, others.length).map((way, i) => `${i + 1} ${way.words}`).join("。")}。${others.length ? `做得了的会话：${others.slice(0, 5).map(item => item.sessionId).join("、")}。` : ""
-      }觉得判错了，可以再试一次：${command(projectId, of, taskId)}` };
+      }${until ? `也可能是网关临时换了模型，这个“没有”只算到${beijing(until)}，过后自动再试。` : ""}觉得判错了，可以再试一次：${command(projectId, of, taskId)}` };
     }
     const open = needed.filter(item => settled.get(item.capability)?.outcome !== "has").map(item => item.capability);
     if (!open.length) return { state: "ready" };
     const names = open.map(item => capabilityName[item]).join("、"), retry = await this.retryOf(projectId, target, open);
-    if (turn && !trial && (!retry || retry.due)) {
+    // One that no longer counts is tried again whoever asks; what was never tried only when its turn has come.
+    const stale = open.filter(item => past.includes(item));
+    if ((turn || stale.length) && !trial && (!retry || retry.due)) {
       await store.requestCapabilityTrial(this.deps.pool, projectId, { id: randomUUID(), target, capabilities: orderedCapabilities(open), source: "dispatch", requestedBy: actorId, requestedAt: this.deps.now() });
       void this.tick();
     }
     if (turn && retry && retry.failures >= failuresBeforeTelling) await this.tell(projectId, target, retry.last);
     return { state: "open", later: !!retry, words: retry ? `${names}暂时试不了：${retry.reason}。${beijing(retry.at)} 左右会再试；要现在试：${command(projectId, of, taskId)}`
+      : stale.length ? `上次试出没有${stale.map(item => capabilityName[item]).join("、")}，已经过了一阵，不再算数，正在再试；试完再派一次，或者排进会话的队伍`
       : `${names}还没试过，不能直接派。先试一次，有了再派：${command(projectId, of, taskId)}；或者排进会话的队伍，轮到时会自己试` };
   }
   /** Nothing when it was never tried. Due at once when the engine works again, or this service started, since the last time. */

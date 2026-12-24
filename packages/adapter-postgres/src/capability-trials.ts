@@ -132,9 +132,21 @@ export async function capabilityRecipient(db: Queryable, projectId: string, what
   return works.rowCount ? { roleId: String(task.owner).toLowerCase(), taskId: what.taskId } : null;
 }
 
-/** The finished trials of this key that tried one of these, newest first. Asked only for what has no settled answer, so each of them ended as "could not be tried". */
+/** How often in a row each of these was found lacking by a trial nobody asked for by hand, since it was last seen to be there. */
+export async function lackingInARow(db: Queryable, projectId: string, key: CapabilityKey, wanted: Capability[]): Promise<Map<Capability, number>> {
+  const { rows } = await db.query(`WITH settled AS (SELECT r.capability,r.outcome,t.sequence,t.source FROM capability_result r
+      JOIN capability_trial t ON t.project_id=r.project_id AND t.trial_id=r.trial_id WHERE ${sameKey} AND r.capability=ANY($8::text[]) AND r.outcome<>'unsure')
+    SELECT capability,count(*)::int AS times FROM settled s WHERE outcome='lacks' AND source='dispatch'
+      AND sequence>COALESCE((SELECT max(sequence) FROM settled h WHERE h.capability=s.capability AND h.outcome='has'),0) GROUP BY capability`, [...keyValues(projectId, key), wanted]);
+  return new Map(rows.map(row => [row.capability, row.times]));
+}
+
+/** The finished trials of this key since one of these was last settled, newest first: each of them ended as "could not be tried". */
 export async function unsettledCapabilityTrials(db: Queryable, projectId: string, key: CapabilityKey, wanted: Capability[]): Promise<CapabilityTrial[]> {
   return (await db.query(`SELECT ${columns} FROM capability_trial t WHERE ${sameKey} AND t.state='finished' AND t.capabilities && $8::text[]
+      AND t.sequence>COALESCE((SELECT max(l.sequence) FROM capability_result r JOIN capability_trial l ON l.project_id=r.project_id AND l.trial_id=r.trial_id
+        WHERE (l.project_id,l.role_id,l.provider,l.engine_version,l.instance_version,l.setup_hash)=(t.project_id,t.role_id,t.provider,t.engine_version,t.instance_version,t.setup_hash)
+          AND l.model IS NOT DISTINCT FROM t.model AND r.capability=ANY($8::text[]) AND r.outcome<>'unsure'),0)
     ORDER BY t.sequence DESC LIMIT 100`, [...keyValues(projectId, key), wanted])).rows.map(trialOf);
 }
 
