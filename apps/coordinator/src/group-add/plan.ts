@@ -72,6 +72,10 @@ export interface WorkedOutPlan {
   /** The private lines a person adds (config-changes.ts), the same the owner reads; filled in by the route, which reads those files. */
   changes: import("./config-changes.js").ConfigChange[];
   resumedFrom: string | null;
+  /** The Session this plan uses was opened by the plan it resumes (so undoing this plan closes it too). */
+  sessionFromResumed: boolean;
+  /** The full question, as the plan shows it; the decision request carries it, or its summary when it is too long (approvalSummary). */
+  question: string;
   /** The team member whose Role and identity the new member takes (null when the Session was a member already). */
   templateMember: string | null;
   ownerLabels: string[]; templateLabel: string; notes: string[];
@@ -247,30 +251,52 @@ export function workOutPlan(input: GroupAddInput, facts: GroupAddFacts): WorkedO
       audience, ownerActorId: input.ownerActorId ?? template?.ownerActorId ?? facts.creator, sessionId, conversationKind: input.conversationKind,
       state: "trial", reporterActorId: reporter, replyLimitMinutes: input.replyLimitMinutes ?? template?.replyLimitMinutes ?? 10,
       connectionLabel: template && connectionId === template.connectionId ? template.connectionLabel : null, trialUntil: null },
-    team, templateMember: templateMemberName, changes: [], resumedFrom: facts.resume?.planId ?? null, ownerLabels: input.ownerLabels, templateLabel: template ? `「${template.label}」` : `群助手会话 ${facts.templateSessionId}（它的群还没登记）`, notes,
+    team, templateMember: templateMemberName, changes: [], resumedFrom: facts.resume?.planId ?? null,
+    sessionFromResumed: !!facts.resume?.sessionId && sessionId === facts.resume.sessionId, question: "", ownerLabels: input.ownerLabels, templateLabel: template ? `「${template.label}」` : `群助手会话 ${facts.templateSessionId}（它的群还没登记）`, notes,
   };
 }
 
+/** Whether the project's group harness already acts: then a group it serves is acted on as soon as it is registered, without asking again. */
+const actingNote = (acting: boolean) => acting ? ["这个项目的防错已经在动手（群助手 harness 是 act），这个群一加进来也会动手。"] : [];
+const actLine = (acting: boolean) => acting ? "群从试用改成正式由统筹决定。" : "群助手正式开始干预（act）会另外问你。群从试用改成正式由统筹决定。";
+const placeholders = "尖括号里的是要填的占位；runtime.materialCli 的 command 是照抄模板会话那一项的路径（读不到时是占位，要先填）；不含任何令牌";
+
 /**
  * What the owner is asked, in plain words: the plan by its id; what evoLoop will do once they agree, with which identity and rights (worked out
- * from the team before and after); and the private lines a person adds, exactly as the plan gives them (placeholders, never a secret).
+ * from the team before and after); and the private lines a person adds, exactly as the plan gives them.
  */
-export function approvalQuestion(plan: WorkedOutPlan, creator: string, planId: string): string {
+export function approvalQuestion(plan: WorkedOutPlan, creator: string, planId: string, acting = false): string {
   const session = plan.session, g = plan.group;
   const profile = `职责 ${session.roleId}，身份 ${plan.assistantActorId}${plan.templateMember ? `（和 ${plan.templateMember} 共用）` : ""}，模型 ${session.model ?? "默认"}，思考档位 ${session.reasoningEffort ?? "默认"}，目录 ${plan.cwd}`;
   const steps = [
-    plan.existingSession ? `用这个群现有的群助手会话 ${plan.sessionId}，不开新会话（${profile}）。`
+    plan.existingSession ? `用这个群现有的群助手会话 ${plan.sessionId}${plan.sessionFromResumed ? "（上一份清单开的）" : ""}，不开新会话（${profile}）。`
       : `开一个新的群助手会话 ${plan.sessionId}（${profile}）。开会话会用模型额度。`,
     `把这个群登记到群名册（${g.provider}，连接 ${g.connectionId}，会话号 ${g.conversationId}），先是试用（trial）；由 ${g.reporterActorId} 报健康，本群负责人 ${g.ownerActorId}，群助手出事找 ${plan.superior.name}。`,
     plan.team ? [`团队里加成员 ${plan.memberName}，职责和身份照 ${plan.templateMember}。加完以后：`, ...plan.team.lines.map(line => `   - ${line}`)].join("\n")
       : `团队不用改：这个会话已经是成员 ${plan.memberName}。`,
   ];
   return [
+    ...actingNote(acting),
     `清单 ${planId}${plan.resumedFrom ? `（接着作废的清单 ${plan.resumedFrom} 做）` : ""}：${creator} 想照${plan.templateLabel}的样子加一个群「${g.label}」。你同意以后，系统做这几件事：`,
     ...steps.map((step, i) => `${i + 1}. ${step}`),
-    `另外要由人改实例上的私有配置，照下面这几行加，不再另问（尖括号里的是要填的占位，不含任何令牌）：`,
+    `另外要由人改实例上的私有配置，照下面这几行加，不再另问（${placeholders}）：`,
     ...plan.changes.map(change => `   - ${changeLine(change)}`),
-    `群助手正式开始干预（act）会另外问你。群从试用改成正式由统筹决定。`,
+    actLine(acting),
   ].join("\n");
+}
+/**
+ * The question when the full one is longer than a decision request takes: the plan id to open it by, the Session it opens, what the identity
+ * gains, and which private files change; the full text stays with the plan (`evoloop group plan <id>`).
+ */
+export function approvalSummary(plan: WorkedOutPlan, creator: string, planId: string, acting = false): string {
+  const where = [...new Set(plan.changes.map(c => c.file === "integrations" ? `integrations 的 ${c.at}` : c.file === "identities" ? "身份文件" : "门铃配置"))];
+  return [
+    ...actingNote(acting),
+    `清单 ${planId}：${creator} 想照${plan.templateLabel}的样子加一个群「${plan.group.label}」（会话号 ${plan.group.conversationId}）。全文太长，要点如下，全文用 evoloop group plan ${planId} 看。`,
+    plan.existingSession ? `会话：用现有的 ${plan.sessionId}，不开新的。` : `会话：开一个新的群助手会话 ${plan.sessionId}（身份 ${plan.assistantActorId}，模型 ${plan.session.model ?? "默认"}，目录 ${plan.cwd}），会用模型额度。`,
+    plan.team ? `权限：${plan.team.gains.length ? `身份 ${plan.assistantActorId} 多出 ${plan.team.gains.join("；")}（共用这个身份的其他群助手也会有）` : `身份 ${plan.assistantActorId} 不会多出权限`}。` : "权限：团队不用改。",
+    `要改的私有配置：${where.join("、")}，共 ${plan.changes.length} 处。`,
+    actLine(acting),
+  ].join("\n").slice(0, 4000);
 }
 export const APPROVE = "同意照这份做", DECLINE = "先不加";

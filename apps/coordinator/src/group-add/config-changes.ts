@@ -15,6 +15,15 @@ export type ConfigChange =
 /** The placeholder for a WeChat sender id, which only the CLI that writes the plan knows (never sent to evoLoop). No spaces: the reader refuses those. */
 export const senderPlaceholder = (label: string) => `<${label.replace(/\s+/g, "_")}的发言人标识>`;
 
+/**
+ * A Session's own signing entry: the identity that reserved it signs as `cliActorId` through `command`, the CLI the template's entry uses. When
+ * that cannot be read the command is a placeholder in angle brackets, to be filled in before the line is added (the reader refuses it as it is).
+ */
+export function signingChange(projectId: string, sessionId: string, sessionActorId: string | null, cliActorId: string, command: string | null): ConfigChange {
+  return { file: "integrations", at: "runtime.materialCli", add: { projectId, sessionId, sessionActorId: sessionActorId ?? "<预留这个会话的身份>", cliActorId,
+    command: command ?? "/<填：evoloop CLI 的绝对路径，照模板会话那一项>" } };
+}
+
 /** One change as the line a person adds. */
 export function changeLine(change: ConfigChange): string {
   switch (change.file) {

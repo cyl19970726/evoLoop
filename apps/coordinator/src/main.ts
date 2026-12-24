@@ -1517,7 +1517,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
     owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     harness: async projectId => {
       const entry = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness?.find(value => value.projectId === projectId);
-      return entry ? { actorId: entry.actorId, enabled: entry.enabled, groups: entry.groups.map(group => ({ groupId: group.groupId, owners: group.owners.map(owner => ({ label: owner.label })) })) } : null;
+      return entry ? { actorId: entry.actorId, enabled: entry.enabled, mode: entry.mode, groups: entry.groups.map(group => ({ groupId: group.groupId, owners: group.owners.map(owner => ({ label: owner.label })) })) } : null;
     },
     runtimeGranted: async (projectId, actorId, session) => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
