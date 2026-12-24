@@ -9,7 +9,7 @@ import { useSettles } from "../agent/settle";
 import { handInOf, type Said } from "./judge";
 import type { Place } from "./model";
 import { checking, readingBack } from "./send";
-import { comparing, type Current } from "../trust";
+import { useWhenCurrent, type Current } from "../trust";
 
 export function Review({ check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
   check: TaskCheck;
@@ -49,6 +49,8 @@ export function Review({ check, places, others, online, current, waitingFor, bus
     setEditing(number);
   };
   const of = (number: number) => number || 1;
+  // Held over a reading, it goes only if the marks are still the ones that were pressed on.
+  const [note, press] = useWhenCurrent<void>(current, JSON.stringify(said), () => onSubmit(said));
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
@@ -93,7 +95,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={locked || !online || current !== "current" || unsaid.length > 0} onClick={() => onSubmit(said)} className={`${action} bg-brand text-on-brand`}>
+            <button type="button" disabled={locked || !online || current === "old" || unsaid.length > 0} onClick={() => press()} className={`${action} bg-brand text-on-brand`}>
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
             </button>
             <span className="text-label">{unsaid.length ? `第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`
@@ -106,7 +108,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
       {online && current === "old" && !closed && <p role="status" className="text-label text-warning">没读到最新的任务，先不能交</p>}
-      {online && current === "checking" && !closed && <p role="status" className="text-label text-text-secondary">{comparing}</p>}
+      {note && !closed && <p role="status" className="text-label text-text-secondary">{note}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
         ? <p role="status" className="font-semibold text-destructive">退回了，等返工</p>

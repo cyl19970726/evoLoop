@@ -10,7 +10,7 @@ import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
-import { comparing, type Current } from "../trust";
+import { useWhenCurrent, type Current } from "../trust";
 
 export function Use({ taskId, deliveryId, records, mine, asked, where, online, current, name, day, onUse }: {
   taskId: string;
@@ -61,6 +61,7 @@ export function Use({ taskId, deliveryId, records, mine, asked, where, online, c
     });
     setBusy(false);
   };
+  const [note, press] = useWhenCurrent<"good" | "bad">(current, deliveryId, result => void tell(result));
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex flex-col gap-3.5">
@@ -86,12 +87,12 @@ export function Use({ taskId, deliveryId, records, mine, asked, where, online, c
           <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }} placeholder="看到了什么"
             className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           <span className="flex gap-2">
-            <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
-            <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
+            <button type="button" disabled={locked || !online || current === "old"} onClick={() => press("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
+            <button type="button" disabled={locked || !online || current === "old"} onClick={() => press("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
           </span>
           {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
           {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能点</p>}
-          {online && current === "checking" && <p role="status" className="text-label text-text-secondary">{comparing}</p>}
+          {note && <p role="status" className="text-label text-text-secondary">{note}</p>}
           {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
         </form>

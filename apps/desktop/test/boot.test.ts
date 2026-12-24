@@ -55,6 +55,17 @@ for (const [name, rows] of Object.entries({
   await see(again, spaceId, { name: "decisions" }).until(item => item.freshness === "current");
 });
 
+test("a command left by a killed application that the service never heard of is let go after a few seconds, not half a minute", async t => {
+  const age = (n: number, ms: number): StoredOutgoing => ({ ...command(n), createdAt: new Date(Date.now() - ms).toISOString() });
+  // Ten seconds old, and just made: what was on the wire is given a few seconds before nobody is taken to have it.
+  const { dir, spaceId } = await killed(t, [age(1, 10_000), age(2, 0)]);
+  const again = client(t, dir);
+  await again.start();
+  const operations = new Seen<PendingOperation[]>(send => again.watch({ kind: "operations", spaceId }, send));
+  await operations.until(items => items.length === 1);
+  assert.deepEqual(operations.last!.map(item => item.operationId), [id(2)]);
+});
+
 test("a project whose copy cannot be opened is said so, its words are counted at sign-out, and trying again opens it", async t => {
   const { dir, spaceId } = await killed(t, [chat(1, "direct")]);
   const outgoing = Store.prototype.outgoing;

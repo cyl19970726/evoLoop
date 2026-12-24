@@ -54,6 +54,8 @@ export class Outbox {
   private lookups = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly busyRows = new Set<string>();
+  /** Commands an application that has ended was sending, or had lost the answer to: their requests went with it. */
+  private readonly left: ReadonlySet<string>;
   private closed = false;
 
   constructor(private readonly deps: OutboxDeps) {
@@ -66,6 +68,7 @@ export class Outbox {
       deps.store.putOutgoing(settled);
       return settled;
     });
+    this.left = new Set(this.rows.filter(row => row.kind === "command" && row.state === "unconfirmed").map(row => row.operationId));
   }
   /**
    * What is on its way stays written down as it is: with a `way` it may have gone out and its result is unknown at the next start, without one it was
@@ -395,7 +398,8 @@ export class Outbox {
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.
     const found = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`)).catch(error => {
       // A choice nobody has heard of half a minute on is let go, and may be made again: should the first still arrive, the second is refused by its version.
-      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > 30_000) return null;
+      // Left by an application that has ended, nothing is still sending it: a few seconds are given to what was already on the wire.
+      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > (this.left.has(row.operationId) ? 5_000 : 30_000)) return null;
       throw error;
     });
     if (!still()) return;

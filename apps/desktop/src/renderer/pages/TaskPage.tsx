@@ -35,6 +35,7 @@ import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
 import { Use } from "./task/Use";
+import { Yours } from "./task/Yours";
 
 type Back = { name: string; go: () => void };
 
@@ -180,7 +181,9 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 
-  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful ? "use" : "spec";
+  // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
+  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
+  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
@@ -234,21 +237,23 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
-            <div className={`${column} flex flex-col`}>
-              {opinion ? <Opinion key={delivery!.id} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
+            <div className={`${column} flex flex-col gap-3.5`}>
+              {opinion ? <Opinion key={delivery!.id} taskId={taskId} deliveryId={delivery!.id} revisionId={detail.revision.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
                   deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } } })} />
                 : <Review key={delivery!.id} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
                     back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
+              {opinion && yours}
             </div>
           ) : lead === "use" ? (
-            <div className={column}>
+            <div className={`${column} flex flex-col gap-3.5`}>
+              {yours}
               <Use key={delivery?.id ?? ""} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
               <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}><Story detail={detail} /><OtherPictures /></TabsContent>
+              <TabsContent value="story" className={column}>{yours}<Story detail={detail} /><OtherPictures /></TabsContent>
               <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
             </Tabs>
           )}

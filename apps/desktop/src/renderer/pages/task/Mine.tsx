@@ -8,7 +8,7 @@ import type { CommandOutcome, PageCommandType, Reply } from "../../../shared/bri
 import { writeDraft } from "../../data/draft";
 import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
-import { comparing, type Current } from "../trust";
+import { useWhenCurrent, type Current } from "../trust";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
 
@@ -38,11 +38,11 @@ function Box({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Why nothing is to be pressed; null: it may. */
-const held = (online: boolean, current: Current): string | null => !online ? "现在离线，接上以后再点" : current === "old" ? "没读到最新的任务，先不能点"
-  : current === "checking" ? comparing : null;
+const held = (online: boolean, current: Current): string | null => !online ? "现在离线，接上以后再点" : current === "old" ? "没读到最新的任务，先不能点" : null;
 
-function State({ press, why }: { press: ReturnType<typeof usePress>; why: string | null }) {
+function State({ press, why, note }: { press: ReturnType<typeof usePress>; why: string | null; note: string | null }) {
   return <>
+    {note && <p role="status" className="text-label text-text-secondary">{note}</p>}
     {press.taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
     {!press.busy && press.out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
     {why && <p role="status" className="text-label text-warning">{why}</p>}
@@ -78,14 +78,16 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
   const [returning, setReturning] = useState(false), [wanted, setWanted] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), settles = useSettles();
   const stale = handoff.taskRevisionId !== task.currentRevisionId, why = held(online, current);
-  const off = press.locked || !!why || current !== "current";
+  const off = press.locked || !!why;
   const taking = handoff.state === "assigned", refusing = taking || stale, boxed = !taking || returning || stale;
   const sent = press.out ?? press.taken;
   const typed = sent && sent.said[0] !== "accept" ? sent.said[1]! : refusing ? reason : result;
-  const answer = (action: "accept" | "return" | "submit", evidence: string) => void press.press([action, evidence, String(handoff.version), action === "accept" ? reason : ""],
+  const send = (action: "accept" | "return" | "submit", evidence: string) => void press.press([action, evidence, String(handoff.version), action === "accept" ? reason : ""],
     operationId => run({ type: "task.handoff.respond", operationId, taskId: task.id, expectedVersion: handoff.version, action, evidence }),
     // Once written down with its operation the box is emptied: it comes back only if this does not get through.
     () => (action === "submit" ? setResult : setReason)(""));
+  const [note, whenCurrent] = useWhenCurrent<["accept" | "return" | "submit", string]>(current, `${task.currentRevisionId}:${handoff.version}:${handoff.state}:${typed}`, ([action, evidence]) => send(action, evidence));
+  const answer = (action: "accept" | "return" | "submit", evidence: string) => whenCurrent([action, evidence]);
   const written = (action: "return" | "submit") => {
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     answer(action, typed.trim());
@@ -125,7 +127,7 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
           </span>
         </div>
       )}
-      <State press={press} why={may ? why : null} />
+      <State press={press} why={may ? why : null} note={note} />
     </Box>
   );
 }
@@ -139,16 +141,17 @@ export function Close({ detail, deliveryId, accepted, online, current, may, run 
 }) {
   const { task } = detail, settles = useSettles(), why = held(online, current);
   const press = usePress(`task-out:${task.id}:${deliveryId}:close`, () => task.state === "done");
+  const [note, close] = useWhenCurrent<void>(current, `${task.currentRevisionId}:${deliveryId}:${accepted}`, () => void press.press([accepted], operationId => run({ type: "task.close", operationId, taskId: task.id,
+    expectedVersion: task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" })));
   return (
     <Box label="等你收尾">
       <h2 className="text-heading">验收过了，等你收尾</h2>
       {may ? <>
         <p className="text-text-secondary">看一眼交来的东西，没有要改的就关掉这件任务。</p>
-        <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why || current !== "current"}
-          onClick={() => void press.press([accepted], operationId => run({ type: "task.close", operationId, taskId: task.id, expectedVersion: task.version, deliveryId,
-            acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" }))}>关掉这件任务</button></span>
+        <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why}
+          onClick={() => close()}>关掉这件任务</button></span>
       </> : <p className="text-warning">这个身份关不了，请项目所有者在网页工作台这件任务的页上关。</p>}
-      <State press={press} why={may ? why : null} />
+      <State press={press} why={may ? why : null} note={note} />
     </Box>
   );
 }
