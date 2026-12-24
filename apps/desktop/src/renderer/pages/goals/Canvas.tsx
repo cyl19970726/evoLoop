@@ -65,9 +65,11 @@ export interface CanvasProps extends MoverDeps {
   /** For what is drawn over it and moves it. */
   handle?: (mover: Mover | null) => void;
   lit: boolean;
+  /** No room for the small map: it would lie over much of what there is. */
+  small?: boolean;
 }
 
-export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, lit, ...deps }: CanvasProps) {
+export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, lit, small, ...deps }: CanvasProps) {
   const [mover] = useState(() => new Mover(deps)), viewport = useRef<HTMLDivElement>(null), layer = useRef<HTMLDivElement>(null), ground = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null), before = useRef(anchors), pressable = useRef(spots);
   const { size, bounds } = deps;
@@ -147,7 +149,7 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
         <div ref={layer} className="absolute left-0 top-0 size-0 origin-top-left">{children}</div>
       </div>
       {size.w >= 760 && <Legend />}
-      <Mini mover={mover} bounds={bounds} boxes={mini} />
+      {!small && <Mini mover={mover} bounds={bounds} boxes={mini} />}
       <Zoom mover={mover} onWhole={onWhole} />
     </div>
   );
