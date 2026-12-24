@@ -27,8 +27,12 @@ export const wordsKey = (taskId: string, deliveryId: string, what: "use" | "opin
 export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part}`.slice(0, 200);
 /** Words sent from a question card to the Session that asked, until it is known what became of them. */
 export const askSayKey = (askId: string) => `ask-say:${askId}`.slice(0, 200);
-/** An answer in one's own words that went out: its operation, and each box's key followed by what was sent from it. */
-export const askSentKey = (askId: string) => `${askSentPrefix}${askId}`.slice(0, 200);
+/**
+ * An answer in one's own words that went out: its operation, and each box's key followed by what was sent from it. One record for each time it
+ * was sent: said again before the first was confirmed, either may be the one that got there.
+ */
+export const askSentKey = (askId: string, operationId: string) => `${askSentPrefix}${askId}:${operationId}`.slice(0, 200);
+export const askOfSent = (key: string) => key.slice(askSentPrefix.length).split(":")[0]!;
 /** Where the card says that they got there, whichever card of that question is up. */
 export const askSaidNote = (spaceId: string, askId: string) => `sent:${spaceId}:${askId}`;
 

@@ -235,6 +235,8 @@ export const requestSchemas = {
   "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
   /** The words of one fixed revision of a Document: what was handed in, as it was then. One page from the start; `whole` false says there is more. Not kept on this computer. */
   "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
+  "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
@@ -298,6 +300,7 @@ export interface RequestValues {
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };
+  "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;

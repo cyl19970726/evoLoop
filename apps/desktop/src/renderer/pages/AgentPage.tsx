@@ -8,7 +8,7 @@ import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../shared/bridge";
 import { sessionsWaitingForYou, stillWaiting, type TeamMember } from "../../shared/team";
-import { takenBack } from "./task/send";
+import { takingBack } from "./task/send";
 import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../data/hooks";
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
@@ -249,11 +249,12 @@ function Outgoing({ message, target, begun = false, releasable, onWithdrawn }: {
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})}
       below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going ? "text-text-secondary" : "text-warning"}`}>
         <span>{status}</span>
-        {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId }).then(reply => {
+        {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
+          const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;
           // Said anew under another operation: what waits to hear of this one is let go. The same operation again is still heard of.
-          if (reply.ok && (state === "refused" || unsure)) void takenBack(spaceId, operationId);
-        })}>{unsure ? "再说一遍" : "再发一次"}</button>}
-        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId).then(taken => { if (taken) void takenBack(spaceId, operationId); })}>改一改</button>}
+          void (state === "refused" || unsure ? takingBack(spaceId, operationId, again) : again());
+        }}>{unsure ? "再说一遍" : "再发一次"}</button>}
+        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void takingBack(spaceId, operationId, () => editMessage(spaceId, target, operationId))}>改一改</button>}
         {message.held && "seatId" in target ? <Withdraw className={action} run={async () => {
           const trouble = await withdrawHeld(spaceId, target.seatId, messageId);
           if (!trouble) onWithdrawn(message);

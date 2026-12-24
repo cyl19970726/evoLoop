@@ -85,17 +85,19 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
   const goal = goals?.items.find(item => item.id === stages?.find(stage => stage.id === proposal?.stageId)?.goalId);
-  const pull = pulls?.items.find(item => item.number === detail.completion?.pullRequest)?.snapshot ?? pulls?.items.at(-1)?.snapshot ?? null;
-
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
   // What the service would turn down gets no buttons; and a Task naming no way of acceptance takes a person's word only with the right to decide.
   const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
   const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
   const delivery = currentDelivery(detail);
-  // What the work's pull request is: its address as the service read it, else as the hand-over wrote it.
+  // The pull request of this hand-in is the one its delivery names; a linked one that it does not name is the Task's, not what was handed in.
+  // Its address: as the service read it, else as the hand-over wrote it.
   const written = delivery ? pullRequestUrl(delivery.artifactRef) : null;
-  const number = pull?.number ?? detail.completion?.pullRequest ?? (written ? pullRequestNumberOf(written) : null);
-  const handedPull = number === null ? null : { number, url: pull?.url ?? (written && pullRequestNumberOf(written) === number ? written : null) };
+  const number = delivery ? pullRequestNumberOf(delivery.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
+  const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
+  const handedPull = number === null ? null : { number, url: linked.find(item => item.number === number)?.url ?? (written && pullRequestNumberOf(written) === number ? written : null) };
+  // Before anything is handed in there is only the Task's own, and the head opens that.
+  const headPull = delivery ? handedPull : linked.at(-1) ?? null;
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
@@ -198,9 +200,9 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
         actions={<>
           {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse ? "，等你真用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
-          {returned !== null && returned === delivery?.id && <span role="status" className="px-1 text-label text-text-secondary">退回了，统筹会安排改</span>}
-          {handedPull?.url && <button type="button" onClick={() => void ask("external.open", { url: handedPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
-            <ExternalLink size={14} aria-hidden="true" />打开 PR {handedPull.number}</button>}
+          {returned !== null && returned === delivery?.id && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
+          {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
+            <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {voided && <span role="status" className="text-warning">要看的换过了，之前点的没交，作废了</span>}
         {goal && !voided && <span className="truncate">{goal.outcome}</span>}
@@ -243,7 +245,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} />}</TabsContent>
-          <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
+          <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
