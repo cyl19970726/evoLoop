@@ -1,8 +1,9 @@
 /** A Task that asks for an opinion has one question and no checklist. */
 import { useState } from "react";
+import { useDraft } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
-import { keptThenSent } from "./kept";
+import { keptThenSent, wordsKey } from "./kept";
 import { checking, notReceived, useKept, useStanding } from "./send";
 
 export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSay }: { taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
@@ -10,11 +11,12 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
   waitingFor: string | null;
   onSay: (words: string, operationId: string) => Promise<Reply<CommandOutcome>> }) {
   const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:opinion`);
-  const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+  const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "opinion"));
+  const [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
   const words = kept ? kept.said[0]! : typed, locked = busy || kept !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
-    setTyped(words);
+    if (standing.state !== "applied") setTyped(words);
     keep(null);
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
@@ -22,10 +24,12 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
   const say = async () => {
     if (locked || !typed.trim()) return;
     setBusy(true); setTrouble(null);
-    await keptThenSent([typed.trim()], keep, async operationId => {
-      const answer = await onSay(typed.trim(), operationId);
+    const sent = typed.trim();
+    await keptThenSent([sent], record => { keep(record); setTyped(""); }, async operationId => {
+      const answer = await onSay(sent, operationId);
       // Unknown yet: what is kept stays, and is asked about.
       if (answer.ok && answer.value.status === "unconfirmed") return;
+      if (!(answer.ok && answer.value.status === "applied")) setTyped(sent);
       keep(null);
       if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));

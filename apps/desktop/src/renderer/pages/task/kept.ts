@@ -21,6 +21,10 @@ export function keptThenSent<T>(said: string[], keep: (kept: Kept) => void, send
   return send(operationId);
 }
 
+/** Words typed but not sent: of what was seen or thought of a delivery, and in the boxes of a question card. */
+export const wordsKey = (taskId: string, deliveryId: string, what: "use" | "opinion") => `words:${taskId}:${deliveryId}:${what}`;
+export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part}`.slice(0, 200);
+
 /** Said in this window already, by what was said of what: the button does not come back to say the same words twice. */
 const told = new Set<string>();
 /** Words the client has not answered for yet. */

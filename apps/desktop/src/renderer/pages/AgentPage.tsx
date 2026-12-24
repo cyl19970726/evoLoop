@@ -27,10 +27,11 @@ import { Bubble, RowView } from "./agent/RowView";
 import { unsaidWait, useLate } from "./agent/late";
 import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason } from "./agent/rows";
 
-export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenAgent: (memberId: string) => void }) {
+/** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
+export function AgentPage({ member, onOpenAgent, above }: { member: TeamMember; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> }) {
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      {member.chat ? <Chat member={member} target={member.chat} onOpenAgent={onOpenAgent} />
+      {member.chat ? <Chat member={member} target={member.chat} onOpenAgent={onOpenAgent} above={above} />
         : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
     </div>
   );
@@ -51,7 +52,7 @@ function kept(name: string) {
 
 const keyOf = (row: Row) => row.id;
 
-function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: ChatTarget; onOpenAgent: (memberId: string) => void }) {
+function Chat({ member, target, onOpenAgent, above }: { member: TeamMember; target: ChatTarget; onOpenAgent: (memberId: string) => void; above: ReadonlySet<string> | undefined }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id;
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -175,7 +176,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
-                {pending.map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
+                {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} onWithdrawn={withdrawn} />)}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}

@@ -1,11 +1,12 @@
 /** 做完了: did real use go well. Whoever was agreed to use it says what they saw here. */
 import { Check, X } from "lucide-react";
 import { useState } from "react";
+import { useDraft } from "../../data/hooks";
 import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
-import { keptThenSent } from "./kept";
+import { keptThenSent, wordsKey } from "./kept";
 import { checking, notReceived, useKept, useStanding } from "./send";
 
 export function Use({ taskId, deliveryId, records, asked, where, online, name, day, onUse }: {
@@ -18,12 +19,14 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
   onUse: (result: "good" | "bad", seen: string, operationId: string) => Promise<Reply<CommandOutcome>>;
 }) {
   const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:use`);
-  const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
+  // Kept by the delivery until it is sent: left and come back, it is still there.
+  const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "use"));
+  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
   const settles = useSettles();
   const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
-    setTyped(seen);
+    if (standing.state !== "applied") setTyped(seen);
     keep(null);
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
@@ -31,9 +34,12 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
   const tell = async (result: "good" | "bad") => {
     if (locked || !typed.trim() || !online) return;
     setBusy(true); setTrouble(null);
-    await keptThenSent([result, typed.trim()], keep, async operationId => {
-      const answer = await onUse(result, typed.trim(), operationId);
+    const words = typed.trim();
+    // Once written down with its operation, the box's own copy goes: it comes back only if this does not get through.
+    await keptThenSent([result, words], record => { keep(record); setTyped(""); }, async operationId => {
+      const answer = await onUse(result, words, operationId);
       if (answer.ok && answer.value.status === "unconfirmed") return;
+      if (!(answer.ok && answer.value.status === "applied")) setTyped(words);
       keep(null);
       if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));

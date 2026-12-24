@@ -40,8 +40,10 @@ function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; word
   );
 }
 
-export function Before({ detail, owner, trier, writer, leader }: {
+export function Before({ detail, asks, owner, trier, writer, leader }: {
   detail: Facts; owner: string | null; trier: string | null;
+  /** Whether something is asked of the person about this Task: work is not set going over an unanswered question, nor before it is known. */
+  asks: "asked" | "clear" | "unknown";
   /** Who fills in what is not written, and who sets work going; null: there is no such agent to tell. */
   writer: Tell | null; leader: Tell | null;
 }) {
@@ -61,8 +63,11 @@ export function Before({ detail, owner, trier, writer, leader }: {
       <Group title="写清楚了吗" rows={written.length ? written : [{ ok: true, words: "怎样算完成写清了" }]} />
       <Group title="谁来" rows={who} />
       <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
-        {lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p> : <p className="flex-1 text-text-secondary">可以开工了</p>}
-        {!lacking && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
+        {lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
+          : asks === "asked" ? <p className="flex-1 text-warning">先答上面问你的，再开工</p>
+            : asks === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还没读到有没有要你答的</p>
+              : <p className="flex-1 text-text-secondary">可以开工了</p>}
+        {!lacking && asks === "clear" && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
       </div>
     </div>
   );

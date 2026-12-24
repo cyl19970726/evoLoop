@@ -9,7 +9,9 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useOperations, useSpace } from "../../data/hooks";
+import { ask, useDraft, useOperations, useSpace } from "../../data/hooks";
+import { writeDraft } from "../../data/draft";
+import { askWordsKey } from "../task/kept";
 import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
 import { useSettles } from "./settle";
@@ -103,7 +105,11 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
         answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
     onPress?.(parts.map(part => part.title).join(" / "), said);
     const reply = await ask("command.run", { spaceId, command });
-    if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
+    if (reply.ok && reply.value.status === "applied") {
+      for (const part of parts.filter(part => part.other)) writeDraft(spaceId, askWordsKey(pendingId(pending), part.id), "");
+      onAnswered(parts.map(part => part.title).join(" / "), said);
+      return;
+    }
     if (reply.ok && reply.value.status === "unconfirmed") { setFlight(key, { said, chosen: answers, unsure: reply.value.operationId }); return; }
     setFlight(key, null);
     if (reply.ok && reply.value.status === "rejected") tooLate();
@@ -165,10 +171,10 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       className={`appear overflow-clip rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
-      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
+      <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
       {!foot && notices}
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
-        <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
+        <Instead ask={pendingId(pending)} title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
       {/* Beside the button and no higher than its row: what is said of a press makes the card no taller. */}
       {foot && <div className="flex min-h-[47px] items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
     </section>
@@ -176,9 +182,10 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
 }
 
 /** None of the options: words to the Session that asked. It does not answer the request, which stays until the asker changes it. */
-function Instead({ title, to, online, onTrouble }: { title: string; to: ChatTarget; online: boolean; onTrouble: (words: string | null) => void }) {
+function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; title: string; to: ChatTarget; online: boolean; onTrouble: (words: string | null) => void }) {
   const { id: spaceId } = useSpace();
-  const [open, setOpen] = useState(false), [words, setWords] = useState("");
+  // Open when pressed, or when there are words left from before; only a press takes the keyboard there.
+  const [open, setOpen] = useState<boolean | null>(null), [words, setWords] = useDraft(askWordsKey(asked, "instead"));
   const [sending, setSending] = useState(false), [outcome, setOutcome] = useState<string | null>(null);
   const busy = useRef(false);
   const send = async (event: FormEvent) => {
@@ -194,8 +201,8 @@ function Instead({ title, to, online, onTrouble }: { title: string; to: ChatTarg
   };
   return (
     <div className="border-t border-border px-3 py-[3px]">
-      {open ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
-        <input autoFocus readOnly={sending} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
+      {open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
+        <input autoFocus={open === true} readOnly={sending} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
           className="h-[28px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {sending ? <p role="status" className="flex-none text-label text-text-secondary">正在发</p>
@@ -208,8 +215,8 @@ function Instead({ title, to, online, onTrouble }: { title: string; to: ChatTarg
   );
 }
 
-function PartView({ part, chosen, marked, disabled, onChoose }: { part: Part; chosen: string | undefined; marked: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
-  const [own, setOwn] = useState("");
+function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: string; part: Part; chosen: string | undefined; marked: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
+  const [own, setOwn] = useDraft(askWordsKey(ask, part.id));
   // Two short choices stand side by side; more, or longer ones, one below the other.
   const beside = part.options.length === 2 && part.options.every(option => option.shown.length <= 16 && !option.note);
   const send = (event: FormEvent) => { event.preventDefault(); if (own.trim()) onChoose(own.trim()); };

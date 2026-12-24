@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { goalMap } from "../../desktop/test/fixture/goal-map";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
@@ -1503,5 +1504,74 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     await toToday(page);
     await push(page, "resource:me", none);
     await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“让它接着做”。").waitFor({ timeout: 2_000 });
+  });
+});
+
+test("the Task page: what is asked is answered there, and words half typed stay", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const map = goalMap(1);
+  map.tasks = [{ ...map.tasks[0]!, id: taskId, title: "把导出改对", place: "waiting_you", forYou: true, closed: false, goalId: null, stageId: null }];
+  const detail = (more: Record<string, unknown> = {}) => ({
+    task: { id: taskId, title: "把导出改对", state: "todo", owner: uuid(100), content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 1 },
+    revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 甲", createdAt: at(1), basisSetId: null }, basis: null,
+    proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] },
+    deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } }, ...more,
+  });
+  const scene = (task: unknown, more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), ...more, resources: {
+    "resource:goalMap": read(map), [`resource:task:${taskId}`]: read(task), [`resource:taskAssignment:${taskId}`]: read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } }),
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] },
+      { id: "m2", name: "统筹", roleId: uuid(101), chat: { sessionKey: "owned:lead" }, sessionId: uuid(201), state: "idle", sessionIds: [uuid(201)] }] }),
+  } });
+  const toTask = async (page: any) => {
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    const row = page.locator("main li button").filter({ hasText: "把导出改对" }).first();
+    await row.waitFor({ timeout: 5_000 });
+    // A list that has just come up takes no press for a moment.
+    await page.waitForTimeout(800);
+    await row.click();
+    await page.getByRole("region", { name: "说明和验收" }).or(page.getByRole("region", { name: "真用下来" })).first().waitFor({ timeout: 5_000 })
+      ;
+    await stood(page);
+  };
+
+  await t.test("a question about the Task stands on its page once, and work is not set going before it is answered", async t => {
+    const asked = { ...request(["按下单时间", "按退款时间"]), title: "时间按哪个算", detail: "时间按哪个算", taskId };
+    const { page, sent } = await open(t, dist, scene(detail(), { decisions: [asked] }));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await main.getByText("先答上面问你的，再开工").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+    await main.getByRole("tab", { name: "对话" }).click();
+    await main.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
+    assert.equal(await main.getByRole("region", { name: "需要你选择" }).count(), 1, "not a second card in the chat");
+    await main.getByRole("tab", { name: "开工前" }).click();
+    await stood(page);
+    await main.getByRole("button", { name: /按下单时间/ }).click();
+    await start.waitFor({ timeout: 5_000 });
+    await main.getByRole("status").filter({ hasText: "按下单时间" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("command.run")).map(input => input.command.answer), ["按下单时间"]);
+  });
+
+  await t.test("what was seen, half typed, is there after leaving; what was typed of an earlier delivery is told", async t => {
+    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3) }],
+      completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const { page, sent } = await open(t, dist, scene(used, { drafts: { [`words:${taskId}:${uuid(301)}:use`]: "上一版第三列不对" } }));
+    await toTask(page);
+    const told = page.getByRole("alert").filter({ hasText: "交付换过了" });
+    await told.filter({ hasText: "上一版第三列不对" }).waitFor({ timeout: 5_000 });
+    const box = page.getByRole("textbox", { name: "用的时候看到了什么" });
+    assert.equal(await box.inputValue(), "");
+    await box.fill("这一版第三列还是英");
+    await toToday(page);
+    await toTask(page);
+    assert.equal(await box.inputValue(), "这一版第三列还是英");
+    await told.getByRole("button", { name: "知道了" }).click();
+    await told.waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual((await sent("command.run")), [], "nothing is sent by typing or leaving");
   });
 });
