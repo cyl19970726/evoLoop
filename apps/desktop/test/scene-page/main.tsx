@@ -17,17 +17,18 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const calls: unknown[][] = [], note = (...call: unknown[]) => { calls.push(call); };
 const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, (event: TerminalEvent) => void>();
 let previewState: ((state: PreviewState) => void) | null = null;
-const none = { data: null, error: null, reading: false };
+const none = { data: null, error: null, reading: false, again: () => undefined };
 
 const keyOf = (name: string, input: any) => name === "scene.changes" ? `changes:${input.range}` : name === "scene.tree" ? `tree:${input.path}` : name === "scene.file" ? `file:${input.path}` : "processes";
 const io: SceneIO = {
   useRead: ((name: string, input: unknown) => {
     const key = input === null ? "" : keyOf(name, input);
     const value = useSyncExternalStore(subscribe, () => reads.get(key));
-    return input === null ? none : value === undefined ? { ...none, error: "读不到。" } : { data: value, error: null, reading: false };
+    const again = () => note("again", key);
+    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
-  undo: async input => { note("undo", input); return { undoId: "u1", tree: "after", files: 2 }; },
+  undo: async input => { note("undo", input); const refusal = (window as any).h.refuseUndo; return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 }; },
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); return null; },
   openExternal: url => note("openExternal", url),
