@@ -58,6 +58,20 @@ function useWhere(first: Where, mover: RefObject<Mover | null>): [where: Where, 
   return [where, change, write];
 }
 
+/** By project, the Task whose page was opened from here by keyboard, until the keyboard is back where it was pressed. */
+const leftBy = new Map<string, string>();
+/** After each drawing until it is there: the canvas draws a moment after the page. Not taken from where the reader has put it since. */
+function useComeBack(find: (taskId: string) => HTMLElement | null) {
+  const { id: spaceId } = useSpace();
+  useEffect(() => {
+    const taskId = leftBy.get(spaceId);
+    if (!taskId) return;
+    const free = document.activeElement === document.body, at = free ? find(taskId) : null;
+    if (at || !free) leftBy.delete(spaceId);
+    at?.focus({ preventScroll: true });
+  });
+}
+
 /** The first time, a few milliseconds go by until it is known where the reader was: nothing is drawn that would then jump. */
 export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
   const { id: spaceId } = useSpace(), [first, setFirst] = useState(() => recalled(spaceId));
@@ -65,12 +79,13 @@ export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void
   return first ? <Page first={first} onOpenTask={onOpenTask} /> : null;
 }
 function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string) => void }) {
-  const zone = useZone(), read = useResource("goalMap"), [map, region, until] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
+  const { id: spaceId } = useSpace(), zone = useZone(), read = useResource("goalMap"), [map, region, until] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
   const [find, setFind] = useState<string | null>(null), { list, onlyOpen } = where;
   // Where 卡住的 is opened from in a narrow window: in the head, so it lies over nothing of the canvas.
   const [stuckAt, setStuckAt] = useState<HTMLElement | null>(null);
   const count = map && !map.truncated ? { all: map.tasks.length, open: map.tasks.filter(task => isShown(task, { onlyOpen: true })).length } : null;
   const found = useMemo(() => { const looked = find?.trim().toLowerCase(); return map && looked ? map.tasks.filter(task => isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked)) : null; }, [map, find, onlyOpen]);
+  const openPage = useCallback((taskId: string) => { if (keyed()) leftBy.set(spaceId, taskId); else leftBy.delete(spaceId); onOpenTask(taskId); }, [spaceId, onOpenTask]);
   // Opened with the keyboard: it goes into the card.
   const byKeys = useRef(false);
   const openHere = useCallback((task: GoalMapTask) => { byKeys.current = keyed(); change({ list: false, goal: goalOf(map, task), task: task.id, one: null }); }, [map, change]);
@@ -92,8 +107,8 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
       </PageHead>
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
-          {list ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={onOpenTask} />
-            : <Drawn map={map} live={read.data ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} onOpenTask={onOpenTask} onTask={openHere} />}
+          {list ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={openPage} />
+            : <Drawn map={map} live={read.data ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} onOpenTask={openPage} onTask={openHere} />}
         </div>
       )}
     </div>
@@ -115,6 +130,7 @@ function Listed({ map, where, change, find, byKeys, onOpenTask }: { map: GoalMap
   const save = useRef(() => undefined as void);
   useLayoutEffect(() => { save.current = () => { clearTimeout(later.current); change({ listTop: at.current }); }; });
   useEffect(() => () => save.current(), []);
+  useComeBack(taskId => document.querySelector<HTMLElement>(`main button[data-task="${taskId}"]`));
   const onTop = useCallback((top: number) => { at.current = top; clearTimeout(later.current); later.current = setTimeout(() => save.current(), 250); }, []);
   return <TaskList key={where.only ?? "all"} map={map} now={now} onlyOpen={where.onlyOpen} only={where.only} onAll={() => { byKeys.current = keyed(); at.current = 0; change({ only: null, listTop: 0 }); }} byKeys={byKeys} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
 }
@@ -150,7 +166,12 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     // All of it was for that look: coming back shows the whole as at first. Moved by hand since, it is the reader's place and is kept.
     if (askedAll.current) { askedAll.current = false; if (mover.current?.untouched) write({ whole: null }); }
   }, [change, write, mover]);
-  const toWhole = useCallback((fresh: boolean) => { setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} }); }, [change]);
+  // Left by keyboard: it goes back onto that goal in the whole, not to nowhere with the drawing it was in.
+  const leftGoal = useRef<string | null>(null);
+  const toWhole = useCallback((fresh: boolean) => {
+    if (goal !== undefined && keyed() && document.activeElement?.closest(".goal-canvas")) leftGoal.current = goal ?? "";
+    setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} });
+  }, [change, goal]);
   const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
   const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ list: true, only, listTop: 0, task: null }); }, [change, byKeys]);
   // What is lit has to be seen: all of the drawing, beside the list where that lies over a narrow canvas.
@@ -177,6 +198,13 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     return () => window.removeEventListener("keydown", key);
   }, [task, goal, lit, open, wide, close, toWhole]);
 
+  useEffect(() => {
+    if (goal !== undefined || leftGoal.current === null || !size) return;
+    frame.current!.querySelector<HTMLElement>(`.goal-canvas [data-goal="${leftGoal.current}"]`)?.focus({ preventScroll: true });
+    leftGoal.current = null;
+  });
+  // The page of a Task opened from the card, or from the drawing.
+  useComeBack(taskId => document.querySelector<HTMLElement>("[data-pop] [data-open]") ?? document.querySelector<HTMLElement>(`.goal-canvas [data-task="${taskId}"]`));
   // Only the drawing it opened takes the keyboard with it, not the next one.
   useEffect(() => { goalByKeys.current = false; byKeys.current = false; });
 

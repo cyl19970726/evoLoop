@@ -18,6 +18,8 @@ const decisions = useResource("decisions");   // 等你的事
 const team = useResource("team");             // 团队里的智能体
 ```
 
+一页要同时读许多个同类对象（今天页的任务详情和停住原因），用 `useResources("task", ids)`，拿到按 ID 的一份：每个读到过的最后一次内容。不要给每个对象放一个组件、在 effect 里往上递：后台消息一条接一条到时（关掉客户端期间服务有新变化、再打开就是这样），React 把每一条都记作更新里套更新，连续超过 50 次就报错（#185）。
+
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
 | `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`taskWork`（工作索引里这一件任务：验收前置办了没有、服务为什么不当它是在等你）、`document`、`goal`、`seat` | 要（前四个用任务 ID，`seat` 用席位 ID） |

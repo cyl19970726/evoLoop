@@ -2,11 +2,10 @@
  * The agents that are stopped and what can be done about each. The team says who; why, and whether the person here can set it going, is read
  * for each one. Used by 今天 and by the number beside it.
  */
-import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "../../../shared/bridge";
 import type { ResourceTypes } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
-import { useResource } from "../../data/hooks";
+import { useResource, useResources } from "../../data/hooks";
 import { stopTitle } from "../agent/rows";
 import { serviceWords } from "../agent/words";
 import { stopState, type StopState } from "../agent/stop";
@@ -15,11 +14,6 @@ import { stopState, type StopState } from "../agent/stop";
 export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** One stop: an agent stopped again is another one. */ id: string }
 
 type Recovery = Snapshot<ResourceTypes["recovery"]>;
-function Reader({ id, onRead }: { id: string; onRead: (id: string, read: Recovery) => void }) {
-  const read = useResource("recovery", id);
-  useEffect(() => { if (read.data) onRead(id, read); }, [id, read, onRead]);
-  return null;
-}
 
 /**
  * What a reading says of a stop the team speaks of. An older one that does not say "stopped" is from before it, and says nothing: released,
@@ -28,12 +22,11 @@ function Reader({ id, onRead }: { id: string; onRead: (id: string, read: Recover
 export const sinceStop = (read: Recovery | undefined): ResourceTypes["recovery"] | null =>
   read?.data && (read.freshness === "current" || read.data.gate?.phase === "blocked") ? read.data : null;
 
-/** Put `readers` on the page; `stops` fills as they answer. */
+/** `stops` fills as the reasons are read. */
 export function useStops() {
   const team = useResource("team").data, mayRelease = useResource("me").data?.mayRelease;
-  const [reads, setReads] = useState<ReadonlyMap<string, Recovery>>(new Map());
-  const onRead = useCallback((id: string, read: Recovery) => setReads(before => before.get(id) === read ? before : new Map(before).set(id, read)), []);
   const blocked = team?.members.flatMap(member => member.state === "blocked" && member.sessionId ? [{ member, sessionId: member.sessionId }] : []) ?? [];
+  const reads = useResources("recovery", blocked.map(({ sessionId }) => sessionId));
   const stops = blocked.flatMap(({ member, sessionId }): Stop[] => {
     const read = reads.get(sessionId), known = sinceStop(read);
     // Read now, and nothing holds it any more.
@@ -48,5 +41,5 @@ export function useStops() {
     const state = team?.members.find(member => member.sessionId === sessionId)?.state, read = reads.get(sessionId);
     return state === "working" || state === "idle" || state === "starting" || read?.freshness === "current" && !!read.data?.gate && read.data.gate.phase !== "blocked";
   };
-  return { stops, released, readers: blocked.map(({ sessionId }) => <Reader key={sessionId} id={sessionId} onRead={onRead} />) };
+  return { stops, released };
 }

@@ -45,7 +45,7 @@ export const goes = ({ unsent, unreadable, with: names, others }: SignOut): stri
 export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
+  const waiting = sessionsWaitingForYou(decisions.data), { stops } = useStops();
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
   const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
   // A stop the person can end waits for them like a question does.
@@ -61,7 +61,6 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
       <div className="window-drag -mx-2.5 h-11 flex-none" />
-      {readers}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex h-9 flex-none items-center gap-2 rounded-md px-2.5 text-left font-semibold hover:bg-selected-on-shell">
