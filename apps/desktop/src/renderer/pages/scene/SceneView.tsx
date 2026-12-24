@@ -5,10 +5,10 @@ import { ArrowUpRight, ArrowDownLeft, File, FileDiff, GitBranch, Globe, SquareTe
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
 import { Files } from "./Files";
-import { useIO } from "./io";
 import { Pr } from "./Pr";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
+import { Moved, useSteadyRead } from "./steady";
 
 const names = { preview: ["预览", Globe], changes: ["改动", FileDiff], terminal: ["终端", SquareTerminal], files: ["文件", File], pr: ["PR", GitBranch] } as const;
 
@@ -20,17 +20,18 @@ export function tabsOf(own: SceneProps["own"]): SceneTab[] {
 }
 
 function Side(props: SceneProps) {
-  const io = useIO();
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [port, setPort] = useState<number | null>(null);
-  const count = io.useRead("scene.changes", props.own ? null : { range: "uncommitted" }).data?.files.length;
+  const count = useSteadyRead("scene.changes", props.own ? null : { range: "uncommitted" }).data?.files.length;
   const changed = props.own ? props.own.changes?.files : count;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
-  // Ended, its directory, services and terminals are gone: nothing is read, and the preview, not being drawn, puts its page away. The pull
-  // request it made is still its own.
-  const ended = props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest);
+  // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
+  // request an ended one made is still its own.
+  const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
+    : props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest) ? "这个会话已经结束。" : null;
+  const moved = props.own ? `${props.own.state} ${props.own.activity} ${props.own.changes?.files}` : "";
   return (
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
@@ -51,13 +52,13 @@ function Side(props: SceneProps) {
         </div>
       </div>
       <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
-        {ended ? <p className="px-4 py-3 text-small text-text-secondary">这个会话已经结束。</p> : <>
+        {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <Moved.Provider value={moved}>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
-        </>}
+        </Moved.Provider>}
       </div>
     </section>
   );

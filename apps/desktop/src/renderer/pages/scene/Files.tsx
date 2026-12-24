@@ -6,13 +6,13 @@ import type { SceneTree, SceneTreeEntry } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type Placed } from "./diff";
 import { highlight, type Span } from "./highlight";
-import { useIO } from "./io";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromFile, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
 import "./scene.css";
+import { useSteadyRead } from "./steady";
 
 const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
@@ -20,7 +20,7 @@ const nodeHeight = () => 30, nodeKey = (node: Node) => node.path, nodePlace = (n
 
 /** Reads one open directory and hands it up; draws nothing. */
 function Directory({ path, got }: { path: string; got(path: string, value: SceneTree | string | null): void }) {
-  const read = useIO().useRead("scene.tree", { path });
+  const read = useSteadyRead("scene.tree", { path });
   useEffect(() => { got(path, read.data ?? read.error); }, [path, read.data, read.error, got]);
   return null;
 }
@@ -78,7 +78,7 @@ interface Line { at: number; text: string; spans: Span[] | null; changed: boolea
 const lineHeight = () => 24, lineKey = (line: Line) => String(line.at), linePlace = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
 function View({ props, path, patch, showChanges }: { props: SceneProps; path: string; patch: { patch: string | null; change: "add" | "delete" | "update" | "rename" } | null; showChanges(path: string): void }) {
-  const fresh = useIO().useRead("scene.file", { path });
+  const fresh = useSteadyRead("scene.file", { path });
   const [pick, setPick] = useState<{ range: Range; on: NonNullable<typeof fresh.data>; pointed: ReturnType<typeof pointedFromFile>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === path && samePointed(pick.pointed, props.pointed);
   // The words do not move under a pick the person is writing about.
@@ -138,7 +138,7 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
 
 const changeOf = { add: "added", delete: "deleted", update: "modified", rename: "modified" } as const;
 export function Files({ props, chosen, choose, showChanges }: { props: SceneProps; chosen: string | null; choose(path: string): void; showChanges(path: string): void }) {
-  const { data: uncommitted, error } = useIO().useRead("scene.changes", { range: "uncommitted" });
+  const { data: uncommitted, error } = useSteadyRead("scene.changes", { range: "uncommitted" });
   const changed = useMemo(() => uncommitted && !uncommitted.unavailable ? uncommitted.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [uncommitted]);
   // Why the list cannot say what changed, when it cannot.
   const untold = uncommitted ? uncommitted.unavailable : error ?? "正在读…";

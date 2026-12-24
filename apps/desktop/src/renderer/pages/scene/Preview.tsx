@@ -11,6 +11,7 @@ import { coverPreview, isCovered, registerView, useFloating } from "./cover";
 import { useIO, type Preview, type PreviewState } from "./io";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox } from "./SayBox";
+import { useEvery, useSteadyRead } from "./steady";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
@@ -19,7 +20,7 @@ const drawn = () => new Promise<void>(done => requestAnimationFrame(() => reques
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
-  const processes = io.useRead("scene.processes", {});
+  const processes = useSteadyRead("scene.processes", {});
   const services = (processes.data?.services ?? []).filter(service => service.by === "session");
   const shownPort = port ?? services[0]?.port ?? null;
 
@@ -73,6 +74,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
+  useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
   // A dialog or an enlarged picture anywhere in the application floats over the pane, and the view would lie on top of it.
