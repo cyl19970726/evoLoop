@@ -450,23 +450,49 @@ test("terminal: what is typed while the old output is still being drawn reaches 
   assert.deepEqual((await calls(page, "terminal.input")).map(call => call[1]), ["\r"]);
 });
 
-test("terminal: what the network does to the typing is said: waiting, not sent or perhaps sent, half a line", { skip, timeout: 60_000 }, async t => {
+test("terminal: what the network does to the typing is said: waiting, not sent or perhaps sent, a shut second, half a line", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   const push = (event: unknown) => page.evaluate((value: unknown) => (window as any).h.terminal("t1", value), event);
+  const keys = page.locator(".xterm-helper-textarea"), pause = (ms: number) => new Promise(done => setTimeout(done, ms));
   await push({ kind: "slow", waiting: true });
   await page.getByText("网络慢，正在等").waitFor();
   await push({ kind: "slow", waiting: false });
   await page.getByText("网络慢，正在等").waitFor({ state: "detached" });
-  await push({ kind: "unsent", maybe: false });
-  await page.getByRole("alert").filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "现在打不进去，停一秒再打" });
   await push({ kind: "unsent", maybe: true });
-  await page.getByRole("alert").filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  await shut.filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  // Typed on at once: thrown away too, so the second starts again, and what may have got there is still only maybe.
+  await pause(700);
+  await keys.press("a");
+  await push({ kind: "unsent", maybe: false });
+  await pause(700);
+  assert.equal(await shut.filter({ hasText: "可能没送到" }).count(), 1);
+  // A second of nothing: it takes typing again, and what was lost stays said until something is typed.
+  await shut.waitFor({ state: "detached" });
+  await alert.filter({ hasText: "可能没送到" }).waitFor();
+  await keys.press("a");
+  await alert.waitFor({ state: "detached" });
+  await push({ kind: "unsent", maybe: false });
+  await shut.filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  await shut.waitFor({ state: "detached" });
+  // Half a line stays said until Enter or Ctrl-C ends it; other keys and a key that is thrown away do not.
+  const half = page.getByText("这一行可能不完整");
+  for (const end of ["Enter", "Control+c"]) {
+    await push({ kind: "halfLine" });
+    await half.waitFor();
+    await keys.press("a");
+    await pause(100);
+    assert.equal(await half.count(), 1, "another key ended it");
+    await keys.press(end);
+    await half.waitFor({ state: "detached" });
+  }
   await push({ kind: "halfLine" });
-  await page.getByRole("alert").filter({ hasText: "那一行可能只有半截" }).waitFor();
-  // Typing again is having seen it.
-  await page.locator(".xterm-helper-textarea").press("a");
-  await page.getByRole("alert").waitFor({ state: "detached" });
+  await push({ kind: "unsent", maybe: false });
+  await shut.waitFor();
+  await keys.press("Enter");
+  await pause(100);
+  assert.equal(await half.count(), 1, "an Enter that was thrown away ended it");
 });
 
 test("terminal: only an address that can be read is a link, and it opens outside", { skip, timeout: 60_000 }, async t => {
@@ -613,6 +639,7 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   await say({ kind: "unsent", maybe: true });
   const lost = page.getByText("刚才打的可能没送到，没有补发。");
   await lost.waitFor();
+  await page.getByText("现在打不进去").waitFor({ state: "detached" });
   await page.locator(".xterm-helper-textarea").press("a");
   await lost.waitFor({ state: "detached" });
   // Nothing running inside: closed at once. Something running: named first.

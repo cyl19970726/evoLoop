@@ -23,6 +23,9 @@ export const rerunnable = (command: string): boolean => { const line = command.t
 interface Line { at: number; text: string }
 const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
+/** As long as the main process refuses typing after a loss. */
+const quietMs = 1000;
+
 function Output({ props, command, again }: { props: SceneProps; command: SceneCommand; again: (() => void) | null }) {
   const io = useIO();
   const [got, setGot] = useState<{ of: string; lines: Line[]; cut: boolean; trouble: string | null } | null>(null);
@@ -112,7 +115,10 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
   // How the command it was opened for ended, and what the network did to something typed.
   const [ran, setRan] = useState<number | null>(null);
-  const [lost, setLost] = useState<string | null>(null);
+  const [lost, setLost] = useState<{ maybe: boolean } | null>(null);
+  // After something was lost, what is typed at once is thrown away too, until a pause; and the line the shell is on may hold part of it.
+  const [shut, setShut] = useState(false);
+  const [half, setHalf] = useState(false);
   const [slow, setSlow] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ picked, typed, open });
@@ -141,13 +147,17 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       let replaying = 0, byHand = false;
       (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
       screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
+      // The same second the main process waits for: every key within it starts it again.
+      let closed: ReturnType<typeof setTimeout> | undefined;
+      const close = () => { clearTimeout(closed); setShut(true); closed = setTimeout(() => { closed = undefined; setShut(false); }, quietMs); };
       const off = terminals.watch(id, event => {
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);
         else if (event.kind === "reset") screen.reset();
         else if (event.kind === "command") setRan(event.code);
-        else if (event.kind === "unsent") setLost(event.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。");
-        else if (event.kind === "halfLine") setLost("刚才打的没有全送到，那一行可能只有半截。看一眼再按回车。");
+        // What is thrown away afterwards surely did not go; that does not settle what may have got there before it.
+        else if (event.kind === "unsent") { setLost(before => ({ maybe: event.maybe || !!before?.maybe })); close(); }
+        else if (event.kind === "halfLine") setHalf(true);
         else if (event.kind === "slow") setSlow(event.waiting);
         else setState(event);
       });
@@ -156,14 +166,21 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       const released = () => { if (screen.hasSelection() && screen.getSelection().trim()) latest.current.picked(screen.getSelection()); };
       element.addEventListener("pointerup", released);
       // A key or a paste here is for the shell: the person has gone on. By the key itself, since the screen also sends things nobody typed.
-      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) { setLost(null); latest.current.typed(); } };
-      const pasted = () => { setLost(null); latest.current.typed(); };
+      // While it takes nothing, a key only starts the second again. Enter and Ctrl-C leave the shell on a line of its own.
+      const goneOn = () => { if (closed) return close(), false; setLost(null); return true; };
+      const pressed = (event: KeyboardEvent) => {
+        if (event.metaKey || ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+        if (goneOn() && (event.key === "Enter" && !event.isComposing || event.ctrlKey && event.key.toLowerCase() === "c")) setHalf(false);
+        latest.current.typed();
+      };
+      const pasted = () => { goneOn(); latest.current.typed(); };
       element.addEventListener("keydown", pressed, true);
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
       observer.observe(element);
       screen.focus();
       leave = () => {
+        clearTimeout(closed);
         off(); observer.disconnect(); screen.dispose();
         element.removeEventListener("pointerup", released); element.removeEventListener("keydown", pressed, true); element.removeEventListener("paste", pasted, true);
       };
@@ -178,7 +195,8 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
         : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
         : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
       {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
-      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost}</p>}
+      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。"}{shut && "现在打不进去，停一秒再打。"}</p>}
+      {half && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">这一行可能不完整，看一眼再按回车。</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
