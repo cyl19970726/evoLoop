@@ -1,6 +1,7 @@
 /**
  * A stop can hold the Session: nothing is delivered until somebody releases it (`runtime.session.recovery.resume`). The card of the
- * stopped Turn and the line above the box say the same about it and press the same button.
+ * stopped Turn and the line above the box say the same about it; where both are on the page only the line has the button. A stop the
+ * person here made themselves needs no button: what they say next releases it.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
@@ -14,7 +15,7 @@ import { useSettles } from "./settle";
 import { outdated, stopLine, stopState, type StopState } from "./stop";
 
 export interface Hold {
-  /** `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
+  /** `words`: their own stop, ended by saying something. `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
   state: StopState | "released";
   /** Why it is stopped, in the service's words; null when it gives none. */
   why: string | null;
@@ -118,11 +119,11 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   // Go on was said for the person, perhaps while they looked elsewhere. Stopped again for something else, it offers a release again.
   const said = useSyncExternalStore(watchSaid, () => sessionId ? saidFor(spaceId, sessionId) : undefined);
   const taken = !!said && said.turnId === turn && !(blocked && said.cause !== cause);
-  const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
+  const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : recovery?.onWords ? "words" : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
-  const why = state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
-  const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
+  const why = state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
+  const plan = state === "words" ? queued ? `先前排着的 ${queued} 句会先送过去。` : "" : planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
 
@@ -132,7 +133,7 @@ const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 te
 export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended: Promise<Released>) => void }) {
   if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
   // The card says why above this; there is nothing here to press.
-  if (hold.state === "provider" || hold.state === "unreleasable") return null;
+  if (hold.state === "words" || hold.state === "provider" || hold.state === "unreleasable") return null;
   if (hold.state === "outdated") return <p className="text-warning">{outdated}。</p>;
   if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能让它接着做。</p>;
   return (

@@ -300,11 +300,13 @@ const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) 
 }, new Map<string, number>());
 
 function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; hold: Hold | null }) {
-  const { say, sessionId, byYou } = useChatActions();
+  const { say, sessionId, byYou, boxed } = useChatActions();
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
   const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
-  const why = stoppedWords(turn, byYou.has(turn.id)), failure = turn.failure, settles = useSettles();
+  // The service says so of a stop made from anywhere; what was pressed here is remembered as well.
+  const own = latest && hold?.state === "words";
+  const why = stoppedWords(turn, own || byYou.has(turn.id)), failure = turn.failure, settles = useSettles();
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
     <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
@@ -319,10 +321,10 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
+      {latest && hold?.state !== "released" && <p>{!hold || own ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
       {/* The Turn is over; what it started need not be. */}
       {latest && turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
-      {latest && hold && <ReleaseInCard hold={hold} />}
+      {latest && hold && !(boxed && hold.state === "ready") && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
         <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
