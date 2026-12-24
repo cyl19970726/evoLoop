@@ -28,6 +28,9 @@ function Side(props: SceneProps) {
   const count = io.useRead("scene.changes", props.own ? null : { range: "uncommitted" }).data?.files.length;
   const changed = props.own ? props.own.changes?.files : count;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  // Ended, its directory, services and terminals are gone: nothing is read, and the preview, not being drawn, puts its page away. The pull
+  // request it made is still its own.
+  const ended = props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest);
   return (
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
@@ -48,11 +51,13 @@ function Side(props: SceneProps) {
         </div>
       </div>
       <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
-        {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
-        {tab === "changes" && <Changes props={props} focus={focus} />}
-        {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
-        {tab === "files" && <Files props={props} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
-        {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
+        {ended ? <p className="px-4 py-3 text-small text-text-secondary">这个会话已经结束。</p> : <>
+          {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
+          {tab === "changes" && <Changes props={props} focus={focus} />}
+          {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
+          {tab === "files" && <Files props={props} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
+          {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
+        </>}
       </div>
     </section>
   );

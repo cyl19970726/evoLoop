@@ -182,7 +182,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-              {width === null ? "跟着窗口" : `${width} × ${size.height}`}<ChevronDown size={12} aria-hidden="true" />
+              {width === null ? "跟着窗口" : shownPort !== null && size.height ? `${width} × ${size.height}` : width}<ChevronDown size={12} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[160px]">
