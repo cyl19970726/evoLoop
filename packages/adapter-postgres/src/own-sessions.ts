@@ -28,13 +28,35 @@ export const teamSessionSql = (project: string, session: string) => {
 
 /**
  * Who reads an own Session: who opened it, by whichever Session its seat has or had. This is the one rule, in SQL for the reads
- * that pick their own rows; `openerOf` answers the same for the rest.
+ * that pick their own rows; `ownOpeners` answers the same for whoever holds IDs.
  */
 export const openedBySql = (project: string, session: string, actor: string) => {
   withTable(project, session, actor);
   return `EXISTS (SELECT 1 FROM own_session opened WHERE opened.project_id=${project} AND opened.owner_actor_id=${actor} AND (opened.session_id=${session}
     OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=opened.project_id AND had.seat_id=opened.seat_id AND had.session_id=${session})))`;
 };
+
+/**
+ * Which of these IDs are an own Session's, and who opened it. An ID may be the own Session, its seat, a Session the seat has or
+ * had, something said or done in one, or the Role kept for own Sessions, which the team's Role list leaves out too.
+ */
+export async function ownOpeners(db: Pick<Pool, "query">, projectId: string, ids: readonly string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const { rows } = await db.query(`WITH named AS (SELECT DISTINCT unnest($2::uuid[]) AS id),
+    about AS (
+      SELECT id,id AS session_id FROM named
+      UNION ALL SELECT n.id,x.session_id FROM named n JOIN session_message x ON x.project_id=$1 AND x.message_id=n.id
+      UNION ALL SELECT n.id,x.session_id FROM named n JOIN session_direct_input x ON x.project_id=$1 AND x.input_id=n.id
+      UNION ALL SELECT n.id,x.session_id FROM named n JOIN runtime_run x ON x.project_id=$1 AND x.run_id=n.id
+      UNION ALL SELECT n.id,x.session_id FROM named n JOIN session_native_input_request x ON x.project_id=$1 AND x.input_request_id=n.id
+    )
+    SELECT a.id,o.owner_actor_id FROM about a JOIN own_session o ON o.project_id=$1 AND (a.id IN (o.own_session_id,o.seat_id,o.role_id)
+      OR o.session_id=a.session_id
+      OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=$1 AND had.seat_id=o.seat_id AND had.session_id=a.session_id)
+      OR EXISTS (SELECT 1 FROM agent_seat_message said WHERE said.project_id=$1 AND said.seat_id=o.seat_id AND said.message_id=a.id))`,
+  [projectId, ids]);
+  return new Map(rows.map(r => [r.id as string, r.owner_actor_id as string]));
+}
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const record = (r: QueryResultRow): OwnSessionRecord => ({
@@ -60,12 +82,7 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = await this.client.query("SELECT * FROM own_session WHERE project_id=$1 ORDER BY last_at DESC,own_session_id", [this.projectId]);
     return r.rows.map(record);
   }
-  async openerOf(of: { sessionId: string } | { seatId: string }) {
-    const r = await this.client.query(`SELECT owner_actor_id FROM own_session o WHERE project_id=$1 AND ${"seatId" in of ? "seat_id=$2"
-      : "(session_id=$2 OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=o.project_id AND had.seat_id=o.seat_id AND had.session_id=$2))"} LIMIT 1`,
-    [this.projectId, "seatId" in of ? of.seatId : of.sessionId]);
-    return r.rows[0]?.owner_actor_id as string | undefined ?? null;
-  }
+  openers(ids: readonly string[]) { return ownOpeners(this.client, this.projectId, ids); }
   async operation(operationId: string): Promise<OwnSessionOperation | null> {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
     return r ? { operationId: r.operation_id, ownSessionId: r.own_session_id, action: r.action, requestHash: r.request_hash, createdAt: iso(r.created_at) } : null;

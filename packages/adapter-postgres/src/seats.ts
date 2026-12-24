@@ -1,3 +1,4 @@
+import { teamSessionSql } from "./own-sessions.js";
 import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
@@ -131,8 +132,8 @@ export class PgSeats implements SeatTransaction {
       actorId: row.actor_id as string, reason: row.reason as string, at: iso(row.at) }));
   }
   async liveSessions() {
-    const r = await this.client.query("SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed' ORDER BY session_id",
-      [this.projectId]);
+    const r = await this.client.query(`SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed'
+      AND ${teamSessionSql("runtime_session.project_id", "runtime_session.session_id")} ORDER BY session_id`, [this.projectId]);
     return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
   }
   unsettled(sessionId: string) {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
+import { ownOpeners, teamSessionSql } from './own-sessions.js';
 import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
 import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
@@ -367,10 +368,17 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
   async listProviderHolds(limit:number):Promise<ProviderHold[]>{
     const r=await this.client.query(`${SELECT_HOLD} WHERE h.project_id=$1
       ORDER BY (h.state='held') DESC,h.opened_at DESC LIMIT $2`,[this.projectId,Math.max(1,Math.min(limit,50))]);
-    return r.rows.map(holdOf);
+    const holds=r.rows.map(holdOf);
+    // The list is the team's: it names none of the owner's own Sessions, in the cause or in what a release resumed.
+    const own=await ownOpeners(this.client,this.projectId,holds.flatMap(h=>[h.causeSessionId,h.causeMessageId,
+      ...h.releaseSummary?.resumed??[],...(h.releaseSummary?.skipped??[]).map(x=>x.sessionId)]).filter((x):x is string=>!!x));
+    const mine=(id:string|null)=>!!id&&own.has(id);
+    return holds.map(h=>({...h,causeSessionId:mine(h.causeSessionId)?null:h.causeSessionId,causeMessageId:mine(h.causeMessageId)?null:h.causeMessageId,
+      releaseSummary:h.releaseSummary&&{resumed:h.releaseSummary.resumed.filter(id=>!mine(id)),skipped:h.releaseSummary.skipped.filter(x=>!mine(x.sessionId))}}));
   }
-  /** Sessions of the provider with their gate and queued messages: what a release would free, and what is waiting. */
-  async providerHoldImpact(provider:'codex'|'claude'):Promise<ProviderHoldImpact[]>{
+  /** Sessions of the provider with their gate and queued messages: what a release would free, and what is waiting.
+   * A release frees them all; `teamOnly` is for showing them, which leaves the owner's own out. */
+  async providerHoldImpact(provider:'codex'|'claude',{teamOnly=false}:{teamOnly?:boolean}={}):Promise<ProviderHoldImpact[]>{
     const r=await this.client.query(`SELECT s.session_id,g.phase,
         (g.phase='blocked' AND g.cause_kind='message' AND EXISTS (SELECT 1 FROM session_message_processing p
           WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
@@ -381,7 +389,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
         (SELECT count(*)::int FROM session_message m WHERE m.project_id=s.project_id AND m.target_kind='owned'
           AND m.session_id=s.session_id AND m.state='queued') AS queued
       FROM runtime_session s LEFT JOIN session_recovery_gate g ON g.project_id=s.project_id AND g.session_id=s.session_id
-      WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed'
+      WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed'${teamOnly?` AND ${teamSessionSql('s.project_id','s.session_id')}`:''}
       ORDER BY s.session_id LIMIT 200`,[this.projectId,provider]);
     return r.rows.map(row=>({sessionId:row.session_id,gatePhase:row.phase??null,blockedByQuotaFailure:!!row.blocked_by_quota,
       queuedMessages:row.queued}));

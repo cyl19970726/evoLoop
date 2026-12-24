@@ -172,7 +172,7 @@
 | 方法 | 给谁 |
 | --- | --- |
 | `warm(worktree)` | 新工作树建好时叫一次，第一轮就不用从头读。不抛错 |
-| `latestCheck(projectId, sessionId)`、`services(projectId, sessionId)` | 结束会话的确认框 |
+| `latestCheck(projectId, sessionId)`、`services(projectId, sessionId)` | 结束会话的确认框。读不出来就抛错，确认框写“没读到”，不当成没有 |
 | `terminalActive(projectId, sessionId, terminalId, active)` | 终端。把一行交给 shell 之前等它一下（最多 200 毫秒），shell 回到前台后再叫一次 `false` |
 | `servesPort(projectId, sessionId, port)` | 本机预览 |
 | `forget(worktree)` | 会话结束，马上清掉它的快照 |

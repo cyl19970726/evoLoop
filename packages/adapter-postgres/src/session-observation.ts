@@ -1,4 +1,4 @@
-import { openedBySql, teamRoleSql } from "./own-sessions.js";
+import { openedBySql, teamRoleSql, teamSessionSql } from "./own-sessions.js";
 import { createHash } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -273,7 +273,8 @@ export class PgSessionObservation implements SessionObservationReader {
         WHERE q.project_id=$1 AND t.state='in_progress' AND q.collaboration_payload->>'kind'='question' AND NOT EXISTS(SELECT 1 FROM discussion_event a
           WHERE a.project_id=q.project_id AND a.discussion_id=q.discussion_id AND a.collaboration_payload->>'kind'='answer'
             AND a.collaboration_payload->>'replyToEventId'=q.event_id::text)) AS questions,
-      (SELECT count(*)::int FROM session_message WHERE project_id=$1 AND state IN ('queued','processing','unknown','manual_pending')) AS messages,
+      (SELECT count(*)::int FROM session_message WHERE project_id=$1 AND state IN ('queued','processing','unknown','manual_pending')
+        AND ${teamSessionSql("session_message.project_id", "session_message.session_id")}) AS messages,
       (SELECT count(*)::int FROM task t JOIN task_proposal p ON p.project_id=t.project_id AND p.task_id=t.task_id AND p.task_revision_id=t.current_revision_id
         JOIN LATERAL(SELECT * FROM delivery d WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY created_at DESC,delivery_id DESC LIMIT 1) d ON true
         WHERE t.project_id=$1 AND t.state='in_progress' AND d.technical_result='passed' AND p.use_required AND NOT EXISTS(

@@ -159,10 +159,11 @@ export class OwnSessionService {
     return found ? { id: found.id, state: found.state, ownerActorId: found.owner, cwd: found.cwd } : null;
   }
 
-  /** An own Session, or its seat, that somebody else opened. */
-  async hiddenFrom(projectId: string, of: { sessionId: string } | { seatId: string }, actorId: string): Promise<boolean> {
-    const opener = await this.read(projectId, records => records.openerOf(of));
-    return opener !== null && opener !== actorId;
+  /** Of these IDs, those of an own Session, or of something in one, that somebody else opened. */
+  async hidden(projectId: string, ids: readonly string[], actorId: string): Promise<string[]> {
+    if (!ids.length) return [];
+    const openers = await this.read(projectId, records => records.openers(ids));
+    return [...openers].filter(([, owner]) => owner !== actorId).map(([id]) => id);
   }
 
   private read<T>(projectId: string, action: (records: OwnSessionStore, reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0]) => Promise<T>) {
@@ -195,10 +196,12 @@ export class OwnSessionService {
       .map(value => this.view(value)));
     return views.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   }
+  /** Somebody else's session answers as one that does not exist; only its owner is told why it cannot be had. */
   private async own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord> {
-    await this.allowed(principal, projectId);
     const record = await this.record(projectId, id);
-    return record.owner === principal.actorId ? record : fail("NOT_FOUND", "找不到这个会话。");
+    if (record.owner !== principal.actorId) fail("NOT_FOUND", "找不到这个会话。");
+    await this.allowed(principal, projectId);
+    return record;
   }
   async get(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
     return this.view(await this.own(principal, projectId, id));

@@ -1598,7 +1598,8 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
-  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity },
+  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity,
+    openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
   leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
@@ -1769,7 +1770,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   authorizeDynamicMessageRecovery: async (principal,session) => hasDecisionAuthority(principal,session.projectId,"session") &&
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
-  runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
+  runtimeGrants: (projectId, actorId) => integrations.team.runtime?.enabled ? integrations.team.runtime.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
   mergeReviewFacts: async (projectId, repository, pr) => {
     const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const target = config.leaderResultNotices?.targets.find(item => item.projectId === projectId);

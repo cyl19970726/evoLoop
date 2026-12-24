@@ -42,8 +42,8 @@ export interface OwnSessionWord {
 export interface OwnSessionReader {
   get(id: string): Promise<OwnSessionRecord | null>;
   list(): Promise<OwnSessionRecord[]>;
-  /** Who opened the own Session this managed Session or seat belongs to; null for the team's. */
-  openerOf(of: { sessionId: string } | { seatId: string }): Promise<string | null>;
+  /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
+  openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
   roleFor(runtime: RuntimeProvider): Promise<string | null>;
   roleIds(): Promise<string[]>;

@@ -84,7 +84,7 @@ export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cu
       SELECT DISTINCT ON (subject_id) subject_id,seq,at
       FROM sched_event
       WHERE project_id=$1 AND at<$2 AND subject_kind='message'
-        AND kind='message.queued' AND new_state='queued'
+        AND kind='message.queued' AND new_state='queued' AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}
       ORDER BY subject_id,seq
     ), waiting AS (
       SELECT q.seq,q.at,
@@ -131,7 +131,7 @@ export async function readWorkBoardFirstProcessedMessages(db: Db, projectId: str
       SELECT DISTINCT ON (subject_id) subject_id,seq,at,kind
       FROM sched_event
       WHERE project_id=$1 AND at<$3 AND subject_kind='message' AND prior_state='queued'
-        AND kind IN ('message.processing','message.cancelled')
+        AND kind IN ('message.processing','message.cancelled') AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}
       ORDER BY subject_id,seq
     ), samples AS (
       SELECT DISTINCT ON (e.subject_id) e.kind,e.seq AS processing_seq,e.at AS processing_at,
@@ -187,7 +187,8 @@ function recoveryDecision(projectId: string, row: RecoveryDecisionRow): WorkBoar
 
 export async function readWorkBoardRecoveryDecision(db: Db, projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null> {
   const { rows: [row] } = await db.query<RecoveryDecisionRow>(`SELECT decision_id,session_id,cause_id,kind,actor_id,created_at
-    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2`, [projectId, id]);
+    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2
+      AND ${teamSessionSql("session_recovery_decision.project_id", "session_recovery_decision.session_id")}`, [projectId, id]);
   return row ? recoveryDecision(projectId, row) : null;
 }
 
@@ -231,6 +232,7 @@ export async function readWorkBoardRecovery(db: Db, projectId: string, from: str
       COALESCE(s.close_verified_at,c.created_at) AS closed_at,c.event_id AS close_event_id
     FROM matched m
     JOIN runtime_session s ON s.project_id=$1 AND s.session_id=m.session_id
+      AND ${teamSessionSql("s.project_id", "s.session_id")}
     LEFT JOIN LATERAL (
       SELECT e.created_at,e.event_id FROM runtime_record_event e
       WHERE e.project_id=s.project_id AND e.session_id=s.session_id AND e.kind='session.closed'

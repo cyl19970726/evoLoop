@@ -717,7 +717,7 @@ test("13 with no projectOwners the entry's ownerActorId owns them, from opening 
     service = named("owner");
     const { view } = await started("只写了 ownerActorId");
     assert.deepEqual(await posted("只写了 ownerActorId"), [{ session_id: view.sessionId }]);
-    await assert.rejects(service.get(other, projectId, view.id), code("FORBIDDEN"));
+    await assert.rejects(service.get(other, projectId, view.id), code("NOT_FOUND"));
     // The rights of the Session itself come from the same owner.
     const granted = await ownSessionEntries({ config: { projects: [{ ...entry, ownerActorId: "owner" }] }, projectOwners: [],
       sessions: await liveOwnSessions(pool), roots: null });

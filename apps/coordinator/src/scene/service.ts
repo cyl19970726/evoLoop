@@ -126,24 +126,25 @@ export class SceneService implements TurnStarts {
     const place = this.place(worktree); this.places.delete(worktree);
     await place.marks.serial(() => place.shadow.remove()).catch(error => this.deps.note(`copies were not removed: ${words(error)}`));
   }
-  /** The latest check of an own Session; null when there is none on record. */
+  /** The latest check of an own Session; null when there is none on record. Throws when there may be one and it cannot be read. */
   async latestCheck(projectId: string, sessionId: string): Promise<SceneCheck | null> {
     const place = this.ownPlace(projectId, sessionId);
     if (!place || !this.deps.canWrite()) return null;
-    try {
-      const ref = (await place.shadow.refs("refs/check")).at(0);
-      if (!ref) return null;
-      const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
-      const now = await place.shadow.look(view => view.snapshot());
-      return { ...saved, staleSinceChange: now.tree !== tree };
-    } catch (error) { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; }
+    const ref = (await place.shadow.refs("refs/check")).at(0);
+    if (!ref) return null;
+    const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
+    const now = await place.shadow.look(view => view.snapshot());
+    return { ...saved, staleSinceChange: now.tree !== tree };
   }
-  /** What listens on a port from inside the Session's working directory. */
+  /** What listens on a port from inside the Session's working directory. Throws where that cannot be found out. */
   async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
     const cwd = this.deps.own(projectId, sessionId)?.worktree ?? (await this.deps.session(projectId, sessionId))?.cwd;
-    return cwd ? await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }) ?? [] : [];
+    if (!cwd) return [];
+    const found = await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] });
+    if (found === null) throw new Error("this machine has no way to tell what is listening");
+    return found;
   }
-  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId)).some(service => service.port === port); }
+  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId).catch(() => [])).some(service => service.port === port); }
   /** A runtime went away: how its Turns ended is not known unless it says so later. */
   runtimeLost(): void { for (const place of this.places.values()) place.marks.lost(); }
   /** Uncommitted changes and the tree they were counted on, for the dialog that ends a Session and for lists. */
@@ -201,7 +202,7 @@ export class SceneService implements TurnStarts {
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.deps.shared(projectId, sessionId, cwd);
     this.look(projectId, sessionId, null, null);
-    const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId)]);
+    const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId).catch(error => { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; })]);
     return { commands, services: services ?? [], check, asOf: this.deps.now(), unavailable: shared ? "有几个会话共用这个目录，分不清是谁开的" : services === null ? "这台机器上查不到谁在监听端口（没有 lsof）" : null };
   }
 

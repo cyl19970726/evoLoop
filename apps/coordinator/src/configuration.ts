@@ -477,7 +477,10 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     return { template, hash: delegationTemplateHash(template) };
   };
   return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
-    sessionMessages, directInputs, ownSessions, ownSessionsError, ownSessionActors: own.actors, automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
+    sessionMessages, directInputs, ownSessions, ownSessionsError, ownSessionActors: own.actors,
+    // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
+    team: { runtime: configuration.runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
+    automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,

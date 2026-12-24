@@ -1,0 +1,134 @@
+// A whole built service on a database of its own, with a stand-in for the Codex program and one project whose owner may open
+// own Sessions. Used by the own Session tests; not a test file itself. Needs `npm run build:packages`.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before } from "node:test";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+
+const base = process.env.TEST_DATABASE_URL;
+if (!base) throw new Error("A dedicated evoloop test database is required");
+const repository = fileURLToPath(new URL("../../..", import.meta.url));
+export const projectId = randomUUID(), owner = "项目所有者", leader = "统筹", permissions = ["task", "document", "session", "management"];
+export const tokens = Object.fromEntries(["owner", "leader", "other", "requirements", "seat"].map(name => [name, randomBytes(24).toString("hex")])) as Record<"owner" | "leader" | "other" | "requirements" | "seat", string>;
+const database = `evoloop_own_${randomBytes(6).toString("hex")}_test`;
+const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-own-service-")));
+export const at = (name: string) => join(home, name);
+let server: ChildProcess | null = null, databaseUrl = "", log = "";
+export let origin = "";
+export const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const admin = async (sql: string) => { const client = new pg.Client({ connectionString: base }); await client.connect(); try { await client.query(sql); } finally { await client.end(); } };
+
+/** A small program with one test, cloned from a remote of its own. */
+function makeRepository(): string {
+  const origin = at("origin.git"), path = at("app");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  execFileSync("git", ["clone", "-q", origin, path], { stdio: "ignore" });
+  git(path, "config", "user.name", "试验"); git(path, "config", "user.email", "test@example.test");
+  mkdirSync(join(path, "src")); mkdirSync(join(path, "web")); mkdirSync(join(path, "test"));
+  writeFileSync(join(path, "src", "money.js"), "export const money = value => `¥${value}`;\n");
+  writeFileSync(join(path, "web", "checkout.css"), ".checkout { display: block; }\n");
+  writeFileSync(join(path, "test", "money.test.js"), 'import test from "node:test";\ntest("money", () => {});\n');
+  writeFileSync(join(path, "package.json"), '{ "type": "module" }\n');
+  git(path, "add", "-A"); git(path, "commit", "-q", "-m", "start"); git(path, "push", "-q", "origin", "main");
+  return path;
+}
+
+before(async () => {
+  await admin(`CREATE DATABASE ${database}`);
+  const url = new URL(base); url.pathname = `/${database}`; databaseUrl = url.href;
+  execFileSync(process.execPath, [join(repository, "apps/coordinator/dist/migrate.js")], { env: { ...process.env, EVOLOOP_DATABASE_URL: url.href }, stdio: "ignore" });
+  const app = makeRepository(), program = at("codex/codex");
+  // With `switch` beside its state, the stand-in really changes the working tree when a message names a scene (scripts/stand/scenes.mjs).
+  for (const directory of ["codex", "blobs", "work", "switch"]) mkdirSync(at(directory), { mode: 0o700 });
+  writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\nexec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(at("tokens.json"), JSON.stringify([
+    { token: tokens.owner, actorId: owner, projectIds: [projectId], permissions, identityKind: "human", decisions: true },
+    { token: tokens.leader, actorId: leader, projectIds: [projectId], permissions, identityKind: "agent", decisions: true },
+    { token: tokens.other, actorId: "另一个人", projectIds: [projectId], permissions, identityKind: "human", decisions: true },
+    { token: tokens.requirements, actorId: "requirements", projectIds: [projectId], permissions, identityKind: "agent", decisions: true },
+    { token: tokens.seat, actorId: "只管任务和文档的席位", projectIds: [projectId], permissions: ["task", "document"], identityKind: "agent" }]), { mode: 0o600 });
+  // No projectOwners: the entry itself names the owner.
+  writeFileSync(at("integrations.json"), JSON.stringify({
+    runtime: { enabled: true, executable: program, protocolVersion: "0.170.0", protocolCheck: "surface", minimumVersion: "0.170.0", codexHome: at("codex"), grants: [] },
+    sessionMessages: { enabled: true, pollIntervalMs: 500, grants: [] },
+    directInputs: { enabled: true, grants: [] },
+    ownSessions: { projects: [{ projectId, actorId: leader, ownerActorId: owner, root: at("own-worktrees"),
+      repositories: [{ id: "app", name: "示例仓库", path: app, defaultBranch: "main" }], models: [{ model: "gpt-6-sol", name: "gpt-6-sol", runtime: "codex", default: true }] }] },
+  }), { mode: 0o600 });
+  const port = await new Promise<number>(done => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => done(port)); }); });
+  origin = `http://127.0.0.1:${port}`;
+  writeFileSync(at("routes.mjs"), `import dc from "node:diagnostics_channel";
+import { appendFileSync } from "node:fs";
+dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute", route => { for (const method of [route.method].flat()) appendFileSync(${JSON.stringify(at("routes.jsonl"))}, JSON.stringify({ method, url: route.url }) + "\\n"); }));
+`);
+  boot = async () => {
+    server = spawn(process.execPath, ["--import", at("routes.mjs"), join(repository, "apps/coordinator/dist/main.js")], { cwd: at("work"), stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
+        EVOLOOP_DATABASE_URL: url.href, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"), EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(port) } });
+    server.stdout!.on("data", chunk => { log += chunk; }); server.stderr!.on("data", chunk => { log += chunk; });
+    for (let tries = 0; !await fetch(`${origin}/health`).then(reply => reply.ok, () => false); tries += 1) {
+      assert.ok(server.exitCode === null && tries < 300, `the service did not start:\n${log.slice(-2000)}`);
+      await wait(100);
+    }
+  };
+  await boot();
+  const send = async (payload: Record<string, unknown>) => {
+    const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
+      body: JSON.stringify({ operationId: randomUUID(), projectId, ...payload }) });
+    const body = await reply.json() as Record<string, any>;
+    assert.equal(body.status, "applied", JSON.stringify(body));
+    return body;
+  };
+  const created = await send({ type: "project.create", title: "示例项目" });
+  await send({ type: "role.bootstrap", roleId: randomUUID(), projectCreateOperationId: created.operationId, reason: "试验", proposal: {
+    title: "统筹", roleClass: "system", templateKey: "lead", goal: "统筹", independentResponsibility: "自己判断。", ownerScope: "试验", inputs: ["任务"], writableAssets: ["文档"],
+    deliverables: ["交付"], triggers: ["收到任务"], workflow: "读任务，做完。", handoffBoundary: "无", evidence: ["backlog", "effect", "cost"].map(kind =>
+      ({ kind, observation: "试验。", sourceRef: `project:${projectId}`, observedAtUtc: new Date().toISOString() })),
+    alternatives: ["method", "knowledge", "another-instance", "temporary-assignment"].map(kind => ({ kind, assessment: "试验。", estimatedCost: "低" })),
+    baseline: "无", expectedEffect: "有人承接。", costLimit: "无", trialDays: 14, reviewAtUtc: new Date(Date.now() + 14 * 864e5).toISOString(), exitCriteria: "两周后看。" } });
+});
+
+let boot: () => Promise<void>;
+const halt = async () => {
+  if (!server || server.exitCode !== null) return;
+  const gone = new Promise(done => server!.once("exit", done));
+  server.kill("SIGTERM"); await Promise.race([gone, wait(10_000)]);
+  if (server.exitCode === null) server.kill("SIGKILL");
+};
+/** The same service started again on what it has written so far, as after an upgrade. */
+export const restart = async () => { await halt(); await boot(); };
+
+after(async () => {
+  await halt();
+  await admin(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+  rmSync(home, { recursive: true, force: true });
+});
+
+export const as = (token: string) => async (path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+  const reply = await fetch(`${origin}/api/projects/${projectId}${path}`, { method: body === undefined ? "GET" : "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) } });
+  const text = await reply.text();
+  return { status: reply.status, body: reply.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text };
+};
+export const mine = as(tokens.owner), theirs = as(tokens.other);
+export const ok = async (path: string, body?: unknown) => { const reply = await mine(path, body); assert.equal(reply.status, 200, `${path}: ${reply.status} ${JSON.stringify(reply.body)}\n${log.slice(-1500)}`); return reply.body; };
+export async function until<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+  let last: T | undefined;
+  for (let tries = 0; tries < 150; tries += 1) { last = await read(); if (done(last)) return last; await wait(200); }
+  throw new Error(`${what}: ${JSON.stringify(last)}\n${log.slice(-1500)}`);
+}
+
+/** One query on the database the service runs on. */
+export async function rows<T = Record<string, any>>(sql: string, values: unknown[] = []): Promise<T[]> {
+  const client = new pg.Client({ connectionString: databaseUrl }); await client.connect();
+  try { return (await client.query(sql, values)).rows as T[]; } finally { await client.end(); }
+}
+export const routes = (): Array<{ method: string; url: string }> => [...new Set(readFileSync(at("routes.jsonl"), "utf8").trim().split("\n"))].map(line => JSON.parse(line));
+export const serviceLog = () => log;

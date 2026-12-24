@@ -58,7 +58,8 @@ export class SchedEventHub {
         const page = await this.reads.read(projectId, loop.last, 200);
         if (page.resetRequired) { loop.last = page.head; for (const s of loop.subscribers) s.onReset(page.head); return; }
         if (page.items.length) { loop.last = page.cursor; for (const s of loop.subscribers) s.onEvents(page.items); }
-        if (!page.more) return;
+        // The newest events may be ones this reading leaves out (an own Session's): past them all the same, or they are read for ever.
+        if (!page.more) { loop.last = page.head; return; }
       }
     } catch (error) { this.onError(error); }
     finally { loop.running = false; }
