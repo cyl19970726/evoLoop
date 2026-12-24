@@ -259,8 +259,11 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
         ELSE 'ready'
       END AS phase
     FROM task t
-    JOIN task_revision tr ON tr.project_id=t.project_id AND tr.task_id=t.task_id
-      AND tr.revision_id=t.current_revision_id
+    -- Every one-row-per-Task lookup below is a LATERAL with LIMIT, on a unique key, so that it is asked once per Task by
+    -- that key. A plain join leaves the order to the statistics, and after a bulk load the planner still counts one Task in
+    -- the project: it then reads the whole table once per Task, minutes on a few thousand (Tasks without statistics).
+    JOIN LATERAL (SELECT r.content_document_id,r.content_revision_id,r.acceptance,r.created_at FROM task_revision r
+      WHERE r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id LIMIT 1) tr ON true
     LEFT JOIN LATERAL (SELECT min(r.created_at) AS first_at FROM task_revision r
       WHERE r.project_id=t.project_id AND r.task_id=t.task_id) first_revision ON true
     LEFT JOIN LATERAL (SELECT min(e.created_at) AS started_at FROM runtime_record_event e
@@ -312,7 +315,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
     LEFT JOIN LATERAL (SELECT CASE WHEN flow_gate.steps IS NULL OR flow_gate.returned AND declared_conclusion.result='notUsed' THEN declared_conclusion.result
         WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
-      WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
+      WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id LIMIT 1) follow_up_wait ON true
     LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
       AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL ${schema.liveUse ? `(SELECT
@@ -337,7 +340,10 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
           AND task_handed_over_delivery(wt.project_id,wt.task_id) IS NULL` : ""}) AS open,
         ${schema.liveUse ? "task_handed_over_delivery(wt.project_id,wt.task_id) IS NOT NULL" : "false"} AS handed_over
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
-        AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
+        -- Compared as uuid so the primary key finds it; a cast on wt.task_id read every Task of the project for every Task.
+        AND wt.task_id=CASE WHEN follow_up_wait.waiting_on->>'id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          THEN (follow_up_wait.waiting_on->>'id')::uuid END
+      LIMIT 1) waiting_task ON true
     -- The declared consumer's latest observation, as in consumer_conclusion: did it send anything back?
     LEFT JOIN LATERAL (SELECT ${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
@@ -346,8 +352,8 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       ORDER BY o.sequence DESC LIMIT 1) consumer_review ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
-    LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
-      AND line_entry.state IN ('queued','starting','suspended')
+    LEFT JOIN LATERAL (SELECT l.session_id,l.state,l.source,l.position FROM session_line_entry l
+      WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','starting','suspended') LIMIT 1) line_entry ON true
     LEFT JOIN LATERAL (SELECT e.hold_code FROM resident_queue_entry e
       WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.hold_code IS NOT NULL
       ORDER BY e.position,e.entry_id LIMIT 1) queue_gate ON true
@@ -364,9 +370,10 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       FROM leader_work_change c
       WHERE c.project_id=t.project_id AND c.task_id=t.task_id
       ORDER BY c.sequence DESC LIMIT 1) latest_change ON true
-    LEFT JOIN task_dependency_head dependency_head
-      ON dependency_head.project_id=t.project_id AND dependency_head.task_id=t.task_id
-    LEFT JOIN task_work_plan plan ON plan.project_id=t.project_id AND plan.task_id=t.task_id
+    LEFT JOIN LATERAL (SELECT h.version FROM task_dependency_head h
+      WHERE h.project_id=t.project_id AND h.task_id=t.task_id LIMIT 1) dependency_head ON true
+    LEFT JOIN LATERAL (SELECT w.version,w.planned_start_at,w.due_at,w.priority,w.actor_id,w.updated_at FROM task_work_plan w
+      WHERE w.project_id=t.project_id AND w.task_id=t.task_id LIMIT 1) plan ON true
     LEFT JOIN LATERAL (SELECT r.review_id,r.decision,r.actor_id,r.reason,r.operation_id,r.created_at,
         r.reviewed_change_sequence
       FROM leader_work_review r WHERE r.project_id=t.project_id AND r.task_id=t.task_id
@@ -378,8 +385,8 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       ORDER BY r.review_sequence DESC LIMIT 1) review_latest ON true
     LEFT JOIN LATERAL (
       SELECT EXISTS (
-        SELECT 1 FROM task_dependency d JOIN task dt
-          ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
+        SELECT 1 FROM task_dependency d JOIN LATERAL (SELECT p.current_revision_id FROM task p
+          WHERE p.project_id=d.project_id AND p.task_id=d.depends_on_task_id LIMIT 1) dt ON true
         WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND NOT (
           EXISTS(SELECT 1 FROM task_closure c
             WHERE c.project_id=d.project_id AND c.task_id=d.depends_on_task_id
@@ -412,8 +419,8 @@ function documentFactsSql(includeClosed: boolean): string {
       current.created_at AS current_at,current.author,first_revision.created_at,
       adopted.created_at AS adopted_at,changed.changed_at
     FROM process_document d
-    JOIN document_revision current ON current.project_id=d.project_id AND current.document_id=d.document_id
-      AND current.revision_id=d.current_revision_id
+    JOIN LATERAL (SELECT r.created_at,r.author FROM document_revision r WHERE r.project_id=d.project_id
+      AND r.document_id=d.document_id AND r.revision_id=d.current_revision_id LIMIT 1) current ON true
     JOIN LATERAL (SELECT min(r.created_at) AS created_at FROM document_revision r
       WHERE r.project_id=d.project_id AND r.document_id=d.document_id) first_revision ON true
     LEFT JOIN LATERAL (SELECT dd.created_at FROM document_decision dd
@@ -1332,7 +1339,8 @@ export function taskPageSql(includeClosed: boolean, schema: Schema, taskParam?: 
         follow_up.evidence_ref AS follow_up_evidence,follow_up.next_check_at AS follow_up_next_check_at,
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
-      FROM facts
+      -- The page is picked first: what follows is looked up for its rows only, not for every Task of the project.
+      FROM (SELECT * FROM facts ORDER BY ${taskOrderSql} LIMIT $2 OFFSET $3) facts
       LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,
           -- The work index also reads historical schemas from before Flow pins were introduced.
           NULLIF(to_jsonb(p)->>'flow_name','') AS flow_name FROM task_proposal p
@@ -1408,10 +1416,10 @@ export function taskPageSql(includeClosed: boolean, schema: Schema, taskParam?: 
             AND r.created_at>=(SELECT min(h.handed_over_at) FROM task_handover h WHERE h.project_id=d.project_id
               AND h.task_id=d.depends_on_task_id))` : "false"})
           ORDER BY dt.title,d.depends_on_task_id) AS items
-        FROM task_dependency d JOIN task dt ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
+        FROM task_dependency d JOIN LATERAL (SELECT p.title,p.state,p.current_revision_id FROM task p
+          WHERE p.project_id=d.project_id AND p.task_id=d.depends_on_task_id LIMIT 1) dt ON true
         WHERE d.project_id=facts.project_id AND d.task_id=facts.task_id) dependencies ON true
-      ORDER BY ${taskOrderSql}
-      LIMIT $2 OFFSET $3`;
+      ORDER BY ${taskOrderSql}`;
 }
 
 export async function readLeaderWorkTasks(db: Database, projectId: string, query: LeaderWorkQuery,
@@ -1529,7 +1537,9 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
       ORDER BY task_id,document_id,relation,sequence DESC,created_at DESC,record_id DESC,artifact DESC,revision_id NULLS LAST
     )
     SELECT facts.*,COALESCE(refs.items,'[]'::jsonb) AS refs
-    FROM facts
+    -- The page is picked first: references are collected for its documents only.
+    FROM (SELECT * FROM facts ORDER BY CASE facts.status WHEN 'archived' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
+      facts.title,facts.document_id LIMIT $2 OFFSET $3) facts
     LEFT JOIN LATERAL (
       SELECT jsonb_agg(jsonb_build_object('taskId',x.task_id,'title',x.title,'state',x.state,
         'relations',x.relations,'reportRevisionId',coalesce(c.revision_id,d.revision_id),
@@ -1568,8 +1578,7 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
       LEFT JOIN stage_milestone m ON m.project_id=s.project_id AND m.stage_id=s.stage_id
     ) refs ON true
     ORDER BY CASE facts.status WHEN 'archived' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
-      facts.title,facts.document_id
-    LIMIT $2 OFFSET $3`, [projectId, limit, offset, citation, documentLine, fixedRevision]);
+      facts.title,facts.document_id`, [projectId, limit, offset, citation, documentLine, fixedRevision]);
   return result.rows.map(row => ({ ...row, references: row.refs })) as DocumentRow[];
 }
 

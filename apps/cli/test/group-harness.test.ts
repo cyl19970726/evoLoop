@@ -124,6 +124,12 @@ test("group send: the gate judges first; a message it lets through runs the send
     assert.deepEqual(c.calls, [["outbound", { outboundId: op(1), groupId: group, text: "A-1 已出卡，尾号 4421", kind: "message" }], [`outbound/${op(1)}/result`, { sent: true, detail: "sent" }]]);
     assert.deepEqual(runs, [{ conversationId: "123@chatroom", text: "A-1 已出卡，尾号 4421" }]);
     assert.deepEqual(await journal.target(group), { conversationId: "123@chatroom", mode: "observe", at: clock }, "the gate's last word is kept for a send while it is away");
+    // --for-notice: the message relays a group notice; the gate is told which, so the notice's copy for this group records the send.
+    const noticed = coordinator();
+    await send(noticed, { operation: "70000000-0000-4000-8000-0000000000f9", "for-notice": "60000000-0000-4000-8000-000000000001" });
+    assert.deepEqual(noticed.calls[0], ["outbound", { outboundId: "70000000-0000-4000-8000-0000000000f9", groupId: group, text: "A-1 已出卡，尾号 4421", kind: "message", noticeId: "60000000-0000-4000-8000-000000000001" }]);
+    runs.pop();
+    await assert.rejects(send(coordinator(), { operation: "70000000-0000-4000-8000-0000000000fa", "for-notice": "not-a-notice" }), GroupUsageError);
     c.calls.length = 0;
     assert.equal((await send(c, { operation: op(1) }) as { sendState: string }).sendState, "sent");
     assert.deepEqual([runs.length, c.calls.length], [1, 0], "the same operation after a recorded send: nothing is sent or asked again");
@@ -418,4 +424,30 @@ test("group plan sends what was filled in, owner labels only: the sender ids sta
   await groupCommand(args(["apply", plan]), reads, projectId);
   assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-plans/${plan}`], ["GET", `/api/projects/${projectId}/group-plans?limit=5`],
     ["POST", `/api/projects/${projectId}/group-plans/${plan}/apply`, {}]]);
+});
+
+test("group notice writes one notice to several groups under a fixed operation; notices, notice NOTICE and notice-retry read and deliver again", async () => {
+  const c = client();
+  const groupA = "50000000-0000-4000-8000-00000000000a", groupB = "50000000-0000-4000-8000-00000000000b", notice = "60000000-0000-4000-8000-000000000001";
+  const io = { body: async () => "  明天 10 点停机维护半小时  ", command: undefined, run: async () => ({ exitCode: 0, detail: null }), journal: undefined as never };
+  await groupCommand(args(["notice"], { groups: `${groupA}, ${groupB}`, operation: "maintenance-1225" }), c, projectId, io);
+  await groupCommand(args(["notice"], { groups: `${groupA},${groupB}`, operation: "maintenance-1225" }), c, projectId, io);
+  const [first, second] = c.calls;
+  assert.deepEqual([first![0], first![1]], ["POST", `/api/projects/${projectId}/group-notices`]);
+  assert.deepEqual((first![2] as { groupIds: string[]; text: string }).groupIds, [groupA, groupB]);
+  assert.equal((first![2] as { text: string }).text, "明天 10 点停机维护半小时");
+  assert.equal((first![2] as { operationId: string }).operationId, (second![2] as { operationId: string }).operationId, "the same KEY is the same operation");
+  for (const options of [{ operation: "k" }, { groups: groupA }, { groups: "not-a-group", operation: "k" }]) {
+    const refused = client();
+    await assert.rejects(groupCommand(args(["notice"], options), refused, projectId, io), GroupUsageError);
+    assert.deepEqual(refused.calls, [], "refused before any request");
+  }
+  const reads = client();
+  await groupCommand(args(["notices"], { limit: "5" }), reads, projectId, io);
+  await groupCommand(args(["notice", notice]), reads, projectId, io);
+  await groupCommand(args(["notice-retry", notice], { group: groupB }), reads, projectId, io);
+  await groupCommand(args(["notice-retry", notice], { group: groupB, again: true }), reads, projectId, io);
+  assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-notices?limit=5`], ["GET", `/api/projects/${projectId}/group-notices/${notice}`],
+    ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: false }],
+    ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: true }]]);
 });

@@ -71,6 +71,7 @@ import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-mana
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
+import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
 import { recordSeatSender, registerTaskOriginRoutes } from "./group-harness/origin-routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import { registerGoalMapRoutes } from "./goal-map/routes.js";
@@ -272,6 +273,8 @@ export async function buildServer(options: {
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
+  /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
+  groupNotices?: { store(projectId: string): import("./group-notices/routes.js").GroupNoticeRouteStore; retry: import("./group-notices/routes.js").GroupNoticeRetry };
   /** The send gate's mode per project (observe unless the enabled groupHarness entry says enforce). */
   groupHarnessSendGate?: SendGateModeOf;
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
@@ -1173,6 +1176,7 @@ export async function buildServer(options: {
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
   if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
+  if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);

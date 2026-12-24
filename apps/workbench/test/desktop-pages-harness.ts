@@ -1,0 +1,217 @@
+// What the desktop client's browser tests share. The pages reach the main process only through `window.evoloop`, so a stand-in for it is all they
+// need: what they ask is written down, and what they see is made up here. The tests live with the workbench's because that is where CI's browser
+// job looks, in three files so that no one of them comes near the runner's limit for a file. They need
+// EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import { after, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+
+export const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
+export const skip = !modulePath && !required && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
+
+const repo = resolve(import.meta.dirname, "../../..");
+
+export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+export const sessionId = uuid(200), sessionKey = `owned:${sessionId}`, taskId = uuid(300);
+
+export const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 8, minute)).toISOString();
+
+export const read = (data: unknown) => ({ data, readAt: at(59), freshness: "current", error: null });
+
+export const step = (n: number, turnId = "t1") => ({ id: `s${n}`, turnId, nativeItemId: `n${n}`, kind: "tool", name: "Command", summary: "Command", preview: `step ${n}`, state: "completed", exitCode: 0, durationMs: 1000, occurredAt: at(1), origin: null });
+
+export const words = (id: string, body: string, turnId = "t1") => ({ id, turnId, nativeItemId: id, kind: "message", role: "input", phase: "unknown", state: "completed", body, occurredAt: at(0), origin: null, clientId: null, author: { kind: "actor", id: "owner", label: "owner" }, freshness: "persisted", truncated: false });
+
+export const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "completed", failure: null, startedAt: at(0), completedAt: at(2), origin: null, ...more });
+
+export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) =>
+  ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
+
+export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
+  /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
+  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> } }
+
+/** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
+const bridge = `function (given) {
+  const listeners = new Map(), sent = [];
+  const keyOf = topic => topic.kind === "resource" ? "resource:" + topic.ref.name + (topic.ref.id ? ":" + topic.ref.id : "") : topic.kind;
+  const drafts = new Map(Object.entries(given.drafts || {}));
+  // One answer for each request of the bridge's contract (shared/bridge.ts) that the pages send. A name that is not here fails the test by name.
+  const nothingBack = () => null;
+  const answers = {
+    "draft.read": input => ({ text: drafts.get(input.key) || "" }),
+    "draft.under": input => ({ drafts: [...drafts].filter(([key]) => key.startsWith(input.prefix)).map(([key, text]) => ({ key, text })) }),
+    "draft.write": input => { if (input.text) drafts.set(input.key, input.text); else drafts.delete(input.key); return null; },
+    "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
+    "operation.dismiss": nothingBack,
+    "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
+    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: false, whole: true }),
+    "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
+    "place.read": () => ({ text: null }),
+    "place.write": nothingBack,
+    "account.dismissNotice": nothingBack,
+    "storage.acknowledge": nothingBack,
+    "space.select": nothingBack,
+    "link.retry": nothingBack,
+    "network.back": nothingBack,
+    "resource.refresh": nothingBack,
+    "chat.older": nothingBack,
+    "chat.away": nothingBack,
+    "chat.withdraw": nothingBack,
+    "chat.retry": nothingBack,
+    "chat.edit": () => ({ text: "" }),
+    "chat.send": () => {
+      const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
+      // Held until the test says how the service answered.
+      return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
+    },
+    "external.open": () => null,
+    "account.logout": () => window.signOut,
+    "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),
+    "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
+  };
+  window.sent = sent;
+  window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
+  window.evoloop = {
+    request: async (name, input) => {
+      sent.push([name, input]);
+      if (name === "external.open" && !input.url.startsWith("https:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "没有这个请求。" } };
+      if (!Object.hasOwn(answers, name)) {
+        const why = "假桥没有登记这个请求：" + name;
+        setTimeout(() => { throw new Error(why); });
+        return { ok: false, error: { code: "INVALID_REQUEST", message: why } };
+      }
+      return { ok: true, value: await answers[name](input) };
+    },
+    subscribe: (topic, listener) => {
+      const key = keyOf(topic);
+      (window.subscribed ||= []).push(key);
+      if (!listeners.has(key)) listeners.set(key, new Set());
+      listeners.get(key).add(listener);
+      queueMicrotask(() => listener(given.topics[key] === undefined ? given.nothing : given.topics[key]));
+      return () => { listeners.get(key).delete(listener); };
+    },
+  };
+}`;
+
+/** Every card has stood still long enough to take a press. */
+export const stood = (page: any) => page.waitForFunction(() => !document.querySelector("[data-settling]"), undefined, { timeout: 3_000 });
+
+const opened = new WeakMap<TestContext, { closing: Array<() => unknown>; problems: string[] }>();
+
+/**
+ * What a test has opened, and what went wrong on its pages. Everything is closed before anything is asserted, in one hook: a hook that throws
+ * stops the ones after it, and a browser left open keeps the process alive until the whole run is cut off.
+ */
+function held(t: TestContext) {
+  const known = opened.get(t);
+  if (known) return known;
+  const mine = { closing: [] as Array<() => unknown>, problems: [] as string[] };
+  opened.set(t, mine);
+  t.after(async () => {
+    await Promise.allSettled(mine.closing.map(async close => close()));
+    assert.deepEqual(mine.problems, []);
+  });
+  return mine;
+}
+
+let browsing: Promise<any> | null = null;
+after(async () => { if (browsing) await (await browsing).close(); });
+/** One browser for a file's tests; every opening has a context of its own, so nothing is carried from one to the next. */
+function browser(): Promise<any> {
+  return browsing ??= (async () => {
+    const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+    return chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  })();
+}
+
+/** The built pages in a browser, signed in to one project with one agent, on that agent's page. */
+export async function open(t: TestContext, dist: string, scene: Scene) {
+  const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url!, "http://127.0.0.1").pathname;
+    try {
+      const body = await readFile(join(dist, path === "/" ? "index.html" : path));
+      response.writeHead(200, { "content-type": types[extname(path === "/" ? "index.html" : path)] ?? "application/octet-stream" }); response.end(body);
+    } catch { response.writeHead(404); response.end(); }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const { closing, problems } = held(t);
+  closing.push(() => server.close());
+  const context = await (await browser()).newContext({ viewport: { width: 1280, height: 800 } }); closing.push(() => context.close());
+  const page = await context.newPage();
+  page.on("pageerror", (error: Error) => problems.push(error.message));
+  const spaceId = "a".repeat(32);
+  const topics: Record<string, unknown> = {
+    app: { spaces: [{ id: spaceId, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: spaceId, waiting: {}, notice: null, storage: null },
+    link: { state: "online", chat: true },
+    operations: [],
+    chat: { kind: "snapshot", snapshot: read(scene.chat) },
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
+    "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
+    "resource:me": read({ mayRelease: true, mayMessage: true }),
+    // Read where the pages count what waits. Today lists the Tasks that wait from here too, and gives no number before it is read.
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: [], truncated: false }),
+    "resource:zone": read({ timeZone: "Asia/Shanghai" }),
+    [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
+    [`resource:inputs:${sessionId}`]: read([]),
+    ...scene.resources,
+  };
+  const nothing = { data: null, readAt: null, freshness: "checking", error: null };
+  if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed })})`);
+  await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+  await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+  await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
+  await stood(page);
+  const sent = (name: string): Promise<any[]> => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).map((item: any) => item[1]), name);
+  return { page, sent };
+}
+
+let building: Promise<string> | null = null;
+
+after(async () => { if (building) await rm(await building, { recursive: true, force: true }); });
+
+/** The pages, built once for every group of a file. */
+export function pages(): Promise<string> {
+  return building ??= (async () => {
+    const dist = await mkdtemp(join(tmpdir(), "evoloop-desktop-pages-"));
+    const { build } = await import("vite");
+    await build({ configFile: join(repo, "apps/desktop/vite.config.mjs"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } });
+    return dist;
+  })();
+}
+
+export const gate = (phase: string) => ({ phase, causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null, failureCategory: "connection_lost" });
+
+export const stopped = (canRelease: boolean) => ({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease } });
+
+export const failedChat = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+
+/** For a scene whose page keeps a clock that `pass` can move on: it starts now and runs on by itself. */
+export const now = () => new Date().toISOString();
+/**
+ * The page's clock is taken this far, its timers running on the way, instead of the test sleeping through them; then one turn of the page, for
+ * what they set off to be drawn. The page was opened with a clock.
+ */
+export const pass = async (page: any, ms: number | string) => {
+  await page.clock.runFor(ms);
+  await page.evaluate(() => new Promise(done => { const channel = new MessageChannel(); channel.port1.onmessage = done; channel.port2.postMessage(null); }));
+};
+export const push = (page: any, key: string, message: unknown) => page.evaluate(([k, m]: [string, unknown]) => (window as any).push(k, m), [key, message]);
+
+export const decided = (items: unknown[]) => read({ items, observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] });
+
+export const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
+
+export const toToday = async (page: any) => { await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click(); await stood(page); };
