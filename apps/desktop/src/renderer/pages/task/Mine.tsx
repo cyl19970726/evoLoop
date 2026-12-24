@@ -12,6 +12,7 @@ import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
+import { useOnScreen } from "./Typed";
 
 export type Run = (command: { type: PageCommandType; operationId: string } & Record<string, unknown>) => Promise<Reply<CommandOutcome>>;
 
@@ -76,12 +77,13 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
   const steps = history.data?.items.some(item => item.version === handoff.version) ? history.data.items : [];
   const asked = handoff.state === "assigned" ? handoff.note : steps.find(item => item.state === "assigned" && item.version <= handoff.version)?.note
     ?? (!history.data && history.freshness === "checking" ? undefined : null);
-  const [returning, setReturning] = useState(false), [wanted, setWanted] = useState(false);
+  // Words left in the box open it again: they are not kept behind a button.
+  const [turningDown, setReturning] = useState<boolean | null>(null), [wanted, setWanted] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), settles = useSettles();
   const stale = handoff.taskRevisionId !== task.currentRevisionId, why = held(online, current);
   const off = press.locked || !!why;
   // Held: what was pressed is fixed until it is done or let go.
-  const taking = handoff.state === "assigned", refusing = taking || stale, boxed = !taking || returning || stale;
+  const taking = handoff.state === "assigned", refusing = taking || stale, returning = turningDown ?? (taking && reason !== ""), boxed = !taking || returning || stale;
   const sent = press.out ?? press.taken;
   const typed = sent && sent.said[0] !== "accept" ? sent.said[1]! : refusing ? reason : result;
   const send = (action: "accept" | "return" | "submit", evidence: string, aside: string) => void press.press([action, evidence, String(handoff.version), aside],
@@ -95,6 +97,7 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
     answer(action, typed.trim());
   };
   const from = name(handoff.assignedBy);
+  useOnScreen(mine && may && boxed && handoff.state !== "submitted" && handoff.state !== "returned" ? [refusing ? reasonKey : resultKey] : []);
   if (!mine) return (
     <Box label="等你核对">
       <h2 className="text-heading">{name(handoff.recipientActorId)}{handoff.state === "returned" ? "退回来了，等你看" : "交回来了，等你核对"}</h2>
@@ -113,8 +116,7 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
     <Box label={taking ? "等你接手" : "你接手的"}>
       <h2 className="text-heading">{taking ? `${from}交给你接手` : "你接手了，做完在这里交结果"}</h2>
       <Asked words={asked} detail={detail} />
-      {stale ? <p className="text-warning">任务改过了，这份交接是旧版的，只能退回。</p>
-        : taking && <p className="text-text-secondary">点“接过来”就算你接手，做完回到这里交结果。</p>}
+      {stale && <p className="text-warning">任务改过了，这份交接是旧版的，只能退回。</p>}
       {!may ? <p className="text-warning">这个身份办不了，请用接手人的身份在网页工作台上办。</p> : (
         <div ref={settles} className="flex flex-col gap-2">
           {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked || hold.holding} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
@@ -149,7 +151,6 @@ export function Close({ situation, detail, deliveryId, accepted, online, current
     <Box label="等你收尾">
       <h2 className="text-heading">验收过了，等你收尾</h2>
       {may ? <>
-        <p className="text-text-secondary">看一眼交来的东西，没有要改的就关掉这件任务。</p>
         <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why || hold.holding}
           onClick={() => hold.press(accepted)}>关掉这件任务</button></span>
       </> : <p className="text-warning">这个身份关不了，请项目所有者在网页工作台这件任务的页上关。</p>}

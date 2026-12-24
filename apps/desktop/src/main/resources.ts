@@ -2,6 +2,7 @@ import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Princip
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
@@ -80,6 +81,8 @@ export const sources: Record<ResourceName, Source> = {
   // Deliveries, reviews and assignments of a Task are reported as `task` without raising its version: always read again.
   task: { read: from(id => `/tasks/${id}`) },
   taskAssignment: { read: async (api, projectId, id) => ({ assignment: await api.read(projectPath(projectId, `/tasks/${id}/assignment`)) }) },
+  taskLine: { read: async (api, projectId, id) => ({ entry: (await api.read<{ lines: Array<{ entries: SessionLineEntry[] }> }>(projectPath(projectId, "/session-lines")))
+    .lines.flatMap(line => line.entries).find(entry => entry.taskId === id && ["queued", "suspended", "starting"].includes(entry.state)) ?? null }) },
   taskPullRequests: { read: from(id => `/tasks/${id}/pull-requests`) },
   taskRevisions: { read: from(id => `/tasks/${id}/revisions`) },
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
@@ -123,7 +126,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
     // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
-    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });

@@ -34,7 +34,19 @@ export const marksIn = (text: string, of: DeliveryRef): TaskMarks => parse(text)
 export const sentPlace = "sent";
 /** Whether something was marked for another Delivery or revision and never went out: it counts for nothing now. */
 export const marksElsewhere = (text: string, of: DeliveryRef): boolean => Object.entries(parse(text)).some(([part, marks]) => part !== partOf(of) && !marks[sentPlace]);
-export const onlyOf = (text: string, of: DeliveryRef): string => { const part = partOf(of); return written(Object.fromEntries(Object.entries(parse(text)).filter(([key, marks]) => key === part || marks[sentPlace]))); };
+export function onlyOf(text: string, of: DeliveryRef): string {
+  const part = partOf(of);
+  // Words typed of another delivery stay until they are told as not sent (`wordsIn`); what was only ticked goes at once.
+  return written(Object.fromEntries(Object.entries(parse(text)).flatMap(([key, marks]) => {
+    const left = key === part || marks[sentPlace] ? marks : Object.fromEntries(Object.entries(marks).filter(([, mark]) => !mark.seen && mark.words.trim()));
+    return Object.keys(left).length ? [[key, left]] : [];
+  })));
+}
+/** The words typed for places and not handed in, by the Delivery and revision they are of. Those on their way (`sentPlace`) are asked after there. */
+export const wordsIn = (text: string): Array<{ deliveryId: string; taskRevisionId: string; place: number; words: string }> => Object.entries(parse(text)).flatMap(([part, marks]) => {
+  const [deliveryId = "", taskRevisionId = ""] = part.split(":");
+  return marks[sentPlace] ? [] : Object.entries(marks).flatMap(([place, mark]) => !mark.seen && mark.words.trim() ? [{ deliveryId, taskRevisionId, place: Number(place), words: mark.words }] : []);
+});
 /** What went out and was not yet heard about, by the Delivery and revision it is of (`part`). */
 export const partsSent = (text: string): Array<{ part: string; words: string }> => Object.entries(parse(text)).flatMap(([part, marks]) => { const mark = marks[sentPlace]; return mark && !mark.seen ? [{ part, words: mark.words }] : []; });
 export const withoutPart = (text: string, part: string): string => { const { [part]: _, ...others } = parse(text); return written(others); };
