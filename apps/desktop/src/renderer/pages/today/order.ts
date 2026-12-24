@@ -22,11 +22,22 @@ export const waitingSession = (waiting: Waiting): string | null => waiting.kind 
  * it takes none off the list.
  */
 export function waitingTasks(map: GoalMap | null | undefined, decisions: DecisionsForMe | null | undefined): GoalMapTask[] {
-  // A map worked out before a question about a Task was answered still says the Task waits for that answer.
-  const answered = new Set((decisions?.recentlyAnswered ?? []).flatMap(item => item.taskId && map && item.at > map.asOf ? [item.taskId] : []));
   const listed = new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
   // The longest wait first; one the service gives no time for comes last.
-  return (map?.tasks ?? []).filter(task => task.place === "waiting_you" && !listed.has(task.id) && !answered.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
+  return (map?.tasks ?? []).filter(task => task.place === "waiting_you" && !listed.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
+}
+
+interface Reading<T> { data: T | null; freshness: "current" | "checking" | "saved" | "failed" }
+/**
+ * The Tasks to list, given those listed before. The two readings arrive one after the other, and either alone misleads: the map that is in
+ * first may hold a Task whose decision is still on its way, and the decisions may be in without the question just answered while the map is
+ * from before the answer. So a Task is added only when the decisions are not being read and the map is the newest; until then what was
+ * listed stays, less what is listed as a decision now. The first list waits for both to be read or to be known not to be. Null: not yet.
+ */
+export function settledTasks(before: readonly string[] | undefined, decisions: Reading<DecisionsForMe>, map: Reading<GoalMap>): GoalMapTask[] | null {
+  const all = waitingTasks(map.data, decisions.data);
+  if (decisions.freshness !== "checking" && (before ? map.freshness === "current" : map.freshness !== "checking")) return all;
+  return before ? all.filter(task => before.includes(task.id)) : null;
 }
 
 /**
@@ -41,14 +52,17 @@ export function tasksUnread(read: { data: GoalMap | null; freshness: string; err
 }
 
 /**
- * The number beside 今天: the decisions and questions listed, the Tasks that wait and are not among them, and the stops to end. Null: not all
- * of it was read, and then no number is given. A service that has no goal map is counted as before it had one.
+ * Whether a number may be given of what waits: all of it was read. A service that has no goal map is counted as before it had one.
+ * `tasks`: null while the first list is not there yet.
  */
-export function todayCount(decisions: DecisionsForMe | null, map: { data: GoalMap | null; error?: { code: string } | null }, old: { decisions: boolean; map: boolean }, stops: number): number | null {
-  if (!decisions || old.decisions) return null;
-  if (map.data ? old.map || map.data.truncated : map.error?.code !== "HTTP_404" && map.error?.code !== "FORBIDDEN") return null;
-  return waitingCount(decisions) + waitingTasks(map.data, decisions).length + stops;
+export function countable(decisions: DecisionsForMe | null, tasks: GoalMapTask[] | null, map: { data: GoalMap | null; error?: { code: string } | null }, old: { decisions: boolean; map: boolean }): boolean {
+  if (!decisions || old.decisions || !tasks) return false;
+  return map.data ? !old.map && !map.data.truncated : map.error?.code === "HTTP_404" || map.error?.code === "FORBIDDEN";
 }
+
+/** The number beside 今天: the decisions and questions listed, the Tasks listed with them, and the stops to end. Null: none is given. */
+export const todayCount = (decisions: DecisionsForMe | null, tasks: GoalMapTask[] | null, map: { data: GoalMap | null; error?: { code: string } | null }, old: { decisions: boolean; map: boolean }, stops: number): number | null =>
+  countable(decisions, tasks, map, old) ? waitingCount(decisions!) + tasks!.length + stops : null;
 
 export type Asked = "验收" | "关闭" | "接手" | "核对";
 /**

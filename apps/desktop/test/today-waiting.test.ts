@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { numbersOf } from "../src/renderer/pages/goals/layout";
-import { askedOf, tasksUnread, todayCount, waitingTasks } from "../src/renderer/pages/today/order";
+import { askedOf, settledTasks, tasksUnread, todayCount, waitingTasks } from "../src/renderer/pages/today/order";
 import type { GoalMap } from "../src/shared/goal-map";
 import { goalMap } from "./fixture/goal-map";
 
@@ -34,24 +34,45 @@ test("the number beside 今天 is 目标与任务's 等你, plus only the decisi
   const decisions = decided([...onTasks, ...loose], { sessionQuestions: [{ id: "turn", sessionId: "s", at: at(0), questions: [{ id: "q", question: "哪里" }] }] });
   const goals = numbersOf(map.tasks).at.waiting_you, stops = 2;
   assert.ok(goals > 2);
-  assert.equal(todayCount(decisions, { data: map }, fresh, stops)! - goals, loose.length + 1 + stops);
+  assert.equal(todayCount(decisions, waitingTasks(map, decisions), { data: map }, fresh, stops)! - goals, loose.length + 1 + stops);
 });
 
-test("a map worked out before a question was answered does not bring the Task back for that answer", () => {
-  const answered = (when: string) => decided([], { recentlyAnswered: [{ id: "d", taskId: mine[0]!.id, at: when }] });
-  const asOf = { ...map, asOf: at(10) };
-  assert.ok(!waitingTasks(asOf, answered(at(11))).some(task => task.id === mine[0]!.id));
-  assert.ok(waitingTasks(asOf, answered(at(9))).some(task => task.id === mine[0]!.id), "read since: it waits for something else");
+const reading = <T>(data: T | null, freshness: "current" | "checking" | "saved" | "failed") => ({ data, freshness });
+const stands = (place: GoalMap["tasks"][number]["place"]): GoalMap => ({ ...map, tasks: map.tasks.map(task => task.id === mine[0]!.id ? { ...task, place } : task) });
+const has = (tasks: ReturnType<typeof settledTasks>) => tasks!.some(task => task.id === mine[0]!.id);
+
+test("a question answered does not bring its Task back before a map from after the answer is in", () => {
+  const asked = decided([{ kind: "task_question", id: "q", title: "问", detail: "", at: at(0), taskId: mine[0]!.id }]), answered = decided([]);
+  const before = settledTasks(undefined, reading(asked, "current"), reading(map, "current"))!.map(task => task.id);
+  assert.ok(!before.includes(mine[0]!.id));
+  // The decisions are in first; the map still says it waits.
+  for (const state of ["checking", "failed", "saved"] as const) assert.ok(!has(settledTasks(before, reading(answered, "current"), reading(map, state))), state);
+  assert.ok(!has(settledTasks(before, reading(answered, "current"), reading(stands("doing"), "current"))), "the new map says it is being done");
+  assert.ok(has(settledTasks(before, reading(answered, "current"), reading(map, "current"))), "the new map says it still waits, for something else");
+});
+
+test("a Task is not listed before the decision about it can have arrived", () => {
+  // The first list: neither is taken without the other.
+  assert.equal(settledTasks(undefined, reading(null, "checking"), reading(map, "current")), null);
+  assert.equal(settledTasks(undefined, reading(decided([]), "current"), reading(null, "checking")), null);
+  // Later: a map that is in before the decisions adds nothing, and drops what no longer waits.
+  const before = [mine[1]!.id, mine[0]!.id];
+  const meanwhile = settledTasks(before, reading(decided([]), "checking"), reading(stands("doing"), "current"))!;
+  assert.deepEqual(meanwhile.map(task => task.id), [mine[1]!.id]);
+  // Known not to be readable, or offline: what is at hand is listed.
+  assert.ok(has(settledTasks(undefined, reading(null, "failed"), reading(map, "current"))));
+  assert.ok(has(settledTasks(undefined, reading(decided([]), "saved"), reading(map, "saved"))));
 });
 
 test("no number unless all of it was read; a service that has no goal map is counted as before", () => {
   const decisions = decided([request("loose", null)]);
-  const count = (read: { data: GoalMap | null; error?: { code: string } }, old = fresh) => todayCount(decisions, read, old, 0);
+  const count = (read: { data: GoalMap | null; error?: { code: string } }, old = fresh) => todayCount(decisions, waitingTasks(read.data, decisions), read, old, 0);
   assert.equal(count({ data: null }), null, "still being read");
   assert.equal(count({ data: null, error: { code: "INTERNAL" } }), null);
   assert.equal(count({ data: { ...map, truncated: true } }), null);
   assert.equal(count({ data: map }, { decisions: false, map: true }), null);
-  assert.equal(todayCount(null, { data: map }, fresh, 1), null);
+  assert.equal(todayCount(null, [], { data: map }, fresh, 1), null);
+  assert.equal(todayCount(decisions, null, { data: map }, fresh, 1), null, "the first list is not there yet");
   assert.equal(count({ data: null, error: { code: "HTTP_404" } }), 1);
   assert.equal(count({ data: null, error: { code: "FORBIDDEN" } }), 1);
 });

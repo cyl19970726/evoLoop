@@ -10,6 +10,7 @@ import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { todayCount } from "../pages/today/order";
+import { useWaitingTasks } from "../pages/today/useWaitingTasks";
 import { stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
@@ -48,7 +49,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
   const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
   // A stop the person can end waits for them like a question does.
-  const forYou = todayCount(decisions.data, map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
+  const forYou = todayCount(decisions.data, useWaitingTasks(decisions, map), map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
   const numbers = { today: forYou ?? 0, goals: mapped ?? 0 };

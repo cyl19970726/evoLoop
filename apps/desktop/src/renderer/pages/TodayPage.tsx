@@ -11,13 +11,14 @@ import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
+import { placeOf } from "./goals/look";
 import { useTrust } from "./trust";
 import { useElsewhere } from "./agent/elsewhere";
 import { useHeld } from "./today/held";
-import { askedOf, progressOf, since, tasksUnread, waitingId, waitingInOrder, waitingTasks } from "./today/order";
+import { askedOf, countable, progressOf, since, tasksUnread, waitingId, waitingInOrder } from "./today/order";
+import { useWaitingTasks } from "./today/useWaitingTasks";
 import { cameBack, leaveFor, leftAt } from "./today/returning";
 import type { TaskRow } from "./today/TaskRows";
-import { placeNames } from "../../shared/goal-map";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { agentOf, answeredHere, forget, remember, taskKey, useCards, Waiting } from "./today/Waiting";
@@ -77,11 +78,11 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   const finished = (allDone ? closed?.tasks : closed?.tasks.slice(0, doneShown)) ?? [];
   const { details, readers } = useTaskDetails([...new Set([...[...underWay.slice(0, doingShown), ...closed?.tasks.slice(0, doneShown) ?? []].map(task => task.id), ...seen])]);
   // The Tasks that wait, with those a decision or a question is listed for left out.
-  const asked = waitingTasks(mapRead.data, decisions.data), askedIds = asked.map(task => task.id);
+  const asked = useWaitingTasks(decisions, mapRead), askedIds = asked?.map(task => task.id) ?? [];
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
   // Come back from a Task opened here: the page as far down as it was, and that Task's row where it was, even if it no longer waits.
   const [left, setLeft] = useState(() => leftAt(spaceId)), scroll = useRef<HTMLDivElement>(null), restored = useRef(false);
-  const departed = !!left && !!mapRead.data && !askedIds.includes(left.taskId);
+  const departed = !!left && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
   const rowIds = departed ? [...askedIds.slice(0, left.index), left.taskId, ...askedIds.slice(left.index)] : askedIds;
   useEffect(() => cameBack(spaceId), [spaceId]);
   // A number is given only when everything it counts was read.
@@ -144,10 +145,10 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   });
   const taskRow = (key: string): TaskRow | null => {
     const id = key.slice("task:".length), task = mapRead.data?.tasks.find(item => item.id === id), detail = details.get(id);
-    if (!task) return { title: cards.titles.get(key) ?? "任务", asked: null, waited: "", gone: { words: "已经不在了", moved: false } };
+    if (!task) return { title: cards.titles.get(key) ?? "任务", asked: null, waited: "", gone: { place: null, words: "已经不在了" } };
     cards.titles.set(key, task.title);
-    // Still waiting, but a question about it is listed now: it is said there.
-    const gone = askedIds.includes(id) ? null : task.place === "waiting_you" ? { words: "在上面的决定里", moved: false } : { words: placeNames[task.place], moved: true };
+    // Still waiting but not listed here: a decision about it is, and nothing more is said of it.
+    const gone = askedIds.includes(id) ? null : task.place === "waiting_you" ? { place: null, words: "" } : { place: task.place, words: placeOf(task) };
     return { title: task.title, asked: detail ? askedOf(detail, actorId) : null, waited: task.since ? since(task.since, now) : "", gone };
   };
   const openTask = (key: string, keyboard: boolean) => {
@@ -163,7 +164,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ...answeredToday ? [["今天定过", said.size]] : []] as Array<[string, number]>;
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
-  const nothingWaits = !!open && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
+  const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
   const busySide = busy || done.length > 0 || closed?.more === true || closedMissed || closedOld || saidToday.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
 
@@ -193,10 +194,11 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
             said={new Map(late.map(item => [item.id, item.answer]))}
             gone={(id, name) => (id.startsWith("stop:") ? releasedSeen(id, name) : answeredSeen(id)).line}
             now={now} memberOf={memberOf} onOpenAgent={onOpenAgent}
-            taskRow={taskRow} waitingFor={askedIds.length} onOpenTask={openTask} onSeenTask={key => onSeen(key.slice("task:".length))} />
+            taskRow={taskRow} waitingFor={askedIds.length} counted={countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" })} onOpenTask={openTask} onSeenTask={key => onSeen(key.slice("task:".length))} />
           {/* Below the cards, so that saying it moves none of them. */}
-          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? "没读到现在有没有等你的事" : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
-          {open && trust === "old" && <Missed what={waiting.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
+          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事"
+            : decisions.freshness === "saved" ? rowIds.length ? "离线，决定和提问还没读过" : "离线，这一页还没读过" : "正在读"}</p>}
+          {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
           {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
           {/* Old for both is said once, above. */}
           {unread && !(trust === "old" && mapRead.data) && <Missed what={unread} />}
