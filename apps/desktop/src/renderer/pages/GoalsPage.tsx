@@ -145,7 +145,11 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const one = useMemo(() => goal === undefined ? null : zoomed(map, goal, { onlyOpen }, shape), [map, goal, onlyOpen, shape]), drawn = one ?? whole;
   const anchors = useMemo(() => anchorsOf(drawn), [drawn]), spots = useMemo(() => spotsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
 
-  const toGoal = useCallback((id: string | null) => { goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas, [aria-label=卡住的]"); setHover(null); change({ goal: id, one: null, task: null }); }, [change]);
+  const toGoal = useCallback((id: string | null) => {
+    goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas, [aria-label=卡住的]"); setHover(null); change({ goal: id, one: null, task: null });
+    // All of it was for that look: coming back shows the whole as at first.
+    if (askedAll.current) { askedAll.current = false; write({ whole: null }); }
+  }, [change, write]);
   const toWhole = useCallback((fresh: boolean) => { setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} }); }, [change]);
   const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
   const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ list: true, only, listTop: 0, task: null }); }, [change, byKeys]);

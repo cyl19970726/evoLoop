@@ -1621,7 +1621,40 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     const toWhole = page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: /看全图/ });
     await toWhole.click();
     const small = await zoomed(page, percent => percent < 80, "看全图 is all of it");
+
+    // Into one goal and back: the whole is as at first again, not still all of it.
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent >= 80, "back from a goal");
+    await toWhole.click();
+    await zoomed(page, percent => percent < 80, "asked for again");
     await page.setViewportSize({ width: 1600, height: 900 });
     await zoomed(page, percent => percent > small, "a wider window shows all of it larger");
+  });
+
+  await t.test("scrolled down and then made wider, the goals' names are not cut off at the left", async t => {
+    const { page } = await onGoals(t, dist, 1200, 700);
+    await stood(page);
+    const canvas = page.getByRole("application"), goal = page.getByRole("button", { name: /^看这个目标：/ }).first();
+    await canvas.hover({ position: { x: 300, y: 300 } });
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(400);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.getByRole("complementary", { name: "卡住的" }).waitFor({ timeout: 3_000 });
+    await page.waitForTimeout(400);
+    assert.ok((await goal.boundingBox())!.x >= (await canvas.boundingBox())!.x, JSON.stringify([await goal.boundingBox(), await canvas.boundingBox()]));
+  });
+
+  await t.test("in the narrowest window the head keeps everything apart with the search box open", async t => {
+    const { page } = await onGoals(t, dist, 1024, 700);
+    await page.getByRole("button", { name: "搜索任务" }).click();
+    await page.getByRole("textbox", { name: "搜索任务" }).waitFor({ timeout: 3_000 });
+    const boxes = await page.locator("header button, header input").evaluateAll((list: Element[]) => list.map(item => ({ name: item.getAttribute("aria-label") ?? (item as HTMLElement).innerText, left: item.getBoundingClientRect().left, right: item.getBoundingClientRect().right })));
+    boxes.sort((a: any, b: any) => a.left - b.left);
+    for (const [n, box] of boxes.entries()) assert.ok(box.right <= 1024 && (!n || box.left >= boxes[n - 1].right - 1), JSON.stringify(boxes));
+    await page.getByRole("button", { name: "列表", exact: true }).click({ timeout: 2_000 });
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
   });
 });
