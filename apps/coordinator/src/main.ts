@@ -1213,6 +1213,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   orders: projectId => new PgGroupOrders(pool, projectId),
   incoming: projectId => new PgGroupOutbound(pool, projectId),
   origins: projectId => new PgTaskOrigins(pool, projectId),
+  clearActingExcept: keep => PgTaskOrigins.clearActingExcept(pool, keep),
   pruneLeftoverIncoming: (before, keep) => PgGroupOutbound.pruneLeftoverIncoming(pool, before, keep),
   takeovers: projectId => new PgGroupTakeovers(pool, projectId),
   post: async (entry, sessionId, content, messageId, operationId) =>

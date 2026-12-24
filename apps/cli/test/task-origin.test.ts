@@ -11,13 +11,15 @@ import { runCli } from "../src/application.ts";
 const projectId = "00000000-0000-4000-8000-000000000001", taskId = "30000000-0000-4000-8000-000000000001", messageId = "40000000-0000-4000-8000-000000000001";
 const thread = "01a2a6f0-dda4-7743-98bc-0afbf10cdb05", session = "20000000-0000-4000-8000-00000000000a";
 interface Seen { method: string; path: string; headers: Record<string, string>; body: unknown }
-async function invoke(args: string[], more: Record<string, string> = {}) {
+async function invoke(args: string[], more: Record<string, string> = {}, knownMessage = messageId) {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-origin-"));
   const seen: Seen[] = [];
   const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname, method = init?.method ?? "GET";
     seen.push({ method, path, headers: Object.fromEntries(Object.entries(init?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)])), body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (path.endsWith("/origin-group") && !path.includes(knownMessage)) return new Response(JSON.stringify({ code: "NOT_FOUND", message: "No group" }), { status: 404, headers: { "content-type": "application/json" } });
     const value = path === "/api/session" ? { principal: { actorId: "lead", projectIds: [projectId] } }
+      : path.endsWith("/origin-group") ? { groupId: "50000000-0000-4000-8000-000000000001", label: "一号群", sessionId: session }
       : path === "/api/commands" ? { status: "applied", operationId: (seen.at(-1)!.body as { operationId: string }).operationId }
       : { origin: null, history: [], notices: [] };
     return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
@@ -64,9 +66,15 @@ test("command run --for-message names the message a created task answers", async
       content: "# 给代理开新卡\n\n代理要一张新卡。", acceptance: "代理收到新卡", owner: "dev" }));
     // The fixture's answer is not a full confirmation (the CLI then keeps its receipt): only the request it sent matters here.
     const run = await invoke(["command", "run", file, "--for-message", messageId]);
+    assert.equal(run.seen.find(call => call.path.endsWith("/origin-group"))?.path, `/api/projects/${projectId}/messages/${messageId}/origin-group`, "the group is checked first");
     const post = run.seen.find(call => call.path === "/api/commands")!;
     assert.ok(post, run.stderr);
     assert.equal(post.headers["x-evoloop-origin-message"], messageId);
+    // No group known for the message: said at once, and no task is created.
+    const unknown = await invoke(["command", "run", file, "--for-message", "40000000-0000-4000-8000-000000000999"]);
+    assert.notEqual(unknown.code, 0);
+    assert.match(unknown.stdout + unknown.stderr, /No group is known for this message/);
+    assert.equal(unknown.seen.some(call => call.path === "/api/commands"), false);
     const refused = await invoke(["command", "run", file, "--for-message", "not-a-message"]);
     assert.notEqual(refused.code, 0);
     assert.equal(refused.seen.length, 0, "refused before any request");

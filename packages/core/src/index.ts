@@ -18,7 +18,7 @@ import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports"
 import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
-export { beijing } from "./live-use.js";
+export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";

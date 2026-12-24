@@ -9,7 +9,7 @@ import type { Principal } from "@evoloop/contracts";
 import { groupHarnessConfigurationSchema, type GroupHarnessEntry } from "../src/group-harness/configuration.ts";
 import { GroupHarnessPump, type OriginStore } from "../src/group-harness/pump.ts";
 import { originNoticeText } from "../src/group-harness/origins.ts";
-import { CALLER_SESSION_HEADER, CALLER_THREAD_HEADER, ORIGIN_MESSAGE_HEADER, recordCommandOrigin, type TaskOriginStore } from "../src/group-harness/origin-routes.ts";
+import { CALLER_SESSION_HEADER, CALLER_THREAD_HEADER, ORIGIN_MESSAGE_HEADER, recordCommandOrigin, recordSeatSender, type TaskOriginStore } from "../src/group-harness/origin-routes.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401", groupId = "50000000-0000-4000-8000-000000000001";
 const sessionA = "20000000-0000-4000-8000-00000000000a", sessionB = "20000000-0000-4000-8000-00000000000b", leaderSession = "20000000-0000-4000-8000-0000000000ff";
@@ -21,7 +21,8 @@ test("the notice says the task's name, what became of it and where to look; a ta
   const change = (more: Partial<TaskOriginChange>): TaskOriginChange => ({ taskId, title: "给代理开新卡", sessionId: sessionA, groupId, groupLabel: "一号群", kind: "done", key: "k", at: "2026-12-24T03:00:00.000Z", ...more });
   const text = (more: Partial<TaskOriginChange>) => originNoticeText(change(more), entry());
   assert.match(text({}), /^你们群提的任务「给代理开新卡」办完了。\n/);
-  assert.match(text({ kind: "awaiting_use" }), /做好了，交付已经验收；但还没有在真实场景用过，现在还不能说已经能用/);
+  assert.match(text({ kind: "awaiting_use" }), /做好了，已经交付并通过验收；但还没有在真实场景用过，现在还不能说已经能用。真用过以后，好不好用都会再告诉你/);
+  assert.match(text({ kind: "used_bad", reason: "代理那边还是收不到卡" }), /在真实场景用过了，但不好用：代理那边还是收不到卡/);
   assert.match(text({ kind: "returned", reason: "截图里没有出卡记录" }), /验收没通过，退回重做：截图里没有出卡记录/);
   assert.match(text({ kind: "cancelled" }), /停下了，不再做/);
   assert.match(text({ kind: "rescheduled", dueAt: "2026-12-26T10:30:00.000Z" }), /截止时间改到 12\/26 18:30/, "in the project's time zone");
@@ -37,35 +38,41 @@ function originStore() {
   let acting: string | null = null;
   const waiting: TaskOriginNotice[] = [];
   const marked: Array<[string, string]> = [];
+  const group = { sessionId: sessionA as string | null, ready: true };
   const store: OriginStore = {
     actingSince: async () => acting,
     setActing: async since => { calls.push(`setActing ${since === null ? "null" : "now"}`); if (since === null) acting = null; else acting ??= since; return acting; },
-    collect: async (since, text, at) => {
+    collect: async (since, text, at, sendsBack) => {
       calls.push(`collect ${since === null ? "null" : since}`);
+      assert.equal(sendsBack({ result: "failed", reviewVerdict: null, conditionReview: undefined }, null), true, "core's own sent-back rule is handed in");
+      assert.equal(sendsBack({ result: "notUsed", reviewVerdict: "owner", conditionReview: undefined }, null), false, "waiting for the user's decision is not sent back");
       if (since === null) return [];
-      const notice: TaskOriginNotice = { taskId, noticeKey: "done:r2", kind: "done", sessionId: sessionA, groupId, createdAt: at, messageId: null, postedAt: null, refusal: null,
+      const notice: TaskOriginNotice = { taskId, noticeKey: "done:r2", kind: "done", sessionId: sessionA, groupId, createdAt: at, attempts: 0, messageId: null, postedAt: null, refusal: null,
         text: text({ taskId, title: "给代理开新卡", sessionId: sessionA, groupId, groupLabel: "一号群", kind: "done", key: "done:r2", at }) };
       if (!waiting.some(n => n.noticeKey === notice.noticeKey) && !marked.some(([key]) => key === notice.noticeKey)) waiting.push(notice);
       return [notice];
     },
-    noticesAwaitingPost: async () => waiting.filter(n => !marked.some(([key]) => key === n.noticeKey)),
+    noticesAwaitingPost: async () => waiting.filter(n => !marked.some(([key]) => key === n.noticeKey))
+      .map(n => ({ ...n, currentSessionId: group.sessionId, ready: group.ready })),
     markNoticePost: async (_task, key, result) => { marked.push([key, "messageId" in result ? "posted" : result.refusal]); },
+    countNotReady: async (_task, key) => { const n = waiting.find(x => x.noticeKey === key)!; n.attempts += 1; },
+    dropWaiting: async refusal => { let n = 0; for (const x of waiting) if (!marked.some(([key]) => key === x.noticeKey)) { marked.push([x.noticeKey, refusal]); n++; } return n; },
   };
-  return { store, calls, marked, acting: () => acting };
+  return { store, calls, marked, group, acting: () => acting };
 }
+const quietStore = () => ({ unobservedTurns: async () => [], recordObservation: async () => true, cardsAwaitingTask: async () => [], markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] });
 
-test("recording only takes changes in; acting records its moment once (kept across rounds), tells each change once, and waits for a Session that is not ready", async () => {
+test("recording only takes changes in and drops what still waits; acting keeps its moment, posts each change once to the group's Session now, and retries a Session that was not ready under a new operation", async () => {
   const origins = originStore();
   const config = { entry: entry() };
   let now = "2026-12-24T02:00:00.000Z";
-  const posts: Array<{ sessionId: string; content: string; messageId: string }> = [];
+  const posts: Array<{ sessionId: string; messageId: string; operationId: string }> = [];
   let answer: { ok: boolean; definitelyRejected?: boolean; reason?: string } = { ok: false, definitelyRejected: true, reason: "MESSAGE_POST_REJECTED:SESSION_NOT_READY" };
   const pump = new GroupHarnessPump({
-    canWrite: () => true, entries: async () => [config.entry], now: () => now, onError: error => { throw error; },
-    store: () => ({ unobservedTurns: async () => [], recordObservation: async () => true, cardsAwaitingTask: async () => [], markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] }),
+    canWrite: () => true, entries: async () => [config.entry], now: () => now, onError: error => { throw error; }, store: quietStore,
     items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
     origins: () => origins.store,
-    post: async (_entry, sessionId, content, id) => { posts.push({ sessionId, content, messageId: id }); return answer; },
+    post: async (_entry, sessionId, _content, messageId, operationId) => { posts.push({ sessionId, messageId, operationId }); return answer; },
   });
   await pump.notifyOrigins(config.entry);
   assert.deepEqual([origins.calls, posts.length], [["setActing null", "collect null"], 0], "recording: changes are taken in, nothing is told");
@@ -73,27 +80,57 @@ test("recording only takes changes in; acting records its moment once (kept acro
   config.entry = entry({ mode: "act" });
   await pump.notifyOrigins(config.entry);
   assert.equal(origins.acting(), "2026-12-24T02:00:00.000Z");
-  assert.deepEqual(origins.calls.slice(2), ["setActing now", "collect 2026-12-24T02:00:00.000Z"]);
   assert.equal(posts.length, 1);
-  assert.equal(posts[0]!.sessionId, sessionA);
-  assert.deepEqual(origins.marked, [], "the Session is not ready: the notice waits for a later round");
-  now = "2026-12-24T02:00:15.000Z"; answer = { ok: true };
+  assert.deepEqual(origins.marked, [], "refused as not ready: the notice waits");
+  // Not ready any more at the next round: no post at all, so no new refusal on record.
+  origins.group.ready = false;
+  await pump.notifyOrigins(config.entry);
+  assert.equal(posts.length, 1);
+  // Ready again: posted under a new operation (the refused one stays on record), the same message id; told once.
+  origins.group.ready = true; answer = { ok: true }; now = "2026-12-24T02:00:30.000Z";
   await pump.notifyOrigins(config.entry);
   assert.equal(origins.acting(), "2026-12-24T02:00:00.000Z", "the moment stays the first one");
-  assert.equal(posts[1]!.messageId, posts[0]!.messageId, "the same notice, the same message id");
+  assert.deepEqual([posts[1]!.messageId === posts[0]!.messageId, posts[1]!.operationId === posts[0]!.operationId], [true, false]);
   assert.deepEqual(origins.marked, [["done:r2", "posted"]]);
   await pump.notifyOrigins(config.entry);
   assert.equal(posts.length, 2, "told once");
-  // A refusal for good is kept and not retried.
-  const refused = originStore();
-  const once = new GroupHarnessPump({
-    canWrite: () => true, entries: async () => [entry({ mode: "act" })], now: () => now, onError: error => { throw error; },
-    store: () => ({ unobservedTurns: async () => [], recordObservation: async () => true, cardsAwaitingTask: async () => [], markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] }),
+});
+
+test("a notice goes to the group's Session at the time; a retired group, a refusal for good, and a move back to record are kept as reasons", async () => {
+  const run = async (setup: (o: ReturnType<typeof originStore>) => void, answer: { ok: boolean; definitelyRejected?: boolean; reason?: string } = { ok: true }) => {
+    const origins = originStore(); setup(origins);
+    const posted: string[] = [];
+    const pump = new GroupHarnessPump({
+      canWrite: () => true, entries: async () => [entry({ mode: "act" })], now: () => "2026-12-24T03:00:00.000Z", onError: error => { throw error; }, store: quietStore,
+      items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
+      origins: () => origins.store, post: async (_e, sessionId) => { posted.push(sessionId); return answer; },
+    });
+    await pump.notifyOrigins(entry({ mode: "act" }));
+    return { posted, marked: origins.marked, origins, pump };
+  };
+  const moved = await run(o => { o.group.sessionId = sessionB; });
+  assert.deepEqual(moved.posted, [sessionB], "the group has a new Session: posted there, not to the one that raised the task");
+  assert.deepEqual((await run(o => { o.group.sessionId = null; })).marked, [["done:r2", "GROUP_RETIRED"]]);
+  assert.deepEqual((await run(() => {}, { ok: false, definitelyRejected: true, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" })).marked, [["done:r2", "MESSAGE_POST_REJECTED:FORBIDDEN"]]);
+  // Waiting, then the entry records only again: dropped, never posted later.
+  const back = await run(o => { o.group.ready = false; });
+  await back.pump.notifyOrigins(entry());
+  assert.deepEqual(back.marked, [["done:r2", "RECORD_ONLY"]]);
+});
+
+test("an entry disabled, removed or made invalid loses its acting moment, so acting again acts only on what comes after", async () => {
+  const cleared: string[][] = [];
+  let broken = false;
+  const pump = new GroupHarnessPump({
+    canWrite: () => true, now: () => "2026-12-24T03:00:00.000Z", onError: () => {}, store: quietStore,
+    entries: async () => { if (broken) throw new Error("invalid"); return [entry({ mode: "act" }), { ...entry({ projectId: "10000000-0000-4000-8000-000000000402" }), enabled: false }]; },
     items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
-    origins: () => refused.store, post: async () => ({ ok: false, definitelyRejected: true, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" }),
+    clearActingExcept: async keep => { cleared.push([...keep]); return 0; },
   });
-  await once.notifyOrigins(entry({ mode: "act" }));
-  assert.deepEqual(refused.marked, [["done:r2", "MESSAGE_POST_REJECTED:FORBIDDEN"]]);
+  await pump.tick();
+  broken = true;
+  await pump.tick();
+  assert.deepEqual(cleared, [[projectId], []], "only the enabled project keeps its moment; an invalid configuration keeps none");
 });
 
 test("Turns settled before the moment the harness acts from are only recorded, also when the entry went straight from off to act", async () => {
@@ -122,6 +159,7 @@ function originRecords(more: Partial<TaskOriginStore> = {}) {
     sessionByThread: async thread => thread === threadA ? sessionA : null,
     hasSession: async id => [sessionA, sessionB, leaderSession].includes(id),
     groupOfSession: async id => id === sessionA ? { groupId, label: "一号群" } : null,
+    groupOfMessage: async id => id === messageId ? { groupId, label: "一号群", sessionId: sessionA } : null,
     recordSender: async (message, session) => { senders.push([message, session]); },
     senderOf: async message => message === messageId ? sessionA : null,
     recordOrigin: async (origin, options) => { recorded.push([origin, options]); return { ...origin, revision: 1, groupLabel: "一号群", messageId: origin.messageId ?? null, reason: origin.reason ?? null, recordedAt: origin.at }; },
@@ -149,6 +187,7 @@ test("a group assistant's task records its own Session and group; several assist
     [assistant, { [CALLER_SESSION_HEADER]: sessionB }],
     [assistant, {}],
     [assistant, { [CALLER_SESSION_HEADER]: "not-a-uuid" }],
+    [{ ...assistant, sessionIds: undefined }, { [CALLER_THREAD_HEADER]: threadA }],
   ] as const) {
     const none = originRecords();
     await recordCommandOrigin(principal as Principal, create, headers, () => none.store, at);
@@ -198,4 +237,13 @@ test("GET and PUT …/tasks/<id>/origin: members read it; setting it needs the t
   assert.equal((await put("lead", { sessionId: sessionA, messageId, reason: "x" })).statusCode, 400, "one of the two");
   assert.equal(r.recorded.length, 2, "nothing recorded by a refused call");
   await app.close();
+});
+
+test("a message a group assistant sends through an agent seat records the Session it came from, as a direct message does", async () => {
+  const r = originRecords();
+  await recordSeatSender(assistant, projectId, messageId, { [CALLER_THREAD_HEADER]: threadA }, r.store, "2026-12-24T03:00:00.000Z");
+  assert.deepEqual(r.senders, [[messageId, sessionA]]);
+  const none = originRecords();
+  await recordSeatSender(leader, projectId, messageId, { [CALLER_SESSION_HEADER]: leaderSession }, none.store, "2026-12-24T03:00:00.000Z");
+  assert.deepEqual(none.senders, [], "an identity without a Session list cannot say which Session it runs in");
 });

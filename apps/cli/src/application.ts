@@ -652,7 +652,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     // A task created for a group's message: the group that sent it is recorded as the task's origin and told what becomes of it.
     const forMessage = option(args, "for-message");
     if (forMessage !== undefined && !uuidValue(forMessage)) throw new UsageError("--for-message takes the UUID of the message the task answers.");
-    if (forMessage) client = client.with({ "x-evoloop-origin-message": forMessage.trim() });
+
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
     const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
@@ -666,6 +666,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     }
     const command = business.success ? business.data : orchestration?.success ? orchestration.data : null;
     if (!command) throw new UsageError("Input does not match a command schema.");
+    if (forMessage) {
+      if (command.type !== "task.create") throw new UsageError("--for-message goes with a task.create command.");
+      // Say at once when the message's group is not known, before the task exists without one.
+      try { await client.get(`/api/projects/${command.projectId}/messages/${forMessage.trim()}/origin-group`); }
+      catch (error) {
+        if (error instanceof CliApiError && error.status === 404)
+          throw new UsageError("No group is known for this message (its sender's Session was not recorded, or it is no group assistant's): create the task without --for-message, then set its origin with origin TASK --session SESSION --reason TEXT.");
+        throw error;
+      }
+      client = client.with({ "x-evoloop-origin-message": forMessage.trim() });
+    }
     const orchestrationRoute = !business.success;
     return dispatchMutation(client, store, origin, token, { id: command.operationId, operationId: command.operationId,
       projectId: command.projectId, kind: command.type, path: orchestrationRoute ? "/api/orchestration/commands" : "/api/commands", body: command, confirmation: "command",

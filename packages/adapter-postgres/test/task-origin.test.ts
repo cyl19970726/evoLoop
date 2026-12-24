@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { migrate } from "../src/index.ts";
-import { PgTaskOrigins, type TaskOriginChange } from "../src/task-origin.ts";
+import { sendsBack } from "@evoloop/core";
+import { PgTaskOrigins, type JudgedObservation, type TaskOriginChange } from "../src/task-origin.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -62,6 +63,11 @@ const observe = (taskId: string, result: string, verdict: string | null, created
   VALUES($1,$2,$3,$4,'reviewer','agent',$5,'e',$6,'reviewer',$7,$8)`, [p, randomUUID(), taskId, randomUUID(), result, reason, createdAt, verdict]);
 const plan = (taskId: string, dueAt: string | null, updatedAt: string) => asReplica(`INSERT INTO task_work_plan(project_id,task_id,version,due_at,actor_id,reason,updated_at)
   VALUES($1,$2,1,$3,'lead','r',$4) ON CONFLICT (project_id,task_id) DO UPDATE SET due_at=EXCLUDED.due_at, updated_at=EXCLUDED.updated_at, version=task_work_plan.version+1`, [p, taskId, dueAt, updatedAt]);
+const judge = (observation: JudgedObservation, flowName: string | null) => sendsBack(observation as never, flowName);
+const handover = (taskId: string, handedOverAt: string) => asReplica(`INSERT INTO task_handover(project_id,task_id,delivery_id,task_revision_id,handed_over_at) VALUES($1,$2,$3,$4,$5)`,
+  [p, taskId, randomUUID(), randomUUID(), handedOverAt]);
+const liveUse = (taskId: string, result: "good" | "bad", createdAt: string, seen = "代理那边还是收不到卡") => asReplica(`INSERT INTO task_live_use(project_id,live_use_id,task_id,task_revision_id,delivery_id,actor_id,used_at,used_where,seen,result,created_at)
+  VALUES($1,$2,$3,$4,$5,'owner',$6,'一号群',$7,$8,$6)`, [p, randomUUID(), taskId, randomUUID(), randomUUID(), createdAt, seen, result]);
 const text = (change: TaskOriginChange) => `${change.kind}:${change.title}${change.reason ? `:${change.reason}` : ""}${change.dueAt !== undefined ? `:${change.dueAt}` : ""}`;
 
 test("lookups: a Session by its native thread, the group of a Session, the Session a message was sent from", async () => {
@@ -87,45 +93,76 @@ test("an origin is recorded once on create and replaced only by a later record, 
   await assert.rejects(pool.query("DELETE FROM task_origin WHERE project_id=$1", [p]), /immutable/);
 });
 
-test("changes become notices only after the acting moment; each change once; a task to be really used is first 'waiting to be used'", async () => {
+test("changes become notices only after the acting moment, each once; sent back by core's own rule; a task to be really used: handed over, then a bad use, then done", async () => {
   const acting = at(10);
   // Recorded before acting: its change while recording is only taken in.
   const early = await task("in_progress", at(0));
   await origins.recordOrigin({ taskId: early, sessionId: groupSession, groupId, source: "caller", actorId: "assistant", at: at(1) });
   await move(early, "cancelled", at(5));
-  assert.deepEqual(await origins.collect(null, text, at(6)), [], "while recording nothing is told");
-  assert.deepEqual(await origins.collect(acting, text, at(11)), [], "and the change is not told later either");
+  assert.deepEqual(await origins.collect(null, text, at(6), judge), [], "while recording nothing is told");
+  assert.deepEqual(await origins.collect(acting, text, at(11), judge), [], "and the change is not told later either");
 
   const used = await task("in_progress", at(11), "used");
   await origins.recordOrigin({ taskId: used, sessionId: groupSession, groupId, source: "caller", actorId: "assistant", at: at(12) });
-  await observe(used, "failed", "changes", at(13), "截图里没有出卡记录");
+  await observe(used, "failed", null, at(13), "截图里没有出卡记录");
+  await observe(used, "notUsed", "owner", at(13), "等使用者定");   // waiting for the user's decision: not sent back
   await plan(used, at(60 * 24), at(14));
-  let notices = await origins.collect(acting, text, at(15));
+  let notices = await origins.collect(acting, text, at(15), judge);
   assert.deepEqual(notices.map(n => [n.kind, n.text]).sort(), [["rescheduled", `rescheduled:给代理开新卡:${at(60 * 24)}`], ["returned", "returned:给代理开新卡:截图里没有出卡记录"]].sort());
-  assert.deepEqual(await origins.collect(acting, text, at(16)), [], "each change once");
-  await observe(used, "used", "pass", at(17));
-  notices = await origins.collect(acting, text, at(18));
-  assert.deepEqual(notices.map(n => n.kind), ["awaiting_use"], "accepted, but complete only once really used");
-  await move(used, "done", at(19), "used");
-  notices = await origins.collect(acting, text, at(20));
-  assert.deepEqual(notices.map(n => n.kind), ["done"]);
-  assert.equal(notices[0]!.sessionId, groupSession);
-  assert.deepEqual((await origins.noticesAwaitingPost()).map(n => n.kind).sort(), ["awaiting_use", "done", "rescheduled", "returned"].sort());
+  assert.deepEqual(await origins.collect(acting, text, at(16), judge), [], "each change once");
+  // Two reviewers accept: nothing yet. The service finds it handed over: once, whoever accepted.
+  await observe(used, "used", "pass", at(17)); await observe(used, "used", "pass", at(17));
+  assert.deepEqual(await origins.collect(acting, text, at(18), judge), [], "an accepting observation alone says nothing");
+  await handover(used, at(19));
+  notices = await origins.collect(acting, text, at(20), judge);
+  assert.deepEqual(notices.map(n => n.kind), ["awaiting_use"], "handed over, waiting to be really used");
+  await liveUse(used, "bad", at(21));
+  notices = await origins.collect(acting, text, at(22), judge);
+  assert.deepEqual(notices.map(n => [n.kind, n.text]), [["used_bad", "used_bad:给代理开新卡:代理那边还是收不到卡"]]);
+  await liveUse(used, "good", at(23));
+  await move(used, "done", at(24), "used");
+  notices = await origins.collect(acting, text, at(25), judge);
+  assert.deepEqual(notices.map(n => n.kind), ["done"], "a good use says nothing by itself; done does");
 
+  // Waiting notices carry the group's Session now and whether it is ready; a retired group has none.
+  let waiting = await origins.noticesAwaitingPost();
+  assert.ok(waiting.length >= 5 && waiting.every(n => n.currentSessionId === groupSession && n.ready));
+  await origins.countNotReady(waiting[0]!.taskId, waiting[0]!.noticeKey);
+  assert.equal((await origins.noticesAwaitingPost()).find(n => n.noticeKey === waiting[0]!.noticeKey)!.attempts, 1, "the next post is a new operation");
+  await asReplica(`UPDATE runtime_session SET state='creating' WHERE project_id=$1 AND session_id=$2`, [p, groupSession]);
+  assert.ok((await origins.noticesAwaitingPost()).every(n => !n.ready), "a Session that is not ready");
+  await asReplica(`UPDATE runtime_session SET state='ready' WHERE project_id=$1 AND session_id=$2`, [p, groupSession]);
   // Posted, or refused for good: no longer waiting; a post is never undone by a later refusal.
-  const [one, two] = await origins.noticesAwaitingPost();
-  await origins.markNoticePost(one!.taskId, one!.noticeKey, { messageId: randomUUID(), at: at(21) });
-  await origins.markNoticePost(two!.taskId, two!.noticeKey, { refusal: "MESSAGE_POST_REJECTED:FORBIDDEN", at: at(21) });
-  await origins.markNoticePost(one!.taskId, one!.noticeKey, { refusal: "late", at: at(22) });
-  assert.equal((await origins.noticesAwaitingPost()).length, 2);
-  assert.equal((await origins.notices(used)).find(n => n.noticeKey === one!.noticeKey)?.refusal ?? null, null);
+  const [one, two] = waiting;
+  await origins.markNoticePost(one!.taskId, one!.noticeKey, { messageId: randomUUID(), at: at(26) });
+  await origins.markNoticePost(two!.taskId, two!.noticeKey, { refusal: "MESSAGE_POST_REJECTED:FORBIDDEN", at: at(26) });
+  await origins.markNoticePost(one!.taskId, one!.noticeKey, { refusal: "late", at: at(27) });
+  waiting = await origins.noticesAwaitingPost();
+  assert.ok(!waiting.some(n => n.noticeKey === one!.noticeKey || n.noticeKey === two!.noticeKey));
+  // Back to recording: what still waits is dropped.
+  assert.equal(await origins.dropWaiting("RECORD_ONLY"), waiting.length);
+  assert.deepEqual(await origins.noticesAwaitingPost(), []);
 });
 
-test("the acting moment: set once, kept until the project records only again", async () => {
+test("a message sent through an agent seat is found by its session message id; the group of a message", async () => {
+  const seatMessage = randomUUID(), sessionMessage = randomUUID();
+  await origins.recordSender(seatMessage, groupSession, at(30));
+  // A message a seat holds keeps its own id until it is sent; then it names the session message (only these columns matter to the lookup).
+  await asReplica(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,content,when_busy,state,ordered_at,version,created_at,updated_at,session_message_id)
+    VALUES($1,$2,$3,$4,'group-assistant','x','queue','held',$5,1,$5,$5,$6)`, [p, randomUUID(), seatMessage, randomUUID(), at(30), sessionMessage]);
+  assert.equal(await origins.senderOf(sessionMessage), groupSession);
+  assert.deepEqual(await origins.groupOfMessage(sessionMessage), { groupId, label: "一号群", sessionId: groupSession });
+  assert.equal(await origins.groupOfMessage(randomUUID()), null);
+});
+
+test("the acting moment: set once, kept until the project records only again or loses its enabled entry", async () => {
   const other = new PgTaskOrigins(pool, p);
   assert.equal(await other.actingSince(), null);
   assert.equal(await other.setActing(at(30)), at(30));
   assert.equal(await other.setActing(at(40)), at(30), "kept across rounds and restarts");
   assert.equal(await other.setActing(null), null);
   assert.equal(await other.setActing(at(50)), at(50), "acting again is a new moment");
+  assert.equal(await PgTaskOrigins.clearActingExcept(pool, [p]), 0, "an enabled project keeps it");
+  assert.ok(await PgTaskOrigins.clearActingExcept(pool, []) >= 1);
+  assert.equal(await other.actingSince(), null, "disabled, removed or invalid: cleared");
 });

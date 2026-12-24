@@ -14,7 +14,7 @@ import type { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
 export const CALLER_THREAD_HEADER = "x-evoloop-caller-thread";
 export const CALLER_SESSION_HEADER = "x-evoloop-caller-session";
 export const ORIGIN_MESSAGE_HEADER = "x-evoloop-origin-message";
-export type TaskOriginStore = Pick<PgTaskOrigins, "sessionByThread" | "hasSession" | "groupOfSession" | "recordSender" | "senderOf" | "recordOrigin" | "origin" | "history" | "notices">;
+export type TaskOriginStore = Pick<PgTaskOrigins, "sessionByThread" | "hasSession" | "groupOfSession" | "groupOfMessage" | "recordSender" | "senderOf" | "recordOrigin" | "origin" | "history" | "notices">;
 const uuid = z.uuid();
 const header = (headers: IncomingHttpHeaders, name: string): string | null => {
   const value = headers[name];
@@ -22,11 +22,21 @@ const header = (headers: IncomingHttpHeaders, name: string): string | null => {
   return one && uuid.safeParse(one.trim()).success ? one.trim().toLowerCase() : null;
 };
 
-/** The Session the caller runs in, when it says so and its identity may act for that Session; otherwise null. */
+/**
+ * The Session the caller runs in, when it says so and its identity names that Session among its own (`sessionIds`); otherwise null. An identity
+ * without a Session list may act for any Session of the project, so its word cannot tell which one it runs in: it is not taken.
+ */
 export async function callerSession(principal: Principal, projectId: string, headers: IncomingHttpHeaders, origins: TaskOriginStore): Promise<string | null> {
   const thread = header(headers, CALLER_THREAD_HEADER), named = header(headers, CALLER_SESSION_HEADER);
+  if (!thread && !named) return null;
+  if (!principal.sessionIds?.length) return null;
   const sessionId = thread ? await origins.sessionByThread(thread) : named && await origins.hasSession(named) ? named : null;
-  return sessionId && mayAccessSession(principal, projectId, sessionId) ? sessionId : null;
+  return sessionId && principal.sessionIds.includes(sessionId) && mayAccessSession(principal, projectId, sessionId) ? sessionId : null;
+}
+/** After an agent seat accepted a message from a group assistant: the seat message keeps the Session it was sent from. */
+export async function recordSeatSender(principal: Principal, projectId: string, messageId: string, headers: IncomingHttpHeaders, origins: TaskOriginStore, now: string): Promise<void> {
+  const sender = await callerSession(principal, projectId, headers, origins);
+  if (sender) await origins.recordSender(messageId, sender, now);
 }
 
 /**
@@ -68,6 +78,14 @@ export function registerTaskOriginRoutes(app: FastifyInstance, service: Pick<Wor
     const store = origins(p.projectId);
     const [history, notices] = await Promise.all([store.history(p.taskId), store.notices(p.taskId)]);
     return { origin: history[0] ?? null, history, notices };
+  });
+  // Which group a message came from: the Leader's CLI asks before creating a task "for" that message, and says so at once when none is known.
+  app.get("/api/projects/:projectId/messages/:messageId/origin-group", async request => {
+    const p = z.strictObject({ projectId: uuid, messageId: uuid }).parse(request.params);
+    await member(request.principal, p.projectId);
+    const group = await origins(p.projectId).groupOfMessage(p.messageId);
+    if (!group) throw new DomainError("NOT_FOUND", "No group is known for this message: its sender's Session was not recorded, or it is no group assistant's");
+    return group;
   });
   app.put("/api/projects/:projectId/tasks/:taskId/origin", async request => {
     const p = params(request.params);
