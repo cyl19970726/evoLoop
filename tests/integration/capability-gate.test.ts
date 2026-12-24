@@ -104,15 +104,16 @@ test("an engine's \"lacks\" may be another model's answer: it counts for a while
   await g.round(); await g.pump.tick();
   const stopped = await g.entry(taskId), tried = async () => (await service.list(p.owner, p.projectId, null, 100)).length;
   assert.equal(stopped.state, "suspended");
-  assert.match(stopped.suspend_reason, /也可能是网关临时换了模型，这个“没有”只算到北京时间 \d\d:\d\d，过后自动再试/);
+  assert.match(stopped.suspend_reason, /也可能是网关临时换了模型，这个“没有”只算到北京时间 \d\d-\d\d \d\d:\d\d，过后自动再试/);
+  assert.match(stopped.suspend_reason, /“有”也可能是网关换上的替身模型试出来的/, "and what a \"has\" does not say");
   world.later = 50;
   await g.round();
   assert.deepEqual([await tried(), (await g.entry(taskId)).state], [1, "suspended"], "it still counts");
   const until = (await service.view(p.owner, p.projectId, { taskId })).items[2]!.result!.countsUntil!;
   assert.ok(Math.abs(Date.parse(until) - Date.now() - 3_600_000) < 60_000);
 
-  // Still the other model: found again by itself, so it counts longer, 3 hours and then 6. The Leader is not told again.
-  for (const [minutes, count] of [[12, 2], [170, 2], [15, 3], [350, 3], [15, 4], [350, 4]] as const) {
+  // Still the other model: found again by itself, so it counts longer, 3 hours and from the third time on a day. The Leader is not told again.
+  for (const [minutes, count] of [[12, 2], [170, 2], [15, 3], [1430, 3], [15, 4], [1430, 4]] as const) {
     world.later += minutes;
     await g.round(); await g.round();
     assert.equal(await tried(), count, `after another ${minutes} minutes`);
@@ -170,7 +171,7 @@ test("what stopped for a missing ability comes back when the Task no longer asks
   assert.equal((await g.entry(taskId)).state, "starting");
 });
 
-test("what cannot be tried just now waits 10, 30, then 60 minutes, lets the work behind it go first, and is told to the Leader once", async t => {
+test("what cannot be tried just now waits 10, 30 minutes, then a day, lets the work behind it go first, and is told to the Leader once", async t => {
   const g = await gated(t), { p, world, service, seeing, blind } = g, works = world.engine;
   world.engine = async () => refusal("rate_limited");
   const waits = await p.createTask({ needs: ["see-images"] }), other = await p.createTask({ needs: ["see-images"] }), plain = await p.createTask();
@@ -179,7 +180,7 @@ test("what cannot be tried just now waits 10, 30, then 60 minutes, lets the work
   const tried = async () => (await service.list(p.owner, p.projectId, null, 100)).filter(trial => trial.model === null).length;
   await g.round();
   assert.equal(await tried(), 1);
-  for (const [minutes, count] of [[9, 1], [2, 2], [28, 2], [3, 3], [58, 3], [3, 4], [58, 4], [3, 5]] as const) {
+  for (const [minutes, count] of [[9, 1], [2, 2], [28, 2], [3, 3], [1430, 3], [15, 4], [1430, 4], [15, 5]] as const) {
     world.later += minutes;
     await g.round(); await g.round();
     assert.equal(await tried(), count, `after another ${minutes} minutes`);
@@ -197,6 +198,9 @@ test("what cannot be tried just now waits 10, 30, then 60 minutes, lets the work
   world.engine = works;
   world.later += 61;
   await g.round();
+  assert.equal(await tried(), 5, "by itself only once a day");
+  await g.attempt({ sessionId: seeing }, ["see-images"]);
+  assert.equal(await tried(), 6, "by hand at once");
   assert.equal((await service.view(p.owner, p.projectId, { sessionId: seeing, taskId: waits })).items[2]!.state, "has");
 });
 
@@ -246,6 +250,88 @@ test("a spent quota or a lost login is tried again at once when the engine works
   await p.firstDelivery(await p.createTask(), "architecture");
   await g.round();
   assert.equal((await service.view(p.owner, p.projectId, { taskId: later })).items[1]!.state, "has");
+});
+
+test("a try that keeps failing although Turns end well is not repeated after each of them; a lifted pause still brings one at once", async t => {
+  const g = await gated(t), { p, world, service, seeing } = g;
+  await p.apply(await g.append(seeing, await p.createTask({ needs: ["see-images"] })), line(g));
+  world.engine = async () => refusal("quota_exhausted");
+  const count = async () => (await service.list(p.owner, p.projectId, null, 100)).length;
+  await g.round();
+  for (const tries of [2, 3]) {
+    await p.firstDelivery(await p.createTask(), "architecture");
+    await g.round(); await g.round();
+    assert.equal(await count(), tries, "a Turn that ended well is a reason to try");
+  }
+  await p.firstDelivery(await p.createTask(), "architecture");
+  await g.round(); await g.round();
+  assert.equal(await count(), 3, "but it was no help the last time");
+  const holdId = randomUUID();
+  await p.pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [p.projectId, holdId, seeing]);
+  await p.pool.query("UPDATE runtime_provider_hold SET state='released',version=2,released_at=now(),released_by='owner',release_reason='ok' WHERE hold_id=$1", [holdId]);
+  await g.round(); await g.round();
+  assert.equal(await count(), 4);
+});
+
+test("work that already began steps aside when the engine changed and cannot be tried, and comes back by itself", async t => {
+  const g = await gated(t), { p, world, seeing } = g, works = world.engine;
+  const taskId = await p.createTask({ needs: ["see-images"] }), plain = await p.createTask();
+  await p.apply(await g.append(seeing, taskId), line(g));
+  await p.apply(await g.append(seeing, plain), line(g));
+  world.models[seeing] = "of-its-own"; // the starting entry is looked at again, for a key of its own
+  await g.round();
+  await g.pump.tick();
+  const begun = await g.entry(taskId);
+  assert.deepEqual([begun.state, begun.step], ["starting", "assign"]);
+  world.engineVersion = "codex-cli 2.0.0";
+  world.engine = async () => refusal("rate_limited");
+  await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "starting", "it is being tried, so it is waited for");
+  await g.service.tick();
+  await g.pump.tick();
+  const aside = await g.entry(taskId);
+  assert.equal(aside.state, "suspended");
+  assert.match(aside.suspend_reason, /^CAPABILITY_UNTRIED: 看图暂时试不了：引擎正在限流/);
+  await g.pump.tick();
+  assert.equal((await g.entry(plain)).state, "starting", "what is behind it goes on");
+  await p.apply({ type: "line.remove", entryId: (await g.entry(plain)).entry_id, expectedVersion: (await g.entry(plain)).version, reason: "Make room" }, line(g));
+  world.engine = works;
+  world.later = 11;
+  await g.round();
+  world.later += 2;
+  await g.pump.tick(); await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "starting");
+});
+
+test("an engine whose version cannot be read is told to the Leader once after ten minutes, and again only when it happens again", async t => {
+  const g = await gated(t), { p, world, seeing } = g, version = world.engineVersion;
+  await p.apply(await g.append(seeing, await p.createTask({ needs: ["see-images"] })), line(g));
+  world.engineVersion = null as never;
+  const wait = async (minutes: number) => { for (let i = 0; i < minutes; i++) { world.later++; await g.pump.tick(); } };
+  await g.pump.tick();
+  await wait(9);
+  assert.equal(world.told.length, 0);
+  await wait(30);
+  assert.equal(world.told.length, 1);
+  assert.match(world.told[0]!.words, /codex 的版本已经 10 分钟读不到/);
+  world.engineVersion = version; world.paused = "实例停着";
+  await g.pump.tick();
+  world.engineVersion = null as never;
+  await wait(12);
+  assert.equal(world.told.length, 2);
+});
+
+test("an old Session whose Role is no Role of the project holds nothing up", async t => {
+  const g = await gated(t), { p, service, seeing } = g;
+  const taskId = await p.createTask();
+  await p.apply(await g.append(seeing, taskId), line(g));
+  await p.pool.query("UPDATE runtime_session SET role_id='old-seat' WHERE session_id=$1", [seeing]);
+  assert.equal(await service.verdict(p.projectId, { sessionId: seeing, taskId }, "owner", true), null);
+  const needs = await p.createTask({ needs: ["see-images"] });
+  assert.equal(await service.verdict(p.projectId, { sessionId: seeing, taskId: needs }, "owner", true), null, "nobody there can be tried");
+  await g.pump.tick();
+  assert.equal((await g.entry(taskId)).state, "starting");
 });
 
 test("while the instance is paused nothing is tried; started work goes on; a change in between is tried again before the Session gets the work", async t => {

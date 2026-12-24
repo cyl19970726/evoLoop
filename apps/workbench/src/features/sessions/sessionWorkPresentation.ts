@@ -159,6 +159,7 @@ const lineSuspendCodes: Record<string, string> = {
   MESSAGE_MISSING: "执行确认的请求没有记录下来，等 Leader 处理",
   MESSAGE_UNDELIVERED: "执行确认的请求没有送达这个智能体",
   CAPABILITY_LACKING: "这个智能体缺这份活要的能力",
+  CAPABILITY_UNTRIED: "这份活要的能力暂时试不了，试出有了会自己接着做",
   CONFIRMATION_TIMEOUT: "确认请求已送到这个智能体，但它没有按时确认执行",
   CONFIRMATION_NOT_DELIVERED: "这个智能体一直在忙，确认请求排了很久没送到它手里",
   CONFIRMATION_STALE: "确认之后任务又改了，需要重新确认",

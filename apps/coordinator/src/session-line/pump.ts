@@ -158,14 +158,14 @@ export class SessionLinePump {
    */
   private async bringBack(projectId: string, live: SessionLineEntry[], lead: Principal): Promise<void> {
     const now = this.deps.now?.() ?? Date.now();
-    for (const entry of live.filter(item => item.state === "suspended" && item.suspendReason?.startsWith("CAPABILITY_LACKING:"))) {
+    for (const entry of live.filter(item => item.state === "suspended" && /^CAPABILITY_(LACKING|UNTRIED):/.test(item.suspendReason ?? ""))) {
       if (!this.deps.capability || now - (this.lackingSeen.get(entry.id) ?? -Infinity) < LACKING_RECHECK_MS) continue;
       this.lackingSeen.set(entry.id, now);
       const verdict = await this.deps.capability(projectId, entry.sessionId, entry.taskId, lead.actorId);
       if (verdict && verdict.state !== "ready") continue;
       this.lackingSeen.delete(entry.id);
       const result = await this.deps.workflow.execute(lead, { type: "line.resume", projectId, operationId: lineIntentId("resume-capable", entry.id, String(entry.version)),
-        entryId: entry.id, expectedVersion: entry.version, reason: verdict ? "再试一次，要的能力都有了" : "这份活现在不要能力了" });
+        entryId: entry.id, expectedVersion: entry.version, reason: verdict ? "试过了，要的能力都有" : "这份活现在不要能力了" });
       if (result.status === "rejected" && result.code !== "VERSION_CONFLICT") this.deps.onError(new DomainError(result.code, `session line resume ${result.code}`), projectId);
     }
   }
@@ -267,7 +267,8 @@ export class SessionLinePump {
     // The engine, the model or the Role's skills may have changed since the entry began: then it is tried again before the Session gets the work.
     if (entry.step !== "confirm" && !(await wf.listRuntimeRuns(lead, projectId, entry.taskId)).some(r => r.id === lineIntentId("run", entry.id, String(entry.attempt)))) {
       const verdict = await this.deps.capability?.(projectId, entry.sessionId, entry.taskId, lead.actorId);
-      if (verdict?.state === "open") return;
+      // Being tried, it is waited for. When that failed and the next try is not due, it steps aside, or everything behind it would wait too.
+      if (verdict?.state === "open") return verdict.stuck ? void await this.suspend(projectId, entry, lead, "CAPABILITY_UNTRIED", verdict.words) : undefined;
       if (verdict?.state === "lacks") return void await this.suspend(projectId, entry, lead, "CAPABILITY_LACKING", verdict.words);
     }
 

@@ -989,7 +989,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | 队伍条目 | 状态 `queued`、`suspended`、`starting`、`started`、`withdrawn`；步骤 `assign`、`confirm`、`start`；来源 `leader`、`schedule`、`rework`、`task_timing`；释放规则 `run_end`。返工条目引用产生它的失败或不用观察及 Delivery。 |
 | `session_line_event` | 队伍每一步都写一条不可改的事件。 |
 
-**命令与查询。** `line.append`（来源 `leader`、`schedule` 或 `task_timing`）、`line.move`（前移或后移一步）、`line.remove`、`line.resume` 由 Leader 发出；`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 是队伍泵对队首的步骤，操作 ID 由条目和尝试固定，每步都能安全重放。`line.begin` 只收排在最前的一项；正在等再试能力的项不挡后面的（见[开工前试能力](session-runtime.md#开工前试能力)），其余回 `NOT_AT_HEAD`。缺能力的项在排队时就由 `line.suspend` 挂起，原因代码 `CAPABILITY_LACKING`。
+**命令与查询。** `line.append`（来源 `leader`、`schedule` 或 `task_timing`）、`line.move`（前移或后移一步）、`line.remove`、`line.resume` 由 Leader 发出；`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 是队伍泵对队首的步骤，操作 ID 由条目和尝试固定，每步都能安全重放。`line.begin` 只收排在最前的一项；正在等再试能力的项不挡后面的（见[开工前试能力](session-runtime.md#开工前试能力)），其余回 `NOT_AT_HEAD`。缺能力的项在排队时就由 `line.suspend` 挂起，原因代码 `CAPABILITY_LACKING`；已经开始、换了引擎后试不成的项也挂起，原因代码 `CAPABILITY_UNTRIED`。
 
 **不变量与失败保证。**
 

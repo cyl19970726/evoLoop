@@ -5,6 +5,7 @@ import type { RuntimeUsage } from "@evoloop/contracts/runtime";
 // The trials of what a Role can do on its engine, and how each came out (migration 203).
 
 type Queryable = Pick<Pool | PoolClient, "query">;
+const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const iso = (value: Date | null): string | null => value === null ? null : value.toISOString();
 
 const columns = `t.*, COALESCE((SELECT json_agg(json_build_object('capability',r.capability,'outcome',r.outcome,'code',r.code,'reason',r.reason,'at',r.at) ORDER BY r.capability)
@@ -91,8 +92,9 @@ export async function listCapabilityTrials(db: Queryable, projectId: string, rol
     ORDER BY t.sequence DESC LIMIT $3`, [projectId, roleId, limit])).rows.map(trialOf);
 }
 
-/** What a Role and a Task say they need, each as last written (the Task's: as of its current revision). */
+/** What a Role and a Task say they need, each as last written (the Task's: as of its current revision). Nothing for an old Session or Task whose Role is no Role of the project: nobody there can be tried. */
 export async function readCapabilityNeeds(db: Queryable, projectId: string, roleId: string, taskId: string | null): Promise<{ role: Capability[]; task: Capability[] }> {
+  if (!uuid.test(roleId)) return { role: [], task: [] };
   const role = (await db.query(`SELECT spec->'needs' AS needs FROM role_settings_revision WHERE project_id=$1 AND role_id=$2 ORDER BY version DESC LIMIT 1`, [projectId, roleId])).rows[0];
   const task = taskId ? (await db.query(`SELECT p.needs FROM task t JOIN task_revision current ON current.project_id=t.project_id AND current.task_id=t.task_id AND current.revision_id=t.current_revision_id
     JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.version<=current.version
@@ -150,14 +152,18 @@ export async function unsettledCapabilityTrials(db: Queryable, projectId: string
     ORDER BY t.sequence DESC LIMIT 100`, [...keyValues(projectId, key), wanted])).rows.map(trialOf);
 }
 
-/** Has the engine worked again since? Its pause was lifted, or a Turn on it (for a spent quota: on the same model) ended well. */
-export async function engineWorkedSince(db: Queryable, trial: CapabilityTrial, code: string): Promise<boolean> {
-  return (await db.query(`SELECT EXISTS(SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='released' AND released_at>$3)
-      OR EXISTS(SELECT 1 FROM runtime_run r JOIN runtime_session s ON s.project_id=r.project_id AND s.session_id=r.session_id
-        WHERE r.state='completed' AND r.updated_at>$3 AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5))
-      OR EXISTS(SELECT 1 FROM session_message_processing m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
-        WHERE m.state='completed' AND m.updated_at>$3 AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5)) AS worked`,
-    [trial.projectId, trial.provider, trial.finishedAt, code === "QUOTA_EXHAUSTED", trial.model])).rows[0].worked;
+/**
+ * Has the engine worked again since? Its pause was lifted, or a Turn on it (for a spent quota: on the same model) ended well. `before`: the
+ * failure before this one. Turns that already ended well between the two did not help, so further ones say nothing either.
+ */
+export async function engineWorkedSince(db: Queryable, trial: CapabilityTrial, code: string, before: CapabilityTrial | null): Promise<boolean> {
+  return (await db.query(`WITH ended AS (SELECT r.updated_at AS at FROM runtime_run r JOIN runtime_session s ON s.project_id=r.project_id AND s.session_id=r.session_id
+        WHERE r.state='completed' AND r.updated_at>COALESCE($6::timestamptz,$3::timestamptz) AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5)
+      UNION ALL SELECT m.updated_at FROM session_message_processing m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
+        WHERE m.state='completed' AND m.updated_at>COALESCE($6::timestamptz,$3::timestamptz) AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5))
+    SELECT EXISTS(SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='released' AND released_at>$3::timestamptz)
+      OR (EXISTS(SELECT 1 FROM ended WHERE at>$3::timestamptz) AND NOT EXISTS(SELECT 1 FROM ended WHERE at<=$3::timestamptz)) AS worked`,
+    [trial.projectId, trial.provider, trial.finishedAt, code === "QUOTA_EXHAUSTED", trial.model, before?.finishedAt ?? null])).rows[0].worked;
 }
 
 /** The first trial that met this obstacle since the engine last answered one: the same for every Role and Task the obstacle stands in the way of. */

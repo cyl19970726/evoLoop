@@ -3,6 +3,7 @@ import { createHash,randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { Principal, ResidentQueue } from '@evoloop/contracts';
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
+import { DomainError } from '@evoloop/contracts/ports';
 import type { WorkflowService } from '@evoloop/core';
 import type { SessionMessageService } from '@evoloop/core/session-messages';
 import { sessionMessageCanStart } from '../src/session-messages/scheduling.ts';
@@ -37,6 +38,24 @@ test('a fixed answer in the original Task channel continues before ordinary disp
   const h=createHash('sha256').update(`queue-channel:${projectId}:${previousRunId}`).digest('hex');
   assert.equal(readChannel,`${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-8${h.slice(17,20)}-${h.slice(20,32)}`);
   assert.match(blocked[0]??'',/Original Task answer/);
+});
+
+test('the original Task cannot go on for want of a capability: the message says what it waits for, and any other error is still thrown',async()=>{
+  const question=randomUUID(),answer=randomUUID(),blocked:string[]=[];let refusal:Error=new DomainError('CAPABILITY_LACKING','缺能力，不派：看图');
+  const workflow={listResidentQueues:async()=>[queue('claimed')],listResidentQueueAttempts:async()=>[{runId:randomUUID()}],
+    getRuntimeRun:async()=>({state:'completed'}),listDiscussionEvents:async()=>[
+      {id:question,collaborationPayload:{type:'message',kind:'question'}},
+      {id:answer,collaborationPayload:{type:'message',kind:'answer',replyToEventId:question}}],
+    execute:async()=>{throw refusal;}} as unknown as WorkflowService;
+  const canStart=sessionMessageCanStart({workflow,service:fakeService(false,blocked),principals:async()=>[lead],onError:e=>{throw e;}});
+  assert.equal(await canStart(message),false);
+  refusal=new DomainError('CAPABILITY_UNTRIED','看图还没试过');
+  assert.equal(await canStart(message),false);
+  assert.deepEqual(blocked.map(x=>x.split(':')[0]),['CAPABILITY_LACKING','CAPABILITY_UNTRIED']);
+  assert.match(blocked[0]!,/在等能力，这条消息跟着等。缺能力，不派：看图/);
+  refusal=new DomainError('PROVIDER_HELD','held');
+  await assert.rejects(canStart(message),/held/);
+  assert.equal(blocked.length,2);
 });
 
 test('durable yield marker gives a ready business entry one turn, then allows the next message',async()=>{

@@ -67,6 +67,8 @@ export interface CapabilityTrial extends CapabilityTarget {
   results: CapabilityResult[];
   /** While it waits: what it waits for, in words. Set when read, not stored. */
   waitingFor?: string | null;
+  /** What a "has" does not say. Set when one trial is read, not stored. */
+  note?: string;
 }
 
 /** untried: no settled result for this key that still counts, and nothing under way. */
@@ -101,13 +103,16 @@ export interface CapabilityView {
   waysOut: CapabilityWayOut[];
   /** Other Sessions whose own results cover everything needed; read only when something is missing. */
   others: Array<{ sessionId: string; roleId: string }>;
+  /** What a "has" does not say. */
+  note: string;
 }
 
 
 /**
  * What the check before dispatch says. ready: everything needed was seen. lacks: something needed was tried and is not there. open: something
- * needed is not settled; `later` when it could not be tried just now, so work behind it may go first.
+ * needed is not settled; `later` when it could not be tried just now, so work behind it may go first; `stuck` when a try failed (or none could
+ * begin for a while) and the next one is not due, so work that already began steps aside too.
  */
-export type CapabilityVerdict = { state: "ready" } | { state: "lacks"; words: string } | { state: "open"; later: boolean; words: string };
+export type CapabilityVerdict = { state: "ready" } | { state: "lacks"; words: string } | { state: "open"; later: boolean; stuck: boolean; words: string };
 /** What is about to be given out: to a Session, to a named team member, by a batch queue, or a Task to whoever has it now. */
 export type CapabilityDispatch = { sessionId: string; taskId: string } | { member: string; taskId: string } | { queueEntryId: string } | { taskId: string };

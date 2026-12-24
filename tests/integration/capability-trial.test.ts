@@ -33,7 +33,9 @@ test("one Session is seen to look at a picture, another is seen not to; the Task
   assert.equal(failed.rounds, 2, "a second question decides before anything is called missing");
   assert.deepEqual(failed.usage, { inputTokens: 200, outputTokens: 20, cacheReadInputTokens: 100, cacheCreationInputTokens: null });
 
+  assert.match((await service.get(p.owner, p.projectId, failed.id)).note!, /替身模型/, "a \"has\" says what it cannot know");
   const ready = await service.view(p.owner, p.projectId, { sessionId: seeing, taskId });
+  assert.match(ready.note, /替身模型/);
   assert.deepEqual([ready.missing, ready.open], [[], []]);
   assert.deepEqual(ready.items.map(item => [item.capability, item.state, item.neededBy]), [["edit-code", "has", ["role"]], ["run-commands", "has", ["task"]],
     ["see-images", "has", ["task"]], ["open-pages", "untried", []], ["ask-in-turn", "untried", []]]);
