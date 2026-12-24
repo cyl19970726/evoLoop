@@ -1,5 +1,6 @@
 // The desktop client's sessions of one's own, clicked in a real browser: the entries the service's answer brings, and the way in and back. See
 // desktop-pages-harness.ts.
+// Run as part of desktop-chat-ci-browser.test.ts, which imports it: the desktop client keeps one long file to each group of CI.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
