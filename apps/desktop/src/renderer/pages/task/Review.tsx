@@ -13,6 +13,8 @@ import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { placeKey, useOnScreen } from "./Typed";
 
+const atEnd = (input: HTMLInputElement | null) => input?.setSelectionRange(input.value.length, input.value.length);
+
 export function Review({ situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
   check: TaskCheck;
   /** What the marks are of. */
@@ -39,9 +41,10 @@ export function Review({ situation, marksOf, check, places, others, online, curr
   onStory: () => void;
 }) {
   const { marks, mark } = check;
-  const [editing, setEditing] = useState<number | null>(null);
+  // The place whose box was just asked for: it takes the typing. Which boxes are open is in the marks, not here.
+  const [asked, setAsked] = useState<number | null>(null);
   const settles = useSettles();
-  const { looked, closed, said, unsaid } = handInOf(places, marks, editing, taken);
+  const { looked, closed, said, unsaid } = handInOf(places, marks, taken);
   const next = closed || waitingFor ? null : looked.find(place => !place.state)?.number ?? null, done = looked.filter(place => place.state).length;
   const anyWrong = said.some(item => item.wrong !== null), all = done === looked.length;
   // Held over a reading: the marks pressed on are what goes, and they stay as they were meanwhile.
@@ -56,7 +59,7 @@ export function Review({ situation, marksOf, check, places, others, online, curr
     if (locked) return;
     const marked = marks![number];
     if (!marked || marked.seen) set(number, { seen: false, words: "" });
-    setEditing(number);
+    setAsked(number);
   };
   const of = (number: number) => number || 1;
 
@@ -70,8 +73,10 @@ export function Review({ situation, marksOf, check, places, others, online, curr
       <div ref={settles} className="flex flex-col gap-3.5">
         <ol className="flex flex-col gap-2.5">
           {looked.map(place => {
-            const now = place.number === next, writing = editing === place.number && !locked;
+            const now = place.number === next;
             const marked = marks?.[place.number], words = marked && !marked.seen ? marked.words : "";
+            // A draft stands in its box until it is said or taken back, however the page was left; where nothing may be changed, it is still read.
+            const writing = !!marked && !marked.seen && !marked.said && !place.recorded && !closed;
             return (
               <li key={place.number} aria-current={now ? "step" : undefined} className={`flex gap-3 rounded-lg border p-3.5 ${now ? "border-warning" : "border-border"} bg-card`}>
                 <span className={`flex size-6 flex-none items-center justify-center rounded-full text-label font-semibold ${place.state === "passed" ? "bg-(--role-green) text-background" : place.state === "failed" ? "bg-destructive text-background" : now ? "bg-warning text-background" : "border border-line-strong text-muted-foreground"}`}>
@@ -82,21 +87,29 @@ export function Review({ situation, marksOf, check, places, others, online, curr
                   {place.expect && <span className="select-text text-text-secondary">{place.expect}</span>}
                   {place.said && <p className="select-text text-destructive">你说：{place.said}</p>}
                   {writing ? (
-                    <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (words.trim()) setEditing(null); }} className="flex items-center gap-2 pt-1.5">
-                      <input autoFocus aria-label={`第 ${of(place.number)} 处哪里不对`} value={words} maxLength={400} onChange={event => set(place.number, { seen: false, words: event.target.value })}
+                    <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (!locked && words.trim()) { set(place.number, { seen: false, words, said: true }); setAsked(null); } }}
+                      className="flex items-center gap-2 pt-1.5">
+                      <input autoFocus={asked === place.number} aria-label={`第 ${of(place.number)} 处哪里不对`} value={words} maxLength={400} readOnly={locked}
+                        onChange={event => set(place.number, { seen: false, words: event.target.value })}
+                        // Typing goes on where the words end.
+                        ref={asked === place.number ? atEnd : undefined}
                         // Esc while an input method is choosing closes its list, not the sentence.
-                        onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { set(place.number, null); setEditing(null); } }} placeholder="哪里不对"
+                        onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !locked) { set(place.number, null); setAsked(null); } }} placeholder="哪里不对"
                         className="h-[34px] min-w-0 flex-1 rounded-md border border-line-strong bg-transparent px-2.5 outline-none focus-visible:shadow-[var(--focus-ring)]" />
-                      <button type="submit" disabled={!words.trim()} className={`${action} flex-none bg-brand text-on-brand`}>这处不对</button>
+                      {/* With nothing written there is nothing to lose: it may still turn out to be there. */}
+                      {!words.trim() && <button type="button" disabled={locked} onClick={() => { set(place.number, { seen: true }); setAsked(null); }} className={`${action} flex-none border border-line-strong hover:bg-selected`}>看到了</button>}
+                      <button type="submit" disabled={locked || !words.trim()} className={`${action} flex-none bg-brand text-on-brand`}>这处不对</button>
                     </form>
                   ) : now ? (
                     <span className="flex gap-2 pt-1.5">
-                      <button type="button" disabled={locked} onClick={() => { set(place.number, { seen: true }); setEditing(null); }} className={`${action} bg-brand text-on-brand`}><Check size={14} aria-hidden="true" />看到了</button>
+                      <button type="button" disabled={locked} onClick={() => set(place.number, { seen: true })} className={`${action} bg-brand text-on-brand`}><Check size={14} aria-hidden="true" />看到了</button>
                       <button type="button" disabled={locked} onClick={() => open(place.number)} className={`${action} border border-line-strong hover:bg-selected`}>不对</button>
                     </span>
                   ) : null}
                 </div>
-                {place.state && !place.recorded && !locked && <button type="button" aria-label={`重看第 ${of(place.number)} 处`} onClick={() => set(place.number, null)}
+                {/* What was said comes back into its box; a place only seen goes back to not looked at. */}
+                {place.state && !place.recorded && !locked && <button type="button" aria-label={`重看第 ${of(place.number)} 处`}
+                  onClick={() => { set(place.number, place.state === "failed" ? { seen: false, words } : null); setAsked(place.state === "failed" ? place.number : null); }}
                   className="h-7 flex-none self-start rounded-md px-2 text-label text-text-secondary hover:bg-selected hover:text-foreground">改</button>}
               </li>
             );

@@ -10,14 +10,14 @@ export interface Said { number: number; wrong: string | null }
 export type Looked = Place & { recorded: boolean; state: "passed" | "failed" | null };
 
 /**
- * How the places stand, and what a hand-in would carry. `writing`: the place whose words are being typed. `taken`: recorded by the service
- * and not yet in what is read.
+ * How the places stand, and what a hand-in would carry. `taken`: recorded by the service and not yet in what is read. Words a person has
+ * not said of a place are a draft: the place stands as not looked at, with them in its box.
  */
-export function handInOf(places: readonly Place[], marks: TaskMarks | null, writing: number | null, taken: ReadonlyMap<number, string | null> | null = null) {
+export function handInOf(places: readonly Place[], marks: TaskMarks | null, taken: ReadonlyMap<number, string | null> | null = null) {
   const looked: Looked[] = places.map(place => {
     const recorded = !!place.mine || !!taken?.has(place.number), marked = marks?.[place.number];
     const state = place.mine ?? (taken?.has(place.number) ? taken.get(place.number) === null ? "passed" as const : "failed" as const
-      : marked?.seen ? "passed" as const : marked && marked.words.trim() && writing !== place.number ? "failed" as const : null);
+      : marked?.seen ? "passed" as const : marked?.said && marked.words.trim() ? "failed" as const : null);
     const words = place.said ?? taken?.get(place.number) ?? (marked && !marked.seen ? marked.words : null);
     return { ...place, recorded, state, said: state === "failed" ? words : null };
   });
@@ -27,7 +27,7 @@ export function handInOf(places: readonly Place[], marks: TaskMarks | null, writ
   // Words typed for a place and not yet said to be wrong: that is said one way or the other first, or they would be left out and lost.
   const unsaid = looked.filter(place => {
     const marked = marks?.[place.number];
-    return !place.state && writing === place.number && !!marked && !marked.seen && !!marked.words.trim();
+    return !place.state && !!marked && !marked.seen && !!marked.words.trim();
   }).map(place => place.number);
   return { looked, closed, said, unsaid };
 }

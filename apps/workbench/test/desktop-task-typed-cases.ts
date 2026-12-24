@@ -114,7 +114,7 @@ const boxes: Box[] = [
       await page.locator("main").getByRole("button", { name: "不对", exact: true }).click();
       await page.getByRole("textbox", { name: "第 1 处哪里不对" }).fill(said);
     },
-    there: async page => { await page.locator("main").getByText(`你说：${said}`).waitFor({ timeout: 5_000 }); },
+    there: textbox("第 1 处哪里不对").there,
     draft: { [`check:${taskId}`]: JSON.stringify({ [`${first.id}:rev`]: { 1: { seen: false, words: said } } }) },
     gone: [["别人先记", { task: { ...review, observations: [observation({ observer: other, observerKind: "agent", actorId: other, result: "failed" })] } }, "开发甲先记了没通过，退回去了"],
       ...deliveryGone(review), ...ends(review)] },
@@ -277,7 +277,9 @@ test("what is written while words are being kept is not cleared with them", { sk
   await t.test("框又没了才存好：两回的字都说到", async t => {
     const { page, sent } = await writtenOn(t);
     await changed(page, gone.task);
-    await page.waitForFunction(() => (window as any).held.length > 1, undefined, { timeout: 5_000 });
+    // One telling waits for the one before it.
+    await letKeep(page);
+    await keeping(page);
     await letKeep(page);
     await alerts(page, later).waitFor({ timeout: 5_000 });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "draft.write" && item[1].key.endsWith(":use") && !item[1].text), undefined, { timeout: 5_000 });
@@ -294,10 +296,6 @@ test("what is written while words are being kept is not cleared with them", { sk
     await changed(page, { ...review, observations: [observation({ observer: other, observerKind: "agent", actorId: other, result: "failed" })] });
     await keeping(page);
     await changed(page, review);
-    await stood(page);
-    await main.getByRole("button", { name: "重看第 1 处" }).click();
-    await stood(page);
-    await main.getByRole("button", { name: "不对", exact: true }).click();
     await reason.fill("换了一句");
     await letKeep(page);
     await alerts(page, early).waitFor({ timeout: 5_000 });
@@ -459,4 +457,166 @@ test("the queue's words to have a Task done are one line in the chat, and whole 
   assert.equal(await chat.getByText("task.assignment.acknowledge", { exact: false }).isVisible(), false);
   await chat.getByText("派了任务：把「导出」改对").click();
   await chat.getByText("task.assignment.acknowledge", { exact: false }).waitFor({ state: "visible", timeout: 5_000 });
+});
+
+const places = [{ how: "导出一份", expect: "对得上" }, { how: "再点一次导出", expect: "还是一份" }];
+const two = detail({ revision: { ...detail().revision, acceptance: "1. 甲\n2. 乙" }, proposal: { ...detail().proposal, acceptanceItems: places }, deliveries: [first] });
+const verdictGone: Array<[string, { task: any; history?: unknown[] }]> = [["换交付", { task: { ...two, deliveries: [first, second] } }], ["取消", moved(two, "cancelled")]];
+const reasonAt = (page: any, place: number) => page.getByRole("textbox", { name: `第 ${place} 处哪里不对` });
+const saidAt = (page: any, words: string) => page.locator("main").getByText(`你说：${words}`, { exact: true });
+
+async function press(page: any, name: string) {
+  await stood(page);
+  await page.locator("main").getByRole("button", { name, exact: true }).click();
+}
+async function leftAndBack(page: any) {
+  await toToday(page);
+  await toTask(page);
+}
+/** One note, with each place once and its words once. */
+async function oneNote(page: any, parts: Array<[number, string]>) {
+  const notes = page.getByRole("alert").filter({ hasText: "写了一半的话没发出去" });
+  await notes.first().waitFor({ timeout: 5_000 });
+  await page.waitForFunction((wanted: string[]) => wanted.every(line => document.body.innerText.includes(line)), parts.map(([place, words]) => `第 ${place} 处：${words}`), { timeout: 5_000 });
+  await stood(page);
+  assert.equal(await notes.count(), 1, "one note");
+  const text: string = await notes.innerText();
+  for (const [place, words] of parts) {
+    assert.equal(text.split(`第 ${place} 处：`).length - 1, 1, `place ${place} once`);
+    assert.equal(text.split(words).length - 1, 1, `${words} once`);
+  }
+}
+
+test("a reason not said is a draft in its box; a said one comes back into its box to be changed", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const { page } = await open(t, dist, scene(two));
+  await toTask(page);
+  const box = reasonAt(page, 1), again = page.locator("main").getByRole("button", { name: "重看第 1 处" });
+  await press(page, "不对");
+  await box.fill("甲处");
+  await leftAndBack(page);
+  assert.equal(await box.inputValue(), "甲处", "not pressed: still a draft in its box");
+  assert.deepEqual([await saidAt(page, "甲处").count(), await again.count()], [0, 0]);
+  await press(page, "这处不对");
+  await saidAt(page, "甲处").waitFor({ timeout: 5_000 });
+  await leftAndBack(page);
+  await saidAt(page, "甲处").waitFor({ timeout: 5_000 });
+  assert.equal(await box.count(), 0);
+  await stood(page);
+  await again.click();
+  assert.equal(await box.inputValue(), "甲处", "changing what was said brings it back");
+  await box.press("End");
+  await box.pressSequentially("，还有一点");
+  await press(page, "这处不对");
+  await saidAt(page, "甲处，还有一点").waitFor({ timeout: 5_000 });
+  await stood(page);
+  await again.click();
+  await box.pressSequentially("。");
+  assert.equal(await box.inputValue(), "甲处，还有一点。", "typing goes on at the end");
+  // Emptied, it may still turn out to be there.
+  assert.equal(await page.locator("main").getByRole("button", { name: "看到了", exact: true }).count(), 0, "not while there are words to lose");
+  await box.fill("");
+  await press(page, "看到了");
+  await page.locator("main").getByRole("img", { name: "看到了" }).or(page.locator("main [aria-label=看到了]")).first().waitFor({ timeout: 5_000 });
+  assert.equal(await box.count(), 0);
+});
+
+test("draft or said, left and come back to, changed: whatever then takes the box, the words are told once", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  for (const stand of ["草稿", "按过", "按过又点改"] as const) for (const [cause, change] of verdictGone) await t.test(`${stand}，${cause}`, async t => {
+    const { page, sent } = await open(t, dist, scene(two));
+    await toTask(page);
+    await press(page, "不对");
+    await reasonAt(page, 1).fill("甲处写的话");
+    if (stand !== "草稿") await press(page, "这处不对");
+    await leftAndBack(page);
+    if (stand === "按过又点改") {
+      await press(page, "重看第 1 处").catch(async () => { await page.getByRole("button", { name: "重看第 1 处" }).click(); });
+      assert.equal(await reasonAt(page, 1).inputValue(), "甲处写的话");
+    }
+    if (change.history) await push(page, history, read(change.history));
+    await changed(page, change.task);
+    await oneNote(page, [[1, "甲处写的话"]]);
+    assert.deepEqual(typedKeys(await drafts(sent)), []);
+  });
+});
+
+test("the reasons of one delivery are one note, however they were written", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const first_ = async (t: TestContext) => {
+    const opened = await open(t, dist, scene(two));
+    await toTask(opened.page);
+    await press(opened.page, "不对");
+    await reasonAt(opened.page, 1).fill("甲处写的话");
+    await press(opened.page, "这处不对");
+    return opened;
+  };
+  const second_ = async (page: any) => {
+    await press(page, "不对");
+    await reasonAt(page, 2).fill("乙处写的话");
+  };
+  const gone = async (page: any, change: { task: any; history?: unknown[] }) => {
+    if (change.history) await push(page, history, read(change.history));
+    await changed(page, change.task);
+  };
+
+  for (const [cause, change] of verdictGone) await t.test(`写一处、切走回来写另一处，${cause}`, async t => {
+    const { page, sent } = await first_(t);
+    await leftAndBack(page);
+    await second_(page);
+    await gone(page, change);
+    await oneNote(page, [[1, "甲处写的话"], [2, "乙处写的话"]]);
+    assert.deepEqual(typedKeys(await drafts(sent)), []);
+  });
+
+  for (const [cause, change] of verdictGone) await t.test(`一处写、另一处写、回来再写第一处，${cause}`, async t => {
+    const { page } = await first_(t);
+    await second_(page);
+    await stood(page);
+    await page.locator("main").getByRole("button", { name: "重看第 1 处" }).click();
+    await reasonAt(page, 1).pressSequentially("，又补了一句");
+    await gone(page, change);
+    await oneNote(page, [[1, "甲处写的话，又补了一句"], [2, "乙处写的话"]]);
+  });
+
+  await t.test("说过一回以后框又回来、又写、又没了：还是一条，按处列全", async t => {
+    const { page } = await first_(t);
+    await second_(page);
+    const away = { task: { ...two, observations: [observation({ observer: other, observerKind: "agent", actorId: other, result: "failed" })] } };
+    await gone(page, away);
+    await oneNote(page, [[1, "甲处写的话"], [2, "乙处写的话"]]);
+    await changed(page, two);
+    await press(page, "不对");
+    await reasonAt(page, 1).fill("甲处写的话，回来又写长了");
+    await gone(page, away);
+    await oneNote(page, [[1, "甲处写的话，回来又写长了"], [2, "乙处写的话"]]);
+  });
+});
+
+test("many notes are one line until asked for, and never cover what is being done", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const kept = Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`task-lost:${n + 10}`, JSON.stringify({ line: `任务“第 ${n + 10} 件”上写了一半的话没发出去：任务取消了`, words: `记下的第 ${n + 10} 段` })]));
+  const { page } = await open(t, dist, scene(detail(), { drafts: kept }));
+  const line = page.getByRole("button", { name: "有 12 段写了一半的话没发出去" }), list = page.getByRole("list", { name: "没发出去的话" });
+  await line.waitFor({ timeout: 5_000 });
+  assert.equal(await list.count(), 0);
+  assert.ok((await line.boundingBox())!.height < 60, "a line");
+  await toTask(page);
+  await line.click();
+  assert.equal(await list.getByRole("listitem").count(), 12);
+  const height = page.viewportSize()!.height, bar = (await line.boundingBox())!, shown = (await list.boundingBox())!;
+  assert.ok(shown.y + shown.height - bar.y <= height / 3 + 1, `${shown.y + shown.height - bar.y} of ${height}`);
+  assert.ok(await list.evaluate((element: HTMLElement) => element.scrollHeight > element.clientHeight), "the list scrolls itself");
+  await list.getByRole("listitem").filter({ hasText: "记下的第 21 段" }).getByRole("button", { name: "知道了" }).click();
+  await page.getByRole("button", { name: "有 11 段写了一半的话没发出去" }).waitFor({ timeout: 5_000 });
+  // Down to one, it is said whole again.
+  for (let left = 11; left > 1; left--) {
+    await list.getByRole("listitem").first().getByRole("button", { name: "知道了" }).click();
+    await page.waitForFunction((count: number) => document.querySelectorAll('[aria-label="没发出去的话"] [role=listitem]').length === (count > 2 ? count - 1 : 0), left, { timeout: 5_000 });
+  }
+  assert.equal(await page.getByRole("alert").filter({ hasText: "写了一半的话没发出去：任务取消了" }).count(), 1);
 });

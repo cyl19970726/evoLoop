@@ -79,7 +79,7 @@ export function whyGone(typed: Typed, detail: TaskDetail, me: string, revisions:
   if (typed.box === "opinion" && seen.some(item => item.observer === me && item.result === "used")) return "这份交付的意见已经记过了";
   if (typed.box === "check") {
     const places = placesOf(detail, me);
-    const { looked, closed } = handInOf(places.length ? places : [{ number: 0, how: "", expect: null, mine: null, said: null }], null, null);
+    const { looked, closed } = handInOf(places.length ? places : [{ number: 0, how: "", expect: null, mine: null, said: null }], null);
     if (looked.find(place => place.number === typed.place)?.recorded) return "这一处已经记过了";
     if (closed && places.length) return "这份交付已经记过了";
   }
