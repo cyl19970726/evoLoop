@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { goalMap } from "../../desktop/test/fixture/goal-map";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
@@ -20,6 +19,10 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const sessionId = uuid(200), sessionKey = `owned:${sessionId}`, taskId = uuid(300);
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 8, minute)).toISOString();
 const read = (data: unknown) => ({ data, readAt: at(59), freshness: "current", error: null });
+/** The goal map that says one Task of no goal waits for the person: what the list shows it from. */
+const waitingMap = () => ({ asOf: "2026-01-15T04:00:00.000Z", today: "2026-01-15", timeZone: "UTC", goals: [], stages: [], truncated: false,
+  tasks: [{ id: taskId, title: "把导出改对", goalId: null, stageId: null, place: "waiting_you", since: null, waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: true,
+    closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
 const step = (n: number, turnId = "t1") => ({ id: `s${n}`, turnId, nativeItemId: `n${n}`, kind: "tool", name: "Command", summary: "Command", preview: `step ${n}`, state: "completed", exitCode: 0, durationMs: 1000, occurredAt: at(1), origin: null });
 const words = (id: string, body: string, turnId = "t1") => ({ id, turnId, nativeItemId: id, kind: "message", role: "input", phase: "unknown", state: "completed", body, occurredAt: at(0), origin: null, clientId: null, author: { kind: "actor", id: "owner", label: "owner" }, freshness: "persisted", truncated: false });
 const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "completed", failure: null, startedAt: at(0), completedAt: at(2), origin: null, ...more });
@@ -1510,8 +1513,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
 test("the Task page: what is asked is answered there, and words half typed stay", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const map = goalMap(1);
-  map.tasks = [{ ...map.tasks[0]!, id: taskId, title: "把导出改对", place: "waiting_you", forYou: true, closed: false, goalId: null, stageId: null }];
+  const map = waitingMap();
   const detail = (more: Record<string, unknown> = {}) => ({
     task: { id: taskId, title: "把导出改对", state: "todo", owner: uuid(100), content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 1 },
     revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 甲", createdAt: at(1), basisSetId: null }, basis: null,
