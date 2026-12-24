@@ -278,6 +278,11 @@ export const requestSchemas = {
   "operation.dismiss": z.strictObject({ spaceId, operationId: z.uuid() }),
   /** A page may give the command's `operationId` itself, to write it down before it sends it. */
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes), operationId: z.uuid().optional() }) }),
+  /**
+   * Stops what the Session is doing now (`session.message.interrupt`; `runId`: the Task's run). Pressed before the Turn has begun, it is stopped as soon
+   * as it has. `turnId`: the Turn asked to stop, null when none could be told (a run, or nothing was being answered).
+   */
+  "turn.stop": z.strictObject({ spaceId, sessionId: z.uuid(), runId: z.uuid().optional() }),
   /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
   "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
   /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
@@ -391,6 +396,7 @@ export interface RequestValues {
   "chat.edit": { text: string };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
+  "turn.stop": { turnId: string | null };
   "operation.look": OperationStanding;
   "draft.read": { text: string };
   "draft.under": { drafts: Array<{ key: string; text: string }> };

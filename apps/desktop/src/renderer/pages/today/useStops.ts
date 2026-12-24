@@ -12,7 +12,7 @@ export { sinceStop };
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
 export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** One stop: an agent stopped again is another one. */ id: string }
 
-/** `stops` fills as the reasons are read. */
+/** `stops` fills as the reasons are read. `own`: stopped by the one here, who only has to say something; those are no stops to end. */
 export function useStops() {
   const team = useResource("team").data, mayRelease = useResource("me").data?.mayRelease;
   const blocked = team?.members.flatMap(member => member.state === "blocked" && member.sessionId ? [{ member, sessionId: member.sessionId }] : []) ?? [];
@@ -25,10 +25,11 @@ export function useStops() {
     return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory),
       state: stateOfStop(known, mayRelease) }];
   });
+  const own = new Set(stops.filter(stop => stop.state === "words").map(stop => stop.sessionId));
   /** Read to be over: the team says the agent is going on, or its reason read just now no longer holds it. */
   const released = (sessionId: string): boolean => {
     const state = team?.members.find(member => member.sessionId === sessionId)?.state, read = reads.get(sessionId);
     return state === "working" || state === "idle" || state === "starting" || read?.freshness === "current" && !!read.data?.gate && read.data.gate.phase !== "blocked";
   };
-  return { stops, released };
+  return { stops: stops.filter(stop => !own.has(stop.sessionId)), own, released };
 }

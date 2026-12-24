@@ -60,6 +60,8 @@ export interface SessionRecoveryView {
   queues:Array<{queueId:string;version:number;adoptedVersion:number|null;maxRuns:number;attemptsUsed:number;attemptsRemaining:number}>;
   nextAction:'reconcile_original_operation'|'review_recovery_decision'|'await_authorized_retry'|'await_authorized_rework'|
     'await_original_message'|'record_delivery_use_and_accepted_release'|'dispatch_authorized_business_attempt'|'normal_work';
+  /** The one asking stopped it themselves: what they say to it next releases it (core/session-recovery.ts). */
+  resumesOnYourWords?:boolean;
   partial:boolean;observedAtUtc:string;
 }
 export interface SessionRecoveryReader {
