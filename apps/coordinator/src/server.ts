@@ -70,6 +70,7 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
 import { recordSeatSender, registerTaskOriginRoutes } from "./group-harness/origin-routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
@@ -267,6 +268,8 @@ export async function buildServer(options: {
   taskOrigins?: (projectId: string) => import("./group-harness/origin-routes.js").TaskOriginStore;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
+  /** 群助手, adding a group in a few lines (group-add/routes.ts). */
+  groupAdd?: Omit<import("./group-add/routes.js").GroupAddDeps, "service">;
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
@@ -1172,6 +1175,7 @@ export async function buildServer(options: {
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
+  if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);

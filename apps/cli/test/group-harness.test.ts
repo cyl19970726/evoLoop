@@ -190,7 +190,8 @@ test("group send: the gate judges first; a message it lets through runs the send
     // The gate cannot be reached (no connection, a server error): sent only where the gate's last word here, within a day, was observe.
     const away = coordinator();
     away.fail.judge = away.fail.late = new CliApiError(503, "HTTP_503", null, true);
-    const open = await send(away, { operation: op(9) }) as Record<string, unknown>;
+    // Sent relaying a group notice while the gate is away: the journal keeps the notice, so the late record names it.
+    const open = await send(away, { operation: op(9), "for-notice": "60000000-0000-4000-8000-000000000001" }) as Record<string, unknown>;
     assert.deepEqual([open.sendState, open.gate, open.resultRecorded, runs.at(-1)!.conversationId], ["sent", "unavailable", false, "123@chatroom"]);
     assert.equal(runs.length, 8);
     await assert.rejects(send(away, { operation: "closed-1" }, [{ exitCode: 0 }, { onGateError: "closed" }]), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /closed/.test(e.message));
@@ -209,6 +210,8 @@ test("group send: the gate judges first; a message it lets through runs the send
     const next = await send(away, { operation: "after-1" }, [{ exitCode: 0 }, { body: async () => "A-2 进度：等出卡" }]) as Record<string, unknown>;
     assert.equal(next.lateRecorded, 1);
     assert.deepEqual([away.records.get(op(9))!.sendState, away.records.get(op(9))!.late], ["sent", true]);
+    const late = away.calls.find(([tail]) => tail === `outbound/${op(9)}/late`)![1] as { noticeId?: string };
+    assert.equal(late.noticeId, "60000000-0000-4000-8000-000000000001", "recorded late, still counted as that notice possibly in the group");
     assert.equal((await journal.get(op(9)))!.resultRecorded, true);
 
     await assert.rejects(send(c, { operation: "x-1" }, [{ exitCode: 0 }, { onGateError: "maybe" }]), GroupUsageError);
@@ -393,6 +396,37 @@ test("at the deadline the whole send command stops, not only /bin/sh: a program 
     assert.equal(alive(Number(await readFile(join(directory, "hup"), "utf8"))), false, "the send program is stopped with the CLI");
     assert.equal(process.listenerCount("SIGHUP"), 0, "its signal handlers are gone once the run ended");
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("group plan sends what was filled in, owner labels only: the sender ids stay in the lines printed here; plan, plans and apply read and apply", async () => {
+  const like = "20000000-0000-4000-8000-000000000001", plan = "50000000-0000-4000-8000-000000000001";
+  const placeholder = { steps: [{ key: "harness", lines: [`groupHarness.groups 加一项：{"owners":[{"senderId":"<王经理的发言人标识>","label":"王经理"}]}`] }] };
+  const calls: Array<[string, string, unknown?]> = [];
+  const c = { calls, get: async (path: string) => { calls.push(["GET", path]); return {}; }, post: async (path: string, body: unknown) => { calls.push(["POST", path, body]); return placeholder; } };
+  const options = { like, short: "b", conversation: "b@chatroom", label: "乙群", operation: "add-b", owners: "王经理=wxid_abc,李四", audience: "agency", "reply-minutes": "15", superior: "lead", private: true as const };
+  const shown = await groupCommand(args(["plan"], options), c, projectId) as typeof placeholder;
+  const [method, path, body] = calls[0]!;
+  assert.deepEqual([method, path], ["POST", `/api/projects/${projectId}/group-plans`]);
+  assert.deepEqual((body as { input: unknown }).input, { like, shortName: "b", conversationId: "b@chatroom", label: "乙群", conversationKind: "private", ownerLabels: ["王经理", "李四"],
+    audience: "agency", superior: "lead", replyLimitMinutes: 15 });
+  assert.ok(!JSON.stringify(body).includes("wxid_abc"), "a sender id never goes to evoLoop");
+  assert.match(shown.steps[0]!.lines[0]!, /"senderId":"wxid_abc"/, "it is put into the printed line");
+  await groupCommand(args(["plan"], options), c, projectId);
+  assert.equal((calls[1]![2] as { operationId: string }).operationId, (body as { operationId: string }).operationId, "the same KEY is the same plan");
+  const session = "30000000-0000-4000-8000-0000000000bb", existing = client();
+  await groupCommand(args(["plan"], { session, conversation: "c@chatroom", label: "丙群", operation: "add-c", reporter: "doorbell-c", provider: "wechat", connection: "wx", wake: "doorbell" }), existing, projectId);
+  assert.deepEqual((existing.calls[0]![2] as { input: unknown }).input, { session, conversationId: "c@chatroom", label: "丙群", conversationKind: "group", ownerLabels: [],
+    reporter: "doorbell-c", provider: "wechat", connectionId: "wx", wake: "doorbell" });
+  const { like: _like, ...noTemplate } = options;
+  for (const bad of [{ ...options, like: "not-a-uuid" }, { ...options, owners: "王经理=has space" }, { ...options, audience: "vip" }, { like, short: "b", label: "乙群", operation: "k" },
+    noTemplate, { ...options, wake: "bell" }, { ...options, "like-session": "nope" }])
+    await assert.rejects(groupCommand(args(["plan"], bad), client(), projectId), GroupUsageError);
+  const reads = client();
+  await groupCommand(args(["plan", plan]), reads, projectId);
+  await groupCommand(args(["plans"], { limit: "5" }), reads, projectId);
+  await groupCommand(args(["apply", plan]), reads, projectId);
+  assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-plans/${plan}`], ["GET", `/api/projects/${projectId}/group-plans?limit=5`],
+    ["POST", `/api/projects/${projectId}/group-plans/${plan}/apply`, {}]]);
 });
 
 test("group notice writes one notice to several groups under a fixed operation; notices, notice NOTICE and notice-retry read and deliver again", async () => {
