@@ -18,7 +18,7 @@ const identities = [{ token, actorId: "owner", projectIds: [projectId], permissi
   { token: "m".repeat(32), actorId: "member", projectIds: [projectId], permissions: ["task"] as Array<"task"> }];
 function gate(more: Partial<GateDeps> = {}): GateDeps {
   return { identities: async () => identities as never, owner: async () => "owner", settings: async () => ({ terminal: true }),
-    ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd: "/work/s1" }), hosts: () => ["127.0.0.1:4318", "localhost:4318"], canWrite: () => true, ...more };
+    ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd: "/work/s1" }), canWrite: () => true, ...more };
 }
 const ok = { host: "127.0.0.1:4318", authorization: `Bearer ${token}` };
 
@@ -30,7 +30,7 @@ test("who gets in: each refusal at its own step, with its own sentence", async (
   assert.deepEqual(await refused(ok), ["ok", "/work/s1"]);
   assert.deepEqual((await refused({ ...ok, origin: "http://evil.example" }))[0], 403, "a web page (it always sends Origin): never");
   assert.deepEqual((await refused({ ...ok, origin: "http://127.0.0.1:4318" }))[0], 403, "even one served from this machine");
-  assert.match(String((await refused({ ...ok, host: "evil.example:4318" }))[1]), /地址不对/, "a rebound name: refused by Host");
+  assert.deepEqual(await refused({ ...ok, host: "evoloop.example.com" }), ["ok", "/work/s1"], "no Host check: the HTTPS entry reaches it under its own name");
   assert.match(String((await refused({ ...ok, [HUB_IDENTITY_HEADER]: "signed" }))[1]), /Hub/);
   assert.equal((await refused({ host: ok.host }))[0], 401);
   assert.equal((await refused({ ...ok, authorization: `Bearer ${"x".repeat(32)}` }))[0], 401);

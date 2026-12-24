@@ -1414,7 +1414,6 @@ const terminalGate: GateDeps = {
     return entry ? { terminal: entry.terminal === true } : null;
   },
   ownSession: terminalOwnSession,
-  hosts: () => [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`],
   canWrite: lease.canWrite,
 };
 const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,

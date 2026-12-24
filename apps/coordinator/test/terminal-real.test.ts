@@ -79,8 +79,7 @@ test("over the wire: a web page, a wrong Host, no token are refused before the u
   const m = realManager();
   let port = 0, sessionCwd = cwd;
   const gate: GateDeps = { identities: async () => [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never, owner: async () => "owner",
-    settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd: sessionCwd }),
-    hosts: () => [`127.0.0.1:${port}`], canWrite: () => true };
+    settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd: sessionCwd }), canWrite: () => true };
   const deps = { gate, manager: m, ports: realPortDeps(() => new Set([port])), log: () => {} };
   registerTerminalRoutes(app, deps);
   await app.listen({ host: "127.0.0.1", port: 0 });
@@ -100,8 +99,7 @@ test("over the wire: a web page, a wrong Host, no token are refused before the u
     assert.equal(opened.statusCode, 200, opened.body);
     const id = opened.json().id as string;
     assert.equal(await status(`/terminals/${id}/io`, { authorization: `Bearer ${token}`, origin: `http://127.0.0.1:${port}` }), 403, "a web page, even one of this machine");
-    assert.equal(await status(`/terminals/${id}/io`, { authorization: `Bearer ${token}`, host: "evil.example" }), 403);
-    assert.equal(await status(`/terminals/${id}/io`, {}), 401);
+    assert.equal(await status(`/terminals/${id}/io`, {}), 401, "no Origin and no token: refused");
     assert.equal(await status(`/terminals/30000000-0000-4000-8000-0000000000ff/io`, { authorization: `Bearer ${token}` }), 404);
     // The owner's terminal: ready, then what the shell prints.
     const ws = new WebSocket(`${base}/terminals/${id}/io`, { headers: { authorization: `Bearer ${token}` } });
