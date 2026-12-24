@@ -64,6 +64,8 @@ export interface SessionLineReader {
   listSessionLineEvents(afterSeq: number, limit: number, sessionId?: string): Promise<SessionLineEvent[]>;
   /** The live entry (queued, suspended or starting) holding this Task, if any. */
   getLiveSessionLineEntryForTask(taskId: string): Promise<SessionLineEntry | null>;
+  /** The message is the confirmation request, of any attempt, of an entry of this Task that has left this Session's line. */
+  isWithdrawnEntryRequest(sessionId: string, taskId: string, messageId: string): Promise<boolean>;
   /** How each of these Runs was taken into a line, by run id; a Run no entry names is absent. */
   listRunDispatches?(runIds: string[]): Promise<Map<string, import("./session-timeline.js").RunDispatch>>;
 }

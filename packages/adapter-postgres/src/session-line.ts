@@ -74,6 +74,15 @@ export class PgSessionLine implements SessionLineTransaction {
       AND state IN ('queued','suspended','starting')`, [this.projectId, taskId]);
     return r.rows[0] ? entryOf(r.rows[0]) : null;
   }
+  async isWithdrawnEntryRequest(sessionId: string, taskId: string, messageId: string): Promise<boolean> {
+    if (!await this.hasLineTable()) return false;
+    // The entry names only its last request; an earlier attempt's is in its events, read only when there was more than one attempt.
+    return !!(await this.client.query(`SELECT 1 FROM session_line_entry e
+      WHERE e.project_id=$1 AND e.session_id=$2 AND e.task_id=$3 AND e.state='withdrawn' AND (e.message_id=$4::uuid
+        OR (e.attempt>1 AND EXISTS (SELECT 1 FROM session_line_event v WHERE v.project_id=e.project_id AND v.session_id=e.session_id
+          AND v.entry_id=e.entry_id AND v.kind='entry.confirmationRequested' AND v.detail->>'messageId'=$4::uuid::text))) LIMIT 1`,
+    [this.projectId, sessionId, taskId, messageId])).rowCount;
+  }
   async listRunDispatches(runIds: string[]): Promise<Map<string, RunDispatch>> {
     return runIds.length && await this.hasLineTable() ? readRunDispatches(this.client, this.projectId, runIds) : new Map();
   }

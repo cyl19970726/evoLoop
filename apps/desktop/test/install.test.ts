@@ -15,9 +15,9 @@ const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 const upTo = (count: number) => Array.from({ length: count }, (_, n) => `第 ${n} 句`);
 const until = async (fits: () => boolean, what: string) => { for (const limit = Date.now() + 4000; !fits();) { assert.ok(Date.now() < limit, what); await pause(3); } };
 const talk = (from: FakeService, count: number, key: string = sessionKey) => { from.chats.set(key, { native: upTo(count).map((body, n) => answer(`a${n}`, "t0", body)), pending: [], turns: [turn("t0", "running", minute(0))] }); };
-async function open(t: TestContext, count: number, tuning: object = {}) {
+async function open(t: TestContext, count: number, tuning: object = {}, prepare?: (from: FakeService) => void) {
   const dir = tempDir(t), from = await service(t), app = client(t, dir, undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, link: { firstWaitMs: 20, silenceMs: 2000 }, ...tuning } });
-  talk(from, count);
+  talk(from, count); prepare?.(from);
   const spaceId = await signedIn(app, from), chat = seeChat(app, spaceId, target);
   await chat.until(item => item.freshness === "current");
   return { dir, from, app, spaceId, chat, link: seeLink(app, spaceId), request: requestHandler(app, async () => undefined), path: join(dir, "spaces", `${spaceId}.sqlite`) };
@@ -385,7 +385,16 @@ test("signing out counts what may not have arrived", async t => {
   from.loseRequest = true;
   assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
+  await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the names of the seats are read");
   assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, with: ["统筹"] } });
+});
+
+test("signing out before the team was read: the words are counted, and no name is made up", async t => {
+  const held = latch(); t.after(held.release);
+  const { app, spaceId, request } = await open(t, 5, {}, from => from.hold.set("/seats", held.done));
+  assert.ok((await request("draft.write", { spaceId, key: draftKey, text: "写了一半" })).ok);
+  assert.equal(app.opened(spaceId)!.store.resource("team", ""), null);
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
 });
 
 // ---- Room ----------------------------------------------------------------------------------------------------------------------------------------

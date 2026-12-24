@@ -3,6 +3,7 @@ import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/session-line";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
+import { ATTEMPT_SUPERSEDED, cancelQueuedRequest, ENTRY_WITHDRAWN } from "./request.js";
 
 type Effect = { kind: string; entityId: string; version: number };
 const TERMINAL_RUN = new Set(["completed", "failed", "interrupted"]);
@@ -41,6 +42,12 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     await lines.updateSessionLineEntry(next, entry.version);
     await touch(entry.sessionId);
     return next;
+  };
+  // An entry that leaves the line takes its undelivered confirmation request with it: nobody else may cancel that message, and
+  // delivered later it would wake the Session for work that is no longer in its line.
+  const withdraw = async (entry: SessionLineEntry, withdrawnReason: string) => {
+    const cancelledMessage = await cancelQueuedRequest(tx, entry.messageId, entry.sessionId, ENTRY_WITHDRAWN, now);
+    return { next: await save(entry, { state: "withdrawn", step: null, withdrawnReason }), cancelledMessage };
   };
 
   if (command.type === "line.append") {
@@ -110,22 +117,15 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
       assignment.target.sessionId === entry.sessionId)
       await tx.sessionAssignments!.saveTaskSessionAssignment({ ...assignment, version: assignment.version + 1, state: "released",
         actorId, reason: `Removed from the Session line: ${command.reason}`, updatedAt: now }, assignment.version);
-    const next = await save(entry, { state: "withdrawn", step: null, withdrawnReason: `removed: ${command.reason}` });
-    await event(entry.sessionId, next, "entry.removed", { reason: command.reason });
+    const { next, cancelledMessage } = await withdraw(entry, `removed: ${command.reason}`);
+    await event(entry.sessionId, next, "entry.removed", { reason: command.reason, cancelledMessage });
     return { result: ok(command, entry.id, next.version), effects: [effect(next)] };
   }
   if (command.type === "line.resume") {
     if (entry.state !== "suspended") fail("ENTRY_NOT_SUSPENDED", "only a suspended entry can be resumed");
-    let cancelled: { messageId: string; reason: string } | null = null;
-    const pending = entry.messageId ? await tx.sessionMessages?.getSessionMessage(entry.messageId) : null;
-    if (pending?.state === "queued" && pending.target.kind === "owned" && pending.target.sessionId === entry.sessionId) {
-      const reason = "SESSION_LINE_ATTEMPT_SUPERSEDED: 上一尝试的执行确认请求未送达，恢复后重新请求";
-      await tx.sessionMessages!.updateSessionMessage({ ...pending, state: "cancelled", blockedReason: reason,
-        version: pending.version + 1, updatedAt: now }, pending.version);
-      cancelled = { messageId: pending.id, reason };
-    }
+    const cancelledMessage = await cancelQueuedRequest(tx, entry.messageId, entry.sessionId, ATTEMPT_SUPERSEDED, now);
     const next = await save(entry, { state: "queued", step: null, suspendReason: null });
-    await event(entry.sessionId, next, "entry.resumed", { reason: command.reason, cancelledMessage: cancelled });
+    await event(entry.sessionId, next, "entry.resumed", { reason: command.reason, cancelledMessage });
     return { result: ok(command, entry.id, next.version), effects: [effect(next)] };
   }
   if (command.type === "line.begin") {
@@ -192,7 +192,7 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
   const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(entry.taskId);
   const confirmation = assignment ? await tx.sessionAssignments?.getAssignmentConfirmation(entry.taskId, assignment.version) : null;
   if (!confirmation || confirmation.verdict !== "return") fail("NOT_RETURNED", "the Session has not returned this Task");
-  const next = await save(entry, { state: "withdrawn", step: null, withdrawnReason: `returned: ${command.reason}` });
-  await event(entry.sessionId, next, "entry.returned", { missing: confirmation.missing, level: "summary", reason: command.reason });
+  const { next, cancelledMessage } = await withdraw(entry, `returned: ${command.reason}`);
+  await event(entry.sessionId, next, "entry.returned", { missing: confirmation.missing, level: "summary", reason: command.reason, cancelledMessage });
   return { result: ok(command, entry.id, next.version), effects: [effect(next)] };
 }
