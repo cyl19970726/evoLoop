@@ -930,3 +930,23 @@ test("staffing check reads the project's staffing check and takes no other optio
     assert.equal(urls.length, 1);
   } finally { fetch.mock.restore(); }
 });
+
+test("goal map reads the project's goal map and passes the time zone on", async () => {
+  const project = "00000000-0000-4000-8000-000000000001";
+  const urls: string[] = [];
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request) => {
+    urls.push(String(url)); return new Response(JSON.stringify({ goals: [] }), { status: 200 });
+  });
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project };
+  try {
+    const read = await run(["goal", "map"], env);
+    assert.equal(read.code, 0, read.stderr);
+    assert.deepEqual(JSON.parse(read.stdout), { goals: [] });
+    assert.equal((await run(["goal", "map", "--time-zone", "Asia/Shanghai"], env)).code, 0);
+    assert.deepEqual(urls.map(value => new URL(value).pathname + new URL(value).search),
+      [`/api/projects/${project}/goal-map`, `/api/projects/${project}/goal-map?timeZone=Asia%2FShanghai`]);
+    assert.notEqual((await run(["goal"], env)).code, 0, "the only goal reading is map");
+    assert.notEqual((await run(["goal", "map", "--limit", "5"], env)).code, 0, "an option the command does not take is refused");
+    assert.equal(urls.length, 2);
+  } finally { fetch.mock.restore(); }
+});
