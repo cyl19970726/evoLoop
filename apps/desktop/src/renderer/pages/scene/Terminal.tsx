@@ -59,7 +59,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
   const render = useCallback((line: Line) => (
     <div data-line={line.at} data-group={command.entryId}
       className={`flex h-full select-text whitespace-pre px-4 text-small leading-[23px] ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
-        ${/^\s*[✓✔]/.test(line.text) ? "text-done" : /^\s*[✗✖✘]/.test(line.text) ? "text-destructive" : "text-text-secondary"}`}>{line.text || " "}</div>
+        ${/^\s*[✓✔]/.test(line.text) ? "text-[var(--role-green)]" : /^\s*[✗✖✘]/.test(line.text) ? "text-destructive" : "text-text-secondary"}`}>{line.text || " "}</div>
   ), [chosen, command.entryId]);
   const width = useMemo(() => lines.reduce((widest, line) => Math.max(widest, line.text.length), 0), [lines]);
   const say = saying ? <div className="sticky left-0 flex justify-end pr-4"><SayBox props={props} /></div> : null;
@@ -200,9 +200,9 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
       <nav aria-label="终端" className="w-[176px] flex-none overflow-y-auto border-r border-border px-2 pb-2">
         {caption("它开的")}
         {commands.map(item => <Entry key={item.entryId} on={command?.command === item.command} name={item.command}
-          dot={item.state === "running" ? "bg-running" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-done"}
+          dot={item.state === "running" ? "bg-running" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
           note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
-        {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-done" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
+        {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
         {!commands.length && !services.length && <p className="px-2.5 text-label text-text-secondary">{read.data?.unavailable ?? read.error ?? (read.data ? "还没跑过命令" : "正在读…")}</p>}
         {terminals && <>
           {caption("你开的")}

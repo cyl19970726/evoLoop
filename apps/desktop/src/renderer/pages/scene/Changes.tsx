@@ -82,7 +82,7 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span className="min-w-0 truncate font-mono text-small" title={file.path}>{file.path}</span>
           {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
-          <span className="ml-auto flex-none font-mono text-label"><span className="text-done">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
+          <span className="ml-auto flex-none font-mono text-label"><span className="text-[var(--role-green)]">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
         </button>
       );
     }
@@ -90,7 +90,7 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
     if (line.kind === "hunk") return <div className="mx-4 h-1/2 border-b border-dashed border-border" />;
     const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : "";
     return (
-      <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-done-soft" : line.kind === "del" ? "bg-danger-soft" : ""}`}>
+      <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-[color-mix(in_srgb,var(--role-green)_13%,transparent)]" : line.kind === "del" ? "bg-danger-soft" : ""}`}>
         <span data-gutter="" className="w-14 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.now ?? line.old ?? ""}</span>
         <span aria-hidden={!sign} className="w-6 flex-none select-none">{sign}</span>
         <span className={`select-text ${line.kind === "meta" ? "text-text-secondary" : ""}`}>{line.text}</span>
@@ -131,10 +131,10 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
   );
 }
 
-const why = { mixed: "这一轮里终端也在用，分不清是谁改的", later: "这一轮结束后又被改过" } as const;
+const why = { mixed: "这一轮里终端也在用，分不清是谁改的", later: "这一轮结束后又被改过", unsaved: "文件太大，没留下原样" } as const;
 /** The check, 撤销本轮 and 提交并创建 PR. */
 /** What was undone in each Session and can still be put back, while the window lives: leaving the tab or the Session does not lose 恢复. */
-interface Undone { undoId: string; tree: string; files: number; turnId: string }
+interface Undone { undoId: string; tree: string; files: number | null; turnId: string }
 const putAway = new Map<string, Undone>();
 
 function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null }) {
@@ -165,7 +165,10 @@ function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null })
   // The next Turn takes 恢复 away: it is running, or it has ended and left other files than the undo did.
   const moved = !!undone && (props.own?.activity === "working" || !!data?.tree && data.tree !== undone.tree && data.undo.available && data.undo.turnId !== undone.turnId);
   useEffect(() => { if (moved) setUndone(null); });
-  const restorable = moved ? null : undone;
+  // The service says so too once it keeps it (after a restart nothing is remembered here).
+  const held = own && data && !data.undo.available ? (data.undo as { restore?: { undoId: string } | null }).restore ?? null : null;
+  const restorable: Undone | null = props.own?.activity === "working" ? null
+    : (moved ? null : undone) ?? (held && data?.tree ? { undoId: held.undoId, tree: data.tree, files: null, turnId: "" } : null);
   const restore = () => { if (restorable) void run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })).then(result => { if (!result) setUndone(null); }); };
 
   if (!check && !undo && !canCommit && !restorable && !trouble) return null;
@@ -192,9 +195,9 @@ function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null })
         </div>
       )}
       <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
-        {restorable ? <span role="status" className="text-small">已撤销本轮的 {restorable.files} 个文件</span>
+        {restorable ? <span role="status" className="text-small">{restorable.files === null ? "本轮的改动已撤销" : `已撤销本轮的 ${restorable.files} 个文件`}</span>
           : check && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
-              {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-done" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
+              {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
               <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
               <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
             </span>}

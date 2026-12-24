@@ -36,7 +36,9 @@ async function policy(nonce: string): Promise<string> {
 // ---- What is made up ----
 
 const patchOf = (from: number, lines: string[]) => `@@ -${from},${lines.filter(line => line[0] !== "+").length} +${from},${lines.filter(line => line[0] !== "-").length} @@\n${lines.join("\n")}\n`;
-const file = (path: string, patch: string | null, more: Record<string, unknown> = {}) => ({ path, change: "update", added: 2, removed: 1, patch, patchTruncated: false, ...more });
+// The counts beside a file are those of its lines.
+const count = (patch: string | null, sign: string) => (patch ?? "").split("\n").filter(line => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
+const file = (path: string, patch: string | null, more: Record<string, unknown> = {}) => ({ path, change: "update", added: count(patch, "+"), removed: count(patch, "-"), patch, patchTruncated: false, ...more });
 const css = file("src/login/login.css", patchOf(18, [" .login {", "   display: flex;", "-  min-height: 100vh;", "+  min-height: 100dvh;", "-  padding: 24px;", "+  padding: 24px 24px 32px;", " }"]));
 const tsx = file("src/login/LoginPage.tsx", patchOf(2, ["   return (", "-    <form>", "+    <form noValidate>", "       <Brand />"]));
 const odd = [file("文档/说明 一.md", patchOf(1, ["+中文的一行"]), { change: "add" }), file("img/logo.png", "diff --git a/img/logo.png b/img/logo.png\nBinary files a/img/logo.png and b/img/logo.png differ\n"),
@@ -184,6 +186,13 @@ test("changes: the check, 撤销本轮 with what will stay said first, 恢复 un
   // The next Turn begins.
   await page.evaluate((next: unknown) => (window as any).h.setProps({ own: next }), { ...own, activity: "working" });
   await restore.waitFor({ state: "detached" });
+  // Kept by the service: there even when nothing is remembered here.
+  await page.evaluate((next: unknown) => (window as any).h.setProps({ own: next }), { ...own, activity: "idle" });
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([css], { tree: "tree-9", undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u9" } } }));
+  await page.getByText("本轮的改动已撤销").waitFor();
+  await restore.click();
+  await until(async () => (await calls(page, "restore")).length === 2, "not restored");
+  assert.deepEqual((await calls(page, "restore"))[1], [{ undoId: "u9", expectedTree: "tree-9" }]);
   await page.getByRole("button", { name: "提交并创建 PR" }).click();
   await page.getByRole("button", { name: "已经让它去做" }).waitFor();
 });
@@ -196,7 +205,7 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
   const view = page.getByRole("region", { name: "src/login/LoginPage.tsx" });
   await view.locator(".hljs-keyword").first().waitFor();
   assert.equal(await view.locator(".hljs-keyword").first().evaluate((element: Element) => getComputedStyle(element).color), "rgb(169, 184, 232)");
-  assert.equal(await view.locator('[data-line="3"] > span').first().getAttribute("class"), "w-[3px] flex-none bg-done");
+  assert.equal(await view.locator('[data-line="3"] > span').first().getAttribute("class"), "w-[3px] flex-none bg-[var(--role-green)]");
   await drag(page, view.locator('[data-line="2"] [data-gutter]'), view.locator('[data-line="3"] [data-gutter]'));
   await box(page).waitFor();
   assert.equal(((await calls(page, "point")).at(-1)![0] as any).label, "LoginPage.tsx，第 2–3 行");

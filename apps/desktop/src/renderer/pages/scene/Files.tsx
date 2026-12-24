@@ -13,7 +13,7 @@ import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
 import "./scene.css";
 
-const marks = { modified: ["改", "text-warning"], added: ["新", "text-done"], deleted: ["删", "text-destructive"] } as const;
+const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
 const nodeHeight = () => 30, nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
 
@@ -109,7 +109,7 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
   const chosen = dragging ?? (saying ? pick.range : null);
   const render = useCallback((line: Line) => (
     <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
-      <span aria-hidden="true" className={`w-[3px] flex-none ${line.changed ? "bg-done" : ""}`} />
+      <span aria-hidden="true" className={`w-[3px] flex-none ${line.changed ? "bg-[var(--role-green)]" : ""}`} />
       <span data-gutter="" className="w-12 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.at}</span>
       <span className="select-text">{line.spans ? line.spans.map((span, index) => <span key={index} className={span.cls ?? undefined}>{span.text}</span>) : line.text}</span>
     </div>
