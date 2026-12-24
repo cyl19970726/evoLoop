@@ -8,9 +8,9 @@ import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
-import { resourceFits, sceneFits } from "./shapes";
+import { branchesFit, resourceFits, sceneFits, sessionFits } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionBranch } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
@@ -494,6 +494,20 @@ export class Space {
       // Undoing writes files, and a pull request is asked of the agent: longer than a reading may take.
       const value = await this.deps.api.write<T>(projectPath(this.deps.info.projectId, path), body, 60_000);
       this.touched({ name: "ownSessions" }, 0);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** Making, retrying or taking up again a session of one's own: the answer is that session. */
+  async actOnSession(path: string, body: unknown): Promise<Reply<OwnSession>> {
+    const reply = await this.act<OwnSession>(path, body);
+    return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
+  }
+  /** Asked of the service each time: which of them are in use changes without a word. */
+  async branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
+    try {
+      const value = await this.deps.api.read<OwnSessionBranch[]>(projectPath(this.deps.info.projectId, `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`));
+      if (!branchesFit(value)) throw this.unfit("ownBranches");
       return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
