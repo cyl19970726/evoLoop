@@ -57,12 +57,15 @@ export class Outbox {
   private closed = false;
 
   constructor(private readonly deps: OutboxDeps) {
-    this.rows = deps.store.outgoing();
-    for (const row of this.rows) if (row.state === "sending") {
-      // The application ended in the middle of it.
+    // What was on its way when the application ended is settled and written down, and nobody is told: the one who would be is still being built,
+    // with this in it (`put` would call it). Whoever looks afterwards is given the state as it is then.
+    this.rows = deps.store.outgoing().map(row => {
+      if (row.state !== "sending") return row;
       const never = row.kind === "chat" && (row.request as ChatRequest).way === null;
-      this.put({ ...row, state: never ? "refused" : "unconfirmed", error: never ? notSent : null });
-    }
+      const settled: StoredOutgoing = { ...row, state: never ? "refused" : "unconfirmed", error: never ? notSent : null };
+      deps.store.putOutgoing(settled);
+      return settled;
+    });
   }
   /**
    * What is on its way stays written down as it is: with a `way` it may have gone out and its result is unknown at the next start, without one it was

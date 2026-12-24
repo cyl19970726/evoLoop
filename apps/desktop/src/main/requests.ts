@@ -31,7 +31,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "account.logout": input => client.logout(input.spaceId, input.discardUnsent),
     "account.dismissNotice": () => { client.dismissNotice(); return done; },
     "space.select": input => client.select(input.spaceId),
-    "link.retry": input => inSpace(input.spaceId, () => { client.retry(input.spaceId); return null; }),
+    "link.retry": async input => await client.retry(input.spaceId) ? done : { ok: false, error: gone },
     "network.back": () => { client.networkBack(); return done; },
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
