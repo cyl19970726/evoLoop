@@ -102,7 +102,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
-    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100), technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page } = await open(t, dist, scene(used));
     await toTask(page);
@@ -169,7 +169,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("what was seen, half typed, is there after leaving; what was typed of an earlier delivery is told", async t => {
-    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100), technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(used, { drafts: { [`words:${taskId}:${uuid(301)}:use`]: "上一版第三列不对" } }));
     await toTask(page);
@@ -320,6 +320,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
 
   await t.test("used with nothing written: the buttons take the press and show which box is wanted", async t => {
     const done = detail({ task: { id: taskId, title, state: "in_progress", owner: uuid(100), content: "做好了", currentRevisionId: "rev", version: 4 },
+      deliveries: [{ id: "d1", projectId: uuid(1), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(6), technicalResult: "passed", technicalEvidence: "跑过了", artifactRef: "repo:docs/export.md", artifactRevision: "1" }],
       completion: { boundary: "used", met: false, handedOver: { deliveryId: "d1", handedOverAt: at(7) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(done));
     await toTask(page);
