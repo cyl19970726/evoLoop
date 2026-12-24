@@ -303,3 +303,42 @@ test("not done while $(…) runs: x=$(sleep 3) stays at work until it finishes",
     assert.ok(s.told[1]![1] >= finished - 200, `done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
   } finally { await s.done(); }
 });
+
+
+test("the same under dash (Linux's /bin/sh): a shell killed with kill -9 leaves no \"Killed\" on the page", { skip: skip || (!existsSync("/bin/dash") && "no dash") }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { shellLaunch } = await import("../src/terminal/pty.ts");
+  const pty = loadPty() as { spawn(file: string, args: string[], options: object): { pid: number; onData(l: (d: string) => void): void; kill(s: string): void } };
+  for (const command of [null, "sleep 30"]) {
+    const launch = shellLaunch("/bin/zsh", command, "n0nce");
+    const p = pty.spawn("/bin/dash", launch.args, { cwd: tmpdir(), env: { HOME: tmpdir(), PATH: "/usr/bin:/bin", TERM: "xterm", ...launch.extraEnv } });
+    let out = "";
+    p.onData(d => { out += d; });
+    try {
+      await new Promise(r => setTimeout(r, 1500));
+      execFileSync("kill", ["-9", execFileSync("pgrep", ["-P", String(p.pid)]).toString().trim().split("\n")[0]!]);
+      assert.ok(await until(() => out.includes("evoloop-shell;n0nce;137"), 5000), "the holder told the shell's end");
+      const shown = out.replace(/\u001b\]777;[^\u0007]*\u0007/g, "");
+      for (const word of ["Killed", "trap", "evoloop"]) assert.ok(!shown.includes(word), `${command ?? "plain"}: the page shows ${JSON.stringify(word)}: ${JSON.stringify(shown.slice(-200))}`);
+    } finally { p.kill("SIGKILL"); }
+  }
+});
+
+test("bash whose settings leave a program in the shell's own group: done still comes once the line has finished", { skip }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "term-bash-"));
+  // bash keeps both of these in its own process group.
+  await writeFile(join(home, ".bashrc"), "(sleep 600 &)\nsleep 601 & disown\n");
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); }, { ...process.env, HOME: home, SHELL: "/bin/bash" });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", home, { operationId: "40000000-0000-4000-8000-000000000801", cols: 100, rows: 30 });
+    const got = collect();
+    const link = m.attach(projectId, t.id, got.a);
+    await new Promise(r => setTimeout(r, 2000));
+    link.input(Buffer.from("sleep 2; echo bash-$((40+2))\r"));
+    assert.ok(await until(() => got.got.out.includes("bash-42"), 8000), got.got.out.slice(-200));
+    assert.ok(await until(() => told.length === 2, 8000), `done never came: ${JSON.stringify(told)}`);
+    assert.deepEqual(told, [true, false]);
+  } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
+});

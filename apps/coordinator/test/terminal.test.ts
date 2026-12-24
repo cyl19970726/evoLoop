@@ -56,13 +56,13 @@ test("a re-run: the command goes in through the environment; only the marker wit
   // Always under a holding sh that outlives the shell and says when it exited, with this terminal's random string.
   const plain = shellLaunch("/bin/bash", null, "n");
   assert.equal(plain.file, "/bin/sh");
-  assert.match(plain.args[1]!, /^trap : INT QUIT; exec 3>&2 2>\/dev\/null; '\/bin\/bash' -l -i 2>&3 3>&-; .*evoloop-shell;n;.*exec \/bin\/sleep 86400$/, "Ctrl-C during a re-run does not take the holder down");
-  assert.equal(shellLaunch("/Users/a b/it's/zsh", null, "n").args[1]!.split(" -l -i")[0], `trap : INT QUIT; exec 3>&2 2>/dev/null; '/Users/a b/it'\\''s/zsh'`, "a path quoted as it is");
+  assert.match(plain.args[1]!, /^trap : INT QUIT; exec 3>&2 2>\/dev\/null; \(exec 2>&3 3>&-; exec '\/bin\/bash' -l -i\); .*evoloop-shell;n;.*exec \/bin\/sleep 86400$/, "Ctrl-C during a re-run does not take the holder down");
+  assert.equal(shellLaunch("/Users/a b/it's/zsh", null, "n").args[1]!.split(" -l -i")[0], `trap : INT QUIT; exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec '/Users/a b/it'\\''s/zsh'`, "a path quoted as it is");
   const rerun = shellLaunch("/opt/homebrew/bin/fish", "npm test -- login", "abc123");
   assert.deepEqual([rerun.file, rerun.extraEnv], ["/bin/sh", { EVOLOOP_RUN: "npm test -- login" }]);
-  assert.match(rerun.args[1]!, /^trap : INT QUIT; exec 3>&2 2>\/dev\/null; '\/bin\/zsh' -l -c /, "fish cannot run the wrapper: zsh does, then fish");
+  assert.match(rerun.args[1]!, /^trap : INT QUIT; exec 3>&2 2>\/dev\/null; \(exec 2>&3 3>&-; exec '\/bin\/zsh' -l -c /, "fish cannot run the wrapper: zsh does, then fish");
   assert.ok(!rerun.args[1]!.includes("npm test"), "never in the script's text");
-  assert.match(rerun.args[1]!, /exec "\/opt\/homebrew\/bin\/fish" -l -i' 2>&3 3>&-; /);
+  assert.match(rerun.args[1]!, /exec "\/opt\/homebrew\/bin\/fish" -l -i'\); /);
   assert.equal(shellEndMarker("x\u001b]777;evoloop-shell;abc123;3\u0007", "abc123"), 3);
   assert.equal(shellEndMarker("x\u001b]777;evoloop-shell;guessed;0\u0007", "abc123"), null);
   assert.equal(exitMarker("x\u001b]777;evoloop-exit;abc123;7\u0007", "abc123"), 7);

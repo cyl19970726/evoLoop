@@ -271,3 +271,18 @@ test("a program's name is its executable's file name, not a title it set or its 
     assert.equal(names.get(child.pid!), basename(process.execPath));
   } finally { child.kill("SIGKILL"); }
 });
+
+test("idle: what else is in the shell's group counts only when it started with the line or after", async () => {
+  const { shellIdle } = await import("../src/terminal/processes.ts");
+  // ps -o pid,pgid,tpgid,stat,lstart, as run in UTC.
+  const ps = (...rows: string[]) => async () => rows.join("\n");
+  const line = Date.UTC(2026, 11, 24, 10, 0, 30);
+  const shell = "100 100 100 Ss+ Thu Dec 24 10:00:00 2026";
+  assert.equal(await shellIdle(100, line, ps(shell)), true, "alone at its prompt");
+  assert.equal(await shellIdle(100, line, ps(shell, "120 100 100 S+ Thu Dec 24 10:00:01 2026")), true, "a program its settings left there");
+  assert.equal(await shellIdle(100, line, ps(shell, "130 100 100 S+ Thu Dec 24 10:00:31 2026")), false, "x=$(sleep 3), started after the line");
+  assert.equal(await shellIdle(100, line, ps(shell, "131 100 100 S+ Thu Dec 24 10:00:30 2026")), false, "started in the line's second");
+  assert.equal(await shellIdle(100, line, ps("100 100 140 Ss Thu Dec 24 10:00:00 2026", "140 140 140 S+ Thu Dec 24 10:00:31 2026")), false, "a command in front");
+  assert.equal(await shellIdle(100, line, ps("100 100 100 Rs+ Thu Dec 24 10:00:00 2026")), false, "a loop of its own");
+  assert.equal(await shellIdle(100, line, ps()), null, "cannot tell");
+});

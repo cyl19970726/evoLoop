@@ -40,14 +40,21 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
  * or the background has a group of its own, the foreground one then not the shell's). Not by any process's name: a re-run or a script runs in
  * a shell too, under the same name. null when it cannot be told.
  */
-export async function shellIdle(pid: number, exec: Run = run): Promise<boolean | null> {
-  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat="]).catch(() => "");
-  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 4);
+export async function shellIdle(pid: number, since: number, exec: Run = run): Promise<boolean | null> {
+  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,lstart="]).catch(() => "");
+  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 9);
   const shell = rows.find(p => Number(p[0]) === pid);
   if (!shell || !(Number(shell[2]) > 0)) return null;
   const group = shell[1];
   if (shell[2] !== group || !/^[SI]/.test(shell[3]!)) return false;
-  return !rows.some(p => p[1] === group && Number(p[0]) !== pid);
+  // What else is in its group counts only when it started with the line or after (start times are whole seconds): a program its settings
+  // left there before (bash keeps `(x &)` and `x & disown` of .bashrc in the shell's own group) is not that line's work, and never holds
+  // "done" back for good. Its start unreadable: counted.
+  return !rows.some(p => {
+    if (p[1] !== group || Number(p[0]) === pid) return false;
+    const started = startTimeOf(p[4]!, p[5]!, p[6]!, p[7]!, p[8]!);
+    return started === null || Date.parse(started) >= since - 1000;
+  });
 }
 
 /**

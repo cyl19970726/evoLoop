@@ -75,9 +75,10 @@ export function shellLaunch(shell: string | undefined, command: string | null, n
   // 131) is reported, the terminal stays. The command runs in a subshell, where the default is back, so a loop the shell runs itself stops
   // too (a `cd` in it no longer carries into the shell that follows). An interactive shell takes a process group of its own, so this only
   // matters for a re-run.
-  // The holder's own messages go nowhere: when the shell is killed (kill -9) it would print "Killed: 9" with this whole script, its random
-  // string included, onto the page. The shell keeps the terminal's stderr (fd 3 while it starts).
-  const hold = (inner: string) => `trap : INT QUIT; exec 3>&2 2>/dev/null; ${inner} 2>&3 3>&-; __evoloop_s=$?; printf '\\033]777;evoloop-shell;${nonce};%d\\007' "$__evoloop_s"; exec /bin/sleep 86400`;
+  // The holder's own messages go nowhere: when the shell is killed (kill -9) it would print "Killed: 9" (bash: with this whole script, its
+  // random string included) onto the page. The shell gets the terminal's stderr back in a subshell that then becomes it: dash applies a
+  // command's own redirections in the holder before it forks and waits with them in place, so `inner 2>&3` would let dash's report through.
+  const hold = (inner: string) => `trap : INT QUIT; exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec ${inner}); __evoloop_s=$?; printf '\\033]777;evoloop-shell;${nonce};%d\\007' "$__evoloop_s"; exec /bin/sleep 86400`;
   if (command === null) return { file: "/bin/sh", args: ["-c", hold(`${quoted(owner)} -l -i`)], extraEnv: {} };
   const driver = POSIX_SHELLS.has(basename(owner)) ? owner : "/bin/zsh";
   const script = `trap : INT QUIT; (trap - INT QUIT; eval "$EVOLOOP_RUN"); __evoloop_e=$?; unset EVOLOOP_RUN; printf '\\n退出码 %d\\n\\033]777;evoloop-exit;${nonce};%d\\007' "$__evoloop_e" "$__evoloop_e"; exec ${JSON.stringify(owner)} -l -i`;

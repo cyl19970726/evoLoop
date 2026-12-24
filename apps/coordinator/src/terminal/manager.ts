@@ -24,7 +24,7 @@ export const SWEEP_MS = 30_000;
 export const WATCH_MS = 5_000;
 /** The most a line waits before it goes to the shell (for the scene to hear the owner is at work, and for a look at the processes). */
 export const BEFORE_LINE_MS = 200;
-/** The shell back in front this long: the owner is no longer at work in this terminal. */
+/** The shell idle this long (at two looks in a row): the owner is no longer at work in this terminal. */
 export const CALM_MS = 500;
 export const MAX_PER_SESSION = 8;
 /** An exited terminal keeps this much of its output (for its exit to be read), and is let go this long after it exited with nobody on it. */
@@ -56,12 +56,11 @@ export interface ManagerDeps {
   stillAllowed(projectId: string, sessionId: string, actorId: string): Promise<string | null>;
   /**
    * The session scene (S2): told the owner is at work in a terminal (true, before a line goes to the shell) and done (false, once the shell is
-   * back in front, or the terminal ends). Absent when there is no scene to tell.
+   * idle again at its prompt, or the terminal ends). Absent when there is no scene to tell.
    */
   activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
-  /** Whether a shell is in front on its terminal (its process group is the foreground one); null: cannot tell. Default: `ps`. */
-  /** Whether a shell is idle on its terminal, as at its prompt (see `shellIdle`); null: cannot tell. Default: `ps`. */
-  shellIdle?(shellPid: number): Promise<boolean | null>;
+  /** Whether a shell is idle on its terminal, as at its prompt, for a line typed at `since` (see `shellIdle`); null: cannot tell. Default: `ps`. */
+  shellIdle?(shellPid: number, since: number): Promise<boolean | null>;
   /** How often the owner's shell is looked at while the owner is at work (default 1 second; tests shorten it). */
   calmTickMs?: number;
   /** Programs' names (the executable's file name only). Default: /proc or lsof. */
@@ -86,10 +85,10 @@ interface Live {
   seen: Array<{ pid: number; startedAt: string }>;
   /** Lines go to the shell one after another through this, each after its wait. */
   chain: Promise<void>;
-  /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
+  /** The scene was told the owner is at work here, and not yet that they are done; the shell has been idle since `calmSince`; the last line came at `lineAt`. */
   active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
   /** The shell's first prompt has been seen (idle, output quiet); and when output last came. Before that nothing counts as done. */
-  prompted: boolean; lastOutputAt: number;
+  prompted: boolean; lastOutputAt: number; lineAt: number;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
 }
@@ -159,7 +158,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, prompted: false, lastOutputAt: Date.now() };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now() };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -362,10 +361,10 @@ export class TerminalManager {
       } catch (error) { this.deps.onError(error, `terminal ${live.id} sweep`); }
     }
   }
-  /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be back in front. */
+  /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be idle again. */
   private async atWork(live: Live): Promise<void> {
     if (!this.deps.activity || live.state !== "open") return;
-    live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
+    live.calmSince = null; live.lineAt = Date.now();   // another line: the owner is at work again, whatever was seen before
     if (live.active) return;
     live.active = true;
     live.calmTimer ??= setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
@@ -384,7 +383,7 @@ export class TerminalManager {
     live.checking = true;
     void (async () => {
       if (live.inner === null) await this.look(live).catch(() => {});
-      const idle = live.inner === null ? null : await (this.deps.shellIdle ?? shellIdle)(live.inner).catch(() => null);
+      const idle = live.inner === null ? null : await (this.deps.shellIdle ?? shellIdle)(live.inner, live.lineAt).catch(() => null);
       if (!live.active || live.state !== "open") return;
       if (idle !== true) { live.calmSince = null; return; }
       // The first prompt: idle with the output quiet. From the next look on, idle counts.
