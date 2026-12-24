@@ -9,11 +9,15 @@ export class DraftBox {
   private value = "";
   /** The person was faster than the reading of what was there before. */
   private typed = false;
+  /** What was there before has been read, or written over. */
+  private known = false;
   private readonly listeners = new Set<() => void>();
   constructor(private readonly spaceId: string, private readonly key: string) {}
   private get name(): string { return `${this.spaceId}:${this.key}`; }
 
   readonly text = (): string => this.value;
+  /** Undefined until it is known: for what is changed in parts, and would lose the parts not read yet. */
+  readonly kept = (): string | undefined => this.known ? this.value : undefined;
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     DraftBox.boxes.set(this.name, this);
@@ -24,5 +28,5 @@ export class DraftBox {
   /** The main process has it before this returns: the application may be quit right after. It decides when to write to the disk. */
   readonly type = (text: string): void => { this.show(text); void ask("draft.write", { spaceId: this.spaceId, key: this.key, text }); };
   show(text: string): void { this.typed = true; this.put(text); }
-  private put(text: string): void { if (this.value === text) return; this.value = text; for (const listener of this.listeners) listener(); }
+  private put(text: string): void { if (this.known && this.value === text) return; this.known = true; this.value = text; for (const listener of this.listeners) listener(); }
 }

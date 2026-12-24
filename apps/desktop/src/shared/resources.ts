@@ -9,7 +9,9 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
+import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
+import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
@@ -37,6 +39,13 @@ export interface ResourceTypes {
   /** One page, in the order of the random IDs: not the newest. `nextCursor` not null: there are more than these. */
   tasks: Page<Task>;
   task: TaskDetail;
+  /** Which Session has the Task. `id` is the Task's. `assignment` null: it was given to none. */
+  taskAssignment: { assignment: TaskSessionAssignment | null };
+  /**
+   * The pull requests its Deliveries name, as the service last read them from their host (`fetchedAt`, `stale`). `id` is the Task's. A merge or a check there is no event
+   * here: a page that shows them asks again (`resource.refresh`), at most every 15 seconds, the service does not read more often itself.
+   */
+  taskPullRequests: PullRequestsView;
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
@@ -58,7 +67,16 @@ export interface ResourceTypes {
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
-  me: { mayRelease: boolean; mayMessage: boolean };
+  me: { mayRelease: boolean; mayMessage: boolean;
+    /** Who is signed in, as `consumer` and `liveUse.plan.by` write it. Missing in a copy from before it was read. */
+    actorId?: string;
+    /** What the service takes it for. Null: it does not say. */
+    identityKind?: "human" | "agent" | null;
+    /**
+     * Whether it may record what it saw of a Delivery at all. Whether of this one is for the Task to say: its `consumer` is this `actorId`, and with
+     * `human_required` a human. Null, or missing in an older copy: not known, so there is no button.
+     */
+    mayAccept?: boolean | null };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */
@@ -69,7 +87,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskPullRequests", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

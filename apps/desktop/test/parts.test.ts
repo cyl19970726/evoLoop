@@ -6,7 +6,7 @@ import test from "node:test";
 import { projectObjectTypes, type StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { ChatView, Snapshot } from "../src/shared/bridge";
 import { applyChat } from "../src/shared/chat";
-import { listNames, objectNames, refKey } from "../src/shared/resources";
+import { listNames, objectNames, refKey, type ResourceTypes } from "../src/shared/resources";
 import { externalAddress, parseTopic, requestHandler } from "../src/main/requests";
 import { Link } from "../src/main/link";
 import type { Api } from "../src/main/api";
@@ -35,7 +35,7 @@ test("every kind of object the service reports makes something stale that a page
   const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`];
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
-    task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
+    task: [`task:${uuid(1)}`, `taskAssignment:${uuid(1)}`, `taskPullRequests:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:", "goalMap:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [...of(1), "team:"],
     message: of(2), direct_input: of(2), run: of(2), seat: [`seat:${uuid(1)}`, "team:"],
   });
@@ -122,10 +122,16 @@ test("trying again: 1, 2, 4 seconds, then every 5 while somebody looks and every
   link.stop();
 });
 
-test("the release button is for those the service lets release", async () => {
-  const me = (more: object) => sources.me.read({ read: async () => ({ principal: { actorId: "a", projectIds: [uuid(1)], permissions: ["session"], identityKind: "human", ...more } }) } as unknown as Api, uuid(1), "");
-  assert.deepEqual(await me({}), { mayRelease: true, mayMessage: true });
-  assert.deepEqual(await me({ identityKind: "agent", decisions: true }), { mayRelease: true, mayMessage: true });
-  for (const other of [{ identityKind: "agent" }, { actorId: "worker-1" }]) assert.deepEqual(await me(other), { mayRelease: false, mayMessage: true });
-  for (const other of [{ permissions: ["task"] }, { projectIds: [uuid(2)] }]) assert.deepEqual(await me(other), { mayRelease: false, mayMessage: false });
+test("what this identity may do: release, speak, accept; what the service does not say is not known", async () => {
+  const me = async (more: object) => await sources.me.read({ read: async () => ({ principal: { actorId: "a", projectIds: [uuid(1)], permissions: ["session"], identityKind: "human", ...more } }) } as unknown as Api, uuid(1), "") as ResourceTypes["me"];
+  const buttons = async (more: object) => { const { mayRelease, mayMessage } = await me(more); return { mayRelease, mayMessage }; };
+  assert.deepEqual(await buttons({}), { mayRelease: true, mayMessage: true });
+  assert.deepEqual(await buttons({ identityKind: "agent", decisions: true }), { mayRelease: true, mayMessage: true });
+  for (const other of [{ identityKind: "agent" }, { actorId: "worker-1" }]) assert.deepEqual(await buttons(other), { mayRelease: false, mayMessage: true });
+  for (const other of [{ permissions: ["task"] }, { projectIds: [uuid(2)] }]) assert.deepEqual(await buttons(other), { mayRelease: false, mayMessage: false });
+  const accept = async (more: object) => { const { actorId, identityKind, mayAccept } = await me({ permissions: ["task"], ...more }); return [actorId, identityKind, mayAccept]; };
+  assert.deepEqual(await accept({}), ["a", "human", true]);
+  assert.deepEqual(await accept({ identityKind: undefined }), ["a", null, null]);
+  assert.deepEqual(await accept({ permissions: ["session"], identityKind: undefined }), ["a", null, false]);
+  assert.deepEqual(await accept({ projectIds: [uuid(2)] }), ["a", "human", false]);
 });
