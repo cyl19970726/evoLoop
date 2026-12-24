@@ -1,7 +1,7 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { Check, ChevronDown, ChevronRight, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Redo2, Undo2, X } from "lucide-react";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -133,12 +133,17 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
 
 const why = { mixed: "这一轮里终端也在用，分不清是谁改的", later: "这一轮结束后又被改过" } as const;
 /** The check, 撤销本轮 and 提交并创建 PR. */
+/** What was undone in each Session and can still be put back, while the window lives: leaving the tab or the Session does not lose 恢复. */
+interface Undone { undoId: string; tree: string; files: number; turnId: string }
+const putAway = new Map<string, Undone>();
+
 function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null }) {
   const io = useIO();
   const check = io.useRead("scene.processes", {}).data?.check ?? null;
   const [asked, setAsked] = useState<Extract<SceneUndo, { available: true }> & { tree: string } | null>(null);
   const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
-  const [undone, setUndone] = useState<{ undoId: string; tree: string; files: number } | null>(null);
+  const [undone, keepUndone] = useState<Undone | null>(() => putAway.get(props.sessionId) ?? null);
+  const setUndone = (next: Undone | null) => { if (next) putAway.set(props.sessionId, next); else putAway.delete(props.sessionId); keepUndone(next); };
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -148,17 +153,22 @@ function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null })
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
   const doUndo = async (turnId: string, tree: string, also: string[]) => {
     const result = await run(() => io.undo({ turnId, expectedTree: tree, include: also }));
-    if (!refused(result)) { setUndone(result); setAsked(null); }
+    if (!refused(result)) { setUndone({ ...result, turnId }); setAsked(null); }
   };
   const press = () => {
     if (!undo || !data?.tree) return;
-    setUndone(null);
     // Some of it will stay: said before, not after.
     if (undo.kept.length) { setInclude(new Set()); setAsked({ ...undo, tree: data.tree }); }
     else void doUndo(undo.turnId, data.tree, []);
   };
 
-  if (!check && !undo && !canCommit && !undone && !trouble) return null;
+  // The next Turn takes 恢复 away: it is running, or it has ended and left other files than the undo did.
+  const moved = !!undone && (props.own?.activity === "working" || !!data?.tree && data.tree !== undone.tree && data.undo.available && data.undo.turnId !== undone.turnId);
+  useEffect(() => { if (moved) setUndone(null); });
+  const restorable = moved ? null : undone;
+  const restore = () => { if (restorable) void run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })).then(result => { if (!result) setUndone(null); }); };
+
+  if (!check && !undo && !canCommit && !restorable && !trouble) return null;
   return (
     <div className="flex-none border-t border-border">
       {trouble && <p role="alert" className="px-4 pt-2 text-small text-warning">{trouble}</p>}
@@ -182,15 +192,15 @@ function Foot({ props, data }: { props: SceneProps; data: SceneChanges | null })
         </div>
       )}
       <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
-        {undone ? <span role="status" className="flex items-center gap-2 text-small">已撤销本轮的 {undone.files} 个文件
-            <Button variant="link" disabled={busy} onClick={() => void run(() => io.restore({ undoId: undone.undoId, expectedTree: undone.tree })).then(result => { if (!result) setUndone(null); })}>反悔</Button></span>
+        {restorable ? <span role="status" className="text-small">已撤销本轮的 {restorable.files} 个文件</span>
           : check && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
               {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-done" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
               <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
               <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
             </span>}
         <span className="flex-1" />
-        {undo && <Button variant="secondary" size="compact" disabled={busy} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
+        {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={restore}><Redo2 aria-hidden="true" />恢复</Button>
+          : undo && <Button variant="secondary" size="compact" disabled={busy} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
         {canCommit && <Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) setSent(true); })}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button>}
       </div>
     </div>

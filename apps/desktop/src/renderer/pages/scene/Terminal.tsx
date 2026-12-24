@@ -20,6 +20,9 @@ const controls = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|
 export const plain = (output: string): string[] =>
   output.replace(controls, "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map(line => line.slice(line.lastIndexOf("\r") + 1));
 
+/** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
+export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
+
 interface Line { at: number; text: string }
 const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
@@ -210,7 +213,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {trouble && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble}</p>}
-        {command && <Output props={props} command={command} again={terminals ? () => void open(command.command) : null} />}
+        {command && <Output props={props} command={command} again={terminals && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {terminals && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">

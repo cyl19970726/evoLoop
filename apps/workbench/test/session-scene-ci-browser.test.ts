@@ -156,7 +156,7 @@ test("changes: what is being written about does not move; the newer ones come wh
   await page.getByText("rewritten").waitFor();
 });
 
-test("changes: the check, 撤销本轮 with what will stay said first, 反悔, and 提交并创建 PR", { skip, timeout: 60_000 }, async t => {
+test("changes: the check, 撤销本轮 with what will stay said first, 恢复 until the next Turn, and 提交并创建 PR", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { available: true, turnId: "turn-1", files: 2, kept: [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }] } }) }));
   await page.getByText("检查通过").waitFor();
   await page.getByRole("button", { name: "撤销本轮" }).click();
@@ -167,9 +167,23 @@ test("changes: the check, 撤销本轮 with what will stay said first, 反悔, a
   await asked.getByRole("button", { name: "撤销", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "已撤销本轮的 2 个文件" }).waitFor();
   assert.deepEqual(await calls(page, "undo"), [[{ turnId: "turn-1", expectedTree: "tree-1", include: ["a.ts"] }]]);
-  await page.getByRole("button", { name: "反悔" }).click();
+  // 恢复 stands where 撤销本轮 did, and is still there after looking elsewhere.
+  const restore = page.getByRole("button", { name: "恢复" });
+  await restore.waitFor();
+  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).count(), 0);
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.getByRole("tab", { name: "改动" }).click();
+  await restore.click();
   await until(async () => (await calls(page, "restore")).length === 1, "not restored");
   assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u1", expectedTree: "after" }]);
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  // Nothing named: what cannot be told apart stays.
+  await asked.getByRole("button", { name: "撤销", exact: true }).click();
+  await restore.waitFor();
+  assert.deepEqual((await calls(page, "undo")).at(-1), [{ turnId: "turn-1", expectedTree: "tree-1", include: [] }]);
+  // The next Turn begins.
+  await page.evaluate((next: unknown) => (window as any).h.setProps({ own: next }), { ...own, activity: "working" });
+  await restore.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "提交并创建 PR" }).click();
   await page.getByRole("button", { name: "已经让它去做" }).waitFor();
 });
@@ -202,6 +216,10 @@ test("terminal: what the agent ran, its output to point at, 重跑, and one of t
   await left.getByRole("button", { name: /npm test -- login.*没过/s }).waitFor();
   await left.getByRole("button", { name: /开发服务.*:5173/s }).waitFor();
   assert.equal(await left.getByText("自己起的").count(), 0);
+  // More than one line cannot be typed for the person: no 重跑 for it.
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, commands: [...processes.commands, { ...processes.commands[0], entryId: "e2", command: "cat <<'X'\nline\nX", nativeItemId: "n2" }] });
+  await page.getByRole("button", { name: "重跑" }).waitFor({ state: "detached" });
+  await left.getByRole("button", { name: /npm test -- login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   await output.getByText("✓ 390 宽，按钮不超出").waitFor();
   await page.getByText("只有末尾的部分").waitFor();
