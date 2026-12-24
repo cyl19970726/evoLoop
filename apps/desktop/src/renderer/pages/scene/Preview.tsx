@@ -21,8 +21,12 @@ const drawn = () => new Promise<void>(done => requestAnimationFrame(() => reques
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
   const processes = useSteadyRead("scene.processes", {});
-  const services = (processes.data?.services ?? []).filter(service => service.by === "session");
-  const shownPort = port ?? services[0]?.port ?? null;
+  // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
+  const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
+  const last = useRef<number | null>(null);
+  const shownPort = port ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? null);
+  last.current = shownPort;
+  const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
   const [width, setWidth] = useState<number | null>(390);
   const [state, setState] = useState<PreviewState | null>(null);
@@ -33,6 +37,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [hover, setHover] = useState<PickedElement | null>(null);
   const [picked, setPicked] = useState<{ element: PickedElement; pointed: ReturnType<typeof pointedFromElement> } | null>(null);
   const [menu, openMenu] = useFloating();
+  const [which, openWhich] = useFloating();
+  const [elsewhere, setElsewhere] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
@@ -165,6 +171,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const go = () => {
     const to = readAddress(address, shownPort ?? 0);
     setTyped(null);
+    // What cannot be read as a place here is another machine's: said, not silently put back.
+    setElsewhere(!to && !!address.trim());
     if (!to || !to.port) return;
     setPort(to.port);
     preview?.go(to);
@@ -178,9 +186,27 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
       <div className="flex h-11 flex-none items-center gap-1.5 border-b border-border px-2.5">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
-        <input aria-label="地址" value={address} spellCheck={false} disabled={picking} onChange={event => setTyped(event.target.value)} onBlur={() => setTyped(null)}
+        <input aria-label="地址" value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
           className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+        {(services.length > 1 || fromTerminal) && (
+          <DropdownMenu open={which} onOpenChange={openWhich}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="看哪个服务" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
+                {fromTerminal ? "终端里开的" : "服务"}<ChevronDown size={12} aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[240px]">
+              {services.map(service => (
+                <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
+                  <span className="flex-none font-mono">:{service.port}</span><span className="min-w-0 flex-1 truncate">{service.name}</span>
+                  {service.by === "terminal" && <span className="flex-none text-text-secondary">终端里开的</span>}
+                  {service.port === shownPort && <Check size={13} className="flex-none" aria-label="已选" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
@@ -197,6 +223,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         </DropdownMenu>
         <Button variant={picking ? "primary" : "secondary"} size="compact" aria-pressed={picking} disabled={shownPort === null} onClick={() => void pick()}><MousePointer2 aria-hidden="true" />选取元素</Button>
       </div>
+      {elsewhere && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">只能看这个会话在本机开的服务。</p>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
         <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">

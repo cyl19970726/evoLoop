@@ -842,6 +842,44 @@ test("terminal and preview: a list, an output and a page that failed are tried a
   await until(async () => (await calls(page, "reload")).length > reloads, "the page was not tried again");
 });
 
+test("preview: the agent's services come first, then those started in the terminal, marked so; the one shown does not give way", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [...processes.services].reverse() } }));
+  const address = page.getByRole("textbox", { name: "地址" }), which = page.getByRole("button", { name: "看哪个服务" });
+  await until(async () => await address.inputValue() === "localhost:5173/", "the agent's was not the one shown");
+  assert.equal((await which.textContent())!.trim(), "服务");
+  await which.click();
+  await page.getByRole("menuitem").first().waitFor();
+  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), [":5173开发服务", ":9999自己起的终端里开的"]);
+  await page.getByRole("menuitem", { name: /9999/ }).click();
+  await until(async () => (await calls(page, "go")).length === 1, "not gone there");
+  assert.deepEqual((await calls(page, "go"))[0], [{ port: 9999, path: "/" }]);
+  assert.equal(await address.inputValue(), "localhost:9999/");
+  assert.equal((await which.textContent())!.trim(), "终端里开的");
+
+  // Only one, started in the terminal: shown straight away and said to be; one of the agent's appearing later does not take its place.
+  const own_ = processes.services[1]!;
+  const alone = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [own_] } }));
+  await until(async () => (await calls(alone, "show")).length > 0, "never shown");
+  assert.equal(((await calls(alone, "show"))[0] as any)[0].port, 9999);
+  assert.equal((await alone.getByRole("button", { name: "看哪个服务" }).textContent())!.trim(), "终端里开的");
+  await alone.evaluate((next: unknown) => (window as any).h.set("processes", next), processes);
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await alone.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:9999/");
+});
+
+test("preview: an address of another machine is refused in words", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  const address = page.getByRole("textbox", { name: "地址" }), refused = page.getByRole("alert").filter({ hasText: "只能看这个会话在本机开的服务。" });
+  await until(async () => await address.inputValue() === "localhost:5173/", "not shown");
+  await address.fill("https://example.com/login");
+  await address.press("Enter");
+  await refused.waitFor();
+  assert.equal(await address.inputValue(), "localhost:5173/");
+  assert.equal((await calls(page, "go")).length, 0);
+  await address.fill("/a");
+  await refused.waitFor({ state: "detached" });
+});
+
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }));
   await until(async () => (await calls(page, "show")).length > 0, "never shown");
