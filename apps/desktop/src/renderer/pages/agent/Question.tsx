@@ -14,6 +14,7 @@ import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { askSaidNote, askSayKey, askSentKey, askWordsKey, fateOfWords, going, keptThenSent } from "../task/kept";
 import { tellLost, useKept, useStanding } from "../task/send";
+import { unsureWords } from "../task/kept";
 import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
 import { useSettles } from "./settle";
@@ -216,7 +217,7 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
     setOpen(false);
     if (fate === "said") { setOutcome("说给它了"); keep(null); return; }
     // Not to be put back where one press would say it again: it is told, with the words.
-    void tellLost(spaceId, askSayKey(asked), { line: "一个问题上跟它说的话，不知道发出去没有，到对话里看一眼", words: text }).then(told => { if (told) keep(null); });
+    void tellLost(spaceId, askSayKey(asked), { line: `一个问题上跟它说的话，${unsureWords}，到对话里看一眼`, words: text }).then(told => { if (told) keep(null); });
   });
   const send = async (event: FormEvent) => {
     event.preventDefault();

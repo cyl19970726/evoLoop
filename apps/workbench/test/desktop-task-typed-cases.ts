@@ -620,3 +620,20 @@ test("many notes are one line until asked for, and never cover what is being don
   }
   assert.equal(await page.getByRole("alert").filter({ hasText: "写了一半的话没发出去：任务取消了" }).count(), 1);
 });
+
+test("the one line does not call unsent what may have got there", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const unsent = { line: "任务“甲”上写了一半的话没发出去：任务取消了", words: "没发的" };
+  const unsure = { line: "任务“乙”上说的话，不知道发出去没有，到对话里看一眼", words: "可能到了的" };
+  const { page } = await open(t, dist, scene(detail(), { drafts: { "task-lost:1": JSON.stringify(unsent), "task-lost:2": JSON.stringify(unsure) } }));
+  const line = page.getByRole("button", { name: "有 2 段话要你看一下" });
+  await line.waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByRole("button", { name: /没发出去/ }).count(), 0);
+  await line.click();
+  const list = page.getByRole("list", { name: "要你看一下的话" });
+  assert.equal(await list.getByRole("listitem").count(), 2);
+  await list.getByRole("listitem").filter({ hasText: "不知道发出去没有" }).getByRole("button", { name: "知道了" }).click();
+  // Down to the one that was not sent: it is said whole, as it is.
+  await page.getByRole("alert").filter({ hasText: unsent.line }).waitFor({ timeout: 5_000 });
+});
