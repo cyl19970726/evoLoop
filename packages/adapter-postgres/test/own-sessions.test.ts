@@ -19,6 +19,7 @@ import { PostgresUnitOfWork } from "../src/index.ts";
 import { liveOwnSessions } from "../src/own-sessions.ts";
 import { PgSeats } from "../src/seats.ts";
 import { readWorkBoard } from "../src/work-board.ts";
+import { workingState } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
@@ -195,6 +196,21 @@ test("ending loses nothing: a later change is seen again, discarded work is kept
   assert.notEqual(git(repository, "branch", "--list", view.branch!), "");
   const kept = git(repository, "-c", "core.quotepath=false", "ls-tree", "--name-only", `refs/evoloop/discarded/${view.id}`);
   assert.deepEqual(kept.split("\n").sort(), ["README.md", "新文件.txt"]);
+});
+
+test("an edit of the same size in the same second as the index is seen", async () => {
+  const tree = join(directory, "racy");
+  git(directory, "clone", join(directory, "origin.git"), "racy");
+  // Start right after a second turns, so both writes and the index fall within it.
+  await new Promise(resolve => setTimeout(resolve, 1010 - Date.now() % 1000));
+  writeFileSync(join(tree, "README.md"), "甲\n");
+  git(tree, "add", "-A");
+  git(tree, "commit", "-m", "甲");
+  writeFileSync(join(tree, "README.md"), "乙\n");
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const state = await workingState(tree);
+  assert.equal(state.changes.files, 1);
+  assert.equal(git(tree, "show", `${state.tree}:README.md`), "乙");
 });
 
 test("own Sessions and their Role stay out of the team's lists, and its trial coming due blocks nobody", async () => {

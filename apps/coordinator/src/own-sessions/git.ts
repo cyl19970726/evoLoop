@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, rmdir } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, rmdir, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnSessionBranch, OwnSessionChanges, OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
@@ -119,9 +119,14 @@ export async function workingState(cwd: string): Promise<WorkingState> {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-index-"));
   try {
     const index = join(directory, "index"), env = { GIT_INDEX_FILE: index };
-    // The worktree's index, so that unchanged files are not read again.
+    // The worktree's index, so that unchanged files are not read again. The copy keeps the index's own time: git reads a file
+    // again when it is not older than the index, and a newer time on the copy would hide an edit of the same size and second.
     const real = await line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-    await copyFile(real, index).catch(() => git(cwd, ["read-tree", "HEAD"], { env }));
+    try {
+      const written = await stat(real);
+      await copyFile(real, index);
+      await utimes(index, written.atime, Math.floor(written.mtimeMs / 1000));
+    } catch { await git(cwd, ["read-tree", "HEAD"], { env }); }
     await git(cwd, ["add", "--all"], { env, timeoutMs: 120_000 });
     const tree = (await git(cwd, ["write-tree"], { env })).trim();
     const head = await line(cwd, ["rev-parse", "HEAD"]);
