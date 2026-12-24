@@ -271,15 +271,14 @@ export class SceneService implements TurnStarts {
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
-    let all: SceneRunning[];
+    let all: SceneRunning[]; const settling = place.marks.doings.settling(Date.now());
     try {
-      const settling = place.marks.doings.settling(Date.now());
       all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
       if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
       place.unclear = null;
     } catch (error) {
       // Not known is not the same as nothing: said as such, and looked at again.
-      const why = words(error); if (place.unclear !== why && !(error instanceof Unclear)) this.deps.note(`what still runs could not be told: ${why}`); place.unclear = why;
+      const why = words(error); if (place.unclear !== why && !settling) this.deps.note(`what still runs could not be told: ${why}`); place.unclear = why;
       this.lookAgain(projectId, sessionId);
       return { services: [], reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看" };
     }

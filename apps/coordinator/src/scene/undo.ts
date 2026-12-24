@@ -35,7 +35,12 @@ export async function plan(shadow: Shadow, base: string, wanted: Change[], now: 
   const theirs = await shadow.withChanges(base, wanted.map(c => ({ path: c.path, before: c.after, after: c.before })));
   const merged = await shadow.plain(["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "-X", "no-renames", `--merge-base=${base}`, now, theirs], { answers: [0, 1] });
   const [tree, ...conflicts] = fields(merged.text), later = new Set(conflicts.filter(Boolean)), by = new Map(wanted.map(c => [c.path, c]));
-  let changes = (await shadow.changes(now, tree!)).filter(c => by.has(c.path) && !later.has(c.path));
+  // A file in the place of a directory, or the other way round: the merge gives it another name (`dir~…`), and only that name is told.
+  for (const conflict of [...later]) if (!by.has(conflict)) for (const path of by.keys()) if (conflict.startsWith(`${path}~`)) later.add(path);
+  const differing = (await shadow.changes(now, tree!)).filter(c => by.has(c.path));
+  // Whatever a merge says, only what the Turn left is taken away.
+  for (const change of differing) if (!change.after && !alike(change.before, by.get(change.path)!.after)) later.add(change.path);
+  let changes = differing.filter(c => !later.has(c.path));
   // Something no copy knows of stands where a file is to come back.
   const going = new Set(changes.filter(c => !c.after).map(c => c.path));
   for (const change of changes) if (!change.before && !await free(shadow.worktree, change.path, going)) later.add(change.path);
@@ -140,8 +145,9 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
   const all = (await shadow.changes(start.tree, end.tree)).map((c): Change => ({ path: c.path, before: c.before && { ...c.before, perm: list?.get(c.path)?.mode }, after: c.after && { ...c.after, perm: end.perms?.[c.path] } }));
   const mixed = await mixedPaths(shadow, turn.marks), older = await maybeOlder(shadow, start, list, all), without = new Set([...start.altered, ...end.altered, ...now.altered, ...now.unsaved.map(f => f.path)]);
   const pairs = await moves(shadow, start.tree, end.tree, all, list), excluded = new Set(exclude);
-  for (let size = -1; excluded.size !== size;) { size = excluded.size; for (const { from, to } of pairs) if (excluded.has(from) || excluded.has(to)) { excluded.add(from); excluded.add(to); } }
-  const wanted = all.filter(change => {
+  const both = () => { for (let size = -1; excluded.size !== size;) { size = excluded.size; for (const { from, to } of pairs) if (excluded.has(from) || excluded.has(to)) { excluded.add(from); excluded.add(to); } } };
+  both();
+  let wanted = all.filter(change => {
     const { path } = change;
     if (excluded.has(path)) return false;
     if (kept.has(path)) return false;
@@ -149,25 +155,32 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
     if (mixed.has(path) && !named.has(path)) { kept.set(path, "mixed"); return false; }
     return true;
   });
-  const merged = await plan(shadow, end.tree, wanted, now.tree);
-  // What cannot come back because a file that was taken off the list is in its way, or the other way round, stays for the same reason.
-  const off = [...excluded];
-  for (const path of merged.later) if (off.some(one => path.startsWith(`${one}/`) || one.startsWith(`${path}/`))) excluded.add(path); else kept.set(path, "later");
-  // A file that only moved, also over another one: it stays in its new place when its old one is not filled again.
-  const back = new Set(merged.changes.map(c => c.path)), lost = all.filter(c => c.before && !back.has(c.path));
-  const stay = new Map<string, SceneKept["why"]>();
-  const identical = await identity(shadow.worktree);
-  if (lost.length) for (const change of merged.changes) if (change.before) {
-    const info = await entryAt(shadow.worktree, change.path), same = info && all.find(c => { const old = c.before && list?.get(c.path); return !!old && identical(old, info); });
-    // The file itself, or one with the same content.
-    const from = info && info.size > 0 && (same ? !back.has(same.path) && same : lost.find(c => c.before!.sha === change.before!.sha));
-    if (from && excluded.has(from.path)) excluded.add(change.path);
-    if (from) stay.set(change.path, kept.get(from.path) ?? "later");
+  const identical = await identity(shadow.worktree), source = new Map(pairs.map(({ from, to }) => [to, from]));
+  // What stays may be in the way of something else, or be the old place of a file that moved on: then it is worked out again without it.
+  let merged: Awaited<ReturnType<typeof plan>>;
+  for (;;) {
+    merged = await plan(shadow, end.tree, wanted, now.tree);
+    // What cannot come back because a file that was taken off the list is in its way, or the other way round, stays for the same reason.
+    const off = [...excluded];
+    for (const path of merged.later) if (off.some(one => path.startsWith(`${one}/`) || one.startsWith(`${path}/`))) excluded.add(path); else kept.set(path, "later");
+    both();
+    // A file that only moved, also over another one: it stays in its new place when its old one is not filled again.
+    const back = new Set(merged.changes.map(c => c.path)), lost = all.filter(c => c.before && !back.has(c.path)), stay = new Set<string>();
+    for (const change of merged.changes) {
+      if (excluded.has(change.path)) { stay.add(change.path); continue; }
+      if (!lost.length || !change.before) continue;
+      const info = await entryAt(shadow.worktree, change.path), same = info && all.find(c => { const old = c.before && list?.get(c.path); return !!old && identical(old, info); });
+      // The file itself, one with the same content, or the one this was before it got its name.
+      const from = info && info.size > 0 && (same ? !back.has(same.path) && same : lost.find(c => c.before!.sha === change.before!.sha) ?? lost.find(c => c.path === source.get(change.path)));
+      if (!from) continue;
+      stay.add(change.path); if (excluded.has(from.path)) excluded.add(change.path); else kept.set(change.path, kept.get(from.path) ?? "later");
+    }
+    if (!stay.size) break;
+    wanted = wanted.filter(c => !stay.has(c.path));
   }
-  const changes = stay.size ? merged.changes.filter(c => !stay.has(c.path)) : merged.changes;
-  for (const [path, why] of stay) if (!excluded.has(path)) kept.set(path, why);
+  const { changes } = merged;
   const going = new Set(changes.map(c => c.path));
-  return { now: now.tree, result: stay.size ? await shadow.withChanges(now.tree, changes) : merged.result, changes, kept: [...kept].map(([path, why]) => ({ path, why })).sort((a, b) => a.path < b.path ? -1 : 1),
+  return { now: now.tree, result: merged.result, changes, kept: [...kept].map(([path, why]) => ({ path, why })).sort((a, b) => a.path < b.path ? -1 : 1),
     moved: pairs.filter(({ from, to }) => going.has(from) && going.has(to)), excluded: [...excluded].filter(path => !kept.has(path)).sort(), ...unlisted && older.size ? { unlisted } : {} };
 }
 
