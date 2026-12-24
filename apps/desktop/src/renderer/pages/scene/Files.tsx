@@ -8,6 +8,7 @@ import { columns, diffLines, type Placed } from "./diff";
 import { highlight, type Span } from "./highlight";
 import { useIO } from "./io";
 import { useLines, within, type Range } from "./lines";
+import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromFile, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
@@ -24,7 +25,7 @@ function Directory({ path, got }: { path: string; got(path: string, value: Scene
   return null;
 }
 
-function Tree({ chosen, choose, changed }: { chosen: string | null; choose(path: string): void; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null }) {
+function Tree({ chosen, choose, changed, untold }: { chosen: string | null; choose(path: string): void; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
   const [only, setOnly] = useState(true);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [read, setRead] = useState<Record<string, SceneTree | string | null>>({});
@@ -67,7 +68,7 @@ function Tree({ chosen, choose, changed }: { chosen: string | null; choose(path:
     <nav aria-label="文件" className="flex w-[212px] flex-none flex-col border-r border-border p-2">
       <div className="mb-2 flex rounded-[7px] border border-border p-0.5">{tab(changed ? `改过的 ${changed.length}` : "改过的", only, true)}{tab("全部", !only, false)}</div>
       {!only && ["", ...open].map(path => <Directory key={path} path={path} got={got} />)}
-      {only && changed?.length === 0 && <p className="px-2 py-1 text-small text-text-secondary">还没改过文件。</p>}
+      {only && (untold ?? (changed?.length === 0 ? "还没改过文件。" : null)) && <p role="status" className="px-2 py-1 text-small text-text-secondary">{untold ?? "还没改过文件。"}</p>}
       <Rows label="文件列表" items={nodes} keyOf={nodeKey} heightOf={nodeHeight} placeOf={nodePlace} render={render} />
     </nav>
   );
@@ -78,7 +79,7 @@ const lineHeight = () => 24, lineKey = (line: Line) => String(line.at), linePlac
 
 function View({ props, path, patch, showChanges }: { props: SceneProps; path: string; patch: { patch: string | null; change: "add" | "delete" | "update" | "rename" } | null; showChanges(path: string): void }) {
   const fresh = useIO().useRead("scene.file", { path });
-  const [pick, setPick] = useState<{ range: Range; on: NonNullable<typeof fresh.data>; pointed: ReturnType<typeof pointedFromFile> } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; on: NonNullable<typeof fresh.data>; pointed: ReturnType<typeof pointedFromFile>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === path && samePointed(pick.pointed, props.pointed);
   // The words do not move under a pick the person is writing about.
   const data = saying ? pick.on : fresh.data;
@@ -98,12 +99,13 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
     const coloured = colours?.of === text ? colours.lines : null;
     return text.replace(/\n$/, "").split("\n").map((words, index): Line => ({ at: index + 1, text: words, spans: coloured?.[index] ?? null, changed: changed.has(index + 1) }));
   }, [text, patch, colours]);
-  const width = useMemo(() => lines.reduce((widest, line) => Math.max(widest, columns(line.text)), 0), [lines]);
+  const { isCut, show, whole } = useWhole<number>();
+  const width = useMemo(() => lines.reduce((widest, line) => Math.max(widest, columns(whole.has(line.at) ? line.text : line.text.slice(0, lineLimit))), 0), [lines, whole]);
 
-  const { dragging, handlers } = useLines(range => {
+  const { dragging, handlers } = useLines((range, byNumber) => {
     if (!data) return;
     const pointed = pointedFromFile(path, range.from, lines.slice(range.from - 1, range.to).map(line => line.text));
-    setPick({ range: { ...range, group: path }, on: data, pointed });
+    setPick({ range: { ...range, group: path }, on: data, pointed, focus: byNumber });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);
@@ -111,10 +113,11 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
     <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
       <span aria-hidden="true" className={`w-[3px] flex-none ${line.changed ? "bg-[var(--role-green)]" : ""}`} />
       <span data-gutter="" className="w-12 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.at}</span>
-      <span className="select-text">{line.spans ? line.spans.map((span, index) => <span key={index} className={span.cls ?? undefined}>{span.text}</span>) : line.text}</span>
+      <span className="select-text">{isCut(line.at, line.text) ? line.text.slice(0, lineLimit) : line.spans ? line.spans.map((span, index) => <span key={index} className={span.cls ?? undefined}>{span.text}</span>) : line.text}</span>
+      {isCut(line.at, line.text) && <Rest length={line.text.length} show={() => show(line.at)} />}
     </div>
-  ), [chosen, path]);
-  const say = saying ? <div className="sticky left-0 pl-28"><SayBox props={props} /></div> : null;
+  ), [chosen, path, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  const say = saying ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
 
   const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : data.kind === "image" ? "图片，这里不显示内容。" : null;
   return (
@@ -135,12 +138,14 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
 
 const changeOf = { add: "added", delete: "deleted", update: "modified", rename: "modified" } as const;
 export function Files({ props, chosen, choose, showChanges }: { props: SceneProps; chosen: string | null; choose(path: string): void; showChanges(path: string): void }) {
-  const uncommitted = useIO().useRead("scene.changes", { range: "uncommitted" }).data;
-  const changed = useMemo(() => uncommitted ? uncommitted.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [uncommitted]);
+  const { data: uncommitted, error } = useIO().useRead("scene.changes", { range: "uncommitted" });
+  const changed = useMemo(() => uncommitted && !uncommitted.unavailable ? uncommitted.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [uncommitted]);
+  // Why the list cannot say what changed, when it cannot.
+  const untold = uncommitted ? uncommitted.unavailable : error ?? "正在读…";
   const patch = uncommitted?.files.find(file => file.path === chosen) ?? null;
   return (
     <div className="flex min-h-0 flex-1">
-      <Tree chosen={chosen} choose={choose} changed={changed} />
+      <Tree chosen={chosen} choose={choose} changed={changed} untold={untold} />
       {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
         : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p><Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button></div>
         : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} />}

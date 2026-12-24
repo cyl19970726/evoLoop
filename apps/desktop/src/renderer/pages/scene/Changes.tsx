@@ -8,6 +8,7 @@ import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
 import { refused, useIO } from "./io";
 import { useLines, within, type Range } from "./lines";
+import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
@@ -50,7 +51,7 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
   const fresh = io.useRead("scene.changes", { range });
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
-  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; pointed: ReturnType<typeof pointedFromDiff> } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
   const data = saying ? pick.on : fresh.data;
   // The same work tree read again is nothing new.
@@ -58,21 +59,26 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
 
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
   const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
-  const width = useMemo(() => { let widest = 0; for (const read of lines.values()) for (const line of read.lines) if (line.kind !== "hunk") widest = Math.max(widest, columns(line.text)); return widest; }, [lines]);
+  const { isCut, show, whole } = useWhole<string>();
+  const width = useMemo(() => {
+    let widest = 0;
+    for (const [path, read] of lines) read.lines.forEach((line, at) => { if (line.kind !== "hunk") widest = Math.max(widest, columns(whole.has(`${path}:${at}`) ? line.text : line.text.slice(0, lineLimit))); });
+    return widest;
+  }, [lines, whole]);
 
-  const { dragging, handlers } = useLines(picked => {
+  const { dragging, handlers } = useLines((picked, byNumber) => {
     const file = lines.get(picked.group);
     if (!file || !data) return;
     const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
     if (!chosen.length) return;
     const pointed = pointedFromDiff(picked.group, chosen, range);
-    setPick({ range: picked, on: data, pointed });
+    setPick({ range: picked, on: data, pointed, focus: byNumber });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);
 
   const render = useCallback((row: Row) => {
-    if (row.type === "say") return <div className="sticky left-0 w-[min(100%,720px)]"><SayBox props={props} inline /></div>;
+    if (row.type === "say") return <div className="sticky left-0 w-[min(100%,720px)]"><SayBox props={props} focus={!!pick?.focus} inline /></div>;
     if (row.type === "note") return <p className="sticky left-0 flex h-full w-fit items-center px-4 font-sans text-label text-text-secondary">{row.text}</p>;
     if (row.type === "file") {
       const { file, open } = row;
@@ -93,10 +99,11 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
       <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-[color-mix(in_srgb,var(--role-green)_13%,transparent)]" : line.kind === "del" ? "bg-danger-soft" : ""}`}>
         <span data-gutter="" className="w-14 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.now ?? line.old ?? ""}</span>
         <span aria-hidden={!sign} className="w-6 flex-none select-none">{sign}</span>
-        <span className={`select-text ${line.kind === "meta" ? "text-text-secondary" : ""}`}>{line.text}</span>
+        <span className={`select-text ${line.kind === "meta" ? "text-text-secondary" : ""}`}>{isCut(`${path}:${at}`, line.text) ? line.text.slice(0, lineLimit) : line.text}</span>
+        {isCut(`${path}:${at}`, line.text) && <Rest length={line.text.length} show={() => show(`${path}:${at}`)} />}
       </div>
     );
-  }, [props, chosen]);
+  }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const file = focus ? `f:${focus}` : null;
   return (

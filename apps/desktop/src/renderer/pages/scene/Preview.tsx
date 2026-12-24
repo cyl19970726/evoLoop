@@ -47,6 +47,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   /** The view out of the way, its picture in its place before anything else is drawn over. */
   const away = useCallback(async () => {
     const taken = await now.current.preview?.still() ?? null;
+    // Let go while the picture was being taken (two quick presses): the live page stays.
+    if (!now.current.picking && !isCovered()) { now.current.preview?.live(); return; }
     if (taken) setStill(taken);
     else now.current.preview?.hide();
   }, []);
@@ -127,13 +129,16 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     props.point(pointed);
   };
 
+  // One hold for the menu however often it is asked to open before it has.
+  const held = useRef<Promise<() => void> | null>(null);
+  const drop = useCallback(() => { void held.current?.then(release => release()); held.current = null; }, []);
   const openMenu = (open: boolean) => {
     if (!open) { setMenu(false); return; }
-    void coverPreview().then(release => { held.current = release; setMenu(true); });
+    held.current ??= coverPreview();
+    void held.current.then(() => { if (held.current) setMenu(true); });
   };
-  const held = useRef<(() => void) | null>(null);
-  useEffect(() => { if (!menu) { held.current?.(); held.current = null; } }, [menu]);
-  useEffect(() => () => held.current?.(), []);
+  useEffect(() => { if (!menu) drop(); }, [menu, drop]);
+  useEffect(() => drop, [drop]);
 
   const marked = picked?.element ?? hover;
   const address = typed ?? (shownPort === null ? "" : `localhost:${shownPort}${state?.port === shownPort ? state.path : "/"}`);
@@ -196,7 +201,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         {saying && picked && (
           <div className="absolute z-10" style={beside ? { left: (frame.current?.offsetLeft ?? 0) + (frame.current?.offsetWidth ?? 0) + 12, top: Math.min(Math.max(12, picked.element.rect.y * scale - 20), Math.max(12, (pane.current?.clientHeight ?? 0) - 140)) }
             : { right: 16, top: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? 16 : undefined, bottom: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? undefined : 16 }}>
-            <SayBox props={props} />
+            <SayBox props={props} focus />
           </div>
         )}
       </div>

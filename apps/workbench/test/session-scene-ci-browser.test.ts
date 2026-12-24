@@ -136,7 +136,7 @@ test("changes: 200 files and 10000 lines come at once, draw few rows, and the pl
   const list = page.getByRole("region", { name: "改了哪些行" });
   assert.ok(await list.locator("[data-line]").count() < 120, "too many rows in the page");
   await list.evaluate((element: HTMLElement) => { element.scrollTop = 40 * 1 + 24 * 3000; });
-  const first = () => list.evaluate((element: HTMLElement) => { const top = element.getBoundingClientRect().top; return [...element.querySelectorAll<HTMLElement>("[data-line]")].find(row => row.getBoundingClientRect().top >= top - 1)!.textContent!; });
+  const first = () => list.evaluate((element: HTMLElement) => { const top = element.getBoundingClientRect().top; return [...element.querySelectorAll<HTMLElement>("[data-line]")].find(row => row.getBoundingClientRect().top >= top - 1)?.textContent ?? ""; });
   await until(async () => /part \d\d/.test(await first()), "not scrolled");
   const before = await first();
   const started = Date.now();
@@ -257,6 +257,146 @@ test("terminal: what the agent ran, its output to point at, 重跑, and one of t
   await page.getByRole("tab", { name: "文件" }).click();
   await until(async () => (await calls(page, "terminal.leave")).length === 1, "still attached after leaving");
   assert.deepEqual(await calls(page, "terminal.close"), []);
+});
+
+const textbox = (page: any) => box(page).getByRole("textbox");
+const focused = (locator: any) => locator.evaluate((element: Element) => element === document.activeElement);
+const inTerminal = (page: any) => page.evaluate(() => !!document.activeElement?.classList.contains("xterm-helper-textarea"));
+const typedToShell = async (page: any) => (await calls(page, "terminal.input")).map(call => call[1]).join("");
+/** Marks words by the mouse, from a little inside the first to `length` along. */
+async function sweep(page: any, on: any, length: number) {
+  const a = await on.boundingBox();
+  await page.mouse.move(a.x + 2, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + length, a.y + a.height / 2, { steps: 5 }); await page.mouse.up();
+}
+
+test("words marked by the mouse bring the box but not the cursor: they can still be copied; a press on a line number goes straight to typing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "files" }));
+  await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /LoginPage/ }).click();
+  const words = page.getByRole("region", { name: "文件内容" }).locator('[data-line="4"] .select-text');
+  await sweep(page, words, 70);
+  await box(page).waitFor();
+  assert.equal(await focused(textbox(page)), false, "the box took the cursor");
+  assert.ok((await page.evaluate(() => window.getSelection()!.toString())).trim(), "what was marked is no longer marked");
+  await textbox(page).click();
+  await page.keyboard.type("这一行");
+  assert.equal(await textbox(page).inputValue(), "这一行");
+  await page.getByRole("region", { name: "文件内容" }).locator('[data-line="2"] [data-gutter]').click();
+  await until(() => focused(textbox(page)), "a press on a line number did not go to the box");
+});
+
+test("terminal: marked words are copied as ever, and typing on goes to the shell and puts the box away", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal" }));
+  await page.getByRole("button", { name: "开一个" }).click();
+  const row = page.locator(".xterm-rows > div", { hasText: "中文一行" });
+  await row.waitFor();
+  // A program's own exact colour comes out, under the page's policy.
+  await page.evaluate(() => (window as any).h.output("t1", "\r\n\u001b[38;2;200;100;50mexact\u001b[0m\r\n"));
+  const exact = page.locator(".xterm-rows span", { hasText: "exact" });
+  await exact.waitFor();
+  assert.equal(await exact.evaluate((element: Element) => getComputedStyle(element).color), "rgb(200, 100, 50)");
+  await sweep(page, row, 60);
+  await box(page).waitFor();
+  assert.equal(await inTerminal(page), true, "the cursor left the terminal");
+  await page.evaluate(() => document.addEventListener("copy", event => { (window as any).h.copied = event.clipboardData!.getData("text/plain"); }));
+  await page.evaluate(() => document.execCommand("copy"));
+  assert.match(await page.evaluate(() => (window as any).h.copied ?? ""), /中文/);
+  await page.keyboard.press("Meta+c");
+  await box(page).waitFor();
+  assert.equal(await typedToShell(page), "");
+  await page.keyboard.type("ls");
+  await page.keyboard.press("Enter");
+  await until(async () => await typedToShell(page) === "ls\r", "the keys did not reach the shell");
+  await box(page).waitFor({ state: "detached" });
+  assert.deepEqual((await calls(page, "point")).at(-1), [null]);
+  assert.deepEqual(await calls(page, "say"), []);
+});
+
+test("terminal: what is sent again from before is not answered, what comes now is", { skip, timeout: 60_000 }, async t => {
+  // What vim and its like ask of a terminal when they start: what it is, where the cursor is, its colours.
+  const asked = "\u001b[?1049h\u001b[>c\u001b]10;?\u0007\u001b]11;?\u0007\u001b[6n\u001b[c\u001b[?1049lback\r\n$ ";
+  const page = await open(t, scene({ tab: "terminal", replay: asked.repeat(40) }));
+  await page.getByRole("button", { name: "开一个" }).click();
+  await page.locator(".xterm-rows > div", { hasText: "back" }).first().waitFor();
+  await new Promise(done => setTimeout(done, 300));
+  assert.equal(await typedToShell(page), "");
+  await page.keyboard.type("a");
+  await until(async () => await typedToShell(page) === "a", "typing after the replay did not arrive");
+  await page.evaluate(() => (window as any).h.output("t1", "\u001b[6n"));
+  await until(async () => /^a\u001b\[\d+;\d+R$/.test(await typedToShell(page)), "a question asked now was not answered");
+});
+
+test("terminal: only an address that can be read is a link, and it opens outside", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal" }));
+  const dialogs: string[] = [];
+  page.on("dialog", (dialog: any) => { dialogs.push(dialog.message()); void dialog.dismiss(); });
+  await page.getByRole("button", { name: "开一个" }).click();
+  await page.locator(".xterm-rows > div", { hasText: "中文一行" }).waitFor();
+  await page.evaluate(() => (window as any).h.output("t1", "\u001b[2J\u001b[H\u001b]8;;https://hidden.example/x\u0007press here\u001b]8;;\u0007\r\n看 https://seen.example/page。\r\n"));
+  const at = async (words: string) => { const row = page.locator(".xterm-rows > div", { hasText: words }); await row.waitFor(); const a = await row.boundingBox(); return { x: a.x + 60, y: a.y + a.height / 2 }; };
+  const hidden = await at("press here");
+  await page.mouse.move(hidden.x - 5, hidden.y); await page.mouse.move(hidden.x, hidden.y); await page.mouse.down(); await page.mouse.up();
+  await new Promise(done => setTimeout(done, 300));
+  assert.deepEqual([dialogs, await calls(page, "openExternal")], [[], []]);
+  const seen = await at("seen.example");
+  await page.mouse.move(seen.x, seen.y); await page.mouse.down(); await page.mouse.up();
+  await until(async () => (await calls(page, "openExternal")).length === 1, "the address did not open");
+  assert.deepEqual(await calls(page, "openExternal"), [["https://seen.example/page"]]);
+});
+
+test("a second press too soon does nothing twice: 重跑 opens one terminal, and the preview does not stay still", { skip, timeout: 60_000 }, async t => {
+  const terminal = await open(t, scene({ tab: "terminal" }));
+  await terminal.getByRole("button", { name: "重跑" }).dblclick();
+  await terminal.locator(".xterm").waitFor();
+  assert.equal((await calls(terminal, "terminal.open")).length, 1);
+  const page = await open(t, scene({ tab: "preview", stillDelay: 400 }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const still = page.locator('img[alt="定住的画面"]');
+  await page.getByRole("button", { name: "画面宽度" }).dblclick();
+  await page.getByRole("menuitem", { name: "手机 390" }).click();
+  await new Promise(done => setTimeout(done, 800));
+  assert.equal(await still.count(), 0, "still held after the menu closed");
+  await page.getByRole("button", { name: "选取元素" }).dblclick();
+  await new Promise(done => setTimeout(done, 800));
+  assert.equal(await page.getByRole("button", { name: "选取元素" }).getAttribute("aria-pressed"), "false");
+  assert.equal(await still.count(), 0, "still held after picking was called off");
+});
+
+test("files: not read yet and not to be had are not called unchanged", { skip, timeout: 60_000 }, async t => {
+  const none = scene({ tab: "files" });
+  delete (none.reads as Record<string, unknown>)["changes:uncommitted"];
+  const unread = await open(t, none);
+  await unread.getByRole("navigation", { name: "文件" }).getByText("读不到。").waitFor();
+  assert.equal(await unread.getByText("还没改过文件").count(), 0);
+  const gone = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([], { unavailable: "这个会话的工作目录不在了。" }) }));
+  await gone.getByText("这个会话的工作目录不在了。").waitFor();
+  assert.equal(await gone.getByText("还没改过文件").count(), 0);
+  const clean = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([]) }));
+  await clean.getByText("还没改过文件。").waitFor();
+});
+
+test("a very long line is cut short until the whole of it is asked for", { skip, timeout: 60_000 }, async t => {
+  const long = `${"x".repeat(20_000)}TAIL`;
+  const page = await open(t, scene({ tab: "files", outputs: { n1: { output: `${long}\n`, cut: false } } }, {
+    "changes:turn": changes([file("src/min.js", patchOf(1, [`+${long}`]))]), "changes:uncommitted": changes([file("src/min.js", patchOf(1, [`+${long}`]))]),
+    "file:src/min.js": { kind: "text", path: "src/min.js", byteSize: long.length, text: `${long}\n`, truncated: false },
+  }));
+  const cut = async (name: string) => {
+    const region = page.getByRole("region", { name });
+    const more = region.getByRole("button", { name: /看全行/ });
+    await more.waitFor();
+    assert.equal((await region.textContent()).includes("TAIL"), false, `${name}: not cut`);
+    // In sight without scrolling to the end of the line.
+    const [b, r] = [await more.boundingBox(), await region.boundingBox()];
+    assert.ok(b.x + b.width <= r.x + r.width + 1, `${name}: the button is out of sight`);
+    await more.click();
+    await until(async () => (await region.textContent()).includes("TAIL"), `${name}: the rest did not come`);
+  };
+  await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /min\.js/ }).click();
+  await cut("文件内容");
+  await page.getByRole("tab", { name: "改动" }).click();
+  await cut("改了哪些行");
+  await page.getByRole("tab", { name: "终端" }).click();
+  await cut("输出内容");
 });
 
 test("preview: the view over the frame, out of the way for whatever floats, and an element picked on a still picture", { skip, timeout: 60_000 }, async t => {

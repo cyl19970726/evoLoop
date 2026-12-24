@@ -36,7 +36,7 @@ const io: SceneIO = {
     list: async () => [...terminals],
     open: async command => { const id = `t${terminals.length + 1}`; terminals.push({ id, title: `终端 ${terminals.length + 1}`, state: "open" }); note("terminal.open", command ?? null); return { id }; },
     close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },
-    watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode("$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ ") }); return () => { note("terminal.leave", id); watching.delete(id); }; },
+    watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode(given.replay ?? "$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ "), replayed: !!given.replay }); return () => { note("terminal.leave", id); watching.delete(id); }; },
     input: (id, data) => note("terminal.input", id, data),
     resize: (id, cols, rows) => note("terminal.resize", id, cols, rows),
   },
@@ -44,6 +44,8 @@ const io: SceneIO = {
     show: input => note("show", input), hide: () => note("hide"), go: input => note("go", input), back: () => note("back"), reload: () => note("reload"), live: () => note("live"),
     still: async () => {
       note("still");
+      // Taking the picture is a round trip to the main process.
+      await new Promise(done => setTimeout(done, given.stillDelay ?? 0));
       const canvas = document.createElement("canvas"); canvas.width = 390; canvas.height = 600;
       const paint = canvas.getContext("2d")!; paint.fillStyle = "#fff"; paint.fillRect(0, 0, 390, 600); paint.fillStyle = "#222"; paint.fillRect(24, 540, 342, 44);
       return { image: canvas.toDataURL(), width: 390, height: 600 };
@@ -71,5 +73,6 @@ function App() {
   cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
   preview: (state: PreviewState) => previewState?.(state),
   terminal: (id: string, event: TerminalEvent) => watching.get(id)?.(event),
+  output: (id: string, text: string) => watching.get(id)?.({ kind: "data", bytes: new TextEncoder().encode(text), replayed: false }),
 };
 createRoot(document.getElementById("root")!).render(<App />);

@@ -27,7 +27,8 @@ export interface TerminalInfo { id: string; title: string; state: "open" | "exit
 export type TerminalEvent =
   /** What is on screen is from before: what follows starts over. */
   | { kind: "reset" }
-  | { kind: "data"; bytes: Uint8Array }
+  /** `replayed`: sent again from what the service kept (the first bytes after `ready`, contracts/terminal.ts), not new. */
+  | { kind: "data"; bytes: Uint8Array; replayed: boolean }
   | { kind: "state"; state: "connecting" | "open" | "lost" | "exited"; code?: number };
 export interface Terminals {
   list(): Promise<TerminalInfo[] | Refused>;

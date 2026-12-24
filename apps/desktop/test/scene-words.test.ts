@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { columns, diffLines, findPlace } from "../src/renderer/pages/scene/diff";
 import { highlightLimits, languageOf, toLines, tooBig } from "../src/renderer/pages/scene/highlight";
+import { plain } from "../src/renderer/pages/scene/plain";
 import { pointedFromDiff, pointedFromElement, pointedFromFile, pointedFromTerminal, samePointed } from "../src/renderer/pages/scene/pointed";
 
 const patch = "diff --git a/a.sql b/a.sql\nindex 1..2 100644\n--- a/a.sql\n+++ b/a.sql\n@@ -20,3 +20,3 @@ .login {\n same\n--- a comment that looks like a header\n+++ another\n@@ -41 +41 @@\n-x\n+y\n\\ No newline at end of file\n";
@@ -87,4 +88,13 @@ test("highlighted HTML becomes lines of words and class names, a span open acros
   assert.ok(tooBig("x".repeat(highlightLimits.line + 1)));
   assert.ok(tooBig("\n".repeat(highlightLimits.lines)));
   assert.ok(!tooBig("small\nfile\n"));
+});
+
+test("a line written over itself shows what a terminal would be left with", () => {
+  assert.deepEqual(plain("Downloading 10%\rDownloading 55%\rDownloading 100%\nok\r\n"), ["Downloading 100%", "ok"]);
+  // A shorter line over a longer one leaves its end, unless it was erased.
+  assert.deepEqual(plain("abcdef\rxy"), ["xycdef"]);
+  assert.deepEqual(plain("Resolving packages\r\u001b[KDone\n⠋ building\u001b[2K\u001b[1Gbuilt"), ["Done", "built"]);
+  assert.deepEqual(plain("kept\r"), ["kept"]);
+  assert.deepEqual(plain("\u001b[32m✓\u001b[0m passed\r\n"), ["✓ passed"]);
 });
