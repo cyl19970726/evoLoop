@@ -4,6 +4,10 @@ import { join } from "node:path";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { TeamView } from "../src/shared/team";
+import { chatDraftKey } from "../src/shared/bridge";
+import type { GoalMap } from "../src/shared/goal-map";
+import { Store } from "../src/main/store";
+import { goalMap } from "./fixture/goal-map";
 import { narrower } from "../src/main/client";
 import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
@@ -309,4 +313,35 @@ test("signing out says whom unsent words are to, and which other projects go wit
   const asked = await app.logout(spaceId, false);
   assert.deepEqual(asked.ok && [asked.value.unsent, asked.value.with], [2, ["开发甲", "开发乙"]]);
   assert.equal(app.view().currentId, spaceId);
+});
+
+test("a request whose time is over on this computer takes the map of goals out of date with it", async t => {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir);
+  from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 700).toISOString() }, from.decisions[1]!];
+  from.goalMap = goalMap(3, Date.now());
+  const spaceId = await signedIn(app, from), seen = seeApp(app);
+  await seen.until(item => item.waiting[spaceId] === 2);
+  const map = see<GoalMap>(app, spaceId, { name: "goalMap" }), decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" });
+  await map.until(item => item.freshness === "current");
+  await decisions.until(item => item.freshness === "current");
+  from.broken.set("/goal-map", { status: 503, code: "RESULT_UNCONFIRMED" });
+  await seen.until(item => item.waiting[spaceId] === 1);
+  assert.notEqual(map.last!.freshness, "current");
+});
+
+test("sign-out names whom the words of a project that could not be opened are to", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  const member = (first.opened(spaceId)!.store.resource("team", "")!.body as TeamView).members.find(item => item.chat)!;
+  first.opened(spaceId)!.store.setDraft(chatDraftKey(member.chat!), "还没说出口的话");
+  first.stop();
+  const outgoing = Store.prototype.outgoing;
+  t.mock.method(Store.prototype, "outgoing", function (this: Store, ...args: []) { if (this.path.endsWith(`${spaceId}.sqlite`)) throw new Error("made to fail"); return outgoing.apply(this, args); });
+  t.mock.method(console, "error", () => undefined);
+  const again = client(t, dir);
+  await again.start();
+  assert.deepEqual(again.view().unopened, [spaceId]);
+  const out = await again.logout(spaceId, false);
+  assert.ok(out.ok && out.value.unsent === 1, JSON.stringify(out));
+  assert.deepEqual(out.ok && out.value.with, [member.name]);
 });

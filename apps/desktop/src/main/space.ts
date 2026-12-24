@@ -325,7 +325,11 @@ export class Space {
     this.expiry = null;
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
-      if (left.items.length < decisions.items.length) { this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }); return; }
+      if (left.items.length < decisions.items.length) {
+        // The map still has the Task of it waiting for the person: out of date until it is read again, and said so before the request goes.
+        this.deps.store.markStale("goalMap", "", null); this.touched({ name: "goalMap" });
+        this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }); return;
+      }
       const next = Math.min(...left.items.flatMap(item => item.kind === "decision_request" && item.expiresAt ? [Date.parse(item.expiresAt)] : []));
       if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
     }

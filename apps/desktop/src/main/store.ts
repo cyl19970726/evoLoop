@@ -4,6 +4,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatTarget, type Failure, type OutgoingMessage } from "../shared/bridge";
 import { steps } from "./schema";
+import type { TeamView } from "../shared/team";
 
 /** What the identity could see when the copy was made. */
 export interface Permissions { permissions: string[]; decisions: boolean; sessionIds: string[] | null }
@@ -79,8 +80,8 @@ interface Words { drafts: Map<string, string>; outgoing: Map<string, StoredOutgo
  * As much of it as can still be read from a copy that is not in use. `whole` false: something is damaged and lost. `notNow`: it cannot be read for a reason
  * that may pass, such as a full disk; there may be more in it than what is here.
  */
-function wordsIn(path: string): Words & { whole: boolean; notNow: unknown } {
-  const found: Words & { whole: boolean; notNow: unknown } = { drafts: new Map(), outgoing: new Map(), whole: true, notNow: null };
+function wordsIn(path: string): Words & { whole: boolean; notNow: unknown; members: TeamView["members"] } {
+  const found: Words & { whole: boolean; notNow: unknown; members: TeamView["members"] } = { drafts: new Map(), outgoing: new Map(), whole: true, notNow: null, members: [] };
   // 1: it is not made the way ours are.
   const failed = (error: unknown) => { if (damaged(error) || sqliteCode(error) === 1) found.whole = false; else found.notNow = error; };
   let db: DatabaseSync;
@@ -90,25 +91,32 @@ function wordsIn(path: string): Words & { whole: boolean; notNow: unknown } {
   };
   each("SELECT key, text FROM draft", row => found.drafts.set(String(row.key), String(row.text)));
   each("SELECT * FROM outgoing ORDER BY created_at, operation_id", row => { const item = storedOutgoing(row); found.outgoing.set(item.operationId, item); });
+  // Who is who, to say whom the words are to. From the service: without it they are only counted.
+  try { found.members = (JSON.parse(String(db.prepare("SELECT body FROM resource WHERE name = 'team' AND id = ''").get()?.body)) as TeamView).members; } catch { /* not kept */ }
   try { db.close(); } catch { /* it is not used any more */ }
   return found;
 }
 
 const unsettled = (row: StoredOutgoing | null): boolean => row !== null && row.kind === "chat" && row.state !== "waiting";
 /** What the person wrote and may be nowhere else, in files that are not in use. `unreadable`: there may be more, one of them cannot be read. */
-function unsentIn(files: string[]): { unsent: number; unreadable: boolean } {
-  const words = new Set<string>();
+function unsentIn(files: string[]): { unsent: number; unreadable: boolean; with: string[] } {
+  const words = new Set<string>(), names = new Set<string>();
   let unreadable = false;
   for (const file of files) if (existsSync(file)) {
-    const { drafts, outgoing, whole, notNow } = wordsIn(file);
+    const { drafts, outgoing, whole, notNow, members } = wordsIn(file);
     for (const key of drafts.keys()) words.add(`draft:${key}`);
     for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
+    for (const name of namesOf(members, new Set([...drafts.keys(), ...chatsOf([...outgoing.values()].filter(row => row !== null))]))) names.add(name);
     if (!whole || notNow !== null) unreadable = true;
   }
-  return { unsent: words.size, unreadable };
+  return { unsent: words.size, unreadable, with: [...names] };
 }
 /** The same for a copy that nobody has open. */
-export const unsentInCopy = (path: string): { unsent: number; unreadable: boolean } => unsentIn([path, ...setAside(path, "moving")]);
+export const unsentInCopy = (path: string): { unsent: number; unreadable: boolean; with: string[] } => unsentIn([path, ...setAside(path, "moving")]);
+/** The draft keys of the chats that these rows are words not yet out to. */
+const chatsOf = (rows: StoredOutgoing[]): string[] => rows.filter(unsettled).map(row => chatDraftKey(JSON.parse(row.target!) as ChatTarget));
+/** The names of those in the team whose chat is one of `keys`. */
+export const namesOf = (members: TeamView["members"], keys: ReadonlySet<string>): string[] => members.filter(member => member.chat && keys.has(chatDraftKey(member.chat))).map(member => member.name);
 
 /** Said until the application ends: it does not pass by itself. */
 const lasting = new Set(["STORAGE_REBUILT", "STORAGE_UNREAD"]);
@@ -335,7 +343,7 @@ export class Store {
    */
   /** The draft keys of the chats that words not yet out belong to. */
   unsentKeys(): Set<string> {
-    return new Set([...this.drafts().keys(), ...this.outgoing().filter(unsettled).map(row => chatDraftKey(JSON.parse(row.target!) as ChatTarget))]);
+    return new Set([...this.drafts().keys(), ...chatsOf(this.outgoing())]);
   }
   unsent(): { unsent: number; unreadable: boolean } {
     const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));

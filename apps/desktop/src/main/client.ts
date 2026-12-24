@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
-import { chatDraftKey, type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
+import { type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
 import type { TeamView } from "../shared/team";
 import { isLocal, serviceOrigin } from "./address";
 import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
 import { Space, type SpaceDeps } from "./space";
-import { deleteStoreFiles, hasStoreFiles, storageFailure, Store, unsentInCopy, type Permissions } from "./store";
+import { deleteStoreFiles, hasStoreFiles, namesOf, storageFailure, Store, unsentInCopy, type Permissions } from "./store";
 import { writePrivate, type Vault } from "./vault";
 
 /** One person or agent on one service: one token, one or more projects. The token itself is only in the vault. */
@@ -50,8 +50,7 @@ export interface ClientDeps {
 const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
 /** Whose boxes and lists hold words that did not get out, by the names the team had when it was last read. */
 function unsentTo(store: Store): string[] {
-  const held = store.unsentKeys(), members = (store.resource("team", "")?.body as TeamView | undefined)?.members ?? [];
-  return members.filter(member => member.chat && held.has(chatDraftKey(member.chat))).map(member => member.name);
+  return namesOf((store.resource("team", "")?.body as TeamView | undefined)?.members ?? [], store.unsentKeys());
 }
 
 
@@ -321,16 +320,19 @@ export class Client {
       const info = this.spaces().find(item => item.id === spaceId);
       if (!info) return fail<SignOut>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => space.store.unsent()),
+      const elsewhere = [
         // Copies that could not be opened.
-        ...[...this.unopened].filter(id => this.spaces().some(item => item.id === id && item.origin === identity.origin && item.actorId === identity.actorId)).map(id => unsentInCopy(this.storePath(id))),
+        ...[...this.unopened].filter(id => this.spaces().some(item => item.id === id && item.origin === identity.origin && item.actorId === identity.actorId)),
         // Projects that were taken away, with words that are out of sight.
-        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => unsentInCopy(this.storePath(item.spaceId)))];
+        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => item.spaceId),
+      ].map(id => unsentInCopy(this.storePath(id)));
+      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => ({ ...space.store.unsent(), with: unsentTo(space.store) })), ...elsewhere];
       const unsent = words.reduce((sum, item) => sum + item.unsent, 0), unreadable = words.some(item => item.unreadable);
       // One sign-in serves several projects: all of them go, and that is said first.
       const others = identity.projects.filter(project => project.id !== info.projectId).map(project => project.title);
       if ((unsent || unreadable || others.length) && !confirmed) {
-        const names = [...new Set([...this.live.values()].filter(space => space.identityId === identity.id).flatMap(space => unsentTo(space.store)))];
+        // Named only when nobody is left out: a copy whose words go to somebody unknown makes them all a number.
+        const names = words.every(item => !item.unsent || item.with.length) ? [...new Set(words.flatMap(item => item.with))] : [];
         return { ok: true as const, value: { signedOut: false, unsent, unreadable, ...names.length ? { with: names } : {}, ...others.length ? { others } : {} } };
       }
       this.forget(identity, null);
