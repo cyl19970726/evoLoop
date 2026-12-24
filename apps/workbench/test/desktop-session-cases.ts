@@ -3,7 +3,7 @@
 // Run as part of desktop-chat-ci-browser.test.ts, which imports it: the desktop client keeps one long file to each group of CI.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday } from "./desktop-pages-harness";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -56,6 +56,133 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 离线/ }).click();
     await page.getByRole("heading", { name: "登录页修一下" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: /^新会话/ }).count(), 1);
+  });
+
+  const own = { "resource:ownOptions": options(true), "resource:ownSessions": sessions };
+  const enter = async (page: any, title: string) => {
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: new RegExp(title) }).click();
+    await page.getByRole("heading", { name: title }).waitFor({ timeout: 5_000 });
+  };
+  /** What was written down on this machine about each session, said when it is asked for. */
+  const remembered = (page: any, kept: unknown) => page.evaluate((text: string) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "place.read" ? { ok: true, value: { text } } : reply; };
+  }, JSON.stringify(kept));
+  const pointed = { kind: "file", label: "LoginPage.tsx，第 18–20 行", where: ["src/LoginPage.tsx", "第 18–20 行"], quote: "setError('登录失败')" };
+  const block = "【指着·文件】LoginPage.tsx，第 18–20 行\n位置：src/LoginPage.tsx\n位置：第 18–20 行\n> setError('登录失败')\n【指着的到此】\n";
+
+  await t.test("the conversation is on the left, said to from its box, and the right half is left as it was", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", `${block}写清原因`)], [turn()]), resources: own });
+    await remembered(page, { open: false, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    assert.equal(await box.getAttribute("placeholder"), "继续说");
+    await page.getByText("示例模型", { exact: true }).waitFor({ timeout: 5_000 });
+    // What was pointed at is a small card above the words, not the lines it is written in.
+    const card = page.locator("details").filter({ hasText: "LoginPage.tsx，第 18–20 行" });
+    assert.equal(await page.getByText("【指着").count(), 0);
+    await card.locator("summary").click();
+    await card.getByText("src/LoginPage.tsx").waitFor({ timeout: 5_000 });
+    // Closed last time: closed now, and opening it is written down.
+    assert.equal(await page.getByRole("region", { name: "现场" }).count(), 0);
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
+    const written = (await sent("place.write")).at(-1);
+    assert.deepEqual([written.page, written.id, JSON.parse(written.text).open], ["session", uuid(605), true]);
+    await box.fill("再看一眼");
+    await box.press("Enter");
+    assert.deepEqual((await sent("chat.send")).map(said => [said.target, said.content]), [[{ seatId: uuid(705) }, "再看一眼"]]);
+  });
+
+  await t.test("a place pointed at is shown above the box and goes with the next words", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
+    await remembered(page, { open: true, wide: false, tab: "files", pointed });
+    await enter(page, "核对口径");
+    const chip = page.getByRole("group", { name: "带着选中的一处" });
+    await chip.filter({ hasText: pointed.label }).waitFor({ timeout: 5_000 });
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("写清原因");
+    await box.press("Enter");
+    await chip.waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), [`${block}写清原因`]);
+    assert.equal(JSON.parse((await sent("place.write")).at(-1).text).pointed, null);
+  });
+
+  await t.test("a session held by a stop is let go from its page, only where that would do something", async t => {
+    const held = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: own });
+    await enter(held.page, "核对口径");
+    await held.page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    await stood(held.page);
+    await held.page.getByRole("button", { name: "让它接着做" }).first().click();
+    await held.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "command.run" && JSON.stringify(input).includes("runtime.session.recovery.resume")), undefined, { timeout: 5_000 });
+    const stuck = await open(t, dist, { chat: failedChat(), recovery: stopped(false), resources: own });
+    await enter(stuck.page, "核对口径");
+    await stuck.page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
+    assert.equal(await stuck.page.getByRole("button", { name: "让它接着做" }).count(), 0);
+  });
+
+  await t.test("one still being made, or never made, says so and has no box", async t => {
+    const first = read([session(3, "还在建的", { state: "preparing", firstMessage: { messageId: uuid(900), text: "把登录页的提示改清楚" } }), session(4, "没建成的", { state: "failed", problem: "工作区没能建出来" })]);
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": first } });
+    await enter(page, "还在建的");
+    await page.getByText("把登录页的提示改清楚").waitFor({ timeout: 5_000 });
+    await page.getByRole("status").filter({ hasText: "正在准备" }).last().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("textbox").count(), 0);
+    await enter(page, "没建成的");
+    await page.getByText("没建成：工作区没能建出来").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what it asks stands on today, and leads to its page", async t => {
+    const asked = { ...request(["放左边", "放右边"]), sessionId: uuid(805) };
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:decisions": decided([asked]) } });
+    await toToday(page);
+    await page.getByRole("button", { name: "去聊天" }).click();
+    await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
+    await page.getByText("搜索框放哪里").first().waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("while it works that is shown, and words wait their turn unless said otherwise", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()], { session: "working" }), resources: own });
+    await enter(page, "核对口径");
+    await page.getByText("正在处理").first().waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "忙的时候：排在后面" }).waitFor({ timeout: 5_000 });
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("顺便看看登出");
+    await box.press("Enter");
+    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["queue"]);
+  });
+
+  await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {
+    const begun = [session(5, "核对口径", { firstMessage: { messageId: uuid(900), text: "把登录页的提示改清楚" } })];
+    const { page } = await open(t, dist, { chat: chatOf([], []), resources: { ...own, "resource:ownSessions": read(begun) } });
+    await enter(page, "核对口径");
+    await page.getByText("把登录页的提示改清楚").waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([session(5, "核对口径")]));
+    await page.waitForTimeout(200);
+    assert.equal(await page.getByText("把登录页的提示改清楚").count(), 1);
+    assert.equal(await page.getByText("说第一句话").count(), 0);
+  });
+
+  await t.test("words taken back that point elsewhere do not put away the place already on the box", async t => {
+    const other = "【指着·终端】检查的输出，3 行\n【指着的到此】\n再跑一遍";
+    const refused = { operationId: uuid(910), messageId: uuid(911), content: other, createdAt: at(3), state: "refused", error: { code: "SESSION_BUSY", message: "busy" } };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()], { outgoing: [refused] }), resources: own });
+    await remembered(page, { open: true, wide: false, tab: "files", pointed });
+    await page.evaluate((text: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "chat.edit" ? { ok: true, value: { text } } : reply; };
+    }, other);
+    await enter(page, "核对口径");
+    const chip = page.getByRole("group", { name: "带着选中的一处" });
+    await chip.filter({ hasText: pointed.label }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "改一改" }).click();
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await page.waitForFunction((wanted: string) => document.querySelector<HTMLTextAreaElement>("[data-composer]")?.value === wanted, other, { timeout: 5_000 });
+    assert.equal(await chip.filter({ hasText: pointed.label }).count(), 1);
+    // Put away, the one in the words takes its place.
+    await chip.getByRole("button", { name: "移除" }).click();
+    await chip.filter({ hasText: "检查的输出，3 行" }).waitFor({ timeout: 5_000 });
+    assert.equal(await box.inputValue(), "再跑一遍");
   });
 
   await t.test("when they are taken away, the pages of them go too", async t => {

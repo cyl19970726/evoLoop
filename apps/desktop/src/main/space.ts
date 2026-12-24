@@ -8,6 +8,7 @@ import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
@@ -294,7 +295,7 @@ export class Space {
     return { data: item.ref.name === "team" ? this.team() : held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
   }
   /** Each is told how it is then: one that changes it in answer must not leave those after it with what it was before. */
-  private emit(item: Open): void { for (const listener of item.listeners) listener(this.snapshot(item)); if (counts.has(item.ref.name)) this.tell(); }
+  private emit(item: Open): void { for (const listener of item.listeners) listener(this.snapshot(item)); if (counts.has(item.ref.name)) this.tell(); if (item.ref.name === "ownSessions") this.chats.changed(); }
 
   /** Its local copy is out of date. On screen: read it soon. Not on screen: it is read when it is opened. */
   private touched(ref: ResourceRef, wait = this.deps.gatherMs ?? 100): void {
@@ -364,7 +365,14 @@ export class Space {
     }
     return this.overlaid.shown as TeamView;
   }
-  private sessionState(sessionId: string): ProjectSessionState | null { return this.team()?.members.find(member => member.sessionId === sessionId)?.state ?? null; }
+  private sessionState(sessionId: string): ProjectSessionState | null {
+    const member = this.team()?.members.find(item => item.sessionId === sessionId);
+    if (member) return member.state;
+    // A session of one's own is nobody of the team: its state is in the list of them, which the sidebar keeps read.
+    const own = (this.open.get("ownSessions:")?.held?.data as OwnSession[] | undefined)?.find(item => item.sessionId === sessionId);
+    if (!own) return null;
+    return this.running.has(sessionId) && (own.activity === "idle" || own.activity === "starting") ? "working" : own.activity;
+  }
   /** A request with a time limit is over at that time, whatever the connection does. */
   private count(): void {
     const decisions = this.held<DecisionsForMe>("decisions");
