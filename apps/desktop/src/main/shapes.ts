@@ -15,7 +15,8 @@ const list: Check = body => Array.isArray(body);
 /** One of one's own sessions: what a page finds it and talks to it by. */
 export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(key => typeof at(body, key) === "string");
 /** What the dialog before ending goes through. */
-export const endingFits: Check = lists("services", "terminals");
+export const endingFits: Check = body => lists("services", "terminals")(body)
+  && (at(body, "unsent") === undefined || Array.isArray(at(body, "unsent"))) && (at(body, "ignored") === undefined || Array.isArray(at(at(body, "ignored"), "names")));
 export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
 
 const resources: Record<ResourceName, Check> = {

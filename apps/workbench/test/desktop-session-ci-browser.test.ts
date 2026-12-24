@@ -261,6 +261,79 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual(second, first);
   });
 
+  await t.test("changed after no answer, the one before is asked about first: made, it is gone into; not made, this goes under new numbers", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
+    await making(page);
+    await page.evaluate((found: unknown) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: any) => {
+        const reply = await request(name, input);
+        if (name !== "own.find") return reply;
+        return (window as any).before === "made" ? { ok: true, value: { ...found as object, id: input.id } } : (window as any).before === "unknown" ? { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } } : { ok: true, value: null };
+      };
+    }, session(21, "上一个", { state: "preparing" }));
+    await page.keyboard.press("Meta+n");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await page.getByRole("button", { name: "模型：示例模型" }).waitFor({ timeout: 5_000 });
+    await box.fill("甲");
+    await page.evaluate(() => { (window as any).lost = true; (window as any).before = "unknown"; });
+    await box.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "不会建出两个" }).waitFor({ timeout: 5_000 });
+    // The same words ask about nothing; changed ones are not sent while it cannot be known.
+    await box.fill("甲乙");
+    await box.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "先不发" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 1);
+    await page.evaluate(() => { (window as any).before = "none"; });
+    await box.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "不会建出两个" }).waitFor({ timeout: 5_000 });
+    const [first, second] = await sent("own.create");
+    assert.notEqual(second.create.id, first.create.id);
+    assert.equal((await sent("own.find")).at(-1).id, first.create.id);
+    await box.fill("甲乙丙");
+    await page.evaluate(() => { (window as any).before = "made"; });
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "上一个" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 2);
+  });
+
+  await t.test("a request that cannot be written down here is not sent", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
+    await making(page);
+    await page.evaluate(() => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "place.write" ? { ok: false, error: { code: "NOT_KEPT", message: "没能记在这台电脑上。" } } : reply; };
+    });
+    await page.keyboard.press("Meta+n");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await page.getByRole("button", { name: "模型：示例模型" }).waitFor({ timeout: 5_000 });
+    await box.fill("甲");
+    await box.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "先不发" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 0);
+    assert.equal(await box.inputValue(), "甲");
+  });
+
+  await t.test("branches that were not read can be read again, and the arrow goes from the box into the list", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
+    await making(page);
+    await page.evaluate(() => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      let asked = 0;
+      bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "own.branches" && !asked++ ? { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } } : reply; };
+    });
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("button", { name: "怎么开：另开一份代码改" }).click();
+    await page.getByRole("menuitem", { name: /接着已有的分支改/ }).click();
+    await page.getByRole("menuitem", { name: "再读一次" }).click();
+    await page.getByRole("menuitem", { name: /fix\/a/ }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.branches")).length, 2);
+    await page.getByRole("textbox", { name: "找分支" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "怎么开：接着 fix/a 改" }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("one that is in the list after all, though no answer came, is not sent again after a restart", async t => {
     const sentBefore = { ids: { operationId: uuid(3), id: uuid(601), messageId: uuid(4) }, body: { text: "金额换行了，修一下", mode: "talk", model: "m" } };
     const { page } = await open(t, dist, { chat: chat(), resources: starting, drafts: { "new-session": "金额换行了，修一下" } });
@@ -335,6 +408,25 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
     const asked = (await sent("own.end")).map(({ id, end }: any) => ({ id, ...end, operationId: typeof end.operationId }));
     assert.deepEqual(asked, ["pull_request", "discard"].map(how => ({ id: uuid(605), operationId: "string", expectedVersion: 1, expectedTree: "abc", how })));
+  });
+
+  await t.test("what else goes with it is said, and ending without a pull request takes back the words that were shown", async t => {
+    const stands = { changes: { files: 0, added: 0, removed: 0 }, unpushed: 2, unbranched: 2, checks: null, services: [], terminals: [], tree: "abc",
+      unsent: [{ messageId: uuid(11), text: "再跑一遍" }, { messageId: uuid(12), text: "顺便看看日志" }], ignored: { names: [".env", "dist/"], more: 3 } };
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "只看的", { mode: "look", branch: null, problem: "看完以后又有改动，没有结束。" })]) } });
+    await ends(page, stands);
+    await enter(page, "只看的");
+    await page.getByRole("status").filter({ hasText: "没有结束" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "重看" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束这个会话" });
+    await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
+    await dialog.getByText("看完以后又有改动，没有结束。").waitFor({ timeout: 5_000 });
+    const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
+    for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "结束会删掉，不留底 .env dist/ 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+    assert.ok(!shown.includes("还没推"), "with no branch there is nothing to push");
+    await dialog.getByRole("button", { name: "结束会话" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual((await sent("own.end"))[0].end.dropUnsent, [uuid(11), uuid(12)]);
   });
 
   await t.test("with nothing left it is simply ended, or put aside", async t => {
