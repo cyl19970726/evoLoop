@@ -180,7 +180,15 @@ const decided = (items: unknown[]) => read({ items, observedAt: at(59), sessionQ
 const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
 const toToday = async (page: any) => { await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click(); await stood(page); };
 
-test("the desktop pages answer clicks and keys as they should", { skip, timeout: 120_000 }, async t => {
+// Today with one stopped agent, and a Task under way that is its.
+const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }]) => ({
+  chat: failedChat(), recovery, resources: {
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }),
+    "resource:openWork": read({ tasks, more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+  }, clock: "2026-01-01T09:00:00Z" });
+
+test("the desktop pages: a stopped agent is released, and go on is said once", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
 
@@ -363,7 +371,11 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.notEqual(said.fromBox, true);
     assert.equal(await box.inputValue(), "打了一半的话");
   });
+});
 
+test("the desktop pages: question cards, words sent, and today's stopped agents", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
 
   await t.test("what is typed on an agent's page without a click goes into the box, all of it, and chooses nothing", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下"), step(1)], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
@@ -482,14 +494,6 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.match(await line.innerText(), /没有成功：情况刚变了，看一眼再试/);
     assert.doesNotMatch(await line.innerText(), /session message changed/);
   });
-
-  // Today with one stopped agent, and a Task under way that is its.
-  const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }]) => ({
-    chat: failedChat(), recovery, resources: {
-      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }),
-      "resource:openWork": read({ tasks, more: false }),
-      "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
-    }, clock: "2026-01-01T09:00:00Z" });
 
   await t.test("today: a stopped agent the person can set going waits for them, at the top, and in the sidebar's number", async t => {
     const { page, sent } = await open(t, dist, stoppedDay(stopped(true)));
@@ -645,6 +649,11 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByRole("complementary", { name: "项目导航" }).getByText("团队没读到").waitFor({ timeout: 3_000 });
     assert.equal(await page.getByText("操作 ID").count(), 0);
   });
+});
+
+test("the desktop pages: keys in the chat, what could not be read, and what stays on 今天", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
 
   await t.test("after a press on the chat, the keys that scroll do, and only typing goes to the box", async t => {
     const many = Array.from({ length: 40 }, (_, n) => words(`w${n}`, `第 ${n} 句`));
@@ -685,6 +694,16 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByText("排队中：它停着").first().waitFor({ timeout: 3_000 });
     assert.equal(await page.getByText("排队中：它停着").count(), 2);
     assert.doesNotMatch(await page.getByRole("main").innerText(), /要你点/);
+  });
+
+  await t.test("the open project's row in the menu gives the number beside 今天, another project's the one counted for it", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const here = "a".repeat(32), there = "b".repeat(32), space = (id: string, projectTitle: string) => ({ id, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle, actorId: "owner" });
+    await push(page, "app", { spaces: [space(here, "示例项目"), space(there, "另一个项目")], currentId: here, waiting: { [here]: 9, [there]: 4 }, notice: null, storage: null });
+    assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
+    await page.getByRole("button", { name: "示例项目" }).click();
+    await page.getByRole("menuitem", { name: /示例项目.*1 件等你/ }).waitFor({ timeout: 3_000 });
+    await page.getByRole("menuitem", { name: /另一个项目.*4 件等你/ }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("with what waits not read, the sidebar gives no number for it, and offline the chat says it cannot tell", async t => {

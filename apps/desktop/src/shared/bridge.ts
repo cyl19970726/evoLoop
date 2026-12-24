@@ -38,7 +38,7 @@ export interface AppView {
   spaces: Space[];
   /** Null: nobody is signed in, show the sign-in page. */
   currentId: string | null;
-  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: never read on this computer. */
+  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: not read whole, or not now (shared/waiting.ts). */
   waiting: Record<string, number>;
   /** Why the last sign-in ended by itself (the token was refused, the project was taken away). Null after a normal sign-out. */
   notice: (Failure & { origin: string }) | null;

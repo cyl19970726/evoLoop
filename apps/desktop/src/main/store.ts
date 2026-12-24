@@ -331,12 +331,13 @@ export class Store {
     try { body = JSON.parse(String(row.body)); } catch { this.deleteResource(name, id); return null; }
     return { body, version: row.version === null ? null : Number(row.version), readAt: String(row.read_at), stale: this.missed || row.stale === 1 };
   }
-  putResource(name: string, id: string, value: { body: unknown; version: number | null; stale: boolean }): string {
-    const at = new Date().toISOString();
+  /** `readAt`: when it was read, if that was before now. */
+  putResource(name: string, id: string, value: { body: unknown; version: number | null; stale: boolean; readAt?: string }): string {
+    const at = new Date().toISOString(), readAt = value.readAt ?? at;
     this.write(`INSERT INTO resource(name, id, body, version, read_at, stale, used_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(name, id) DO UPDATE SET body = excluded.body, version = excluded.version, read_at = excluded.read_at, stale = excluded.stale, used_at = excluded.used_at`,
-      name, id, JSON.stringify(value.body), value.version, at, value.stale ? 1 : 0, at);
-    return at;
+      name, id, JSON.stringify(value.body), value.version, readAt, value.stale ? 1 : 0, at);
+    return readAt;
   }
   /** Changes what is stored without saying it was read again (a state that came with an event). */
   patchResource(name: string, id: string, body: unknown): void { this.write("UPDATE resource SET body = ? WHERE name = ? AND id = ?", JSON.stringify(body), name, id); }
