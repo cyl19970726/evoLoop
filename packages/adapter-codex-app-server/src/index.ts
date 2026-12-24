@@ -312,8 +312,19 @@ class TrialThread {
   text = "";
   asked = false;
   usage: RuntimeUsage | null = null;
+  private turnId: string | null = null;
+  private whenKnown: ((turnId: string) => void) | null = null;
   constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void) {}
+  /** The Turn's id, from the answer to turn/start or from anything the thread reports about it: the answer may come late or never. */
+  turnIs(id: unknown): void {
+    if (!nonempty(id) || this.turnId) return;
+    this.turnId = id;
+    this.whenKnown?.(id);
+  }
+  /** Calls back with the Turn's id, now or as soon as the thread names it. */
+  known(callback: (turnId: string) => void): void { if (this.turnId) callback(this.turnId); else this.whenKnown = callback; }
   notice(method: string, params: Record<string, unknown>): void {
+    this.turnIs(params.turnId ?? object(params.turn)?.id);
     const item = object(params.item), turn = object(params.turn), total = object(object(params.tokenUsage)?.total);
     if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT);
     else if (method === "thread/tokenUsage/updated" && total) this.usage = trialUsage(total);
@@ -1127,6 +1138,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
+    this.trials.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -1238,6 +1250,7 @@ export class CodexAppServerAdapter implements RuntimePort {
 
   /** A trial thread's own question is answered by the system; nothing else is granted to it, as for any thread that is no Session's. */
   private answerTrial(trial: TrialThread, id: string | number, method: string, params: Record<string, unknown>): void {
+    trial.turnIs(params.turnId);
     if (method === "currentTime/read" && this.features.modern) { this.send({ id, result: { currentTimeAt: Math.floor(Date.now() / 1000) } }); return; }
     const questions = method === "item/tool/requestUserInput" ? nativeInputQuestions(params.questions) : null;
     if (questions && trial.questionReply !== null) {
@@ -1255,10 +1268,13 @@ export class CodexAppServerAdapter implements RuntimePort {
    */
   async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.ready) return { outcome: "error", detail: "App Server not ready", usage: null };
+    if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     let threadId: string | null = null;
     let timer: NodeJS.Timeout | undefined;
     let trial: TrialThread | undefined;
-    let lost: (() => void) | undefined;
+    let lost: (() => void) | undefined, stop: (() => void) | undefined;
+    // Asked for and not seen to end: it may still be working, and spending quota.
+    let open = false;
     const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
     try {
       const config = spec.skills.codexConfig;
@@ -1267,29 +1283,41 @@ export class CodexAppServerAdapter implements RuntimePort {
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
       threadId = id;
-      let settle!: (turn: Record<string, unknown> | "timeout" | "lost") => void;
-      const ended = new Promise<Record<string, unknown> | "timeout" | "lost">(done => { settle = done; });
+      type End = Record<string, unknown> | "timeout" | "lost" | "stopped";
+      let settle!: (turn: End) => void;
+      const ended = new Promise<End>(done => { settle = done; });
       trial = new TrialThread(spec.questionReply, settle);
       this.trials.set(id, trial);
       timer = setTimeout(() => settle("timeout"), timeoutMs);
       lost = this.onDisconnect(() => settle("lost"));
-      const turnId = object(object(await call("turn/start", { threadId: id, input: [{ type: "text", text: spec.prompt }] }))?.turn)?.id;
-      const turn = await ended;
+      stop = () => settle("stopped");
+      spec.signal?.addEventListener("abort", stop, { once: true });
+      if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+      open = true;
+      const acknowledged = call("turn/start", { threadId: id, input: [{ type: "text", text: spec.prompt }] }).then(answer => trial!.turnIs(object(object(answer)?.turn)?.id));
+      const turn = await Promise.race([ended, acknowledged.then(() => ended)]);
+      open = turn === "timeout" || turn === "stopped";
       const usage = trial.usage;
-      if (turn === "timeout" && nonempty(turnId)) void call("turn/interrupt", { threadId: id, turnId }).catch(() => undefined);
+      if (turn === "stopped") return { outcome: "error", detail: "the trial was stopped", usage };
       if (turn === "timeout") return { outcome: "error", detail: `no answer within ${Math.round(timeoutMs / 1000)} s`, usage };
       if (turn === "lost") return { outcome: "error", detail: "the connection to the App Server was lost", usage };
       if (turn.status === "completed") return { outcome: "answered", text: trial.text, asked: trial.asked, usage };
       const failure = turnFailure(turn.error, new Date());
       return failure ? { outcome: "refused", failure, usage } : { outcome: "error", detail: `the trial Turn ended ${String(turn.status).slice(0, 40)}`, usage };
     } catch (error) {
+      // Refused, or never sent: there is no Turn. No answer in time is not the same as none.
+      if (error instanceof RuntimeServerError || error instanceof RuntimeNotSentError) open = false;
       return { outcome: "error", detail: (error instanceof Error ? error.message : "trial failed").slice(0, 300), usage: trial?.usage ?? null };
     } finally {
       clearTimeout(timer);
       lost?.();
+      if (stop) spec.signal?.removeEventListener("abort", stop);
       if (threadId) {
-        this.trials.delete(threadId);
-        void call("thread/unsubscribe", { threadId }).catch(() => undefined);
+        const id = threadId;
+        const release = () => { this.trials.delete(id); void call("thread/unsubscribe", { threadId: id }).catch(() => undefined); };
+        // The thread is kept until its Turn has a name to be stopped by, even when the answer to turn/start never came.
+        if (open && trial) trial.known(turnId => { void call("turn/interrupt", { threadId: id, turnId }).catch(() => undefined); release(); });
+        else release();
       }
     }
   }

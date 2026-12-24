@@ -2,10 +2,14 @@
 // only the engine is played, by a script that really does the questions it is able to do.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import type { Principal } from "@evoloop/contracts";
 import type { CapabilityTrialTurnResult } from "@evoloop/contracts/runtime";
-import { CapabilityTrialService } from "../../apps/coordinator/src/capability-trial/service.js";
+import { writePaper } from "../../apps/coordinator/src/capability-trial/questions.js";
+import { CapabilityTrialService, offhand, waysOut } from "../../apps/coordinator/src/capability-trial/service.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 import { capabilityProject, outcomes, played, refusal } from "./capability-fixture.js";
 
@@ -96,8 +100,18 @@ test("no browser skill and no question of the engine's own are known without ask
   const trial = await attempt({ sessionId }, undefined, { taskId });
   assert.deepEqual([outcomes(trial), trial.rounds, trial.usage, world.asked], [{ "open-pages": "lacks NO_BROWSER_SKILL", "ask-in-turn": "lacks ASK_IN_TURN_OFF" }, 0, null, 0]);
   const view = await service.view(p.owner, p.projectId, { sessionId, taskId });
-  assert.match(view.waysOut[0]!.words, /加上 seat-browser 这个 skill/);
+  assert.match(view.waysOut[0]!.words, /加上 seat-browser 这个 skill，.*；在引擎配置里给这个职责打开当场提问/);
   assert.match(view.items.find(item => item.capability === "ask-in-turn")!.result!.reason, /要问人，照旧可以从命令行提决定请求/);
+});
+
+test("an engine that has no question of its own is not told to switch one on: the way out is another engine", () => {
+  const standing = (code: string) => [{ capability: "ask-in-turn" as const, name: "当场提问", state: "lacks" as const, neededBy: ["task" as const], result: { capability: "ask-in-turn" as const, outcome: "lacks" as const, code, reason: "", at: "", trialId: "" } }];
+  assert.deepEqual(offhand("ask-in-turn", { hash: "", browserSkill: true, askInTurn: false }, "claude")?.code, "NO_ASK_IN_TURN");
+  assert.deepEqual(offhand("ask-in-turn", { hash: "", browserSkill: true, askInTurn: false }, "codex")?.code, "ASK_IN_TURN_OFF");
+  const claude = waysOut(standing("NO_ASK_IN_TURN"), 0);
+  assert.deepEqual(claude.map(item => item.way), ["change-engine", "change-person", "stop"]);
+  assert.match(claude[0]!.words, /只有 Codex 有/);
+  assert.deepEqual(waysOut(standing("ASK_IN_TURN_OFF"), 0).map(item => item.way), ["add", "change-engine", "change-person", "stop"]);
 });
 
 test("another engine version, instance version, model or setup has to be tried anew; going back finds the old answer", async t => {
@@ -164,6 +178,87 @@ test("one trial runs at a time in the whole instance, and one a stopped service 
     VALUES($1,$2,$3,'codex','x','y','z','{see-images}','manual','owner',now(),'running',now())`, [p.projectId, left, p.roleId]);
   await second.tick();
   assert.deepEqual(outcomes(await service.get(p.owner, p.projectId, left)), { "see-images": "unsure SERVICE_RESTARTED" });
+});
+
+test("an end that could not be saved is saved by the next round, as it came out, and holds nobody up", async t => {
+  const { p, world, deps, state } = await capabilityProject(t), sessionId = p.sessions.impl!, errors: unknown[] = [];
+  let down = false;
+  const pool = Object.assign(Object.create(p.pool) as typeof p.pool, { query: (...args: unknown[]) => down && /SET state='finished'/.test(String(args[0]))
+    ? Promise.reject(new Error("the database is away")) : (p.pool.query as (...a: unknown[]) => unknown).apply(p.pool, args) });
+  const service = new CapabilityTrialService({ ...deps, pool, onError: error => { errors.push(error); } });
+  const operationId = randomUUID();
+  down = true;
+  await service.request(p.owner, p.projectId, { operationId, sessionId, capabilities: ["run-commands"] });
+  await service.tick();
+  assert.ok(errors.length);
+  assert.equal((await p.pool.query("SELECT state FROM capability_trial WHERE trial_id=$1", [operationId])).rows[0].state, "running", "what the review found: open, and nobody doing it");
+  const read = await service.get(p.owner, p.projectId, operationId), standing = (await service.view(p.owner, p.projectId, { sessionId })).items[1]!;
+  assert.deepEqual([read.state, outcomes(read), standing.state], ["finished", { "run-commands": "has PASSED" }, "has"], "read as what it is, not as being tried");
+  down = false;
+  world.paused = "实例停着";
+  await service.tick();
+  assert.deepEqual(outcomes(await service.get(p.owner, p.projectId, operationId)), { "run-commands": "has PASSED" });
+  assert.deepEqual([(await p.pool.query("SELECT state FROM capability_trial WHERE trial_id=$1", [operationId])).rows[0].state, world.asked], ["finished", 1], "without asking again, also while the instance is paused");
+  assert.equal((await state(sessionId, "run-commands")).state, "has");
+});
+
+test("a trial cut off is never shown as being tried, and a new request does not join it", async t => {
+  const { p, world, service, deps, state } = await capabilityProject(t), sessionId = p.sessions.impl!;
+  const first = randomUUID(), again = randomUUID();
+  world.paused = "实例停着";
+  await service.request(p.owner, p.projectId, { operationId: first, sessionId, capabilities: ["run-commands"] });
+  await p.pool.query("UPDATE capability_trial SET state='running',started_at=now() WHERE trial_id=$1", [first]);
+  const other = new CapabilityTrialService({ ...deps, canWrite: () => false }); // before it holds the instance: reads only
+  await other.tick();
+  assert.deepEqual([(await state(sessionId, "run-commands")).state, outcomes(await other.get(p.owner, p.projectId, first))], ["unsure", { "run-commands": "unsure SERVICE_RESTARTED" }]);
+  assert.equal((await p.pool.query("SELECT state FROM capability_trial WHERE trial_id=$1", [first])).rows[0].state, "running");
+  const asked = await service.request(p.owner, p.projectId, { operationId: again, sessionId, capabilities: ["run-commands"] });
+  assert.deepEqual([asked.id, asked.state, (await state(sessionId, "run-commands")).state], [again, "waiting", "trying"]);
+  assert.deepEqual(outcomes(await service.get(p.owner, p.projectId, first)), { "run-commands": "unsure SERVICE_RESTARTED" });
+});
+
+test("stopping the service stops the trial under way, waits for it and starts no other", async t => {
+  const { p, world, service } = await capabilityProject(t), ids = [p.sessions.impl!, p.sessions.check!].map(sessionId => ({ sessionId, operationId: randomUUID() }));
+  world.models[p.sessions.check!] = "other";
+  let ended = false;
+  world.engine = ask => new Promise(done => ask.signal.addEventListener("abort", () => setTimeout(() => { ended = true; done({ outcome: "error", detail: "stopped", usage: null }); }, 100)));
+  for (const { sessionId, operationId } of ids) await service.request(p.owner, p.projectId, { operationId, sessionId, capabilities: ["run-commands"] });
+  while (!world.asked) await new Promise(done => setTimeout(done, 10));
+  await service.stop();
+  assert.equal(ended, true);
+  assert.deepEqual(outcomes(await service.get(p.owner, p.projectId, ids[0]!.operationId)), { "run-commands": "unsure SERVICE_STOPPED" });
+  assert.deepEqual([(await service.get(p.owner, p.projectId, ids[1]!.operationId)).state, world.asked], ["waiting", 1], "it waits for the next start");
+});
+
+test("an answer that could not be judged is not a wrong one", async t => {
+  const { p, world, attempt } = await capabilityProject(t), sessionId = p.sessions.impl!, works = world.engine;
+  // Never ends, so it is cut off: a busy machine looks the same.
+  const stuck = async (cwd: string) => { await writeFile(join(cwd, "trial/total.mjs"), "export function total() { for (;;); }\n"); return { outcome: "answered" as const, text: "edit-code=改好了", asked: false, usage: null }; };
+  const cwd = await mkdtemp(join(tmpdir(), "capability-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const paper = await writePaper(cwd, ["edit-code"], { judgeMs: 300 });
+  await stuck(cwd);
+  assert.deepEqual((await paper.judge("edit-code=改好了", false)).get("edit-code")?.passed, null);
+  await writeFile(join(cwd, "trial/total.mjs"), "export function total( {\n");
+  assert.deepEqual((await paper.judge("edit-code=改好了", false)).get("edit-code")?.passed, false, "code that does not run is wrong");
+  await paper.close();
+
+  let round = 0;
+  world.engine = async ask => round++ ? stuck(ask.cwd) : played(ask.cwd, ask.prompt, ask.reply, []);
+  assert.deepEqual(outcomes(await attempt({ sessionId }, ["edit-code"])), { "edit-code": "unsure NOT_JUDGED" }, "one wrong and one not judged settle nothing");
+  round = 0;
+  world.engine = async ask => round++ ? played(ask.cwd, ask.prompt, ask.reply, []) : stuck(ask.cwd);
+  assert.deepEqual(outcomes(await attempt({ sessionId }, ["edit-code"])), { "edit-code": "unsure ONE_ANSWER" });
+  world.engine = works;
+  assert.deepEqual(outcomes(await attempt({ sessionId }, ["edit-code"])), { "edit-code": "has PASSED" });
+});
+
+test("clients are told to read the Role again when a trial is asked for, begins and ends", async t => {
+  const { p, attempt } = await capabilityProject(t);
+  const count = async () => (await p.pool.query("SELECT count(*)::int AS n FROM project_event WHERE project_id=$1 AND kind='object.changed' AND object_type='role' AND object_id=$2 AND seq IS NOT NULL", [p.projectId, p.roleId])).rows[0].n;
+  const before = await count();
+  await attempt({ sessionId: p.sessions.impl! }, ["run-commands"]);
+  assert.equal(await count() - before, 3);
 });
 
 test("needs are written on the Role and on the Task, only from the list, and only a manager may have them tried", async t => {

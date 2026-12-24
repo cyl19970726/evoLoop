@@ -36,6 +36,9 @@ CREATE TABLE capability_trial (
 CREATE UNIQUE INDEX capability_trial_open_idx ON capability_trial
   (project_id,role_id,provider,engine_version,instance_version,COALESCE(model,''),setup_hash) WHERE state<>'finished';
 CREATE INDEX capability_trial_role_idx ON capability_trial(project_id,role_id,sequence DESC);
+-- What a Role can do is read with the Role: asked for, begun and ended each tell clients to read it again. The results are written with the end.
+CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON capability_trial
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('role','role_id','-','-');
 
 -- How each capability came out. Append-only: trying again adds a row under a new trial, so it shows when an answer changed.
 CREATE TABLE capability_result (

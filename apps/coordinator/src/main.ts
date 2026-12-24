@@ -1297,8 +1297,9 @@ const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ 
         return listed;
       });
     return { cwd: made.cwd, remove: made.remove,
-      ask: (prompt, questionReply) => runner.trialTurnFor(target.provider, { model: target.model, cwd: made.cwd, prompt, questionReply, skills: made.skills }) };
+      ask: (prompt, questionReply, signal) => runner.trialTurnFor(target.provider, { model: target.model, cwd: made.cwd, prompt, questionReply, skills: made.skills, signal }) };
   },
+  canWrite: lease.canWrite,
   standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
     : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
@@ -1669,7 +1670,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.

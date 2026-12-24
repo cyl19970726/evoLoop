@@ -49,7 +49,7 @@ export async function played(cwd: string, prompt: string, reply: string | null, 
 }
 export const refusal = (category: RuntimeTurnFailure["category"]): CapabilityTrialTurnResult => ({ outcome: "refused", usage: null, failure: { category, summary: category, providerCode: null, httpStatus: null } as RuntimeTurnFailure });
 
-type Engine = (ask: { cwd: string; prompt: string; reply: string | null; model: string | null }) => Promise<CapabilityTrialTurnResult | null>;
+type Engine = (ask: { cwd: string; prompt: string; reply: string | null; model: string | null; signal: AbortSignal }) => Promise<CapabilityTrialTurnResult | null>;
 export async function capabilityProject(t: TestContext) {
   let service: CapabilityTrialService;
   const p = await flowProject(t, { seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
@@ -64,10 +64,10 @@ export async function capabilityProject(t: TestContext) {
   const deps: CapabilityTrialDeps = { pool: p.pool, service: workflow, now: () => new Date(Date.now() + world.later * 60_000).toISOString(),
     tellLeader: async (_projectId, about, words) => { world.told.push({ about, words }); return true; },
     engineVersion: async () => world.engineVersion, instanceVersion: async () => world.instanceVersion, setup: async () => world.setup,
-    standsInTheWay: async () => world.paused, projects: async () => [p.projectId], onError: error => { throw error; },
+    standsInTheWay: async () => world.paused, projects: async () => [p.projectId], canWrite: () => true, onError: error => { throw error; },
     place: async (_projectId, target) => {
       const cwd = await mkdtemp(join(tmpdir(), "capability-"));
-      return { cwd, remove: () => rm(cwd, { recursive: true, force: true }), ask: (prompt, reply) => { world.asked++; return world.engine({ cwd, prompt, reply, model: target.model }); } };
+      return { cwd, remove: () => rm(cwd, { recursive: true, force: true }), ask: (prompt, reply, signal) => { world.asked++; return world.engine({ cwd, prompt, reply, model: target.model, signal }); } };
     } };
   service = new CapabilityTrialService(deps);
   const attempt = async (of: { sessionId: string } | { roleId: string }, capabilities?: Capability[], extra: Record<string, unknown> = {}) => {

@@ -323,6 +323,8 @@ export interface CapabilityTrialTurn {
   /** What the engine's own question is answered with, at once and by the system. Null: a question gets no answer. */
   questionReply: string | null;
   skills: { codexConfig?: Record<string, unknown>; claudePlan?: RuntimeSkillPlan };
+  /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */
+  signal?: AbortSignal;
 }
 /** Only `answered` says something about the engine; `refused` and `error` are about the account, the service or the try itself. */
 export type CapabilityTrialTurnResult =
