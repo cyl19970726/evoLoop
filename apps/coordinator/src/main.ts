@@ -112,6 +112,7 @@ import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { principalOf } from "./identity-principal.js";
+import { leaderWord, onceToLeader } from "./leader-word.js";
 import { GroupNoticePump } from "./group-notices/pump.js";
 import { cancelAsAuthor, retryNoticeCopy } from "./group-notices/retry.js";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
@@ -953,6 +954,11 @@ const postReminder = async (id: string,sessionId: string,content: string,message
   const sender=(await currentIdentity()).find(p=>p.actorId===target?.senderActorId&&mayAccessSession(p,id,sessionId));
   return postAttentionMessage(service,sender??null,id,sessionId,content,messageId,operationId);
 };
+/** The project's Leader notice Session, and whether it takes a message now. */
+const leaderNoticeSession = {
+  target: async (projectId: string) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId),
+  ready: (projectId: string, sessionId: string) => PgGroupNotices.sessionReady(pool, projectId, sessionId),
+};
 const liveUseReminder = new LiveUseReminder({ waiting: projectId => service.liveUseReminders(projectId),
   session: (projectId, actorId) => managedSessionOf(reminderSession, projectId, actorId), post: postReminder });
 const handoverPump = new HandoverPump({
@@ -1256,14 +1262,8 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
   store: projectId => new PgGroupNotices(pool, projectId), principal: harnessPrincipal, now: clock.now,
   post: (sender, projectId, sessionId, content, messageId, operationId) => postAttentionMessage(service, sender, projectId, sessionId, content, messageId, operationId),
   // A copy that will not arrive is told to the Leader's notice Session (leaderResultNotices), as its configured sender.
-  tellLeader: async (projectId, content, messageId, operationId) => {
-    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    if (!target) return null;
-    // Looked at first: a Leader Session that is not ready gets nothing posted, so no refused operation is left on record each round.
-    if (!await PgGroupNotices.sessionReady(pool, projectId, target.sessionId)) return { ok: false, notReady: true };
-    const sender = target.senderActorId ? await harnessPrincipal(projectId, target.senderActorId) : null;
-    return postAttentionMessage(service, sender, projectId, target.sessionId, content, messageId, operationId);
-  },
+  tellLeader: leaderWord({ ...leaderNoticeSession, post: async (projectId, target, content, messageId, operationId) =>
+    postAttentionMessage(service, target.senderActorId ? await harnessPrincipal(projectId, target.senderActorId) : null, projectId, target.sessionId, content, messageId, operationId) }),
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
@@ -1323,12 +1323,8 @@ const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ 
   standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
     : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
-  tellLeader: async (projectId, about, words) => {
-    const sessionId = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.sessionId;
-    if (!sessionId) return false;
-    const result = await postReminder(projectId, sessionId, words, fixedId("capability-obstacle-message", projectId, about), fixedId("capability-obstacle-operation", projectId, about));
-    return result.ok || !!result.definitelyRejected;
-  },
+  tellLeader: onceToLeader(leaderWord({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId) }),
+    (kind, ...parts) => fixedId(`capability-obstacle-${kind}`, ...parts)),
   onError: () => console.error("Trying a capability failed this round. Inspect capability_trial.") }) : null;
 // A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
 const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,
