@@ -87,10 +87,11 @@ export function useOperations(): PendingOperation[] {
   return useTopic<{ kind: "operations"; spaceId: string }, PendingOperation[]>({ kind: "operations", spaceId }) ?? [];
 }
 
-/** Takes a message that was not sent back into the box, before what is written there. */
-export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
+/** Takes a message that was not sent back into the box, before what is written there. False: it was not taken back. */
+export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<boolean> {
   const reply = await ask("chat.edit", { spaceId, operationId, into: target });
   if (reply.ok) DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
+  return reply.ok;
 }
 
 /** Words not sent yet. The main process has every keystroke, so nothing is lost when the application is quit; still there after a restart, offline too. */

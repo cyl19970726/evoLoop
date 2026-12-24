@@ -10,7 +10,7 @@ import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
-import { taskPictures } from "./pictures";
+import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -370,9 +370,26 @@ export class Space {
       return { ok: true, value: entry };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
-  pictures(taskId: string): Promise<Reply<TaskPictures>> {
-    return taskPictures({ api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
-      onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } }, taskId);
+  async documentWords(documentId: string, revisionId: string): Promise<Reply<{ words: string; html: boolean; whole: boolean }>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份文档没有存在这台电脑上。" } };
+    const path = `/documents/${documentId}/revisions/${revisionId}/body?limit=8192`;
+    try {
+      // The service hands a body out in pieces of up to 8 KiB: read on, up to what a person will read in a side column.
+      let words = "", cursor: string | null = null, html = false;
+      for (let page = 0; page < 24; page++) {
+        const part: { body: string; format: string; nextCursor: string | null } =
+          await this.deps.api.read(projectPath(this.deps.info.projectId, cursor ? `${path}&cursor=${encodeURIComponent(cursor)}` : path));
+        words += part.body; cursor = part.nextCursor; html = part.format === "html";
+        if (cursor === null || html) break;
+      }
+      return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  pictures(taskId: string): Promise<Reply<TaskPictures>> { return taskPictures(this.pictureDeps(), taskId); }
+  documentPictures(documentId: string, revisionId: string): Promise<Reply<TaskPictures>> { return documentPictures(this.pictureDeps(), documentId, revisionId); }
+  private pictureDeps(): PictureDeps {
+    return { api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
+      onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } };
   }
   /** `wait`: answer only once the service has, with how the message stands then. */
   async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string): Promise<Reply<RequestValues["chat.send"]>> {

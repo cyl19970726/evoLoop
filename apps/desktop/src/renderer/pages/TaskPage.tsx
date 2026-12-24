@@ -4,7 +4,8 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
-import { acceptanceConditions, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
+import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
+import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
 import { ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
@@ -19,6 +20,7 @@ import { refusalWords } from "./agent/words";
 import { useHeld } from "./today/held";
 import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
+import { Handed } from "./task/Handed";
 import { handInOf, observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
 import { keptThenSent, readKept, type Kept } from "./task/kept";
@@ -35,12 +37,29 @@ type Back = { name: string; go: () => void };
 
 export function TaskPage({ taskId, back, onOpenAgent }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void }) {
   const read = useResource("task", taskId);
+  useEsc(back.go);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
       {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} age={<Age read={read} />} />
         : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
     </div>
   );
+}
+
+/** Esc goes back. What is being written, a picture or a list that is open takes it first. */
+function useEsc(go: () => void): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const at = event.target instanceof HTMLElement ? event.target : null;
+      if (at?.closest("input, textarea, [contenteditable=true]")) at.blur();
+      else if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [aria-haspopup][aria-expanded=true]")) return;
+      else go();
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go]);
 }
 
 /** A time that is read off the head: it moves by the minute. */
@@ -57,6 +76,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const stages = useResource("stages").data, goals = useResource("goals").data;
   const standing = standingOf(useResource("goalMap").data, detail);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
+  const revisions = useResource("taskRevisions", taskId).data?.map(item => item.revision) ?? null;
   const assignment = useResource("taskAssignment", taskId).data?.assignment ?? null, pulls = useResource("taskPullRequests", taskId).data;
 
   /** Who an identity or a role is, as the sidebar calls it. */
@@ -65,13 +85,19 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
   const goal = goals?.items.find(item => item.id === stages?.find(stage => stage.id === proposal?.stageId)?.goalId);
-  const pull = pulls?.items.find(item => item.number === detail.completion?.pullRequest)?.snapshot ?? pulls?.items.at(-1)?.snapshot ?? null;
-
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
   // What the service would turn down gets no buttons; and a Task naming no way of acceptance takes a person's word only with the right to decide.
   const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
   const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
   const delivery = currentDelivery(detail);
+  // The pull request of this hand-in is the one its delivery names; a linked one that it does not name is the Task's, not what was handed in.
+  // Its address: as the service read it, else as the hand-over wrote it.
+  const written = delivery ? pullRequestUrl(delivery.artifactRef) : null;
+  const number = delivery ? pullRequestNumberOf(delivery.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
+  const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
+  const handedPull = number === null ? null : { number, url: linked.find(item => item.number === number)?.url ?? (written && pullRequestNumberOf(written) === number ? written : null) };
+  // Before anything is handed in there is only the Task's own, and the head opens that.
+  const headPull = delivery ? handedPull : linked.at(-1) ?? null;
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
@@ -149,10 +175,11 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
+    ...shown !== "draft" && delivery ? [["handed", "交来的"] as [string, string]] : [],
     ...worker ? [["chat", "对话"] as [string, string]] : [],
     ["records", "记录"],
   ];
-  const steps = stepsOf(detail, me, name, waitingFor, standing);
+  const steps = stepsOf(detail, me, name, waitingFor, standing, revisions);
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? `等${standing.waitingOn ?? "负责的人"}写明要你验收还是给意见`
@@ -169,13 +196,13 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   return (
     <TaskImages taskId={taskId} detail={detail}>
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
-      <PageHead back={back} title={task.title}
+      <PageHead key={taskId} back={back} title={task.title} long
         actions={<>
           {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse ? "，等你真用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
-          {returned !== null && returned === delivery?.id && <span role="status" className="px-1 text-label text-text-secondary">退回了，统筹会安排改</span>}
-          {pull && <button type="button" onClick={() => void ask("external.open", { url: pull.url })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
-            <ExternalLink size={14} aria-hidden="true" />打开 PR {pull.number}</button>}
+          {returned !== null && returned === delivery?.id && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
+          {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
+            <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {voided && <span role="status" className="text-warning">要看的换过了，之前点的没交，作废了</span>}
         {goal && !voided && <span className="truncate">{goal.outcome}</span>}
@@ -218,7 +245,8 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} />}</TabsContent>
-          <TabsContent value="records" className={column}><Records detail={detail} name={name} day={day} /></TabsContent>
+          <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
+          <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
     </TaskImages>

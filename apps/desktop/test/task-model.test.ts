@@ -98,3 +98,11 @@ test("sent back is what the last word on this delivery says: a later pass ends i
   // What has to happen first is said, and nothing is asked of the person yet.
   assert.deepEqual(stepsOf(facts(), "me", name, "发布")[2], { name: "试", state: "now", note: "等发布", tone: "idle", since: at(3) });
 });
+
+test("when writing ended is when the work first got under way, not when the words were last written; unknown is left out", () => {
+  const revisions = [{ state: "todo", createdAt: at(1) }, { state: "in_progress", createdAt: at(2) }, { state: "in_progress", createdAt: at(5) }];
+  const detail = facts({ revision: { id: "r1", createdAt: at(5), acceptance: "1. 甲\n2. 乙\n3. 丙" } });
+  assert.equal(stepsOf(detail, "me", name, null, null, revisions)[0]!.since, at(2));
+  assert.equal(stepsOf(detail, "me", name)[0]!.since, null, "not read yet");
+  assert.equal(stepsOf(detail, "me", name, null, null, [{ state: "todo", createdAt: at(1) }])[0]!.since, null);
+});

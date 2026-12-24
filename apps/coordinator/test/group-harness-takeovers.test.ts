@@ -9,7 +9,7 @@ import { GroupHarnessPump, type GroupHarnessDeps } from "../src/group-harness/pu
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
-const entry = (): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "ops-harness", defect: { owner: "dev" },
+const entry = (): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "ops-harness", defect: { owner: "dev" },
   groups: [{ groupId, owners: [{ senderId: "wxid_owner_hhh", label: "负责人" }, { senderId: "wxid_alan", label: "Alan" }] }] }])[0]!;
 const turn: UnobservedGroupTurn = { groupId, sessionId: "s-1", turnId: "turn-9", messageId: "m", startedAt: "a", settledAt: "b" };
 const page = (events: unknown[]) => JSON.stringify({ events, has_more: false, next_cursor: 99 });

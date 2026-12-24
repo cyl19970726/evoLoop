@@ -12,7 +12,7 @@ import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useDraft, useOperations, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
-import { askSaidNote, askSayKey, askWordsKey, fateOfWords, going, keptThenSent } from "../task/kept";
+import { askSaidNote, askSayKey, askSentKey, askWordsKey, fateOfWords, going, keptThenSent } from "../task/kept";
 import { tellLost, useKept, useStanding } from "../task/send";
 import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
@@ -106,7 +106,12 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       : { type: "session.input.reply" as const, inputRequestId: pending.question.id, expectedVersion: pending.question.version,
         answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
     onPress?.(parts.map(part => part.title).join(" / "), said);
-    const reply = await ask("command.run", { spaceId, command });
+    // Words of one's own are written down with their operation: a question gone later is then not told as words that never left.
+    const own = parts.filter(part => part.other).flatMap(part => [askWordsKey(pendingId(pending), part.id), answers[part.id]!]);
+    const operationId = crypto.randomUUID(), record = askSentKey(pendingId(pending), operationId);
+    if (own.length) writeDraft(spaceId, record, JSON.stringify({ operationId, said: own }));
+    const reply = await ask("command.run", { spaceId, command: own.length ? { ...command, operationId } : command });
+    if (own.length && !(reply.ok && reply.value.status === "unconfirmed")) writeDraft(spaceId, record, "");
     if (reply.ok && reply.value.status === "applied") {
       for (const part of parts.filter(part => part.other)) writeDraft(spaceId, askWordsKey(pendingId(pending), part.id), "");
       onAnswered(parts.map(part => part.title).join(" / "), said);
@@ -192,12 +197,15 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
   // Written down with the operation they go with, then taken out of the box: left or closed while on the way, they are not said twice.
   const [kept, keep] = useKept(askSayKey(asked));
   const [outcome, setOutcome] = useNote(askSaidNote(spaceId, asked));
+  // It went, and nothing has confirmed it: not said to be still being sent.
+  const [doubt, setDoubt] = useState(false);
   const busy = useRef(false);
   const back = (text: string, why: string) => { writeDraft(spaceId, at, text); onTrouble(why); };
   // This card does not show the chat: it says the words were said once the service has them.
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
     if (!kept) return;
     const fate = fateOfWords(standing, kept.said[1] === "handed"), text = kept.said[0]!;
+    if (standing.state === "pending") setDoubt(!!standing.unconfirmed);
     if (fate === "pending") return;
     if (fate === "refused" && standing.state === "refused") { back(text, `没发出去：${refusalWords(standing.error)}`); keep(null); return; }
     setOpen(false);
@@ -208,7 +216,7 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!words.trim() || busy.current || kept !== null || !online) return;
-    busy.current = true; onTrouble(null); setOutcome(null);
+    busy.current = true; onTrouble(null); setOutcome(null); setDoubt(false);
     const text = words.trim();
     await keptThenSent([text, "going"], record => { going.add(record.operationId); keep(record); setWords(""); }, async operationId => {
       const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${text}`, whenBusy: "interject", operationId });
@@ -220,7 +228,7 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
   return (
     <div className="border-t border-border px-3 py-[3px]">
       {kept ? <p role="status" className="flex min-h-[28px] min-w-0 items-center gap-1 text-label text-text-secondary">
-        <span className="flex-none">{online ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground">{kept.said[0]}</span>
+        <span className="flex-none">{online && !doubt ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground">{kept.said[0]}</span>
       </p> : open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
         <input autoFocus={open === true} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}

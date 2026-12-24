@@ -6,7 +6,8 @@ import { DraftBox, writeDraft } from "../../data/draft";
 import { writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askSentPrefix } from "../../../shared/draft-keys";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -32,7 +33,7 @@ export function useStanding(operationId: string | null, kind: "chat" | "command"
     const look = async () => {
       const answer = await ask("operation.look", { spaceId, operationId, kind });
       if (!live) return;
-      if (answer.ok) {
+      if (answer.ok && !leaving.has(operationId)) {
         if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId });
         latest.current(answer.value);
         if (answer.value.state !== "pending") return;
@@ -63,6 +64,20 @@ export function useSay(key: string, target: ChatTarget | null) {
   return { state: sayState(key, kept), trouble: wrong?.key === key ? wrong.words : null, send };
 }
 
+/** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */
+const leaving = new Set<string>();
+/** `take` takes it back, or says it anew, from the chat; what waited to hear of that operation is then let go, and claims nothing. */
+export async function takingBack(spaceId: string, operationId: string, take: () => Promise<boolean>): Promise<void> {
+  leaving.add(operationId);
+  try {
+    if (!await take()) return;
+    for (const prefix of [askSayKey(""), "task-say:"]) {
+      const found = await ask("draft.under", { spaceId, prefix });
+      for (const { key, text } of found.ok ? found.value.drafts : []) if (readKept(text)?.operationId === operationId) writeDraft(spaceId, key, "");
+    }
+  } finally { leaving.delete(operationId); }
+}
+
 /** Who shows what did not get through, to be told when that list changes. */
 const lostWatchers = new Set<() => void>();
 const lostChanged = () => { for (const each of lostWatchers) each(); };
@@ -91,21 +106,35 @@ export function useSettleAsks() {
     const at = JSON.parse(now) as { open: string[]; closed: Array<[string, string | null]> };
     const open = new Set(at.open), answers = new Map(at.closed);
     void (async () => {
+      // Answers in one's own words that went out, first: what got there is no word left unsent, and what is still on its way is waited for.
+      const out = await ask("draft.under", { spaceId, prefix: askSentPrefix });
+      const delivered = new Set<string>(), onTheWay = new Set<string>(), settled: string[] = [];
+      for (const { key, text } of out.ok ? out.value.drafts : []) {
+        const kept = readKept(text), id = askOfSent(key);
+        if (!live || !kept || open.has(id)) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "command" });
+        if (!live || !answer.ok || answer.value.state === "pending") { onTheWay.add(id); continue; }
+        if (answer.value.state === "applied") for (let n = 0; n < kept.said.length; n += 2) delivered.add(JSON.stringify([kept.said[n], kept.said[n + 1]]));
+        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+        settled.push(key);
+      }
       const typed = await ask("draft.under", { spaceId, prefix: "ask:" });
       for (const { key, text } of typed.ok ? typed.value.drafts : []) {
         const id = key.split(":")[1]!;
-        if (!live || open.has(id)) continue;
+        if (!live || open.has(id) || onTheWay.has(id)) continue;
+        if (delivered.has(JSON.stringify([key, text.trim()]))) { writeDraft(spaceId, key, ""); continue; }
         const line = answers.has(id) ? "一个问题上写了一半的话没发出去：它已经定了" : "一个问题现在不问了，你在它上面写的话在这里";
         if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line, words: text })) continue;
         writeDraft(spaceId, key, "");
       }
+      if (live) for (const key of settled) writeDraft(spaceId, key, "");
       const sent = await ask("draft.under", { spaceId, prefix: askSayKey("") });
       for (const { key, text } of sent.ok ? sent.value.drafts : []) {
         const kept = readKept(text);
         // A card on screen hears for itself.
         if (!live || !kept || going.has(kept.operationId) || DraftBox.shown(spaceId, key)) continue;
         const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "chat" });
-        if (!live || !answer.ok || answer.value.state === "pending") continue;
+        if (!live || !answer.ok || answer.value.state === "pending" || leaving.has(kept.operationId)) continue;
         const fate = fateOfWords(answer.value, kept.said[1] === "handed");
         if (fate !== "said") {
           // While the question stands, its card says so and takes the words back.
@@ -170,7 +199,7 @@ export function useSettleKept(page: PageUp | undefined) {
         if (!live || !kept) continue;
         const say = key.startsWith("task-say:");
         const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: say ? "chat" : "command" });
-        if (!live || !answer.ok || !finished(key, kept, answer.value, at)) continue;
+        if (!live || !answer.ok || leaving.has(kept.operationId) || !finished(key, kept, answer.value, at)) continue;
         await settle(say ? "say" : key.endsWith(":use") ? "use" : "opinion", kept, answer.value, () => writeDraft(spaceId, key, ""));
       }
       // Words typed of an earlier delivery: its box is gone for good.

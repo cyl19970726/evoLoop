@@ -14,20 +14,48 @@ import { join, resolve } from "node:path";
 const TIMEOUT_MS = 120_000;
 const lastLine = (text: string): string | null => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1)?.slice(0, 500) ?? null;
 
-export interface GroupSendRun { exitCode: number | null; detail: string | null; /** The command was stopped at the deadline: it may have sent. */ timedOut?: boolean }
+export interface GroupSendRun {
+  exitCode: number | null; detail: string | null;
+  /** The command was stopped (at the deadline, or because this CLI was stopped): it may have sent. */ timedOut?: boolean;
+  /** This CLI was stopped by this signal while the command ran; the command was stopped with it. */ interrupted?: NodeJS.Signals;
+}
 
-export function runGroupSendCommand(command: string, target: { conversationId: string; groupId: string }, text: string, timeoutMs = TIMEOUT_MS): Promise<GroupSendRun> {
+/**
+ * Run the send command. It runs in its own process group so that at the deadline the whole of it stops, not only /bin/sh: the program sh starts
+ * (wechat.py) would otherwise keep running and might still send after the run was reported uncertain. SIGTERM first, SIGKILL after `graceMs`;
+ * this process waits for the SIGKILL, so a program that ignores SIGTERM is never left behind by an early exit.
+ * Its own group is also out of reach of a signal sent to this CLI: when the CLI gets SIGTERM, SIGINT or SIGHUP while the command runs, it stops
+ * the group the same way and reports the run as uncertain. A SIGKILL to the CLI cannot be caught: then the command may run on unwatched.
+ */
+export function runGroupSendCommand(command: string, target: { conversationId: string; groupId: string }, text: string, timeoutMs = TIMEOUT_MS, graceMs = 5_000): Promise<GroupSendRun> {
   return new Promise(resolve => {
     const child = spawn("/bin/sh", ["-c", command, "evoloop-group-send", target.conversationId], {
-      stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, EVOLOOP_GROUP_CONVERSATION_ID: target.conversationId, EVOLOOP_GROUP_ID: target.groupId },
+      stdio: ["pipe", "pipe", "pipe"], detached: true, env: { ...process.env, EVOLOOP_GROUP_CONVERSATION_ID: target.conversationId, EVOLOOP_GROUP_ID: target.groupId },
     });
-    let out = "", err = "", settled = false;
-    const finish = (result: GroupSendRun) => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
-    const timer = setTimeout(() => { child.kill("SIGTERM"); finish({ exitCode: null, detail: `发送命令 ${timeoutMs / 1000} 秒没有结束，已停止；群里是否已发出要人工核对`, timedOut: true }); }, timeoutMs);
+    const stopGroup = (signal: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, signal); } catch { /* the group has ended */ } };
+    let out = "", err = "", settled = false, stopping = false;
+    const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+    const onSignal = (signal: NodeJS.Signals) => stop({ exitCode: null, detail: `本命令收到 ${signal}，发送程序已一并停止；群里是否已发出要人工核对`, timedOut: true, interrupted: signal });
+    const finish = (result: GroupSendRun) => {
+      if (settled) return; settled = true; clearTimeout(timer);
+      for (const signal of signals) process.off(signal, onSignal);
+      resolve(result);
+    };
+    // Stop the whole group: SIGTERM now, SIGKILL after the grace period; resolve only once the SIGKILL is sent.
+    const stop = (result: GroupSendRun) => {
+      if (settled || stopping) return;
+      stopping = true;
+      clearTimeout(timer);
+      stopGroup("SIGTERM");
+      setTimeout(() => { stopGroup("SIGKILL"); finish(result); }, graceMs);
+    };
+    for (const signal of signals) process.on(signal, onSignal);
+    const timer = setTimeout(() => stop({ exitCode: null, detail: `发送命令 ${timeoutMs / 1000} 秒没有结束，已停止；群里是否已发出要人工核对`, timedOut: true }), timeoutMs);
     child.stdout.on("data", chunk => { out = (out + chunk).slice(-4000); });
     child.stderr.on("data", chunk => { err = (err + chunk).slice(-4000); });
-    child.on("error", error => finish({ exitCode: null, detail: error.message.slice(0, 500) }));
-    child.on("close", code => finish({ exitCode: code, detail: code === 0 ? lastLine(out) ?? lastLine(err) : lastLine(err) ?? lastLine(out) }));
+    child.on("error", error => !stopping && finish({ exitCode: null, detail: error.message.slice(0, 500) }));
+    // Once stopping, the end of sh says nothing: the run is reported as stopped, after the SIGKILL.
+    child.on("close", code => { if (!stopping) finish({ exitCode: code, detail: code === 0 ? lastLine(out) ?? lastLine(err) : lastLine(err) ?? lastLine(out) }); });
     child.stdin.on("error", () => {});
     child.stdin.end(text);
   });
