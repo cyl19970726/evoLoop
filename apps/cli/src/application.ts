@@ -94,6 +94,7 @@ const help = {
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
     "list documents --project UUID [--kind brief|organization_review|delivery_report|other_report|task|spec|discussion|issue|report] [--status draft|published|archived|active] [--search TITLE_TEXT] [--limit 1..100 --cursor OPAQUE_CURSOR] (read only; newest current revision first)",
     "list discussions --project UUID [--kind allocation|direction|task_collaboration] [--limit 1..100 --cursor UUID] (read only)",
+    "goal map --project UUID [--time-zone IANA_NAME] (read only: goals, stages and where every Task stands, as the server sends it)",
     "allocations --project UUID (--role UUID | --session owned:UUID|external:UUID | --discussion UUID) [--limit 1..50 --cursor OPAQUE] (read only; does not assign a Task or Session)",
     "work list --project UUID [--limit 1..50 --cursor CURSOR --search TEXT --membership current|historical|unclassified|all]",
     "work snapshot|history|messages OWNED_OR_EXTERNAL_KEY --project UUID [--limit 1..50 --cursor CURSOR for history/messages]",
@@ -825,6 +826,13 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");
     check(args, 2, ["project"]);
     return client.get(`${prefix}/staffing-check`);
+  }
+  if (action === "goal") {
+    if (args.words[1] !== "map") throw new UsageError("Use: goal map --project UUID [--time-zone IANA_NAME]");
+    check(args, 2, ["project", "time-zone"]);
+    const timeZone = option(args, "time-zone");
+    if (args.options.has("time-zone") && !timeZone) throw new UsageError("--time-zone needs a value.");
+    return client.get(`${prefix}/goal-map${timeZone ? `?${new URLSearchParams({ timeZone })}` : ""}`);
   }
   if (action === "allocations") {
     check(args, 1, ["project", "role", "session", "discussion", "limit", "cursor"]);
