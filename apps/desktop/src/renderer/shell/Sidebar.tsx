@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
-import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
+import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
@@ -9,6 +9,7 @@ import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
+import { todayCount } from "../pages/today/order";
 import { stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
@@ -44,15 +45,13 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
   const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
-  // With what waits not read, the part that is known would pass for the whole: no number then.
-  const counted = useTrust(decisions) !== "old" && !!decisions.data;
-  // A stop the person can end waits for them like a question does.
-  const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
-  const map = useResource("goalMap"), mapped = useTrust(map) !== "old" && map.data ? openCount(map.data) : null;
+  const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
+  // A stop the person can end waits for them like a question does.
+  const forYou = todayCount(decisions.data, map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
-  const numbers = { today: counted ? forYou : 0, goals: mapped ?? 0 };
+  const numbers = { today: forYou ?? 0, goals: mapped ?? 0 };
   const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });

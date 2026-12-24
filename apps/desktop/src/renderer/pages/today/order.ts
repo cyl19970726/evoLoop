@@ -1,6 +1,8 @@
 /** What waits for the person, in the order to see to it, and how long it has waited. */
+import type { TaskDetail } from "@evoloop/contracts";
 import type { DecisionItem, DecisionsForMe } from "@evoloop/contracts/decision-requests";
-import { askedNow } from "../../../shared/team";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import { askedNow, waitingCount } from "../../../shared/team";
 import type { Pending } from "../agent/Question";
 
 export type Waiting =
@@ -13,6 +15,58 @@ export const waitingTitle = (waiting: Waiting): string => waiting.kind === "turn
   : waiting.kind === "decision" ? waiting.item.readerBrief?.question ?? waiting.item.title : waiting.item.title;
 export const waitingSince = (waiting: Waiting): string => waiting.kind === "turn" ? waiting.question.at : waiting.item.at;
 export const waitingSession = (waiting: Waiting): string | null => waiting.kind === "turn" ? waiting.question.sessionId : waiting.kind === "decision" ? waiting.item.sessionId ?? null : null;
+
+/**
+ * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them, without the ones a decision or
+ * a question about them is listed for. 今天 and the number beside it both come from here. A question a Turn stopped to ask names no Task, so
+ * it takes none off the list.
+ */
+export function waitingTasks(map: GoalMap | null | undefined, decisions: DecisionsForMe | null | undefined): GoalMapTask[] {
+  // A map worked out before a question about a Task was answered still says the Task waits for that answer.
+  const answered = new Set((decisions?.recentlyAnswered ?? []).flatMap(item => item.taskId && map && item.at > map.asOf ? [item.taskId] : []));
+  const listed = new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
+  // The longest wait first; one the service gives no time for comes last.
+  return (map?.tasks ?? []).filter(task => task.place === "waiting_you" && !listed.has(task.id) && !answered.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
+}
+
+/**
+ * What to say where the Tasks that wait could not be read, or not all of them, or not now: the list without them must not pass for the whole.
+ * `old`: the last reading of the map is not the newest (trust.ts). Null: read, or still being read for the first time.
+ */
+export function tasksUnread(read: { data: GoalMap | null; freshness: string; error?: { code: string } | null }, old: boolean): string | null {
+  if (read.data) return old ? "任务里等你的没读到最新的" : read.data.truncated ? "任务太多，等你的可能没有列全" : null;
+  if (read.error?.code === "HTTP_404") return "服务版本旧，任务里等你的读不到，这里只列决定和提问";
+  if (read.error?.code === "FORBIDDEN") return "没有权限看任务，这里只列决定和提问";
+  return read.freshness === "saved" ? "离线，任务里等你的还没读过" : read.freshness === "failed" ? "没读到任务里等你的" : null;
+}
+
+/**
+ * The number beside 今天: the decisions and questions listed, the Tasks that wait and are not among them, and the stops to end. Null: not all
+ * of it was read, and then no number is given. A service that has no goal map is counted as before it had one.
+ */
+export function todayCount(decisions: DecisionsForMe | null, map: { data: GoalMap | null; error?: { code: string } | null }, old: { decisions: boolean; map: boolean }, stops: number): number | null {
+  if (!decisions || old.decisions) return null;
+  if (map.data ? old.map || map.data.truncated : map.error?.code !== "HTTP_404" && map.error?.code !== "FORBIDDEN") return null;
+  return waitingCount(decisions) + waitingTasks(map.data, decisions).length + stops;
+}
+
+export type Asked = "验收" | "关闭" | "接手" | "核对";
+/**
+ * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for. Null: the
+ * record does not show it, and then no word is put there.
+ */
+export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff">, me: string): Asked | null {
+  const delivery = detail.deliveries?.at(-1);
+  if (delivery && delivery.taskRevisionId === detail.revision.id) {
+    const seen = (detail.observations ?? []).filter(item => item.deliveryId === delivery.id && item.observer === detail.proposal?.consumer)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
+    return seen?.result === "used" ? "关闭" : "验收";
+  }
+  const handoff = detail.personalHandoff;
+  if (handoff?.recipientActorId === me && handoff.state === "assigned") return "接手";
+  if (handoff?.assignedBy === me && (handoff.state === "submitted" || handoff.state === "returned")) return "核对";
+  return null;
+}
 
 /** A Turn that stopped to ask holds its agent, so it comes first; then what runs out soonest; then what has waited longest. */
 export function waitingInOrder(decisions: DecisionsForMe): Waiting[] {

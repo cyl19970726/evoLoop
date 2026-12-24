@@ -21,7 +21,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} />;
     const member = place.kind === "agent" ? memberAt(place.id) : undefined;
-    return member ? <AgentPage key={member.id} member={member} onOpenAgent={openAgent} /> : <TodayPage onOpenAgent={openAgent} />;
+    return member ? <AgentPage key={member.id} member={member} onOpenAgent={openAgent} /> : <TodayPage onOpenAgent={openAgent} onOpenTask={openTask} />;
   };
   return (
     <div className="flex h-full">
