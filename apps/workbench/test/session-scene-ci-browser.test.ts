@@ -226,10 +226,14 @@ test("changes: only a reason that can change by itself is asked about again, ten
   await withheld("它开的命令还在跑：node（进程 123）。停掉以后才能撤销。");
   await page.getByRole("status").filter({ hasText: "进程 123" }).waitFor();
   before = await asked();
-  await page.clock.runFor(9_000);
-  assert.equal(await asked(), before, "asked again too soon");
+  await page.clock.runFor(1_000);
+  assert.equal(await asked(), before, "asked at once");
+  await page.clock.runFor(1_000);
+  await until(async () => await asked() === before + 1, "not asked soon");
+  await page.clock.runFor(7_000);
+  assert.equal(await asked(), before + 1, "asked again too soon");
   await page.clock.runFor(1_500);
-  await until(async () => await asked() > before, "not asked again");
+  await until(async () => await asked() === before + 2, "not asked again");
   await page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, get: () => true })`);
   before = await asked();
   await page.clock.runFor(30_000);
@@ -741,6 +745,139 @@ test("an ended session says so in every tab, and the live page is put away", { s
   await become({ ...ended, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" } });
   await page.getByRole("region", { name: "PR" }).getByRole("button", { name: "打开" }).waitFor();
   assert.equal(await said.count(), 0);
+});
+
+test("changes: 这一轮还在跑 is left alone while the session works, and asked about again once it has stopped", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await page.clock.install();
+  const asked = async () => (await calls(page, "again")).filter((call: any) => call[0] === "changes:turn").length;
+  const become = async (activity: string) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity }); await new Promise(done => setTimeout(done, 200)); };
+  await become("working");
+  await changed(page, { available: false, reason: "这一轮还在跑，停下来以后才能撤销", restore: null });
+  await page.getByRole("status").filter({ hasText: "这一轮还在跑" }).waitFor();
+  let before = await asked();
+  await page.clock.runFor(30_000);
+  assert.equal(await asked(), before, "asked while it works");
+  // It has stopped, and what was read a moment too early still says it runs.
+  await become("idle");
+  before = await asked();
+  await page.clock.runFor(2_000);
+  await until(async () => await asked() > before, "not asked soon after it stopped");
+  before = await asked();
+  await page.clock.runFor(10_000);
+  await until(async () => await asked() > before, "not asked every ten seconds");
+  await changed(page, offered);
+  await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(":enabled")).waitFor();
+  before = await asked();
+  await page.clock.runFor(30_000);
+  assert.equal(await asked(), before, "asked after the reason was gone");
+});
+
+test("while a new session is made ready nothing of it is read and every tab says so; then it is read", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  const become = (state: string) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, state });
+  await become("preparing");
+  for (const tab of ["改动", "预览", "终端", "文件", "PR"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await until(async () => await page.getByRole("tabpanel").textContent() === "正在准备", `${tab} did not say it is being made ready`);
+  }
+  await become("failed");
+  await until(async () => await page.getByRole("tabpanel").textContent() === "会话没建成。", "a failed one not said");
+  await page.getByRole("tab", { name: "改动" }).click();
+  await become("open");
+  await page.getByText("检查通过").waitFor();
+});
+
+test("what could not be read is tried again every ten seconds while seen, and at once when the session moves on", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await page.getByText("检查通过").waitFor();
+  // The clock is in place before the failure, so the waiting is wound by the test.
+  await page.clock.install();
+  await page.evaluate(() => (window as any).h.set("changes:turn", undefined));
+  await page.getByRole("alert").filter({ hasText: "读不到。" }).waitFor();
+  const asked = async (key = "changes:turn") => (await calls(page, "again")).filter((call: any) => call[0] === key).length;
+  const become = async (next: object) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, ...next }); await new Promise(done => setTimeout(done, 200)); };
+  let before = await asked();
+  await page.clock.runFor(10_500);
+  await until(async () => await asked() > before, "not tried again");
+  await page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, get: () => true })`);
+  before = await asked();
+  await page.clock.runFor(30_000);
+  assert.equal(await asked(), before, "tried while the page is not seen");
+  await page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, get: () => false })`);
+  for (const next of [{ changes: { files: 4, added: 30, removed: 9 } }, { state: "kept" }]) {
+    before = await asked();
+    await become(next);
+    await until(async () => await asked() > before, `not read again after ${JSON.stringify(next)}`);
+  }
+  // A sentence that it cannot be given is a failure too.
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([], { unavailable: "这个目录现在读不了。" }));
+  await page.getByText("这个目录现在读不了。").waitFor();
+  before = await asked();
+  await page.clock.runFor(10_500);
+  await until(async () => await asked() > before, "an unavailable reading stayed");
+});
+
+test("terminal and preview: a list, an output and a page that failed are tried again", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ listFails: "读不到终端。", outputs: {}, terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await page.getByText("检查通过").waitFor();
+  await page.clock.install();
+  await page.getByRole("tab", { name: "终端" }).click();
+  await page.getByRole("alert").filter({ hasText: "读不到终端。" }).waitFor();
+  await page.getByRole("alert").filter({ hasText: /^读不到。$/ }).waitFor();
+  const lists = (await calls(page, "terminal.list")).length, outputs = (await calls(page, "command")).length;
+  await page.clock.runFor(10_500);
+  await until(async () => (await calls(page, "terminal.list")).length > lists && (await calls(page, "command")).length > outputs, "not tried again");
+  await page.evaluate(() => { (window as any).h.listFails = false; });
+  await page.clock.runFor(10_500);
+  await page.getByRole("button", { name: /终端 1/ }).first().waitFor();
+  assert.equal(await page.getByRole("alert").filter({ hasText: "读不到终端。" }).count(), 0);
+
+  await page.getByRole("tab", { name: "预览" }).click();
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  await page.evaluate(() => (window as any).h.preview({ state: "failed", port: 5173, path: "/", message: "打不开这个地址。", external: null }));
+  await page.getByRole("alert").filter({ hasText: "打不开这个地址" }).waitFor();
+  const reloads = (await calls(page, "reload")).length;
+  await page.clock.runFor(10_500);
+  await until(async () => (await calls(page, "reload")).length > reloads, "the page was not tried again");
+});
+
+test("preview: the agent's services come first, then those started in the terminal, marked so; the one shown does not give way", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [...processes.services].reverse() } }));
+  const address = page.getByRole("textbox", { name: "地址" }), which = page.getByRole("button", { name: "看哪个服务" });
+  await until(async () => await address.inputValue() === "localhost:5173/", "the agent's was not the one shown");
+  assert.equal((await which.textContent())!.trim(), "服务");
+  await which.click();
+  await page.getByRole("menuitem").first().waitFor();
+  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), [":5173开发服务", ":9999自己起的终端里开的"]);
+  await page.getByRole("menuitem", { name: /9999/ }).click();
+  await until(async () => (await calls(page, "go")).length === 1, "not gone there");
+  assert.deepEqual((await calls(page, "go"))[0], [{ port: 9999, path: "/" }]);
+  assert.equal(await address.inputValue(), "localhost:9999/");
+  assert.equal((await which.textContent())!.trim(), "终端里开的");
+
+  // Only one, started in the terminal: shown straight away and said to be; one of the agent's appearing later does not take its place.
+  const own_ = processes.services[1]!;
+  const alone = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [own_] } }));
+  await until(async () => (await calls(alone, "show")).length > 0, "never shown");
+  assert.equal(((await calls(alone, "show"))[0] as any)[0].port, 9999);
+  assert.equal((await alone.getByRole("button", { name: "看哪个服务" }).textContent())!.trim(), "终端里开的");
+  await alone.evaluate((next: unknown) => (window as any).h.set("processes", next), processes);
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await alone.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:9999/");
+});
+
+test("preview: an address of another machine is refused in words", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  const address = page.getByRole("textbox", { name: "地址" }), refused = page.getByRole("alert").filter({ hasText: "只能看这个会话在本机开的服务。" });
+  await until(async () => await address.inputValue() === "localhost:5173/", "not shown");
+  await address.fill("https://example.com/login");
+  await address.press("Enter");
+  await refused.waitFor();
+  assert.equal(await address.inputValue(), "localhost:5173/");
+  assert.equal((await calls(page, "go")).length, 0);
+  await address.fill("/a");
+  await refused.waitFor({ state: "detached" });
 });
 
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
