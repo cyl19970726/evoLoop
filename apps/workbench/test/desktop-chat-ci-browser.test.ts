@@ -1,5 +1,4 @@
 // The desktop client's chat and question cards, clicked in a real browser: a stopped agent, words sent, what could not be read. See desktop-pages-harness.ts.
-import "./desktop-session-cases";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
