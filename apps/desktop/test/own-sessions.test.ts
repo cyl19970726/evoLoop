@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { requestHandler } from "../src/main/requests";
 import { client, see, seeChat, service, signedIn, tempDir } from "./fixture/setup";
 import { uuid, type FakeService } from "./fixture/service";
 
@@ -84,4 +85,59 @@ test("its conversation says whether it works or is held, though it is nobody of 
   // A Turn begins: said at once, before the list is read again.
   from.send({ kind: "chat.turn", at: "", sessionId, sessionKey, seatId, turn: { id: "t", state: "running", startedAt: null, completedAt: null, origin: null } });
   await chat.until(() => now() === "working");
+});
+
+test("an answer not put together as agreed is taken as not read: what was read stays, and it is logged once", async t => {
+  const from = await service(t), state = { body: [] as unknown }, logged: unknown[][] = [];
+  from.routes = (method, path) => method === "GET" && path === "/own-sessions" ? { status: 200, body: state.body } : null;
+  t.mock.method(console, "warn", (...said: unknown[]) => { logged.push(said); });
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  state.body = { items: [] };
+  const list = see<unknown>(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "failed");
+  assert.equal(list.last!.data, null);
+  assert.equal(list.last!.error?.code, "SERVICE_SHAPE");
+  const one = { id: uuid(600), seatId: uuid(700), sessionId: uuid(800), title: "只留在内存的名字" };
+  state.body = [one];
+  from.drop();
+  await list.until(item => item.freshness === "current");
+  state.body = { items: [one] };
+  from.drop();
+  await list.until(item => item.freshness === "failed");
+  assert.deepEqual(list.last!.data, [one]);
+  assert.deepEqual(logged, [["服务回的内容和合同对不上：ownSessions"]]);
+  // And the rest of the project goes on.
+  await see(app, spaceId, { name: "team" }).until(item => item.freshness === "current");
+});
+
+test("a session is made once however often it is asked, and the list is read again while one is on the way", async t => {
+  const from = await service(t), made = { id: uuid(600), seatId: uuid(700), sessionId: uuid(800), state: "preparing" as string };
+  const sent: unknown[] = [], listed = { items: [] as unknown[] };
+  let answers = false;
+  from.routes = (method, path, body) => {
+    if (method === "GET" && path === "/own-sessions") return { status: 200, body: listed.items };
+    if (method === "GET" && path === "/own-sessions/branches") return { status: 200, body: [{ name: "fix/登录", lastAt: "2026-12-01T00:00:00Z", checkedOutAt: null }] };
+    if (method !== "POST" || !path.startsWith("/own-sessions")) return null;
+    sent.push([path, body]);
+    listed.items = [made];
+    return answers ? { status: 200, body: made } : { status: 200, body: { saved: true } };
+  };
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  const list = see<Array<{ state: string }>>(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "current");
+  const create = { operationId: uuid(1), id: made.id, messageId: uuid(2), text: "修一下", mode: "talk", model: "opus" };
+  const first = await ask("own.create", { spaceId, create }) as { ok: boolean; error?: { code: string } };
+  assert.equal(first.error?.code, "SERVICE_SHAPE");
+  answers = true;
+  assert.deepEqual(await ask("own.create", { spaceId, create }), { ok: true, value: made });
+  assert.deepEqual(sent, [["/own-sessions", create], ["/own-sessions", create]]);
+  await list.until(item => item.data?.[0]?.state === "preparing");
+  // No event says it is ready: it is read again all the same.
+  listed.items = [{ ...made, state: "open" }];
+  await list.until(item => item.data?.[0]?.state === "open");
+  const branches = await ask("own.branches", { spaceId, repository: "app", q: "" }) as { value: Array<{ name: string }> };
+  assert.equal(branches.value[0]!.name, "fix/登录");
+  // A request the contract does not allow never leaves.
+  assert.equal((await ask("own.create", { spaceId, create: { ...create, mode: "look" } }) as { ok: boolean }).ok, false);
+  assert.equal(sent.length, 2);
 });

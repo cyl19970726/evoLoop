@@ -10,6 +10,9 @@ import type { ImageType } from "@evoloop/contracts/session-media";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
+import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
+import { ownSessionCreateRequest, type OwnSession, type OwnSessionBranch } from "@evoloop/contracts/own-sessions";
+import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
@@ -170,6 +173,8 @@ export const topicSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("resource"), spaceId, ref: resourceRef }),
   z.strictObject({ kind: z.literal("chat"), spaceId, target: chatTarget }),
   z.strictObject({ kind: z.literal("operations"), spaceId }),
+  /** What to read again of one session's scene. */
+  z.strictObject({ kind: z.literal("scene"), spaceId, sessionId: z.uuid() }),
 ]);
 export type Topic = z.infer<typeof topicSchema>;
 export type TopicMessage<T extends Topic> =
@@ -178,6 +183,7 @@ export type TopicMessage<T extends Topic> =
   : T extends { kind: "resource"; ref: { name: infer N extends ResourceName } } ? Snapshot<ResourceTypes[N]>
   : T extends { kind: "chat" } ? ChatPush
   : T extends { kind: "operations" } ? PendingOperation[]
+  : T extends { kind: "scene" } ? ScenePush
   : never;
 
 // ---- Requests: one answer each -------------------------------------------------------------------------------------------------
@@ -259,6 +265,18 @@ export const requestSchemas = {
   "operation.dismiss": z.strictObject({ spaceId, operationId: z.uuid() }),
   /** A page may give the command's `operationId` itself, to write it down before it sends it. */
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes), operationId: z.uuid().optional() }) }),
+  /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
+  "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
+  /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
+  "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid() }),
+  "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
+  /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
+  "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  /** The same request again is answered by what it did the first time: keep it until there is an answer. */
+  "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
+  "own.retry": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  "own.resume": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  "own.branches": z.strictObject({ spaceId, repository: z.string().min(1).max(100), q: z.string().max(250) }),
   /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
   "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
@@ -268,8 +286,8 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session"]), id: z.uuid().optional() }),
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session"]), id: z.uuid().optional(), text: z.string().max(16_000) }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional() }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional(), text: z.string().max(16_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
 } as const;
@@ -301,6 +319,14 @@ export interface RequestValues {
   "chat.away": null;
   "chat.withdraw": null;
   "chat.entry": WorkspaceEntry;
+  "scene.read": SceneReads[keyof SceneReads];
+  "scene.undo": SceneUndone;
+  "scene.restore": SceneRestored;
+  "own.pullRequest": OwnSession;
+  "own.create": OwnSession;
+  "own.retry": OwnSession;
+  "own.resume": OwnSession;
+  "own.branches": OwnSessionBranch[];
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };
