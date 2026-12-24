@@ -50,10 +50,14 @@ test("what is printed reaches the page in order, what is typed reaches the shell
   // Typed before there is a shell to hear it: not kept for later.
   await ask("terminal.input", { ...of, data: "too soon\n" });
   one.side.say({ type: "ready", replayed: 6 });
-  one.side.send(Buffer.from("旧的"));
+  // What was kept and what is new can come in one piece: they are told apart by the count.
+  one.side.send(Buffer.from("旧的新的"));
   for (let line = 0; line < 50; line++) one.side.send(Buffer.from(`行 ${line}\r\n`));
   await seen.until(() => printed(seen).includes("行 49"));
-  assert.ok(printed(seen).startsWith("旧的行 0\r\n"));
+  assert.ok(printed(seen).startsWith("旧的新的行 0\r\n"));
+  const data = seen.all.flatMap(push => push.kind === "data" ? [push] : []);
+  assert.equal(Buffer.concat(data.filter(push => push.replayed).map(push => Buffer.from(push.bytes))).toString(), "旧的");
+  assert.equal(data[0]!.replayed, true);
   assert.ok(seen.all.filter(push => push.kind === "data").length < 10);
   assert.deepEqual(states(seen), ["connecting", "reset", "open"]);
   await ask("terminal.input", { ...of, data: "字".repeat(100_000) });

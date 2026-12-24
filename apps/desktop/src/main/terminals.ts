@@ -3,6 +3,7 @@
  * while there is no connection is not kept: it must not run later, unseen. Nothing typed or printed is written down on this computer.
  */
 import type { TerminalList, TerminalServerFrame } from "@evoloop/contracts/terminal";
+import type { WebSocket } from "ws";
 import type { TerminalPush } from "../shared/terminal";
 
 /** A frame the service takes is at most 1 MB; this leaves room and is what is asked of the client. */
@@ -25,6 +26,9 @@ class Attached {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private held: Buffer[] = [];
   private heldBytes = 0;
+  private heldReplayed = false;
+  /** How much of what comes next was kept by the service and is being sent again. */
+  private replaying = 0;
   private flushing: ReturnType<typeof setTimeout> | null = null;
   private tries = 0;
   private ready = false;
@@ -47,7 +51,15 @@ class Attached {
     let at = 0;
     for (const part of this.held) { bytes.set(part, at); at += part.length; }
     this.held = []; this.heldBytes = 0;
-    this.listener({ kind: "data", bytes });
+    this.listener({ kind: "data", bytes, replayed: this.heldReplayed });
+  }
+  private hold(bytes: Buffer, replayed: boolean): void {
+    if (!bytes.length) return;
+    // What is sent again and what is new do not travel together.
+    if (replayed !== this.heldReplayed) this.flush();
+    this.heldReplayed = replayed;
+    this.held.push(bytes); this.heldBytes += bytes.length;
+    if (this.heldBytes >= gatherBytes) this.flush(); else this.flushing ??= setTimeout(() => this.flush(), gatherMs);
   }
   private connect(): void {
     this.timer = null;
@@ -56,25 +68,25 @@ class Attached {
     let socket: WebSocket;
     try { socket = this.deps.socket(this.sessionId, this.id); } catch { return this.lost(); }
     this.socket = socket;
-    socket.binaryType = "arraybuffer";
-    socket.addEventListener("message", event => { if (this.socket === socket && !this.left) this.message(event.data); });
-    socket.addEventListener("close", event => { if (this.socket === socket) this.closed(event.code); });
-    socket.addEventListener("error", () => { /* a close follows */ });
+    socket.on("message", (data: Buffer, binary) => { if (this.socket === socket && !this.left) this.message(data, binary); });
+    socket.on("close", code => { if (this.socket === socket) this.closed(code); });
+    socket.on("error", () => { /* a close follows */ });
   }
-  private message(data: unknown): void {
-    if (typeof data !== "string") {
-      const bytes = Buffer.from(data as ArrayBuffer);
-      this.held.push(bytes); this.heldBytes += bytes.length;
-      if (this.heldBytes >= gatherBytes) this.flush(); else this.flushing ??= setTimeout(() => this.flush(), gatherMs);
+  private message(data: Buffer, binary: boolean): void {
+    if (binary) {
+      const again = Math.min(this.replaying, data.length);
+      this.replaying -= again;
+      this.hold(data.subarray(0, again), true);
+      this.hold(data.subarray(again), false);
       return;
     }
     let frame: TerminalServerFrame;
-    try { frame = JSON.parse(data) as TerminalServerFrame; } catch { return; }
+    try { frame = JSON.parse(data.toString()) as TerminalServerFrame; } catch { return; }
     if (frame?.type === "ready") {
       // What follows is what the service kept, from its beginning: it replaces what is on screen.
       this.flush();
       this.listener({ kind: "reset" });
-      this.ready = true; this.tries = 0;
+      this.ready = true; this.tries = 0; this.replaying = frame.replayed;
       this.state("open");
       const size = this.size();
       if (size) this.resize(size);
@@ -106,12 +118,12 @@ class Attached {
   }
 
   input(data: string): void {
-    if (!this.ready || this.over || this.socket?.readyState !== WebSocket.OPEN) return;
+    if (!this.ready || this.over || !this.socket || this.socket.readyState !== this.socket.OPEN) return;
     const bytes = new TextEncoder().encode(data);
     for (let at = 0; at < bytes.length; at += piece) this.socket.send(bytes.subarray(at, at + piece));
   }
   resize({ cols, rows }: Size): void {
-    if (this.ready && !this.over && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "resize", cols, rows }));
+    if (this.ready && !this.over && this.socket && this.socket.readyState === this.socket.OPEN) this.socket.send(JSON.stringify({ type: "resize", cols, rows }));
   }
   leave(): void {
     this.left = true;
