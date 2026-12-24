@@ -51,6 +51,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.entry": async input => { const space = client.opened(input.spaceId); return space ? space.engine.entry(input.sessionKey, input.turnId, input.nativeItemId) : { ok: false, error: gone }; },
     "chat.media": async input => { const space = client.opened(input.spaceId); return space ? space.engine.media(input.sessionKey, input.mediaId, input.variant) : { ok: false, error: gone }; },
     "task.pictures": async input => { const space = client.opened(input.spaceId); return space ? space.engine.pictures(input.taskId) : { ok: false, error: gone }; },
+    "document.words": async input => { const space = client.opened(input.spaceId); return space ? space.engine.documentWords(input.documentId, input.revisionId) : { ok: false, error: gone }; },
     "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait, input.operationId)),
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
     "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),

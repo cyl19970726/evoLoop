@@ -46,6 +46,7 @@ const bridge = `function (given) {
     "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
     "operation.dismiss": nothingBack,
     "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
+    "document.words": () => ({ words: "这是交来的那一版。", html: false, whole: true }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
     "account.dismissNotice": nothingBack,
@@ -1616,7 +1617,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("what was seen, half typed, is there after leaving; what was typed of an earlier delivery is told", async t => {
-    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3) }],
+    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(used, { drafts: { [`words:${taskId}:${uuid(301)}:use`]: "上一版第三列不对" } }));
     await toTask(page);
@@ -1631,6 +1632,122 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     await told.getByRole("button", { name: "知道了" }).click();
     await told.waitFor({ state: "detached", timeout: 5_000 });
     assert.deepEqual((await sent("command.run")), [], "nothing is sent by typing or leaving");
+  });
+});
+
+test("the Task page: what was handed in opens, the times are the ones that happened, and Esc goes back", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const map = waitingMap(), documentId = uuid(701), title = "把导出改对，" + "并且每一笔都要和银行到账对得上，".repeat(8) + "差一分钱也要说清";
+  const detail = (more: Record<string, unknown> = {}, delivery: Record<string, unknown> = {}) => ({
+    task: { id: taskId, title, state: "in_progress", owner: uuid(100), content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 3 },
+    revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 甲", createdAt: at(9), basisSetId: null }, basis: null,
+    proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] },
+    deliveries: [{ id: "d1", projectId: uuid(1), taskId, taskRevisionId: "rev", actorId: "owner", createdAt: at(6), technicalResult: "passed", technicalEvidence: "自己跑过一遍",
+      artifactRef: `document:${documentId}@${uuid(702)}`, artifactRevision: uuid(702), ...delivery }],
+    observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } }, ...more,
+  });
+  const wording = (id: string, state: string, minute: number) => ({ revision: { id, state, createdAt: at(minute), actorId: "owner", reason: "照着改" }, basis: null });
+  const scene = (task: unknown): Scene => ({ clock: at(30), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read(map), [`resource:task:${taskId}`]: read(task), [`resource:taskAssignment:${taskId}`]: read({ assignment: null }),
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, identityKind: "human" }),
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] },
+      { id: "m2", name: "统筹", roleId: uuid(101), chat: { sessionKey: "owned:lead" }, sessionId: uuid(201), state: "idle", sessionIds: [uuid(201)] }] }),
+    [`resource:taskRevisions:${taskId}`]: read([wording("r0", "todo", 1), wording("r1", "in_progress", 2), wording("rev", "in_progress", 9)]),
+    [`resource:document:${documentId}`]: read({ document: { id: documentId, title: "盘点说明" } }),
+  } });
+  const toTask = async (page: any) => {
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    const row = page.locator("main li button").filter({ hasText: "把导出改对" }).first();
+    await row.waitFor({ timeout: 5_000 });
+    // A list that has just come up takes no press for a moment.
+    await page.waitForTimeout(800);
+    await row.click();
+    await page.locator("main header h1").waitFor({ timeout: 5_000 });
+    await stood(page);
+  };
+
+  await t.test("the Document handed in is read on the right; a long title unfolds; Esc goes to the box first, then back", async t => {
+    const { page, sent } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main"), head = main.locator("header h1 button");
+    assert.equal(await head.getAttribute("aria-expanded"), "false");
+    const low = (await head.boundingBox())!.height;
+    await head.click();
+    assert.ok((await head.boundingBox())!.height > low, "all of the title, on more than one line");
+    assert.match(await main.getByRole("list", { name: "走到哪一步" }).innerText(), /写清[\s\S]*16:02/, "when work first got under way, not when it was last reworded");
+
+    await main.getByRole("tab", { name: "交来的" }).click();
+    await main.getByRole("article", { name: "盘点说明" }).getByText("这是交来的那一版。").waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("document.words")).map(input => [input.documentId, input.revisionId]), [[documentId, uuid(702)]]);
+    await main.getByRole("tab", { name: "记录" }).click();
+    assert.match(await main.getByRole("list", { name: "记录" }).innerText(), /开工[\s\S]*写下任务/);
+
+    await stood(page);
+    await main.getByRole("button", { name: "不对" }).click();
+    await main.getByRole("textbox", { name: "第 1 处哪里不对" }).waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await main.getByRole("textbox", { name: "第 1 处哪里不对" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await main.locator("header h1").count(), 1, "the first Esc is the box's");
+    await page.keyboard.press("Escape");
+    await main.locator("li button").filter({ hasText: "把导出改对" }).first().waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a pull request opens outside by the address the hand-over wrote", async t => {
+    const address = "https://example.com/acme/shop/pull/42";
+    const { page, sent } = await open(t, dist, scene(detail({}, { artifactRef: address, artifactRevision: "0".repeat(40) })));
+    await toTask(page);
+    await page.locator("main").getByRole("tab", { name: "交来的" }).click();
+    await page.locator("main [role=tabpanel]").getByRole("button", { name: "打开 PR 42" }).click();
+    assert.deepEqual((await sent("external.open")).map(input => input.url), [address]);
+  });
+
+  await t.test("used with nothing written: the buttons take the press and show which box is wanted", async t => {
+    const done = detail({ task: { id: taskId, title, state: "done", owner: uuid(100), content: "做好了", currentRevisionId: "rev", version: 4 },
+      completion: { boundary: "used", met: false, handedOver: { deliveryId: "d1", handedOverAt: at(7) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const { page, sent } = await open(t, dist, scene(done));
+    await toTask(page);
+    const main = page.locator("main"), box = main.getByRole("textbox", { name: "用的时候看到了什么" });
+    await main.getByRole("button", { name: "好用", exact: true }).click();
+    assert.equal(await box.evaluate((element: HTMLElement) => element === element.ownerDocument.activeElement), true);
+    assert.equal(await box.getAttribute("aria-invalid"), "true");
+    await box.fill("对得上");
+    assert.equal(await box.getAttribute("aria-invalid"), "false");
+    assert.equal((await sent("command.run")).length, 0);
+  });
+
+  await t.test("after the hand-in the page says which it was: sent back, or passed", async t => {
+    for (const [press, said] of [["不对", "退回了，等它改"], ["看到了", "通过了"]] as const) {
+      const { page, sent } = await open(t, dist, scene(detail()));
+      await toTask(page);
+      const main = page.locator("main");
+      await main.getByRole("button", { name: press, exact: true }).click();
+      if (press === "不对") {
+        await main.getByRole("textbox", { name: "第 1 处哪里不对" }).fill("少了一笔");
+        await main.getByRole("button", { name: "这处不对" }).click();
+      }
+      await stood(page);
+      await main.getByRole("button", { name: press === "不对" ? "退回，让它改" : "看完了，没问题" }).click();
+      await main.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
+      assert.equal((await sent("command.run")).length, 1);
+      assert.equal(await main.getByText("好了", { exact: true }).count(), 0);
+    }
+  });
+
+  await t.test("started somewhere else while the page is held: no button to start it stays", async t => {
+    const waiting = { task: { id: taskId, title, state: "todo", owner: uuid(100), content: "做什么", currentRevisionId: "rev", version: 1 }, deliveries: [] };
+    const { page } = await open(t, dist, scene(detail(waiting)));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await start.waitFor({ timeout: 5_000 });
+    await start.hover();
+    await push(page, `resource:task:${taskId}`, read(detail({ ...waiting, task: { ...waiting.task, state: "in_progress", version: 2 } })));
+    await main.getByRole("status").filter({ hasText: "已经开工了" }).waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
   });
 });
 
@@ -1680,6 +1797,57 @@ test("words sent from a question card are said once, and what is said of them is
     await page.getByRole("alert").filter({ hasText: "现在不问了" }).filter({ hasText: "用第二种" }).waitFor({ timeout: 5_000 });
     await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
     assert.deepEqual((await sent("draft.write")).filter(written => written.key === `ask:${asked.id}:p1`), []);
+  });
+
+  await t.test("sent and not confirmed is not said to be still being sent", async t => {
+    for (const [standing, line] of [[{ state: "pending" }, "正在发："], [{ state: "pending", unconfirmed: true }, "还没确认它收到："]] as const) {
+      const { page } = await open(t, dist, left("handed", standing));
+      await page.getByRole("region", { name: "需要你选择" }).getByText(line).waitFor({ timeout: 5_000 });
+    }
+  });
+
+  await t.test("taken back from the chat: the card lets it go, and never says it got there", async t => {
+    const going = { operationId, messageId: uuid(803), content: `关于“搜索框放哪里”：${text}`, createdAt: at(30), state: "unconfirmed", error: { code: "DELIVERY_UNCONFIRMED", message: "这句登记了，没确认它收到。" } };
+    const { page, sent } = await open(t, dist, { ...left("handed", undefined as never), standings: {}, chat: chatOf([words("q", "看一下")], [turn()], { outgoing: [going] }) });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.getByText("正在发：").waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "改一改" }).click();
+    await card.getByRole("button", { name: "都不合适，跟它说一句" }).waitFor({ timeout: 5_000 });
+    // Nothing of it is left here, which the client answers as got there: nobody asks any more.
+    await page.evaluate("window.standing = { state: 'applied' }");
+    await page.waitForTimeout(3500);
+    assert.equal(await page.getByText("说给它了").count(), 0);
+    assert.ok((await sent("draft.write")).some(written => written.key === `ask-say:${asked.id}` && written.text === ""));
+  });
+
+  const turnQuestion = { id: uuid(820), sessionId, version: 1, turnId: "t1", itemId: null, questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: null }],
+    isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1) };
+  const turnKey = `ask:${turnQuestion.id}:where`;
+
+  await t.test("an answer in one's own words is written down with its operation, and let go once it is taken", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn({ state: "running", completedAt: null })], { session: "working" }),
+      resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [turnQuestion], recentlyAnswered: [], recentlyExpired: [] }), [`resource:inputs:${sessionId}`]: read([turnQuestion]) } });
+    const box = page.getByRole("textbox", { name: "导出放在哪：自己写回答" });
+    await box.fill("放在右上角");
+    await page.evaluate("window.slow = true");
+    await box.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 5_000 });
+    const record = () => sent("draft.write").then(written => written.filter(item => item.key === `ask-sent:${turnQuestion.id}`).map(item => item.text));
+    const [kept] = await record(), [{ command }] = await sent("command.run");
+    assert.deepEqual(JSON.parse(kept!), { operationId: command.operationId, said: [turnKey, "放在右上角"] });
+    await page.evaluate(() => (window as any).answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }));
+    await page.waitForTimeout(300);
+    assert.equal((await record()).at(-1), "");
+  });
+
+  await t.test("a question of a Turn that is gone: what got there is not told as words that never left", async t => {
+    const drafts = { [turnKey]: "放在右上角", [`ask-sent:${turnQuestion.id}`]: JSON.stringify({ operationId, said: [turnKey, "放在右上角"] }) };
+    for (const [standing, told, cleared] of [["applied", false, true], ["pending", false, false], ["unknown", true, true]] as const) {
+      const { page, sent } = await open(t, dist, { chat: chatOf([], []), drafts, standings: { [operationId]: { state: standing } } });
+      await page.waitForTimeout(1200);
+      assert.equal(await page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), told ? 1 : 0, standing);
+      assert.equal((await sent("draft.write")).some(written => written.key === turnKey && written.text === ""), cleared, standing);
+    }
   });
 });
 
