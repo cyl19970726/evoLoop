@@ -1,0 +1,23 @@
+/** 预览: a native view of a development server of the service's machine, drawn by the main process over the page. */
+import { z } from "zod";
+
+const size = z.number().min(0).max(20_000);
+/** Where the frame for it stands, in the page's own CSS pixels. */
+export const previewRect = z.strictObject({ x: z.number().min(-20_000).max(20_000), y: z.number().min(-20_000).max(20_000), width: size, height: size });
+export const previewPort = z.number().int().min(1).max(65535);
+/** A path of the server that is shown: it can name no other one. */
+export const previewPath = z.string().max(4000).regex(/^\/[^\u0000-\u001f\u007f\\]*$/);
+export type PreviewRect = z.infer<typeof previewRect>;
+
+export interface PreviewState {
+  port: number | null; path: string; title: string; state: "loading" | "ready" | "failed";
+  /** Why it failed, or what the page tried that is not done here. */
+  message: string | null;
+  /** An address outside that the page asked to go to: it is opened in the person's own browser only when they say so. */
+  external: string | null;
+}
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null };
+
+/** A picture of the view; `width` and `height` are the page's own CSS pixels, which `at` is asked in. */
+export interface PreviewStill { image: string; width: number; height: number }
+export interface PickedElement { selector: string; text: string; rect: { x: number; y: number; width: number; height: number } }
