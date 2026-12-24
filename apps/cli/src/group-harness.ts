@@ -13,7 +13,7 @@ export class GroupUsageError extends Error { readonly code = "INVALID_INPUT"; }
  * nothing was sent.
  */
 export class GroupSendError extends Error {
-  constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED" | "SEND_UNCERTAIN" | "GATE_UNAVAILABLE" | "OPERATION_REUSE" | "JOURNAL_UNREADABLE" | "JOURNAL_UNWRITABLE", message: string, readonly data?: unknown) { super(message); }
+  constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED" | "SEND_UNCERTAIN" | "GATE_UNAVAILABLE" | "OPERATION_REUSE" | "JOURNAL_UNREADABLE" | "JOURNAL_UNWRITABLE" | "NOTICE_ALREADY_RELAYED", message: string, readonly data?: unknown) { super(message); }
 }
 /** What `group send` needs from the machine it runs on: the text, the private send command (the text on its standard input) and its journal. */
 export interface GroupSendIO {
@@ -59,14 +59,18 @@ export const groupHelp = [
   "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
-  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
+  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID [--again (relay a notice this machine relayed to the group before)]] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
+  "group plan --project UUID (--like GROUP_UUID | --like-session SESSION_UUID | --session SESSION_UUID) --conversation ID --label NAME --operation KEY [--short NAME (a new Session)] [--session SESSION_UUID (the group already has its assistant's Session: none is opened)] [--private] [--audience agency|customer|internal] [--owner ACTOR] [--owners NAME=SENDER_ID,...] [--reply-minutes N] [--provider NAME] [--connection ID] [--wake doorbell|connector] [--reporter ACTOR (who reports its health; needed when the template group is not registered)] [--superior MEMBER] [--member NAME] [--cwd PATH] [--resume PLAN_UUID (carry on from a plan voided halfway: its Session and registered group are used)] (add a group like an existing one: the seven steps, and one question to the project owner; nothing else is written, and nothing is to be changed, the private lines neither, until the owner agrees. Sender ids stay in the lines printed here, never sent)",
+  "group plan PLAN_UUID --project UUID (the plan, each step looked at again now: what is done, what waits, the lines to add, how to undo)",
+  "group plans --project UUID [--limit N]",
+  "group apply PLAN_UUID --project UUID (once the owner agreed: open the Session, register the group, add the member and its channels; each as your own command, done ones skipped)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["groups", "for-notice", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
-export const groupSwitches = ["all", "every-group", "daily-todo", "again"] as const;
+export const groupValueOptions = ["resume", "like", "like-session", "wake", "reporter", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone", "groups", "for-notice"] as const;
+export const groupSwitches = ["all", "every-group", "daily-todo", "private", "again"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
   if (!value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new GroupUsageError(`${label} must be a UUID.`);
@@ -86,11 +90,14 @@ const refusedForGood = (error: unknown): error is CliApiError => error instanceo
  * would repeat (a 4xx) is kept as gaveUp and not offered again; any other failure keeps the entry for a later run. Never sends again.
  */
 async function recordSendResult(client: GroupClient, base: string, journal: GroupSendJournal, entry: GroupSendRecord): Promise<{ recorded: unknown } | { gaveUp: string } | null> {
-  if (entry.resultRecorded || entry.gaveUp !== undefined || (entry.state !== "sent" && entry.state !== "failed")) return null;
+  // A send whose end was never seen is recorded too when the gate was away (the coordinator has no record of it at all): with no result, as
+  // possibly in the group. A judged one already waits there with no result.
+  if (entry.resultRecorded || entry.gaveUp !== undefined) return null;
+  if (entry.state !== "sent" && entry.state !== "failed" && !(entry.state === "uncertain" && entry.gate === "unavailable")) return null;
   try {
     const recorded = entry.gate === "unavailable"
-      ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "sent",
-        detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt })
+      ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "uncertain" ? null : entry.state === "sent",
+        detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt, ...(entry.noticeId ? { noticeId: entry.noticeId } : {}) })
       : await client.post(`${base}/outbound/${entry.outboundId}/result`, { sent: entry.state === "sent", detail: entry.detail });
     await journal.update(entry.outboundId, { resultRecorded: true });
     return { recorded };
@@ -108,8 +115,55 @@ async function recordLateSends(client: GroupClient, base: string, journal: Group
   return { recorded: results.filter(r => r && "recorded" in r).length, gaveUp: results.filter(r => r && "gaveUp" in r).length, left: results.filter(r => r === null).length };
 }
 
+/**
+ * `--owners 名字=发言人标识,…`: the labels go to evoLoop; the WeChat sender identifiers stay here, put into the printed config lines only
+ * (they belong in the private configuration, never in evoLoop's records).
+ */
+export function groupOwners(value: string | undefined): Array<{ label: string; senderId: string | null }> {
+  return list(value).map(item => {
+    const at = item.lastIndexOf("=");
+    const label = (at > 0 ? item.slice(0, at) : item).trim(), senderId = at > 0 ? item.slice(at + 1).trim() : null;
+    if (!label || label.length > 100) throw new GroupUsageError("--owners: NAME=SENDER_ID, each name 1 to 100 characters.");
+    if (senderId !== null && !/^[^\s\x00-\x1f\x7f]{1,200}$/.test(senderId)) throw new GroupUsageError(`--owners: the sender id of ${label} has spaces or control characters.`);
+    return { label, senderId };
+  });
+}
+/** The plan as the coordinator returned it, with the sender identifiers this run was given put into its printed lines. */
+function withSenderIds(view: unknown, owners: Array<{ label: string; senderId: string | null }>): unknown {
+  if (!owners.some(o => o.senderId)) return view;
+  let text = JSON.stringify(view);
+  // The coordinator's placeholder for a sender id (group-add/config-changes.ts senderPlaceholder): the label, spaces as _.
+  for (const owner of owners) if (owner.senderId) text = text.split(JSON.stringify(`<${owner.label.replace(/\s+/g, "_")}的发言人标识>`).slice(1, -1)).join(JSON.stringify(owner.senderId).slice(1, -1));
+  return JSON.parse(text);
+}
+
 export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string, send?: GroupSendIO): Promise<unknown> {
   const [, noun, verb, target] = args.words;
+  const plans = `/api/projects/${projectId}/group-plans`;
+  if (noun === "plans") return client.get(`${plans}${query({ limit: args.option("limit") })}`);
+  if (noun === "apply") return client.post(`${plans}/${uuid(verb, "Plan")}/apply`, {});
+  if (noun === "plan" && verb) return client.get(`${plans}/${uuid(verb, "Plan")}`);
+  if (noun === "plan") {
+    const required = (name: string) => args.option(name) ?? (() => { throw new GroupUsageError(`group plan needs --${name}.`); })();
+    const key = required("operation"), owners = groupOwners(args.option("owners"));
+    const minutes = args.option("reply-minutes");
+    if (minutes !== undefined && !/^\d{1,4}$/.test(minutes)) throw new GroupUsageError("--reply-minutes is a whole number of minutes.");
+    const audience = args.option("audience");
+    if (audience !== undefined && !["agency", "customer", "internal"].includes(audience)) throw new GroupUsageError("--audience is agency, customer or internal.");
+    const like = args.option("like"), likeSession = args.option("like-session"), session = args.option("session");
+    if (!like && !likeSession && !session) throw new GroupUsageError("group plan needs a template: --like GROUP, --like-session SESSION, or --session for a group whose Session exists.");
+    const wake = args.option("wake");
+    if (wake !== undefined && !["doorbell", "connector"].includes(wake)) throw new GroupUsageError("--wake is doorbell or connector.");
+    const input = { conversationId: required("conversation"), label: required("label"),
+      conversationKind: args.has("private") ? "private" : "group", ownerLabels: owners.map(o => o.label),
+      ...(like ? { like: uuid(like, "--like") } : {}), ...(likeSession ? { likeSession: uuid(likeSession, "--like-session") } : {}), ...(session ? { session: uuid(session, "--session") } : {}),
+      ...Object.fromEntries(([["shortName", args.option("short")], ["audience", audience], ["ownerActorId", args.option("owner")], ["provider", args.option("provider")],
+        ["connectionId", args.option("connection")], ["wake", wake], ["reporter", args.option("reporter")], ["superior", args.option("superior")],
+        ["member", args.option("member")], ["cwd", args.option("cwd")]] as const).filter(([, value]) => value !== undefined)),
+      ...(args.option("resume") ? { resume: uuid(args.option("resume"), "--resume") } : {}),
+      ...(minutes !== undefined ? { replyLimitMinutes: Number(minutes) } : {}) };
+    return withSenderIds(await client.post(plans, { operationId: groupSendOperationId(projectId, "group-plan", key), input }), owners);
+  }
   const base = `/api/projects/${projectId}/group-harness`;
   if (noun === "cards") return client.get(`${base}/problem-cards${query({ includeSuperseded: args.has("all") ? "true" : undefined })}`);
   if (noun === "card") {
@@ -235,13 +289,23 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     await journal.prune(new Date(Date.parse(now()) - GROUP_SEND_JOURNAL_DAYS * 86_400_000).toISOString()).catch(() => 0);
     // Written before the gate is asked: a later run that finds the coordinator holding this operation, pending, with no such entry here, cannot
     // tell whether a run on another machine (or before this journal was cleared) sent it.
-    if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
-      resultRecorded: false, startedAt: now(), endedAt: null }));
-
-    let judged: Judged | null = null, gateError: string | null = null;
     // --for-notice: this message relays a group notice this group's assistant was given; its send then counts as that notice reaching the group.
+    // Kept in the journal from the start, so a send made while the gate was away is recorded later against the notice too.
     const forNotice = args.option("for-notice");
     const noticeId = forNotice === undefined ? undefined : uuid(forNotice, "Notice");
+    // Relayed before from this machine, possibly not recorded yet (sent while the gate was away, or its end never seen): the coordinator cannot
+    // know, so this is where a second relay into the group is stopped. --again when the group really is to get it once more.
+    // An operation only asked about before (never sent) is checked too: another operation may have relayed the notice since.
+    if (noticeId && !args.has("again")) {
+      const before = (await readJournal(() => journal.relayedNotice(projectId, groupId, noticeId))).filter(r => r.outboundId !== outboundId);
+      if (before.length)
+        throw new GroupSendError("NOTICE_ALREADY_RELAYED", `这条通知（${noticeId}）本机已经往这个群转过（${before.map(r => `${r.outboundId}：${r.state === "sent" ? "已发出" : "可能已经发出"}${r.resultRecorded ? "" : "，还没补记到协调者"}`).join("；")}）。先核对群里，确实要再发一次，加 --again；一条通知分几段发的，第二段起每段都要加 --again。`,
+          { outboundId, earlier: before.map(r => r.outboundId) });
+    }
+    if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
+      resultRecorded: false, startedAt: now(), endedAt: null, ...(noticeId ? { noticeId } : {}) }));
+
+    let judged: Judged | null = null, gateError: string | null = null;
     try { judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind, ...(noticeId ? { noticeId } : {}) }) as Judged; }
     catch (error) {
       if (gateTimedOut(error))

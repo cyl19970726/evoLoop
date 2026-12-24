@@ -39,6 +39,11 @@ export interface LateOutboundRouteDeps {
   service: Pick<WorkflowService, "getProject">;
   outbound(projectId: string): LateOutboundStore;
   practices(projectId: string, groupId: string): Promise<ReadonlyArray<{ text: string; keywords: readonly string[] }>>;
+  /**
+   * A send that relayed a group notice (§5.8): recorded as that notice's relay into this group, as a judged send is. False: the notice was not
+   * written to this group, so there is nothing to record it against (the send is recorded all the same).
+   */
+  relay?(projectId: string, noticeId: string, groupId: string, outboundId: string, at: string): Promise<boolean>;
   now(): string;
 }
 /**
@@ -48,15 +53,18 @@ export interface LateOutboundRouteDeps {
 export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutboundRouteDeps): void {
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/late", async request => {
     const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
-    const body = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean(),
-      detail: z.string().trim().min(1).max(450).nullable().default(null), sentAt: z.iso.datetime({ offset: true }) }).parse(request.body);
+    // noticeId: sent with --for-notice while the gate was away; kept so that the late record still counts as that notice possibly in the group.
+    const { noticeId, ...body } = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean().nullable(),
+      detail: z.string().trim().min(1).max(450).nullable().default(null), sentAt: z.iso.datetime({ offset: true }), noticeId: uuid.optional() }).parse(request.body);
     const who = await groupHarnessReader(deps.service, request.principal, p.projectId);
     const store = deps.outbound(p.projectId);
     const existing = await store.outbound(p.outboundId);
     if (existing && existing.actorId !== who.actorId && !hasPermission(who, p.projectId, "management")) throw new DomainError("FORBIDDEN", "Only the sender records its send result");
     try {
-      return await recordLateOutbound(store, groupId => deps.practices(p.projectId, groupId), { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) },
+      const recorded = await recordLateOutbound(store, groupId => deps.practices(p.projectId, groupId), { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) },
         { ...body, outboundId: p.outboundId }, deps.now());
+      if (noticeId && deps.relay) await deps.relay(p.projectId, noticeId, body.groupId, p.outboundId, deps.now());
+      return recorded;
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
 }
@@ -208,7 +216,13 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   registerLateOutboundRoute(app, { service, now: () => clock.now(), outbound: projectId => new PgGroupOutbound(pool, projectId),
-    practices: async (projectId, groupId) => (await new PgGroupTakeovers(pool, projectId).practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })) });
+    practices: async (projectId, groupId) => (await new PgGroupTakeovers(pool, projectId).practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
+    relay: async (projectId, noticeId, groupId, outboundId, at) => {
+      const notices = new PgGroupNotices(pool, projectId);
+      if (!(await notices.notice(noticeId))?.deliveries.some(d => d.groupId === groupId)) return false;
+      await notices.recordRelay(noticeId, groupId, outboundId, at);
+      return true;
+    } });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {
     const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
     const body = z.strictObject({ sent: z.boolean(), detail: z.string().trim().min(1).max(500).nullable().default(null) }).parse(request.body);

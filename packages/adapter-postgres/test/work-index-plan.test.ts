@@ -12,11 +12,12 @@ import { readLeaderWorkDocuments, readLeaderWorkTasks, readTaskStageFacts } from
 
 const connectionString = process.env.TEST_DATABASE_URL!;
 const schema = `el_work_plan_${randomUUID().replaceAll("-", "")}`;
-const actor = "work-index-plan-test", now = "2026-10-28T00:00:00.000Z", count = 500, limit = 10;
+const actor = "work-index-plan-test", now = "2026-10-28T00:00:00.000Z", count = 500, limit = 10, runs = 5;
 const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}` });
-const tables = ["process_document", "document_revision", "task", "task_revision", "task_dependency", "task_attention_follow_up"];
+const tables = ["process_document", "document_revision", "task", "task_revision", "task_dependency", "task_attention_follow_up",
+  "runtime_run", "runtime_record_event"];
 
-/** `size` Tasks, each with its document; every one after the first depends on the first and waits for it. */
+/** `size` Tasks, each with its document and its ended Runs; every one after the first depends on the first and waits for it. */
 async function seed(projectId: string, size: number) {
   const id = (prefix: string, column = "g") => `md5('${projectId}${prefix}'||${column})::uuid`;
   const client = await pool.connect();
@@ -38,6 +39,14 @@ async function seed(projectId: string, size: number) {
     await insert(`INSERT INTO task_attention_follow_up(project_id,task_id,task_revision_id,version,waiting_on,decision,action_taken,actor_id,reason,updated_at)
       SELECT $1,${id("t")},${id("tr")},1,jsonb_build_object('kind','task','id',${id("t", "1")}::text),'waiting','waits for the first',$3,'bulk',$4
       FROM generate_series(2,$2::int) g`, [actor, now]);
+    // Ended Runs, written past the triggers that follow a live one: only their number and their Task matter here.
+    await client.query("SET LOCAL session_replication_role = replica");
+    await insert(`INSERT INTO runtime_run(project_id,run_id,task_id,task_revision_id,basis_set_id,session_id,operation_id,input,input_hash,state,version,native_turn_id,execution_profile_snapshot,actor_id,created_at,updated_at)
+      SELECT $1,${id("r", "g||'-'||n")},${id("t")},${id("tr")},${id("b")},${id("s", "g%20")},${id("o", "g||'-'||n")},'Do it',repeat('a',64),'completed',1,'turn-'||g||'-'||n,'{}'::jsonb,$3,
+        $4::timestamptz+n*interval '1 minute',$4::timestamptz+n*interval '1 minute' FROM generate_series(1,$2::int) g, generate_series(1,${runs}) n`, [actor, now]);
+    await insert(`INSERT INTO runtime_record_event(project_id,event_id,run_id,kind,detail,actor_id,created_at)
+      SELECT $1,${id("e", "g||'-'||n")},${id("r", "g||'-'||n")},'run.bound','bound',$3,$4::timestamptz+n*interval '1 minute'
+      FROM generate_series(1,$2::int) g, generate_series(1,${runs}) n`, [actor, now]);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -60,7 +69,7 @@ after(async () => {
 });
 
 interface PlanNode {
-  "Node Type": string; "Relation Name"?: string; Alias?: string; Plans?: PlanNode[];
+  "Node Type": string; "Relation Name"?: string; "Index Name"?: string; Alias?: string; Plans?: PlanNode[];
   "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; "Rows Removed by Join Filter"?: number;
 }
 
@@ -73,6 +82,8 @@ function busiest(node: PlanNode): { rows: number; step: string } {
   };
   return (node.Plans ?? []).map(busiest).reduce((most, next) => next.rows > most.rows ? next : most, own);
 }
+
+const steps = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(steps)];
 
 test("the work index asks for each Task's facts by key, so it stays linear without statistics", async () => {
   const statements: Array<{ name: string; sql: string; values: unknown[] }> = [];
@@ -93,10 +104,19 @@ test("the work index asks for each Task's facts by key, so it stays linear witho
   assert.equal((await readTaskStageFacts(recording("stages"), projectId)).length, count);
   assert.deepEqual(statements.map(statement => statement.name), ["tasks", "tasks", "documents", "documents", "stages"]);
 
+  // A plan does not say how much of an index a lookup went through, so for the Runs the index itself is looked at: it has to begin with the Task.
+  const byTask = (await pool.query(`SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid
+    WHERE x.indrelid='runtime_run'::regclass AND x.indpred IS NULL AND pg_get_indexdef(x.indexrelid) LIKE '%(project_id, task_id,%'`)).rows.map(row => row.name);
+  let lookups = 0;
   for (const { name, sql, values } of statements) {
     const explained = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, values);
-    const most = busiest(explained.rows[0]["QUERY PLAN"][0].Plan as PlanNode);
+    const plan = explained.rows[0]["QUERY PLAN"][0].Plan as PlanNode, most = busiest(plan);
+    for (const step of steps(plan).filter(item => item["Relation Name"] === "runtime_run" && item["Actual Loops"] >= count)) {
+      lookups++;
+      assert.ok(byTask.includes(step["Index Name"]), `${name}: the Runs of each Task (${step.Alias}) are read by ${step["Index Name"] ?? step["Node Type"]}`);
+    }
     // Reading the whole project once per Task is count*count (250000 here); once per row of a page is count*limit.
     assert.ok(most.rows <= count * limit * 4, `${name}: ${most.step} handled ${most.rows} rows for ${count} Tasks`);
   }
+  assert.ok(lookups > 0, "the Runs were asked for once per Task");
 });
