@@ -123,12 +123,21 @@ function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof s
     bounds: { x: 0, y: 0, w: placesAt.x + placesAt.w + 20, h: Math.max(frame.y + frame.h, endOf(places)) + 20 } };
 }
 
-const step = square + squareGap, mostExtra = 48 * step;
-/** The whole for a window of this shape (width by height): as wide as lets it be drawn largest, and wider than that only while it stays as large, so that little space is left at its sides. */
-export function overviewFor(map: GoalMap, show: Shown, shape: number): Overview {
+const step = square + squareGap, mostExtra = 48 * step, leastExtra = -4 * step;
+/** The whole is not drawn smaller than this to begin with: its words could not be read. What does not fit is a scroll away. */
+export const leastWhole = .8;
+/**
+ * The whole for a window of this shape (width by height): as wide as lets it be drawn largest, and wider than that only while it stays as large, so that
+ * little space is left at its sides. `width`: of the window; where even the largest would be too small to read, it is made as wide as fits at
+ * `leastWhole`, narrower than the board if need be, and goes on below.
+ */
+export function overviewFor(map: GoalMap, show: Shown, shape: number, width = Infinity): Overview {
   const from = sorted(map, show), drawn = Array.from({ length: mostExtra / (2 * step) + 1 }, (_, n) => drawnFrom(from, n * 2 * step));
   const large = drawn.map(({ bounds }) => Math.min(shape / bounds.w, 1 / bounds.h)), most = Math.max(...large);
-  return drawn.findLast((_, n) => large[n]! >= most * .985)!;
+  const best = drawn.findLast((_, n) => large[n]! >= most * .985)!;
+  if (!Number.isFinite(width) || Math.min(width / best.bounds.w, width / shape / best.bounds.h) >= leastWhole) return best;
+  const narrower = [drawnFrom(from, leastExtra), drawnFrom(from, leastExtra / 2), ...drawn];
+  return narrower.findLast(({ bounds }) => bounds.w * leastWhole <= width) ?? narrower[0]!;
 }
 
 // ---- One goal ---------------------------------------------------------------------------------------------------------------------

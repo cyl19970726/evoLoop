@@ -1,7 +1,7 @@
 /** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
 import { memo } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
-import { goalTitle, placeNames, type GoalMapTask } from "../../../shared/goal-map";
+import { goalTitle, placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 import { since } from "../today/order";
 import { curve, square, type Box, type Numbers, type Overview } from "./layout";
 import { counted, mark, noGoal, placeOf, stroke } from "./look";
@@ -17,17 +17,22 @@ export function Bar({ numbers: { used, handedOver, all }, truncated }: { numbers
     </span>
   );
 }
-export const said = ({ used, handedOver, all }: Numbers, truncated: boolean): { words: string; none: boolean } =>
-  truncated ? { words: all ? `${used ? `真用过至少 ${used}，` : ""}共至少 ${all}` : "没读到它的任务", none: false } : !all ? { words: "还没有任务", none: false } : used ? { words: `真用过 ${used}，交了 ${handedOver}，共 ${all}`, none: false } : { words: `${all} 件，还没有一件真用过`, none: true };
+/** The line under a goal. `none`: it is behind, written in red (docs/architecture/goal-map.md, "目标落后"). */
+export function said({ used, handedOver, all }: Numbers, truncated: boolean): { words: string; none: boolean } {
+  if (truncated) return { words: all ? `${used ? `真用过至少 ${used}，` : ""}共至少 ${all}` : "没读到它的任务", none: false };
+  if (!all) return { words: "还没有任务", none: false };
+  if (!used) return { words: `${all} 件，还没有一件真用过`, none: true };
+  return handedOver > used ? { words: `交了 ${used + handedOver}，其中 ${handedOver} 件没真用`, none: true } : { words: `真用过 ${used}，交了 ${handedOver}，共 ${all}`, none: false };
+}
 /** What is written at the end of a line about a Task: who it waits for, or since when it stands there. */
 export const beside = (task: GoalMapTask, now: number): string => {
   const long = task.since ? since(task.since, now) : "";
   return task.place === "waiting_other" && task.waitingOn ? `等${task.waitingOn}${long ? ` ${long}` : ""}` : task.place === "handed_over" && task.forYou ? "等你去用" : long;
 };
 
-export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoal, onTask, onHover }: {
+export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoal, onTask, onList, onHover }: {
   drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
-  onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
+  onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; /** All of a place, as a list. */ onList: (place: TaskPlace) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
 }) {
   const head = "absolute text-label text-muted-foreground";
   return <>
@@ -70,7 +75,7 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
             <span className="min-w-0 flex-1 truncate">{task.title}</span><span className="max-w-[45%] flex-none truncate text-caption tabular-nums text-muted-foreground">{beside(task, now)}</span>
           </button>
         ))}
-        {left > 0 && <span className="flex h-6 flex-none items-center text-label text-muted-foreground">还有{truncated ? "" : " "}{counted(left, truncated)}</span>}
+        {left > 0 && <button type="button" aria-label={`在列表里看全部${placeNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label text-primary hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}</button>}
       </section>
     ))}
   </>;

@@ -33,7 +33,7 @@ export const One = memo(function One({ drawn, truncated, now, chosen, on, onGoal
     </button>
     {groups.map(({ stage, card: box, tasks, numbers: of }) => (
       <section key={stage?.id ?? ""} aria-label={stage?.name ?? noStage}>
-        {(stage?.current || stage?.reviewForYou) && <span className={`absolute flex h-6 items-center whitespace-nowrap rounded-md px-2 text-label font-semibold ${stage.reviewForYou ? "bg-warning text-on-ink" : "bg-ink text-on-ink"}`} style={{ left: box.x, top: box.y - 29 }}>{stage.reviewForYou ? "等你回看" : "现在在这"}</span>}
+        {(stage?.current || stage?.reviewForYou) && <span className={`absolute flex h-6 items-center gap-1.5 whitespace-nowrap text-label font-semibold ${stage.reviewForYou ? "text-warning" : "rounded-md bg-ink px-2 text-on-ink"}`} style={{ left: box.x, top: box.y - 29 }}>{stage.reviewForYou ? <><span aria-hidden="true" className="size-[7px] rounded-full bg-warning" />等你回看</> : "现在在这"}</span>}
         <div className={`${card} flex flex-col justify-center gap-1.5 px-3.5 py-2 ${stage ? "" : "border-dashed"}`} style={at(box)}>
           <h2 className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{stage?.name ?? noStage}</h2>
           {of.all > 0 && !truncated && <span aria-hidden="true" className="flex h-1.5 flex-none overflow-hidden rounded-[3px]">{placesInOrder.map(place => of.at[place] > 0 && <span key={place} className={`h-1.5 border-y ${mark[place]}`} style={{ width: `${100 * of.at[place] / (of.all + of.at.cancelled)}%` }} />)}</span>}

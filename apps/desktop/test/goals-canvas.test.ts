@@ -126,7 +126,10 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
   assert.equal(list.filter(item => item.taskId).length, 3); assert.deepEqual(sorted(list.filter(item => item.place === "rework").flatMap(item => item.taskIds)), sorted(late.map(task => task.id)));
   assert.equal(of("rework").title, `还有 ${late.length - 3} 件返工超过一天`);
   assert.equal(of("no_goal").taskIds.length, real.tasks.filter(task => !task.goalId && task.place !== "cancelled").length);
-  assert.deepEqual(stuck(goalMap(0, now), now), []);
+  // A stage to be reviewed is there with or without Tasks, and leads to its goal.
+  const due = real.stages.filter(stage => stage.reviewForYou), reviews = list.filter(item => item.goalId);
+  assert.ok(due.length > 0); assert.deepEqual(reviews.map(item => [item.id, item.goalId, item.taskIds.length]), due.map(stage => [`review:${stage.id}`, stage.goalId, 0]));
+  assert.deepEqual(stuck({ ...goalMap(0, now), stages: [] }, now), []);
   assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
 });
 
@@ -134,6 +137,9 @@ test("what was not read to the end is never called a whole number", () => {
   const numbers = { used: 0, handedOver: 2, all: 9, at: {} as never };
   assert.deepEqual(said(numbers, false), { words: "9 件，还没有一件真用过", none: true });
   assert.deepEqual(said(numbers, true), { words: "共至少 9", none: false });
+  // Behind by what was handed over and never really used, not only while nothing at all was used.
+  assert.deepEqual(said({ ...numbers, used: 1, handedOver: 5, all: 41 }, false), { words: "交了 6，其中 5 件没真用", none: true });
+  assert.deepEqual(said({ ...numbers, used: 3, handedOver: 3 }, false), { words: "真用过 3，交了 3，共 9", none: false });
   assert.deepEqual(said({ ...numbers, used: 3 }, true), { words: "真用过至少 3，共至少 9", none: false });
   assert.equal(said({ ...numbers, all: 0 }, true).words, "没读到它的任务");
 });

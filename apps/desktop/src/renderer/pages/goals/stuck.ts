@@ -12,6 +12,8 @@ export interface Stuck {
   taskIds: string[];
   /** It is about this one Task. */
   taskId: string | null;
+  /** It is about a stage: pressing it goes to the goal the stage is of. */
+  goalId?: string;
 }
 const dayMs = 86_400_000, reworkNamed = 3;
 
@@ -24,6 +26,8 @@ export function stuck(map: GoalMap, now: number): Stuck[] {
   const group = (id: string, place: TaskPlace | null, tasks: GoalMapTask[], title: string, more: string | null): Stuck[] => tasks.length ? [{ id, place, title, more, taskIds: of(tasks), taskId: null }] : [];
   return [
     ...group("waiting_you", "waiting_you", yours, `${count(yours)}${placeNames.waiting_you}`, yours[0]?.since ? `最久的等了 ${since(yours[0].since, now)}` : null),
+    // Done in the web workbench: here it can only be found.
+    ...map.stages.filter(stage => stage.reviewForYou && map.goals.some(goal => goal.id === stage.goalId)).map((stage): Stuck => ({ id: `review:${stage.id}`, place: "waiting_you", title: `阶段「${stage.name}」等你回看`, more: "回看要在网页工作台里记", taskIds: [], taskId: null, goalId: stage.goalId })),
     ...group("handed_over", "handed_over", handed, `${count(handed)}${placeNames.handed_over}`, [forYou && `${counted(forYou, map.truncated)}等你去用`, unseen && `${counted(unseen, map.truncated)}关了，没有真用记录`].filter(Boolean).join("；") || null),
     ...rework.slice(0, reworkNamed).map((task): Stuck => ({ id: `rework:${task.id}`, place: "rework", title: task.title, more: `${placeNames.rework} ${since(task.since!, now)}${task.owner ? "" : "，还没有人负责"}`, taskIds: [task.id], taskId: task.id })),
     ...group("rework", "rework", rest, `还有${count(rest).startsWith("至") ? "" : " "}${count(rest)}返工超过一天`, null),
