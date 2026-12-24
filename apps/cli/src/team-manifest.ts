@@ -17,6 +17,7 @@ const manifestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: z.union([roleProposalSchema, roleBootstrapProposalSchema]), reason: reason.optional(),
     // How the Role runs, apart from its decided text: written by role.settings.configure, not by a Role revision.
     skills: roleSettingsSpecSchema.shape.skills, can: roleSettingsSpecSchema.shape.can, runtime: roleSettingsSpecSchema.shape.runtime,
+    needs: roleSettingsSpecSchema.shape.needs,
     settingsVersion: z.number().int().nonnegative().optional() }),
   z.strictObject({ ...base, kind: z.literal("Team"), spec: teamSchema, reason }),
   z.strictObject({ ...base, kind: z.literal("Flow"), name: flowNameSchema, spec: flowSpecSchema, reason }),
@@ -71,13 +72,14 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
         ...(expectedVersion ? { expectedVersion, reason: m.reason } : {}) };
   let settingsIntent: Record<string, unknown> | undefined;
   if (m.kind === "Role") {
-    const settings = { ...(m.skills ? { skills: m.skills } : {}), ...(m.can ? { can: m.can } : {}), ...(m.runtime ? { runtime: m.runtime } : {}) };
+    const settings = { ...(m.skills ? { skills: m.skills } : {}), ...(m.can ? { can: m.can } : {}), ...(m.runtime ? { runtime: m.runtime } : {}),
+      ...(m.needs ? { needs: m.needs } : {}) };
     if (Object.keys(settings).length) {
       const spec = roleSettingsSpecSchema.safeParse(settings);
       if (!spec.success) throw new RequestInputError("Invalid manifest fields: " + spec.error.issues.slice(0, 4).map(i => i.message).join(", "));
       settingsIntent = { type: "role.settings.configure", projectId, roleId: m.roleId, expectedVersion: m.settingsVersion ?? 0, spec: spec.data,
         reason: m.reason ?? "Set from role.yml" };
-    } else if (m.settingsVersion !== undefined) throw new RequestInputError("settingsVersion applies only with skills, can or runtime.");
+    } else if (m.settingsVersion !== undefined) throw new RequestInputError("settingsVersion applies only with skills, can, runtime or needs.");
   }
   // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
   const hash = createHash("sha256").update(bytes).digest("hex");

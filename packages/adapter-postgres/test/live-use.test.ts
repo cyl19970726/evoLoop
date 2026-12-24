@@ -330,7 +330,7 @@ test("a queue claim is released once its Task is handed over", async () => {
 test("a daily copy keeps the items, the size and the person who will use it", async () => {
   const taskId = randomUUID(), first = "2027-01-07T00:00:00.000Z", second = "2027-01-08T00:00:00.000Z";
   // Agreed three days after the Task runs: each copy keeps that gap from its own running time.
-  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: { ...plan(), dueAt: "2027-01-20T00:00:00.000Z" } });
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", needs: ["see-images"], notPass: "旧任务打不开", liveUsePlan: { ...plan(), dueAt: "2027-01-20T00:00:00.000Z" } });
   // Agreed wrongly at first, put right before the run: the last agreement in force at the running time counts.
   await apply({ type: "task.liveUse.plan", taskId, ...plan(), dueAt: "2027-01-10T00:00:00.000Z", reason: "Agreed again" });
   await onClient(client => new PgTaskTimingQueries(client, projectId)
@@ -346,6 +346,7 @@ test("a daily copy keeps the items, the size and the person who will use it", as
   const made = await read(copy.taskId);
   assert.equal(made.proposal?.completionBoundary, "used");
   assert.equal(made.proposal?.taskSize, "hard");
+  assert.deepEqual(made.proposal?.needs, ["see-images"]);
   assert.equal(made.proposal?.notPass, "旧任务打不开");
   assert.deepEqual(made.proposal?.acceptanceItems, items);
   assert.equal(made.completion?.liveUse?.plan?.by, user.actorId);

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type BasisSet, type Command, type EvaluationFixedRef, type Principal, type RuntimeRunRecord,
   type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
-import type { ProviderProbeResult, RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
+import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ProviderProbeResult, RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { BlobStore } from "@evoloop/contracts/sources";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -89,6 +89,10 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   allowedReasoningEfforts?(binding:RuntimeBinding):readonly string[]|null;
   /** One smallest request to the provider, outside every Session (automatic recovery of a spent quota). */
   probeModel?(spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult>;
+  /** The engine version Turns run on. */
+  engineVersion?():Promise<string>;
+  /** One whole Turn outside every Session, to try what the engine can do. */
+  trialTurn?(spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult>;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
@@ -246,6 +250,15 @@ export class RuntimeRunner {
   async probeModelFor(provider:RuntimeProvider,spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult|null>{
     const native=runtimeForProvider(this.runtime,provider);
     return native?.probeModel ? native.probeModel(spec) : null;
+  }
+  /** The version one driven runtime runs on; null when this coordinator does not drive it or it cannot be tried. */
+  async engineVersionFor(provider:RuntimeProvider):Promise<string|null>{
+    const native=runtimeForProvider(this.runtime,provider);
+    return native?.trialTurn && native.engineVersion ? native.engineVersion() : null;
+  }
+  async trialTurnFor(provider:RuntimeProvider,spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult|null>{
+    const native=runtimeForProvider(this.runtime,provider);
+    return native?.trialTurn ? native.trialTurn(spec) : null;
   }
   /** One driven runtime's own skill, plugin and MCP lists for a directory; null when it cannot list them. */
   async listCapabilitiesFor(provider:RuntimeProvider, cwd:string):Promise<RuntimeCapabilityListing|null>{
