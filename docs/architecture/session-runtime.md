@@ -88,7 +88,7 @@
 
 **项的状态。** 排队中 `queued`、挂起 `suspended`、启动中 `starting`、已开始 `started`、已撤下 `withdrawn`。前三种在 `(project_id, task_id)` 上有部分唯一索引，同一个 Task 不能同时排在两处；已开始的项不占索引，返工可以再排。`session_line.version` 随每次变更递增。
 
-**命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
+**命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下，还没送达的确认请求一并取消（见下文“确认的等待”）；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 
 **轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时，调度程序对排头一项依次做：
 
@@ -107,6 +107,8 @@
 - 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。
+- 队伍项撤下时（`line.remove`、`line.withdrawReturned`，以及经前者执行的 `schedule.directEntry.withdraw`），同一事务把它仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ENTRY_WITHDRAWN` 开头，并在 `entry.removed` 或 `entry.returned` 事件的 `cancelledMessage` 里记下该消息；已离开排队的请求不动，此时该字段为空。
+- 旧版本撤下队伍项时没有取消请求，留下的消息由消息泵收尾：收尾模式结束后、开始新轮次之前，准入检查认出这条消息是已撤下项的确认请求（含更早一次尝试的），就以同一原因取消，不送达，后面的消息照常按顺序送出。同一 Task 的其他消息不受影响。
 
 **重试与挂起。** 被拒的结果会记进操作记录，同一操作 ID 重放只会拿回同一个拒绝，所以：
 
