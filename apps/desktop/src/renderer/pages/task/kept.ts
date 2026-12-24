@@ -3,6 +3,7 @@
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
 import type { OperationStanding } from "../../../shared/bridge";
+import { askSentPrefix } from "../../../shared/draft-keys";
 import { refusalWords } from "../agent/words";
 
 export interface Kept { operationId: string; said: string[] }
@@ -27,7 +28,7 @@ export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part
 /** Words sent from a question card to the Session that asked, until it is known what became of them. */
 export const askSayKey = (askId: string) => `ask-say:${askId}`.slice(0, 200);
 /** An answer in one's own words that went out: its operation, and each box's key followed by what was sent from it. */
-export const askSentKey = (askId: string) => `ask-sent:${askId}`.slice(0, 200);
+export const askSentKey = (askId: string) => `${askSentPrefix}${askId}`.slice(0, 200);
 /** Where the card says that they got there, whichever card of that question is up. */
 export const askSaidNote = (spaceId: string, askId: string) => `sent:${spaceId}:${askId}`;
 

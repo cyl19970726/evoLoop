@@ -6,7 +6,8 @@ import { DraftBox, writeDraft } from "../../data/draft";
 import { writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askSaidNote, askSayKey, askSentKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askSentPrefix } from "../../../shared/draft-keys";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -100,10 +101,10 @@ export function useSettleAsks() {
     const open = new Set(at.open), answers = new Map(at.closed);
     void (async () => {
       // Answers in one's own words that went out, first: what got there is no word left unsent, and what is still on its way is waited for.
-      const out = await ask("draft.under", { spaceId, prefix: askSentKey("") });
+      const out = await ask("draft.under", { spaceId, prefix: askSentPrefix });
       const delivered = new Map<string, string>(), onTheWay = new Set<string>(), settled: string[] = [];
       for (const { key, text } of out.ok ? out.value.drafts : []) {
-        const kept = readKept(text), id = key.slice(askSentKey("").length);
+        const kept = readKept(text), id = key.slice(askSentPrefix.length);
         if (!live || !kept || open.has(id)) continue;
         const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "command" });
         if (!live || !answer.ok || answer.value.state === "pending") { onTheWay.add(id); continue; }
