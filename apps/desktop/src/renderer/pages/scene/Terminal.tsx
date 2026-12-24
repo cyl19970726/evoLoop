@@ -163,6 +163,7 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   return (
     <>
       {state.state === "lost" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">连接断了，正在接回</p>}
+      {state.state === "elsewhere" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">这个终端在别处打开了，这里不再跟着走。切走再切回来，就接回这里。</p>}
       {state.state === "exited" && <p role="status" className="flex-none px-4 py-1 text-label text-text-secondary">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}
@@ -189,12 +190,17 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
 
+  // Why none can be opened here. Not yet known until the list has been answered once, and nothing is offered before that.
+  const [off, setOff] = useState<string | null | undefined>(undefined);
+
   const list = useRef(terminals);
   list.current = terminals;
   const relist = useCallback(async () => {
     const result = await list.current?.list();
     if (!result) return;
-    if (refused(result)) setTrouble(result.message); else setMine(result);
+    if (refused(result)) return setTrouble(result.message);
+    setOff("off" in result ? result.off : null);
+    setMine("off" in result ? [] : result);
   }, []);
   useEffect(() => { void relist(); }, [relist, read.data]);
 
@@ -221,6 +227,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
     setShown(now => ({ ...now, terminal: null }));
     await relist();
   };
+  const can = off === null ? terminals : null;
   const caption = (text: string) => <h3 className="px-2.5 pb-1.5 pt-3 text-label text-text-secondary">{text}</h3>;
 
   return (
@@ -232,7 +239,8 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
           note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
         {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
         {!commands.length && !services.length && <p className="px-2.5 text-label text-text-secondary">{read.data?.unavailable ?? read.error ?? (read.data ? "还没跑过命令" : "正在读…")}</p>}
-        {terminals && <>
+        {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
+        {can && <>
           {caption("你开的")}
           {mine.map((item, index) => <Entry key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} dot={item.state === "open" ? "bg-done" : "bg-line-strong"}
             note={item.state === "open" ? "开着" : "已经结束"} onClick={() => setShown(now => ({ ...now, terminal: item.id }))} />)}
@@ -241,15 +249,15 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {trouble && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble}</p>}
-        {command && <Output props={props} command={command} again={terminals && rerunnable(command.command) ? () => void open(command.command) : null} />}
-        {terminals && terminal ? (
+        {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
+        {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
               <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
               <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
               <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void close(terminal.id)} />
             </div>
-            <Screen key={terminal.id} terminals={terminals} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
+            <Screen key={terminal.id} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>

@@ -122,7 +122,7 @@ export class Previews implements PreviewHost {
     try {
       const image = await view.webContents.capturePage(), bounds = view.getBounds(), zoom = view.webContents.getZoomFactor();
       if (image.isEmpty() || !entry.shown) return null;
-      view.setVisible(false);
+      // Left where it is: the page puts it away when it has drawn the picture, so that there is no blank between the two.
       return { image: image.toDataURL(), width: Math.round(bounds.width / zoom), height: Math.round(bounds.height / zoom) };
     } catch { return null; }
   }

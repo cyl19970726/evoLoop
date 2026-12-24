@@ -5,7 +5,10 @@
 import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
+import type { PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { PickedElement } from "./pointed";
+
+export type { PreviewState };
 
 export interface Read<T> {
   /** Null: not read yet, or not to be had. Kept while it is read again. */
@@ -29,9 +32,11 @@ export type TerminalEvent =
   | { kind: "reset" }
   /** `replayed`: sent again from what the service kept (the first bytes after `ready`, contracts/terminal.ts), not new. */
   | { kind: "data"; bytes: Uint8Array; replayed: boolean }
-  | { kind: "state"; state: "connecting" | "open" | "lost" | "exited"; code?: number };
+  /** `elsewhere`: another connection took it over, and this one does not take it back. */
+  | { kind: "state"; state: "connecting" | "open" | "lost" | "exited" | "elsewhere"; code?: number };
 export interface Terminals {
-  list(): Promise<TerminalInfo[] | Refused>;
+  /** `off`: the service opens none for this Session, and why, in its words. */
+  list(): Promise<TerminalInfo[] | Refused | { off: string }>;
   open(command?: string): Promise<{ id: string } | Refused>;
   close(id: string): Promise<Refused | null>;
   /** Watching attaches; leaving detaches and closes nothing. */
@@ -40,17 +45,17 @@ export interface Terminals {
   resize(id: string, cols: number, rows: number): void;
 }
 
-export interface Rect { x: number; y: number; width: number; height: number }
-export interface PreviewState { port: number | null; path: string; title: string; state: "loading" | "ready" | "failed"; message: string | null }
+export type Rect = PreviewRect;
 export interface Preview {
   /** Puts the native view over `rect`; `width` null: as wide as the rectangle. */
   show(input: { port: number; rect: Rect; width: number | null }): void;
-  hide(): void;
+  /** Answered when the view is gone. */
+  hide(): Promise<void> | void;
   go(input: { port: number; path: string }): void;
   back(): void;
   reload(): void;
-  /** A picture of the view, which is then out of the way. Null: there is nothing to take one of. */
-  still(): Promise<{ image: string; width: number; height: number } | null>;
+  /** A picture of the view, which stays until hidden. Null: there is nothing to take one of. */
+  still(): Promise<PreviewStill | null>;
   /** What is at this place of the page the picture was taken of. */
   at(point: { x: number; y: number }): Promise<PickedElement | null>;
   live(): void;

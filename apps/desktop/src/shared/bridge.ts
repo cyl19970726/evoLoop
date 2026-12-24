@@ -286,7 +286,7 @@ export const requestSchemas = {
   "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  /** A picture of it, which is then out of the way until `preview.live`. */
+  /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
   "preview.live": z.strictObject({ spaceId, sessionId: z.uuid() }),

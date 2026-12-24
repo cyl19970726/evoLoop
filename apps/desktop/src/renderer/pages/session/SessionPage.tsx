@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
+import { useFloating } from "../scene/cover";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { LineIcon } from "../../shell/icons";
@@ -41,7 +42,8 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const working = chat.data?.session === "working";
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
-  const [ending, setEnding] = useState(false);
+  // The preview is put away before the dialog is opened over the page.
+  const [ending, setEnding] = useFloating();
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
     : over === "kept" ? "先留着了，接着做以后才能说" : over ? "会话已经结束" : null;
   // Once the words are in the Session the list no longer has them, and the conversation is read a moment later: they stay until it shows them.

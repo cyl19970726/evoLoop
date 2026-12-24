@@ -404,16 +404,22 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   await until(async () => (await calls(page, "show")).length > 0, "never shown");
   const frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
   const [shown] = (await calls(page, "show")).at(-1) as any;
-  assert.deepEqual([shown.port, shown.width, Math.round(shown.rect.x), Math.round(shown.rect.width)], [5173, 390, Math.round(frame.x), 390]);
+  // Inside the frame's edge, so that the still that stands in for the view lies exactly where it was.
+  assert.deepEqual([shown.port, shown.width, Math.round(shown.rect.x), Math.round(shown.rect.width)], [5173, 390, Math.round(frame.x) + 1, 390]);
+  // A page that slid into place changed no size: the view is placed again when it has stopped.
+  const before = (await calls(page, "show")).length;
+  await page.getByRole("region", { name: "预览画面" }).dispatchEvent("animationend");
+  await until(async () => (await calls(page, "show")).length > before, "not placed again after sliding in");
   assert.equal(await page.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:5173/");
   // A dialog of the page asks first, and only then is it covered.
   await page.evaluate(() => (window as any).h.cover());
-  const order = () => page.evaluate(() => (window as any).h.calls.map((call: unknown[]) => call[0]).filter((name: string) => ["still", "covered", "live", "show"].includes(name)));
-  assert.deepEqual((await order()).slice(-2), ["still", "covered"]);
+  const order = () => page.evaluate(() => (window as any).h.calls.map((call: unknown[]) => call[0]).filter((name: string) => ["still", "hide", "covered", "show"].includes(name)));
+  // The view is put away only after its picture is drawn, and the dialog is told after that.
+  assert.deepEqual((await order()).slice(-3), ["still", "hide", "covered"]);
   await page.getByRole("img", { name: "定住的画面" }).waitFor();
   await page.evaluate(() => (window as any).h.release());
   await page.getByRole("img", { name: "定住的画面" }).waitFor({ state: "detached" });
-  assert.deepEqual((await order()).slice(-2), ["live", "show"]);
+  assert.equal((await order()).at(-1), "show");
   // Its own menu too.
   await page.getByRole("button", { name: "画面宽度" }).click();
   await page.getByRole("menuitem", { name: "平板 768" }).waitFor();
@@ -440,8 +446,47 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   await page.getByRole("textbox", { name: "地址" }).fill("localhost:4000/admin");
   await page.keyboard.press("Enter");
   assert.deepEqual((await calls(page, "go")).at(-1), [{ port: 4000, path: "/admin" }]);
+  const hidden = (await calls(page, "hide")).length;
   await page.getByRole("tab", { name: "改动" }).click();
-  await until(async () => (await calls(page, "hide")).length > 0, "the view stayed after leaving the tab");
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed after leaving the tab");
+});
+
+test("terminal: where none can be opened it says why, and one taken elsewhere says so", { skip, timeout: 60_000 }, async t => {
+  const none = await open(t, scene({ tab: "terminal", terminalsOff: "团队智能体的会话开不了终端。" }));
+  await none.getByText("团队智能体的会话开不了终端。").waitFor();
+  assert.deepEqual([await none.getByRole("button", { name: "开一个" }).count(), await none.getByRole("button", { name: "重跑" }).count()], [0, 0]);
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  await page.evaluate(() => (window as any).h.terminal("t1", { kind: "state", state: "elsewhere" }));
+  await page.getByText("这个终端在别处打开了").waitFor();
+});
+
+test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const say = (more: Record<string, unknown>) => page.evaluate((state: unknown) => (window as any).h.preview(state), { port: 5173, path: "/", title: "", state: "ready", message: null, external: null, ...more });
+  // The page moved itself to another port of the Session's: the address bar says where it is.
+  await say({ port: 4000, path: "/next" });
+  await until(async () => await page.getByRole("textbox", { name: "地址" }).inputValue() === "localhost:4000/next", "the address did not follow");
+  await say({ message: "页面想跳到外面，没有跟过去。", external: "https://example.com/pay" });
+  const bar = page.getByRole("alert").filter({ hasText: "没有跟过去" });
+  const above = await bar.boundingBox(), frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
+  assert.ok(above.y + above.height <= frame.y, "the line lies under the view");
+  await bar.getByRole("button", { name: "用浏览器打开" }).click();
+  assert.deepEqual(await calls(page, "openExternal"), [["https://example.com/pay"]]);
+  // Only an https address can be opened outside: no button that would do nothing.
+  await say({ message: "页面想跳到外面，没有跟过去。", external: "http://example.com/" });
+  await bar.getByRole("button", { name: "用浏览器打开" }).waitFor({ state: "detached" });
+  await say({ state: "failed", message: "这个端口没有东西在听。" });
+  await page.getByRole("button", { name: "再试一次" }).click();
+  await until(async () => (await calls(page, "reload")).length === 1, "not tried again");
+  // A dialog anywhere on the page: the view is put away for it, and comes back after.
+  await say({});
+  const hidden = (await calls(page, "hide")).length, shown = (await calls(page, "show")).length;
+  await page.evaluate(() => { const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); dialog.id = "over"; document.body.append(dialog); });
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed over the dialog");
+  await page.evaluate(() => document.getElementById("over")!.remove());
+  await until(async () => (await calls(page, "show")).length > shown, "the view did not come back");
 });
 
 test("a team agent's Session is only read, and the PR tab of an own one", { skip, timeout: 60_000 }, async t => {
