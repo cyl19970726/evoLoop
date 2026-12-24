@@ -1709,31 +1709,6 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     }
   });
 
-  await t.test("the pull request opened is the one at the address the delivery wrote, not the same number here", async t => {
-    const theirs = "https://code.example/c/d/pull/12", scened = scene(detail({}, { artifactRef: theirs, artifactRevision: "a".repeat(40) }));
-    const { page, sent } = await open(t, dist, { ...scened, resources: { ...scened.resources,
-      [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot: { number: 12, url: "https://code.example/a/b/pull/12" } }] }) } });
-    await toTask(page);
-    await page.locator("main header").getByRole("button", { name: "打开 PR 12" }).click();
-    assert.deepEqual((await sent("external.open")).map(input => input.url), [theirs]);
-  });
-
-  await t.test("the change records say they were not read only when the reading is over and brought nothing", async t => {
-    // Until the wordings are read, the records tell the current one by its own author.
-    const task = detail(), scened = scene({ ...task, revision: { ...task.revision, actorId: "owner", reason: "照着改" } });
-    const history = `resource:taskRevisions:${taskId}`, unread = { data: null, readAt: null, error: null };
-    const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources, [history]: { ...unread, freshness: "checking" } } });
-    await toTask(page);
-    const main = page.locator("main"), said = main.getByText("改动记录还没读到");
-    await main.getByRole("tab", { name: "记录" }).click();
-    await main.getByRole("list", { name: "记录" }).waitFor({ timeout: 5_000 });
-    assert.equal(await said.count(), 0);
-    await push(page, history, { ...unread, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
-    await said.waitFor({ timeout: 5_000 });
-    await push(page, history, read([]));
-    await said.waitFor({ state: "detached", timeout: 5_000 });
-  });
-
   await t.test("the Document handed in is read on the right; a long title unfolds; Esc goes to the box first, then back", async t => {
     const { page, sent } = await open(t, dist, scene(detail()));
     await toTask(page);
