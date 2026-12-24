@@ -1782,6 +1782,57 @@ test("words sent from a question card are said once, and what is said of them is
     await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
     assert.deepEqual((await sent("draft.write")).filter(written => written.key === `ask:${asked.id}:p1`), []);
   });
+
+  await t.test("sent and not confirmed is not said to be still being sent", async t => {
+    for (const [standing, line] of [[{ state: "pending" }, "正在发："], [{ state: "pending", unconfirmed: true }, "还没确认它收到："]] as const) {
+      const { page } = await open(t, dist, left("handed", standing));
+      await page.getByRole("region", { name: "需要你选择" }).getByText(line).waitFor({ timeout: 5_000 });
+    }
+  });
+
+  await t.test("taken back from the chat: the card lets it go, and never says it got there", async t => {
+    const going = { operationId, messageId: uuid(803), content: `关于“搜索框放哪里”：${text}`, createdAt: at(30), state: "unconfirmed", error: { code: "DELIVERY_UNCONFIRMED", message: "这句登记了，没确认它收到。" } };
+    const { page, sent } = await open(t, dist, { ...left("handed", undefined as never), standings: {}, chat: chatOf([words("q", "看一下")], [turn()], { outgoing: [going] }) });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.getByText("正在发：").waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "改一改" }).click();
+    await card.getByRole("button", { name: "都不合适，跟它说一句" }).waitFor({ timeout: 5_000 });
+    // Nothing of it is left here, which the client answers as got there: nobody asks any more.
+    await page.evaluate("window.standing = { state: 'applied' }");
+    await page.waitForTimeout(3500);
+    assert.equal(await page.getByText("说给它了").count(), 0);
+    assert.ok((await sent("draft.write")).some(written => written.key === `ask-say:${asked.id}` && written.text === ""));
+  });
+
+  const turnQuestion = { id: uuid(820), sessionId, version: 1, turnId: "t1", itemId: null, questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: null }],
+    isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1) };
+  const turnKey = `ask:${turnQuestion.id}:where`;
+
+  await t.test("an answer in one's own words is written down with its operation, and let go once it is taken", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn({ state: "running", completedAt: null })], { session: "working" }),
+      resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [turnQuestion], recentlyAnswered: [], recentlyExpired: [] }), [`resource:inputs:${sessionId}`]: read([turnQuestion]) } });
+    const box = page.getByRole("textbox", { name: "导出放在哪：自己写回答" });
+    await box.fill("放在右上角");
+    await page.evaluate("window.slow = true");
+    await box.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 5_000 });
+    const record = () => sent("draft.write").then(written => written.filter(item => item.key === `ask-sent:${turnQuestion.id}`).map(item => item.text));
+    const [kept] = await record(), [{ command }] = await sent("command.run");
+    assert.deepEqual(JSON.parse(kept!), { operationId: command.operationId, said: [turnKey, "放在右上角"] });
+    await page.evaluate(() => (window as any).answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }));
+    await page.waitForTimeout(300);
+    assert.equal((await record()).at(-1), "");
+  });
+
+  await t.test("a question of a Turn that is gone: what got there is not told as words that never left", async t => {
+    const drafts = { [turnKey]: "放在右上角", [`ask-sent:${turnQuestion.id}`]: JSON.stringify({ operationId, said: [turnKey, "放在右上角"] }) };
+    for (const [standing, told, cleared] of [["applied", false, true], ["pending", false, false], ["unknown", true, true]] as const) {
+      const { page, sent } = await open(t, dist, { chat: chatOf([], []), drafts, standings: { [operationId]: { state: standing } } });
+      await page.waitForTimeout(1200);
+      assert.equal(await page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), told ? 1 : 0, standing);
+      assert.equal((await sent("draft.write")).some(written => written.key === turnKey && written.text === ""), cleared, standing);
+    }
+  });
 });
 
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */

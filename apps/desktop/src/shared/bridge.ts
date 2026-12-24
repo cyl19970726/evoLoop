@@ -157,8 +157,8 @@ export type ChatPatch =
  * says why): the client says so below every page until the person has seen it (`operation.dismiss`).
  */
 export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" | "refused"; error: Failure | null }
-/** `pending`: on its way or not yet known. `unknown`: the service never heard of it. */
-export type OperationStanding = { state: "pending" | "applied" | "unknown" } | { state: "refused"; error: Failure };
+/** `pending`: on its way or not yet known; `unconfirmed`: it went, and no confirmation has come. `unknown`: the service never heard of it. */
+export type OperationStanding = { state: "pending"; unconfirmed?: true } | { state: "applied" | "unknown" } | { state: "refused"; error: Failure };
 
 const spaceId = z.string().regex(/^[0-9a-f]{32}$/);
 export const topicSchema = z.discriminatedUnion("kind", [
