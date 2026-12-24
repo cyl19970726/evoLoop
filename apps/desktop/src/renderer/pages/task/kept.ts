@@ -24,6 +24,10 @@ export function keptThenSent<T>(said: string[], keep: (kept: Kept) => void, send
 /** Words typed but not sent: of what was seen or thought of a delivery, and in the boxes of a question card. */
 export const wordsKey = (taskId: string, deliveryId: string, what: "use" | "opinion") => `words:${taskId}:${deliveryId}:${what}`;
 export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part}`.slice(0, 200);
+/** Words sent from a question card to the Session that asked, until it is known what became of them. */
+export const askSayKey = (askId: string) => `ask-say:${askId}`.slice(0, 200);
+/** Where the card says that they got there, whichever card of that question is up. */
+export const askSaidNote = (spaceId: string, askId: string) => `sent:${spaceId}:${askId}`;
 
 /** Said in this window already, by what was said of what: the button does not come back to say the same words twice. */
 const told = new Set<string>();

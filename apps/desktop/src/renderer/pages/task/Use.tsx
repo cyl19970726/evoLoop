@@ -1,7 +1,9 @@
 /** 做完了: did real use go well. Whoever was agreed to use it says what they saw here. */
 import { Check, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { useDraft } from "../../data/hooks";
+import { useDraft, useSpace } from "../../data/hooks";
+import { writeDraft } from "../../data/draft";
+import { useNote } from "../../data/note";
 import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
@@ -21,14 +23,16 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
   const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:use`);
   // Kept by the delivery until it is sent: left and come back, it is still there.
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "use"));
-  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
+  // Said of this delivery wherever the page was when the service answered: the words go back into whichever box is up, with the reason.
+  const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "use");
+  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`), [said, setSaid] = useState(false);
   const settles = useSettles();
   // Pressed with nothing written: the box is shown to be what is wanted.
   const box = useRef<HTMLTextAreaElement>(null), [wanted, setWanted] = useState(false);
   const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
-    if (standing.state !== "applied") setTyped(seen);
+    if (standing.state !== "applied") writeDraft(spaceId, at, seen);
     keep(null);
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
@@ -42,7 +46,7 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
     await keptThenSent([result, words], record => { keep(record); setTyped(""); }, async operationId => {
       const answer = await onUse(result, words, operationId);
       if (answer.ok && answer.value.status === "unconfirmed") return;
-      if (!(answer.ok && answer.value.status === "applied")) setTyped(words);
+      if (!(answer.ok && answer.value.status === "applied")) writeDraft(spaceId, at, words);
       keep(null);
       if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
@@ -70,7 +74,7 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
       {asked && !said && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className="flex flex-col gap-2.5 rounded-lg border border-warning p-3.5">
           <h2 className="text-heading">到{where}用一次</h2>
-          <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTyped(event.target.value); }} placeholder="看到了什么"
+          <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }} placeholder="看到了什么"
             className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           <span className="flex gap-2">
             <button type="button" disabled={locked || !online} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>

@@ -5,18 +5,24 @@
 import { useEffect, useState } from "react";
 import { everyMinute } from "../../../shared/day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
-import { useResource, useSpace } from "../../data/hooks";
+import { useLink, useResource, useSpace } from "../../data/hooks";
 import { useElsewhere } from "../agent/elsewhere";
 import { useHeld } from "../today/held";
 import { waitingId, waitingInOrder } from "../today/order";
 import { useSlots, type Below } from "../today/slots";
 import { forget, remember, seenAnswered, useCards, Waiting } from "../today/Waiting";
+import { useTrust } from "../trust";
 
 const nothing: ReadonlySet<string> = new Set();
 
-/** `state`: whether something is still to be answered. `unknown`: that has not been read, so nothing may be taken to be clear. */
+/**
+ * Whether something is still to be answered, and whether that may be said at all: `clear` only from a reading that is the service's latest.
+ * `checking`: it was, and is being read again. `old`: the last reading failed or is from before. `unknown`: not read yet.
+ */
+export type AsksState = "asked" | "clear" | "checking" | "old" | "unknown" | "offline";
+
 export function useTaskAsks(taskId: string) {
-  const { id: spaceId } = useSpace(), decisions = useResource("decisions");
+  const { id: spaceId } = useSpace(), decisions = useResource("decisions"), trust = useTrust(decisions), online = useLink().state === "online";
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
   const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null;
@@ -28,7 +34,8 @@ export function useTaskAsks(taskId: string) {
   const releases = useSlots(nothing, false, seen, keep, back);
   const [among, region] = useHeld();
   const cards = useCards(items, asks, [], [], releases, among);
-  const state: "asked" | "clear" | "unknown" = !open ? "unknown" : items.some(item => !asks.pin(waitingId(item))?.doneAt) ? "asked" : "clear";
+  const state: AsksState = items.some(item => !asks.pin(waitingId(item))?.doneAt) ? "asked" : !online ? "offline"
+    : !open || trust === "unknown" ? "unknown" : trust === "old" ? "old" : decisions.freshness === "current" ? "clear" : "checking";
   const ids: ReadonlySet<string> = new Set(items.map(waitingId));
   const shown = cards.layout.large.length + cards.layout.small.length + cards.layout.after.length > 0;
   return { state, shown, ids, cards, region, now, gone: (id: string) => seen(id).line };

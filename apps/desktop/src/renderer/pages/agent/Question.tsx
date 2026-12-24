@@ -11,7 +11,9 @@ import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useDraft, useOperations, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
-import { askWordsKey } from "../task/kept";
+import { useNote } from "../../data/note";
+import { askSaidNote, askSayKey, askWordsKey, fateOfWords, going, keptThenSent } from "../task/kept";
+import { tellLost, useKept, useStanding } from "../task/send";
 import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
 import { useSettles } from "./settle";
@@ -69,7 +71,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   const [picked, setChosen] = useState<Record<string, string>>({});
   const [own, setTrouble] = useState<string | null>(null);
   // Why something said to the agent from this card did not get to it.
-  const [unsaid, setUnsaid] = useState<string | null>(null);
+  const [unsaid, setUnsaid] = useNote(`said:${key}`);
   const chosen = flight?.chosen ?? picked, sending = flight?.said ?? null, unsure = flight?.unsure ?? null;
   const trouble = own ?? (unsure ? checking : null);
   // A choice marked by its number and not yet taken, and the numbers typed to get there.
@@ -185,28 +187,45 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
 function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; title: string; to: ChatTarget; online: boolean; onTrouble: (words: string | null) => void }) {
   const { id: spaceId } = useSpace();
   // Open when pressed, or when there are words left from before; only a press takes the keyboard there.
-  const [open, setOpen] = useState<boolean | null>(null), [words, setWords] = useDraft(askWordsKey(asked, "instead"));
-  const [sending, setSending] = useState(false), [outcome, setOutcome] = useState<string | null>(null);
+  const at = askWordsKey(asked, "instead");
+  const [open, setOpen] = useState<boolean | null>(null), [words, setWords] = useDraft(at);
+  // Written down with the operation they go with, then taken out of the box: left or closed while on the way, they are not said twice.
+  const [kept, keep] = useKept(askSayKey(asked));
+  const [outcome, setOutcome] = useNote(askSaidNote(spaceId, asked));
   const busy = useRef(false);
+  const back = (text: string, why: string) => { writeDraft(spaceId, at, text); onTrouble(why); };
+  // This card does not show the chat: it says the words were said once the service has them.
+  useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
+    if (!kept) return;
+    const fate = fateOfWords(standing, kept.said[1] === "handed"), text = kept.said[0]!;
+    if (fate === "pending") return;
+    if (fate === "refused" && standing.state === "refused") { back(text, `没发出去：${refusalWords(standing.error)}`); keep(null); return; }
+    setOpen(false);
+    if (fate === "said") { setOutcome("说给它了"); keep(null); return; }
+    // Not to be put back where one press would say it again: it is told, with the words.
+    void tellLost(spaceId, askSayKey(asked), { line: "一个问题上跟它说的话，不知道发出去没有，到对话里看一眼", words: text }).then(told => { if (told) keep(null); });
+  });
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!words.trim() || busy.current || !online) return;
-    busy.current = true; setSending(true); onTrouble(null); setOutcome(null);
-    // This card does not show the chat: it waits for the service before it says the words were said.
-    const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject", wait: true });
-    busy.current = false; setSending(false);
-    if (!reply.ok) onTrouble(refusalWords(reply.error));
-    else if (reply.value.state === "refused") onTrouble(`没发出去：${reply.value.error ? refusalWords(reply.value.error) : "服务没有收"}`);
-    else { setOutcome(reply.value.state === "unconfirmed" ? "还没确认它收到" : "说给它了"); setOpen(false); setWords(""); }
+    if (!words.trim() || busy.current || kept !== null || !online) return;
+    busy.current = true; onTrouble(null); setOutcome(null);
+    const text = words.trim();
+    await keptThenSent([text, "going"], record => { going.add(record.operationId); keep(record); setWords(""); }, async operationId => {
+      const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${text}`, whenBusy: "interject", operationId });
+      going.delete(operationId);
+      if (reply.ok) keep({ operationId, said: [text, "handed"] }); else { back(text, refusalWords(reply.error)); keep(null); }
+    });
+    busy.current = false;
   };
   return (
     <div className="border-t border-border px-3 py-[3px]">
-      {open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
-        <input autoFocus={open === true} readOnly={sending} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
+      {kept ? <p role="status" className="flex min-h-[28px] min-w-0 items-center gap-1 text-label text-text-secondary">
+        <span className="flex-none">{online ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground">{kept.said[0]}</span>
+      </p> : open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
+        <input autoFocus={open === true} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
           className="h-[28px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        {sending ? <p role="status" className="flex-none text-label text-text-secondary">正在发</p>
-          : words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
+        {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
       </form> : <div className="flex min-h-[28px] items-center gap-3">
         <button type="button" onClick={() => { setOpen(true); setOutcome(null); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
         {outcome && <p role="status" className="text-label text-text-secondary">{outcome}</p>}

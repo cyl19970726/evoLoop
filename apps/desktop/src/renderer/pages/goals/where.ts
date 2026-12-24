@@ -2,6 +2,7 @@
  * Where the reader is on 目标与任务: the canvas or the list, which goal, which Task, how large. Kept by project and identity for coming back from a Task and for the next
  * time the application is opened. Only ids and numbers, no words of anybody.
  */
+import { placesInOrder, type TaskPlace } from "../../../shared/goal-map";
 import { ask } from "../../data/store";
 import type { Size, View } from "./view";
 
@@ -20,8 +21,10 @@ export interface Where {
   /** Null: all of it, as large as the window lets it. */
   whole: Place | null; one: Place | null;
   listTop: number;
+  /** The list shows the Tasks of this place only; null: all of them. */
+  only: TaskPlace | null;
 }
-export const nowhere: Where = { list: false, onlyOpen: false, task: null, whole: null, one: null, listTop: 0 };
+export const nowhere: Where = { list: false, onlyOpen: false, task: null, whole: null, one: null, listTop: 0, only: null };
 
 export const middleOf = (view: View, size: Size): Middle => ({ x: (size.w / 2 - view.x) / view.scale, y: (size.h / 2 - view.y) / view.scale, scale: view.scale });
 export const viewOf = (at: Middle, size: Size): View => ({ x: size.w / 2 - at.x * at.scale, y: size.h / 2 - at.y * at.scale, scale: at.scale });
@@ -39,7 +42,7 @@ export function readWhere(text: string | null): Where {
   if (!value || typeof value !== "object") return nowhere;
   const { goal } = value;
   return { list: value.list === true, onlyOpen: value.onlyOpen === true, ...typeof goal === "string" || goal === null ? { goal } : {}, task: typeof value.task === "string" ? value.task : null,
-    whole: place(value.whole), one: place(value.one), listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0 };
+    whole: place(value.whole), one: place(value.one), listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0, only: placesInOrder.find(place => place === value.only) ?? null };
 }
 const here = new Map<string, Where>();
 /** Undefined: not read yet, since the page was loaded. */
