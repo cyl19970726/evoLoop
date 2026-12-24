@@ -48,7 +48,7 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
-  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {} };
+  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {} };
 };
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {

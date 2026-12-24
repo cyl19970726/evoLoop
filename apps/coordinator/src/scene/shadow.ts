@@ -107,8 +107,9 @@ export class Shadow {
   }
   /** With its time: git reads a file again when it is as new as the index, and must go on doing so. */
   private async copyIndex(from: string, to = join(this.dir, "index")): Promise<void> {
-    const { atime, mtime } = await stat(from);
-    await copyFile(from, to, constants.COPYFILE_FICLONE); await utimes(to, atime, mtime);
+    // A Date is rounded: the last half millisecond of a second would become the next one, and git, which looks at whole seconds, would take a change in it for none.
+    const { atime, mtimeMs } = await stat(from);
+    await copyFile(from, to, constants.COPYFILE_FICLONE); await utimes(to, atime, new Date(Math.floor(mtimeMs)));
   }
   private raw(args: string[], options: Partial<GitOptions> = {}) { return git(args, { cwd: this.worktree, ...options, env: { GIT_DIR: this.dir, GIT_WORK_TREE: this.worktree } }); }
 

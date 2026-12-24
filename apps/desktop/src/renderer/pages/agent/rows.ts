@@ -102,8 +102,10 @@ const stops: Record<string, Stopped> = {
 const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
 /** What stopped it in a few words, for when the service's sentence could not be read. */
 export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
-export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
+/** `byYou`: the person pressed "停下" on this Turn. */
+export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false): Stopped {
   const failure = turn.failure;
+  if (byYou && !failure && turn.state === "interrupted") return { title: "你让它停下了", next: "说一句，它就接着做。", retry: true };
   if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
   if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
   return stops[failure.category] ?? stops.native_failure!;
@@ -116,9 +118,11 @@ export function messageFailure(reason: string | null | undefined): string {
 const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
 /**
  * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
- * button to set it going; without one, a reason that asks for the button says only that it stands.
+ * button to set it going; without one, a reason that asks for the button says only that it stands. `own`: the reader stopped it, which
+ * the line above the box says, with what ends it.
  */
-export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true): string {
+export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true, own = false): string {
+  if (own && code === "RECOVERY_BLOCKED") return "";
   if (code && waits[code]) return waits[code];
   const said = serviceWords(code, reason);
   return !releasable && said.includes("让它接着做") ? "它停着" : said;

@@ -66,8 +66,8 @@ import { assertRequiredLines } from "./required-lines.js";
 const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET", "QUEUE_CLAIM_NOT_YET", "CAPABILITY_UNTRIED", "CAPABILITY_LACKING"]);
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
-import { applySessionRecovery, type RecoveryAuthority } from './session-recovery.js';
-export { MODEL_CHANGE_UNSUPPORTED_MESSAGE } from './session-recovery.js';
+import { applySessionRecovery, releasedByWords, releaseOwnStop, type RecoveryAuthority } from './session-recovery.js';
+export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releaseOwnStop } from './session-recovery.js';
 import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 
 export { DomainError } from "@evoloop/contracts/ports";
@@ -462,7 +462,11 @@ export class WorkflowService {
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message.")) {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
+      const outcome = await applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
+      // Only words that came in through the command entry are what their sender said just now: a notice or a timer releases nothing.
+      if (written && command.type === "session.message.post" && command.target.kind === "owned") outcome.effects.push(
+        ...await releaseOwnStop(tx, principal, command.projectId, command.target.sessionId, now, () => this.deps.ids.next()));
+      return outcome;
     }
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
@@ -1767,6 +1771,7 @@ export class WorkflowService {
         gate?.phase==='awaiting_acceptance'?'record_delivery_use_and_accepted_release':
         session.executionProfile?.activationState==='pending'?'dispatch_authorized_business_attempt':'normal_work';
       return {sessionId,executionProfile:session.executionProfile??null,gate,decisions,queues,nextAction,
+        resumesOnYourWords:await releasedByWords(reader,principal,session,gate),
         partial:allQueues.length>20||observedDecisions.length>20||causeUnavailable,observedAtUtc:this.deps.clock.now()};
     });
   }
