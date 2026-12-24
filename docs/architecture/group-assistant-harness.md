@@ -312,6 +312,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 按顺序做，每一步都要使用者另外同意；改的是实例的私有配置。
 
 1. **先只记录。** 加条目时写 `"enabled": true, "mode": "record"`（不写 `mode` 也是 record）。跑一到两天，用 `evoloop group cards`、`evoloop group outbound`、`evoloop group ledger` 看数据对不对：问题卡计的是不是真错误，补位、单子、绕过闸门的次数和群里对得上。
+   只记录管的是 harness 自己的动作。统筹用 `evoloop group notice` 发给几个群的通知（§5.8）是统筹自己的消息，不归它管：record 时照样送到各群助手的会话；没有 `groupHarness` 条目的项目也照样送。
 2. **每个群的 `owners` 要配全。** 闸门的“问了已经答过的”和补位都靠它分清哪一方是负责人；没配 `owners` 的群不存来信正文，也永远不会判“已答过”。`@名字` 按负责人 `label` 的子串匹配，名字太短会误配，起名要能区分。
 3. **一个坏条目会关掉所有项目的 harness。** `groupHarness` 整段一起校验：任何一项写错，所有项目都停（泵日志写出错的路径和规则，同一个原因只打一次）。发送闸也停：`/outbound` 返回 503，record 的项目也一样，各台机器的 CLI 只有 24 小时内记着 observe 才照发，否则发不出去。修好以后，泵会重新看过去 `lookbackHours`（默认 72 小时）里还没观察的回合，按当时的 `mode` 处理。所以改配置前先校验，修好时 `mode` 保持 record；要停一个项目，用 `mode: "record"` 而不是 `enabled: false`。
 4. **停用过的条目，先 record 再 act。** 条目从 `enabled: false` 改回 true 时，起点还是最早那条观察记录，停用期间结算、还在 `lookbackHours` 里的回合会被捞出来，按当时的 `mode` 处理。所以改回 true 时写 `mode: "record"`，等几分钟，直到 `evoloop group ledger` 里的回合数不再增加（每轮最多观察 20 个回合，读不出的要试 3 轮，积压多时要好几轮），再改 act；积压没记完就改 act，剩下的旧回合会被补做。另外，act 临时切回 record 时，还没通知的补位会被标成只记录，以后切回 act 也不会再通知。不要从停用直接改成 act；也不要用调小 `lookbackHours` 的办法跳过，调回去时没观察过的回合还会被捞出来。
