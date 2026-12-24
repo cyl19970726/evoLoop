@@ -1,6 +1,6 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
 import type { Zone } from "../../shared/day";
-import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
 import type { SessionKey } from "@evoloop/contracts/session-work";
@@ -55,6 +55,28 @@ export function useResourceIf<N extends ObjectName>(name: N, id: string | null):
   const { id: spaceId } = useSpace();
   const topic: Topic | null = id === null ? null : { kind: "resource", spaceId, ref: { name, id } as ResourceRef };
   return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
+}
+
+/**
+ * One kind of object for several ids: what was last read of each, by id, those never read left out; one no longer asked for stays.
+ * All are one store. A component for each, handing what it read up from an effect, makes every message an update inside an update to React,
+ * which gives up past 50 in a row: as many as arrive at once when the client is opened after the service went on.
+ */
+export function useResources<N extends ObjectName>(name: N, ids: readonly string[]): ReadonlyMap<string, Snapshot<ResourceTypes[N]>> {
+  const { id: spaceId } = useSpace(), key = JSON.stringify(ids);
+  const topics = useMemo(() => (JSON.parse(key) as string[]).map(id => ({ id, topic: { kind: "resource", spaceId, ref: { name, id } as ResourceRef } satisfies Topic })), [spaceId, name, key]);
+  const subscribe = useCallback((listener: () => void) => {
+    const leaving = topics.map(({ topic }) => watchTopic(topic, listener, latest));
+    return () => { for (const leave of leaving) leave(); };
+  }, [topics]);
+  const [held] = useState(() => ({ reads: new Map() as ReadonlyMap<string, Snapshot<ResourceTypes[N]>> }));
+  return useSyncExternalStore(subscribe, () => {
+    for (const { id, topic } of topics) {
+      const read = topicValue(topic) as Snapshot<ResourceTypes[N]> | undefined;
+      if (read?.data && held.reads.get(id) !== read) held.reads = new Map(held.reads).set(id, read);
+    }
+    return held.reads;
+  });
 }
 
 /** The zone every day and clock time is shown in: `shared/day`. */
