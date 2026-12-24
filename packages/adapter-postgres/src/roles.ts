@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { RoleDecision, RoleHandoff, RoleHandoffEvent, RoleReader, RoleRecord, RoleRevision, RoleRuntimeSessionSnapshot, RoleSessionBinding, RoleTaskSnapshot, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
+import { teamRoleSql } from "./own-sessions.js";
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
 export class PgRoleConflict extends Error { constructor(message: string) { super(message); this.name = "PgRoleConflict"; } }
@@ -20,7 +21,7 @@ export class PgRoleQueries implements RoleTransaction, RoleReader {
   }
   async listRoles(limit = 50, afterRoleId?: string): Promise<{ items: RoleRecord[]; nextCursor: string | null }> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("role page limit must be 1..100");
-    const result = await this.client.query(`SELECT role_id FROM role_definition WHERE project_id=$1 AND ($2::uuid IS NULL OR role_id>$2::uuid) ORDER BY role_id LIMIT $3`, [this.projectId,afterRoleId ?? null,limit+1]);
+    const result = await this.client.query(`SELECT role_id FROM role_definition WHERE project_id=$1 AND ($2::uuid IS NULL OR role_id>$2::uuid) AND ${teamRoleSql("$1", "role_id")} ORDER BY role_id LIMIT $3`, [this.projectId,afterRoleId ?? null,limit+1]);
     const ids = result.rows.slice(0,limit).map(row => row.role_id as string);
     const items: RoleRecord[] = [];
     for (const id of ids) { const value = await this.getRole(id); if (value) items.push(value); }

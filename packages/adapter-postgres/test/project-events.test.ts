@@ -102,6 +102,7 @@ because("delivery bookkeeping of notices; the message it sends reports itself", 
 because("measurements written all the time; read with the page that shows them", `session_usage_daily runtime_session_actual_model session_native_observation
   client_render_error session_compaction runtime_provider_hold runtime_provider_hold_probe`);
 because("part of the conversation, read with the timeline", "session_media turn_diffs turn_diff_files published_pages published_page_links");
+because("bookkeeping of own Sessions; the own_session row reports itself", "own_session_role own_session_operation");
 
 test("every table with a project says whether it writes an event", async () => {
   const { rows } = await pool.query(`SELECT c.relname AS name, EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid

@@ -2,6 +2,13 @@ import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./o
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
+/**
+ * The authorization scope of an own Session's runtime Session names the own Session. What picks a Session for the team's
+ * work, or lists the team's Sessions, leaves those with this scope out.
+ */
+export const ownSessionScope = (id: string) => `own-session:${id}`;
+export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");
+
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */
 export type OwnSessionEndHow = "pull_request" | "discard" | "plain";
 export interface OwnSessionRecord {

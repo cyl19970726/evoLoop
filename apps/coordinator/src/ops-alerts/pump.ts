@@ -1,3 +1,4 @@
+import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
 import { openProviderHoldAlert, openSchedulingStallAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert, resolveProviderHoldAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
@@ -76,8 +77,9 @@ export class OpsAlertPump {
     // A ready Task is explained when its owner Role has Sessions and every one of them is on a held provider; a queued item when its own Session is;
     // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are. No held provider: nothing is left out.
     const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
-    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where})
-      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where} AND s.runtime_provider NOT IN ${held}))`;
+    const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
+    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
+      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where} AND s.runtime_provider NOT IN ${held}))`;
     const readyFilter = excludePaused ? `AND NOT ${everySessionPaused("s.role_id=t.owner")}` : "";
     const lineFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=l.project_id AND s.session_id=l.session_id AND s.runtime_provider IN ${held})` : "";
     const residentFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=e.project_id AND s.session_id=e.session_id AND s.runtime_provider IN ${held})` : "";

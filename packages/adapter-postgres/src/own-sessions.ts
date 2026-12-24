@@ -4,6 +4,16 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 
+/**
+ * SQL that leaves the owner's own Sessions out of what lists or judges the team's: by the Role a `runtime_session` row
+ * carries, or by the Session's ID where the row is not at hand. Arguments are column expressions written in this package.
+ */
+export const teamRoleSql = (project: string, role: string) =>
+  `NOT EXISTS (SELECT 1 FROM own_session_role own_role WHERE own_role.project_id=${project} AND own_role.role_id::text=${role}::text)`;
+export const teamSessionSql = (project: string, session: string) =>
+  `NOT EXISTS (SELECT 1 FROM runtime_session own_run JOIN own_session_role own_role ON own_role.project_id=own_run.project_id
+    AND own_role.role_id::text=own_run.role_id WHERE own_run.project_id=${project} AND own_run.session_id=${session})`;
+
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const record = (r: QueryResultRow): OwnSessionRecord => ({
   projectId: r.project_id, id: r.own_session_id, seatId: r.seat_id, sessionId: r.session_id, roleId: r.role_id,

@@ -1,3 +1,4 @@
+import { teamRoleSql, teamSessionSql } from "./own-sessions.js";
 import { pendingPersonalReviewSql } from "./team.js";
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -277,7 +278,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       LEFT JOIN LATERAL (SELECT count(*) OVER ()::int AS total,m.message_id,m.created_at
         FROM session_message m WHERE m.project_id=s.project_id AND m.session_id=s.session_id AND m.state='queued'
         ORDER BY m.created_at,m.message_id LIMIT 1) oldest ON true
-      WHERE s.project_id=$1 AND s.state<>'closed' ORDER BY s.created_at, s.session_id LIMIT ${LIMITS.sessions}`);
+      WHERE s.project_id=$1 AND s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")} ORDER BY s.created_at, s.session_id LIMIT ${LIMITS.sessions}`);
     const runs = await q(`SELECT run_id,session_id,task_id,state,created_at,EXTRACT(EPOCH FROM (now()-created_at))::float AS elapsed,
         (SELECT title FROM task t WHERE t.project_id=r.project_id AND t.task_id=r.task_id) AS title
       FROM runtime_run r WHERE project_id=$1 AND state IN ('requested','dispatching','running','unknown')`);
@@ -345,7 +346,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       FROM session_recovery_gate g
       LEFT JOIN LATERAL (SELECT a.attention_id,a.created_at FROM active_execution_loss_attention a
         WHERE a.project_id=g.project_id AND a.session_id=g.session_id ORDER BY a.created_at,a.attention_id LIMIT 1) loss ON true
-      WHERE g.project_id=$1 AND (loss.attention_id IS NOT NULL OR (
+      WHERE g.project_id=$1 AND ${teamSessionSql("g.project_id", "g.session_id")} AND (loss.attention_id IS NOT NULL OR (
         g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
         AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')))
       ORDER BY (loss.attention_id IS NOT NULL) DESC,since LIMIT 20`))

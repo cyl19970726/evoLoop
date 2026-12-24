@@ -10,7 +10,7 @@ import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
   currentSeq: r.current_seq, currentSessionId: r.current_session_id, operationId: r.operation_id, createdReason: r.create_reason, createdBy: r.created_by,
-  createdAt: iso(r.created_at) });
+  createdAt: iso(r.created_at), ...(r.kind === "own" ? { kind: "own" as const } : {}) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
   operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null,
@@ -240,7 +240,8 @@ export class PgSeats implements SeatTransaction {
   }
   async followTeam(input: { spec: Team; version: number; actorId: string; at: string; operationId: string; reason: string }) {
     const notices: string[] = [];
-    const seats = await this.list();
+    // team.yml moves team seats only, whatever it calls its members.
+    const seats = (await this.list()).filter(value => !value.kind);
     let changes = input.spec.members.flatMap(member => {
       const found = seats.find(value => value.name === member.name);
       if (!found || !member.sessionId || found.currentSessionId === member.sessionId) return [];

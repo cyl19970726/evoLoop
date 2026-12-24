@@ -1,3 +1,4 @@
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { hasDecisionAuthority, hasPermission, type AppliedResult, type Principal, type Task } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionAssignmentCommand, SessionAssignmentTransaction, SessionProfileRecord, TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
@@ -20,6 +21,7 @@ async function targetRole(tx: Transaction, projectId: string, target: SessionTar
   if (target.kind === "owned") {
     const session = requireRecord(await tx.getRuntimeSession(target.sessionId), "Session");
     if (session.projectId !== projectId) fail("PROJECT_SCOPE", "Session belongs to another project");
+    if (isOwnSessionScope(session.authorizationScope)) fail("OWN_SESSION", "使用者自己开的会话不接任务。");
     if (!allowInactive && session.state !== "ready") fail("SESSION_UNAVAILABLE", "Owned Session must be ready");
     return session.roleId;
   }

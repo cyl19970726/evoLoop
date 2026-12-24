@@ -1,4 +1,4 @@
-import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
+import { ownSessionScope, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration } from "./config.js";
 
@@ -17,9 +17,6 @@ export interface OwnSessionEntries {
   actors: OwnSessionActor[];
   roles: Array<{ projectId: string; roleId: string }>;
 }
-export const ownSessionScope = (id: string) => `own-session:${id}`;
-export const isOwnSessionScope = (scope: string) => scope.startsWith("own-session:");
-
 export async function ownSessionEntries(input: {
   config: OwnSessionsConfiguration | undefined; projectOwners: ReadonlyArray<{ projectId: string; actorId: string }>;
   sessions: readonly OwnSessionRecord[]; roots: readonly string[] | null;

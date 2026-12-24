@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
-import type { OwnSessionAction, OwnSessionRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
+import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionCreateRequest, type OwnSessionEndRequest,
   type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -11,7 +11,6 @@ import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
-import { ownSessionScope } from "./composition.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import * as repo from "./git.js";
 

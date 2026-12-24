@@ -1,3 +1,4 @@
+import { teamRoleSql } from "./own-sessions.js";
 import { createHash } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -71,7 +72,7 @@ const catalog = `WITH hosts AS (
     s.state='closed' AS historical,s.updated_at AS observed_at,
     CASE WHEN s.native_thread_id ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
       THEN s.native_thread_id END AS external_ref,1::bigint AS alias_count
-  FROM runtime_session s WHERE s.project_id=$1
+  FROM runtime_session s WHERE s.project_id=$1 AND ${teamRoleSql("$1", "s.role_id")}
   UNION ALL
   SELECT 'external:'||h.identity::text,'external',h.identity,h.aliases,h.all_aliases,h.role_ids,NULL::jsonb,h.verified,h.can_open,false,h.revoked,h.observed_at,
     h.external_ref,h.alias_count FROM grouped_hosts h

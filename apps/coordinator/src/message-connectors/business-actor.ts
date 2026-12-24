@@ -9,7 +9,7 @@ export async function currentConnectorBusinessActor(session:RuntimeSessionRecord
   current:Configuration,pool:Pick<Pool,'query'>,
   projectWriter:(projectId:string,actorId:string)=>Promise<boolean>):Promise<boolean>{
   if(!await projectWriter(session.projectId,actorId))return false;
-  const own=current.ownSessionActors.find(value=>value.projectId===session.projectId&&value.sessionId===session.id)?.actorId;
+  const own=current.ownSessionActors?.find(value=>value.projectId===session.projectId&&value.sessionId===session.id)?.actorId;
   if(own&&own!==actorId)return false;
   const resident=current.residentQueue?.enabled ? current.residentQueue.roleActors.find(value=>
     value.projectId===session.projectId&&value.roleId===session.roleId)?.actorId : undefined;
