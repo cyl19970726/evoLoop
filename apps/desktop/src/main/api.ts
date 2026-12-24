@@ -32,7 +32,9 @@ const lines = new WeakMap<WebSocket, Socket>();
  */
 export function cut(socket: WebSocket): void {
   const line = lines.get(socket);
-  if (line && !line.destroyed) line.resetAndDestroy();
+  // One still connecting has had nothing written to it: there is nothing to reset.
+  if (line?.connecting) line.destroy();
+  else if (line && !line.destroyed) line.resetAndDestroy();
   socket.terminate();
 }
 /** The service answered yes, with something that is not put together as agreed (main/shapes.ts). */
@@ -74,14 +76,27 @@ export class Api {
   socket(path: string): WebSocket {
     if (this.deps.token === null) throw new Error("no token yet");
     // The service takes the token nowhere else. No redirect is followed: it could hand the token to another address.
+    const secure = this.deps.origin.startsWith("https:");
     let line: Socket | undefined;
     const socket = new WebSocket(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` }, perMessageDeflate: false, maxPayload: 8 << 20, handshakeTimeout: 15_000,
       // Made here so that the TCP connection is in hand, under TLS too: it is what can be reset.
-      createConnection: ((to: { host: string; port: string | number; servername?: string }) => {
-        line = tcp({ host: to.host, port: Number(to.port) });
-        return this.deps.origin.startsWith("https:") ? tls({ ...to, path: undefined, socket: line, servername: to.servername ?? (isIP(to.host) ? "" : to.host) } as ConnectionOptions) : line;
+      createConnection: ((to: { host: string; port: string | number; servername?: string }, made: (error: Error | null, socket?: Socket) => void) => {
+        const raw = line = tcp({ host: to.host, port: Number(to.port) });
+        const failed = (error: Error) => made(error);
+        raw.once("error", failed);
+        // Nobody else listens to it under TLS, and it can fail while nobody above does.
+        raw.on("error", () => {});
+        raw.setTimeout(15_000, () => raw.destroy(new Error("no connection")));
+        // Handed on only once it is connected: TLS put around one that is still trying its addresses takes the whole process down.
+        raw.once("connect", () => {
+          raw.setTimeout(0);
+          raw.removeListener("error", failed);
+          made(null, secure ? tls({ ...to, path: undefined, socket: raw, servername: to.servername ?? (isIP(to.host) ? "" : to.host) } as ConnectionOptions) : raw);
+        });
+        return undefined;
       }) as never });
     if (line) lines.set(socket, line);
+    socket.once("close", () => { if (line?.connecting) line.destroy(); });
     return socket;
   }
   read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }

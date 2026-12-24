@@ -1,5 +1,6 @@
 /** Terminals: what is typed and printed goes over one connection of the service's, which is made again when it is lost. */
 import assert from "node:assert/strict";
+import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
 import { connect, createServer as listen, type AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
@@ -151,25 +152,31 @@ test("listing, opening and closing go to the service as they are asked", async t
  * is told. What had been written by then is held, as the system holds it on the sending computer: it arrives when the network is back if the
  * connection was closed the ordinary way or not at all, and is thrown away only if it was reset.
  */
-async function between(t: TestContext, to: number) {
+async function between(t: TestContext, to: number, lag = 0) {
   let silent = false;
+  const later = (go: () => void) => lag ? void setTimeout(go, lag) : go();
   const passing: Array<() => void> = [], open = new Set<{ destroy(): void }>();
   const server = listen(near => {
     if (silent) return void near.destroy();
     const far = connect(to, "127.0.0.1"), held: Buffer[] = [], back: Buffer[] = [];
     let reset = false, ended = false;
     open.add(near); open.add(far);
-    near.on("data", chunk => silent ? held.push(chunk) : far.write(chunk));
-    far.on("data", chunk => silent ? back.push(chunk) : near.write(chunk));
+    near.on("data", chunk => silent ? held.push(chunk) : later(() => far.write(chunk)));
+    far.on("data", chunk => silent ? back.push(chunk) : later(() => near.write(chunk)));
     near.on("error", () => { reset = true; if (!silent) far.destroy(); });
     near.on("end", () => { ended = true; if (!silent) far.end(); });
     far.on("error", () => near.destroy());
     far.on("end", () => near.end());
     passing.push(() => {
-      if (reset) return void far.destroy();
-      if (held.length) far.write(Buffer.concat(held.splice(0)));
-      if (back.length && !near.destroyed) near.write(Buffer.concat(back.splice(0)));
-      if (ended) far.end();
+      // On this computer a reset is sometimes not taken in by the other end until it is written to; so it is written to, with a ping, and then seen.
+      if (!ended && !near.destroyed) near.write(Buffer.from([0x89, 0]));
+      setTimeout(() => {
+        // Closed the ordinary way first: whatever was held goes, as it would.
+        if (reset && !ended) return void far.destroy();
+        if (held.length) far.write(Buffer.concat(held.splice(0)));
+        if (back.length && !near.destroyed) near.write(Buffer.concat(back.splice(0)));
+        if (ended) far.end();
+      }, 50);
     });
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
@@ -177,42 +184,128 @@ async function between(t: TestContext, to: number) {
   return { port: (server.address() as AddressInfo).port, silence: () => { silent = true; }, restore: () => { silent = false; for (const pass of passing.splice(0)) pass(); } };
 }
 
-test("what was typed while the network dropped without a word never runs: the connection is asked after, reset with what had not left, and the person is told", async t => {
-  const typed: Buffer[] = [], sides: ServerSide[] = [];
+/** A shell behind a network that can be made slow or silent; what reached it, over every connection, in order. */
+async function faraway(t: TestContext, { lag = 0, beat = 100 } = {}) {
+  const typed: Buffer[] = [];
   const server = createServer();
   server.on("upgrade", (incoming, socket) => {
     const side = accept(incoming, socket);
-    sides.push(side);
     side.onData(bytes => typed.push(bytes));
     side.say({ type: "ready", replayed: 0 });
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const network = await between(t, (server.address() as AddressInfo).port);
+  const network = await between(t, (server.address() as AddressInfo).port, lag);
   const api = new Api({ fetch, origin: `http://127.0.0.1:${network.port}`, token: "secret" });
   const pushes: TerminalPush[] = [];
-  const terminals = new Terminals({ socket: () => api.socket("/io"), list: async () => null, beatMs: 100, answerMs: 150 });
+  const terminals = new Terminals({ socket: () => api.socket("/io"), list: async () => null, beatMs: beat, slowMs: 50, quietMs: 300 });
   t.after(() => terminals.stop());
-  terminals.watch(session, terminal, push => pushes.push(push));
+  const leave = terminals.watch(session, terminal, push => pushes.push(push));
   while (!pushes.some(state("open"))) await settle(20);
-  const first = await terminals.input(session, terminal, "ls\r");
-  await settle(50);
+  return { network, terminals, pushes, leave, type: (data: string) => terminals.input(session, terminal, data), got: () => Buffer.concat(typed).toString() };
+}
+const line = "rm -rf dist\rcd src && npm run dev\r";
+/** One key every `gap` ms, as somebody (or a held key) types them; resolves with whether each went. */
+async function keys(type: (data: string) => Promise<boolean>, text: string, gap: number, at?: (index: number) => void): Promise<boolean[]> {
+  const gone: Array<Promise<boolean>> = [];
+  for (const [index, key] of [...text].entries()) { at?.(index); gone.push(type(key)); await settle(gap); }
+  return Promise.all(gone);
+}
 
+test("on a slow network an Enter waits as long as it takes and everything behind it goes as typed: the shell never gets it with a piece missing", async t => {
+  const { type, got, pushes } = await faraway(t, { lag: 200, beat: 400 });
+  const gone = await keys(type, line, 5);
+  await settle(600);
+  assert.equal(got(), line);
+  assert.ok(gone.every(Boolean));
+  assert.deepEqual(pushes.flatMap(push => push.kind === "slow" ? [push.waiting] : []).slice(0, 2), [true, false]);
+  assert.ok(!pushes.some(push => push.kind === "unsent"));
+});
+
+test("Enters typed one after another wait together, not one round trip each", async t => {
+  const { type, got } = await faraway(t, { lag: 150, beat: 1000 });
+  const from = Date.now();
+  const gone = await keys(type, "\r".repeat(60), 10);
+  // One round trip each would be eighteen seconds.
+  assert.ok(Date.now() - from < 3000);
+  await settle(400);
+  assert.equal(got(), "\r".repeat(60));
+  assert.ok(gone.every(Boolean));
+});
+
+test("wherever in the typing the network goes without a word, the shell has the beginning of it and nothing from after the gap; the line left behind is said", async t => {
+  for (const cutAt of [0, 5, 11, 12, 20]) {
+    const { network, type, got, pushes } = await faraway(t);
+    // Typing goes on through the loss, the reconnection and after it. The network comes back only once the connection has been given up.
+    const text = line.repeat(2);
+    let back = false;
+    await keys(type, text, 25, index => {
+      if (index !== cutAt) return;
+      network.silence();
+      void (async () => { while (!pushes.some(state("lost"))) await settle(20); await settle(200); network.restore(); back = true; })();
+    });
+    await settle(1200);
+    assert.ok(back);
+    assert.ok(text.startsWith(got()), `cut at ${cutAt}: ${JSON.stringify(got())}`);
+    assert.ok(got().length <= cutAt + 1, `cut at ${cutAt}: something from after it arrived`);
+    assert.ok(pushes.some(push => push.kind === "unsent"));
+    const opened = pushes.findLastIndex(state("open")), half = pushes.findIndex(push => push.kind === "halfLine");
+    if (got() && !got().endsWith("\r")) assert.ok(half > 0 && half <= opened + 1, `cut at ${cutAt}: nothing said of the half line`);
+  }
+});
+
+test("what was typed while the network dropped without a word never runs: the connection is asked after, reset with what had not left, and the person is told", async t => {
+  const { network, type, got, pushes } = await faraway(t);
+  const first = await type("ls\r");
+  await settle(50);
   network.silence();
   // Before anybody can know: letters are written to the connection; a line with Enter waits to hear from it, and what is typed behind it waits too.
-  const letters = terminals.input(session, terminal, "deploy --now");
-  const enter = terminals.input(session, terminal, "\r");
-  const behind = terminals.input(session, terminal, "rm -r build\r");
+  const letters = type("deploy --now"), enter = type("\r"), behind = type("rm -r build\r");
   const answers = await Promise.all([letters, enter, behind]);
   // The network stays away long past the point where the connection is given up.
   await settle(1500);
-  const after = await terminals.input(session, terminal, "deploy\r");
+  const after = await type("deploy\r");
   network.restore();
   await settle(1000);
-  assert.equal(Buffer.concat(typed).toString(), "ls\r", "nothing typed into the silence arrives when the network is back");
+  assert.equal(got(), "ls\r", "nothing typed into the silence arrives when the network is back");
   assert.deepEqual([first, ...answers, after], [true, true, false, false, false]);
   assert.ok(pushes.some(state("lost")));
-  assert.ok(pushes.some(push => push.kind === "unsent"));
+  // The letters may have got there, and are not called certainly lost.
+  assert.ok(pushes.some(push => push.kind === "unsent" && push.maybe));
+});
+
+test("looking away while something typed is still on its way resets the connection if no answer comes: it does not arrive later", async t => {
+  const { network, type, got, leave } = await faraway(t);
+  network.silence();
+  const letters = type("drop table"), enter = type("\r");
+  leave();
+  assert.deepEqual(await Promise.all([letters, enter]), [true, false]);
+  await settle(600);
+  network.restore();
+  await settle(300);
+  assert.equal(got(), "");
+});
+
+test("looking away right after Enter on a slow network still sends it", async t => {
+  const { type, got, leave } = await faraway(t, { lag: 100, beat: 500 });
+  const enter = type("ls\r");
+  leave();
+  assert.equal(await enter, true);
+  await settle(500);
+  assert.equal(got(), "ls\r");
+});
+
+test("an address over https with more than one address, the first of them refusing, is a failed connection and nothing worse", async t => {
+  const all = await lookup("localhost", { all: true }), greeted: number[] = [];
+  const server = listen(socket => { socket.on("error", () => {}); socket.once("data", chunk => { greeted.push(chunk[0]!); socket.destroy(); }); });
+  // Only on the address tried last.
+  await new Promise<void>(done => server.listen(0, all.at(-1)!.address, done));
+  t.after(() => server.close());
+  const socket = new Api({ fetch, origin: `https://localhost:${(server.address() as AddressInfo).port}`, token: "secret" }).socket("/io");
+  socket.on("error", () => {});
+  await new Promise(done => socket.on("close", done));
+  // TLS's first byte: it was put around the connection that did come.
+  assert.deepEqual(greeted, [0x16]);
 });
 
 test("the computer waking drops the connection at once; why the service closed one, how its command ended and what still runs in it are passed on", async t => {

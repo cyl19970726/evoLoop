@@ -1,8 +1,11 @@
 /**
  * The connections to the terminals that are looked at. One for each watching; leaving it lets go of the terminal and ends nothing. What is typed
  * while there is no connection is not kept: it must not run later, unseen. A network that drops without a word leaves the connection looking open,
- * so it is asked after every few seconds, and one that does not answer is reset with whatever had not left this computer. A line with Enter in it
- * is only written once the connection has just answered. Nothing typed or printed is written down on this computer.
+ * so it is asked after every few seconds, and one that does not answer is reset with whatever had not left this computer.
+ *
+ * What is typed goes in one line, in order. An Enter is written only once the connection has just answered, and everything behind it waits with it:
+ * when the answer comes it all goes, as typed; when the connection is given up it is all thrown away. So what the shell gets is always the beginning
+ * of what was typed, never that with a piece missing. Nothing typed or printed is written down on this computer.
  */
 import type { TerminalList, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import type { WebSocket } from "ws";
@@ -14,8 +17,11 @@ const piece = 64 * 1024;
 /** Output is handed on a few times a screen's frame at most, not once for every line. */
 const gatherMs = 16, gatherBytes = 256 * 1024;
 const waits = [500, 1000, 2000, 4000, 8000, 15_000];
-/** A connection is asked every `beatMs`, and is taken for gone when two in a row got nothing back. `answerMs`: how long Enter waits for that. */
-const beatMs = 2000, answerMs = 1000;
+/**
+ * A connection is asked every `beatMs`, and is taken for gone when two in a row got nothing back, or an Enter has waited three. `slowMs`: from then
+ * on the wait is said. `quietMs`: after something typed was thrown away, what follows it at once is thrown away too.
+ */
+const beatMs = 2000, slowMs = 1000, quietMs = 1000;
 type State = Extract<TerminalPush, { kind: "state" }>["state"];
 
 export interface TerminalDeps {
@@ -23,7 +29,7 @@ export interface TerminalDeps {
   socket(sessionId: string, id: string): WebSocket;
   /** Null: the service could not be asked. */
   list(sessionId: string): Promise<TerminalList | null>;
-  beatMs?: number; answerMs?: number;
+  beatMs?: number; slowMs?: number; quietMs?: number;
 }
 interface Size { cols: number; rows: number }
 
@@ -49,10 +55,18 @@ class Attached {
   private readonly questions = new Map<number, { covers: number; heard(yes: boolean): void }>();
   private typed = 0;
   private arrived = 0;
-  /** What is typed goes in its turn: nothing overtakes a line that waits to know the connection is there. */
-  private turn: Promise<unknown> = Promise.resolve();
-  private waiting = 0;
-  private dropped = 0;
+  /** Typed and not written: an Enter, and what was typed behind it. */
+  private readonly queue: Array<{ data: string; done(sent: boolean): void }> = [];
+  private since = 0;
+  private slow: ReturnType<typeof setTimeout> | null = null;
+  private saidSlow = false;
+  private lastTyped = 0;
+  /** Something typed was thrown away: what goes on being typed would join what is before the gap, so it goes too, until there is a pause. */
+  private gap = false;
+  /** Written, with no Enter after it. */
+  private openLine = false;
+  private half = false;
+  private leaving: { give(): void } | null = null;
   constructor(private readonly deps: TerminalDeps, private readonly sessionId: string, private readonly id: string, private readonly size: () => Size | undefined,
     private readonly listener: (push: TerminalPush) => void) { this.connect(); }
 
@@ -94,20 +108,21 @@ class Attached {
   }
   private beat(): void {
     this.unanswered = 0;
+    const every = this.deps.beatMs ?? beatMs;
     this.beating = setInterval(() => {
-      if (this.unanswered >= 2) return this.drop();
+      // What comes in says nothing about what goes out: an Enter is not held for ever by a connection that only brings.
+      if (this.unanswered >= 2 || this.queue.length && Date.now() - this.since > 3 * every) return this.drop();
       this.unanswered += 1;
-      this.ask();
-    }, this.deps.beatMs ?? beatMs);
+      void this.ask();
+    }, every);
   }
-  /** Resolves with whether an answer came in time. */
+  /** Resolves true when the answer comes, false when the connection is given up first. */
   private ask(): Promise<boolean> {
     const socket = this.socket;
     if (!socket || socket.readyState !== socket.OPEN) return Promise.resolve(false);
     const number = ++this.asked;
     return new Promise(done => {
-      const late = setTimeout(() => done(false), this.deps.answerMs ?? answerMs);
-      this.questions.set(number, { covers: this.typed, heard: yes => { clearTimeout(late); done(yes); } });
+      this.questions.set(number, { covers: this.typed, heard: done });
       socket.ping(String(number));
     });
   }
@@ -120,18 +135,23 @@ class Attached {
       question.heard(true);
     }
   }
-  /** The connection is done with: what is asked will not be answered, and what was typed and not known to be there is said to be lost. */
+  /** The connection is done with: what is asked will not be answered, what waits is thrown away, and what was typed and not known to be there is said. */
   private forget(): void {
     if (this.beating) clearInterval(this.beating);
     this.beating = null;
     for (const question of this.questions.values()) question.heard(false);
     this.questions.clear();
-    const lost = this.typed > this.arrived;
+    const waiting = this.queue.splice(0), maybe = this.typed > this.arrived, lost = maybe || waiting.length > 0;
+    for (const item of waiting) item.done(false);
+    this.unslow();
     this.typed = this.arrived = 0;
-    if (lost && !this.over && !this.left) this.listener({ kind: "unsent" });
+    if (this.over || this.left) return;
+    if (lost) { this.gap = true; this.listener({ kind: "unsent", maybe }); }
+    if (maybe || this.openLine) this.half = true;
   }
   /** Reset now, with what had not left, and made again after a while. For a network known or thought to be gone. */
   drop(): void {
+    if (this.leaving) return this.leaving.give();
     const socket = this.socket;
     if (!socket || this.over || this.left) return;
     this.socket = null; this.ready = false;
@@ -155,6 +175,7 @@ class Attached {
       this.listener({ kind: "reset" });
       this.ready = true; this.tries = 0; this.replaying = frame.replayed;
       this.state("open");
+      if (this.half) { this.half = false; this.listener({ kind: "halfLine" }); }
       const size = this.size();
       if (size) this.resize(size);
     } else if (frame?.type === "exit") { this.over = true; this.state("exited", frame.code); }
@@ -162,6 +183,7 @@ class Attached {
     else if (frame?.type === "commandExit") { this.flush(); this.listener({ kind: "command", code: frame.code }); }
   }
   private closed(code: number): void {
+    if (this.leaving) return this.leaving.give();
     this.socket = null; this.ready = false;
     if (this.left) return;
     this.flush();
@@ -186,44 +208,89 @@ class Attached {
     this.connect();
   }
 
+  private here(): boolean { return this.socket !== null && this.ready && !this.over && this.socket.readyState === this.socket.OPEN; }
   /** False: it did not go, and is not kept to go later. */
   input(data: string): Promise<boolean> {
-    const socket = this.socket, here = () => socket !== null && this.socket === socket && this.ready && !this.over && socket.readyState === socket.OPEN;
-    const refused = () => { if (!this.over && !this.left) this.listener({ kind: "unsent" }); return false; };
-    if (!here()) return Promise.resolve(refused());
-    const enter = /[\r\n]/.test(data), dropped = this.dropped;
-    this.waiting += 1;
-    const write = async () => {
-      // What was typed behind a line that did not go was typed as if it had: it does not go either.
-      if (dropped !== this.dropped || !here()) return refused();
-      if (enter && !(await this.ask() && here())) { this.dropped += 1; return refused(); }
-      const bytes = new TextEncoder().encode(data);
-      for (let at = 0; at < bytes.length; at += piece) socket!.send(bytes.subarray(at, at + piece));
-      this.typed += 1;
-      void this.ask();
-      return true;
-    };
+    const now = Date.now(), paused = now - this.lastTyped >= (this.deps.quietMs ?? quietMs);
+    this.lastTyped = now;
+    if (this.gap && paused && this.here()) this.gap = false;
+    if (this.gap || !this.here()) {
+      if (!this.over && !this.left) this.listener({ kind: "unsent", maybe: false });
+      return Promise.resolve(false);
+    }
     // With nothing waiting ahead of it, a plain key goes at once.
-    const gone = this.waiting === 1 && !enter ? write() : this.turn.then(write);
-    this.turn = gone.finally(() => { this.waiting -= 1; });
-    return gone;
+    if (!this.queue.length && !/[\r\n]/.test(data)) return Promise.resolve(this.write(data));
+    return new Promise(done => {
+      this.queue.push({ data, done });
+      if (this.queue.length === 1) void this.release();
+    });
+  }
+  private write(data: string): true {
+    const socket = this.socket!, bytes = new TextEncoder().encode(data);
+    for (let at = 0; at < bytes.length; at += piece) socket.send(bytes.subarray(at, at + piece));
+    this.typed += 1;
+    // Enter and Ctrl-C leave the shell on a line of its own again.
+    this.openLine = !/[\r\n\x03]$/.test(data);
+    void this.ask();
+    return true;
+  }
+  /** Asks whether the connection is there, and on the answer writes all that waits: however much was typed meanwhile, one round trip. */
+  private async release(): Promise<void> {
+    this.since = Date.now();
+    this.slow = setTimeout(() => { this.saidSlow = true; this.listener({ kind: "slow", waiting: true }); }, this.deps.slowMs ?? slowMs);
+    // False: given up, and `forget` has thrown the line away. Left: `finish` sees it through.
+    if (!await this.ask() || this.left) return;
+    this.unslow();
+    this.send();
+  }
+  private send(): void {
+    const here = this.here();
+    for (const item of this.queue.splice(0)) item.done(here && this.write(item.data));
+  }
+  private unslow(): void {
+    if (this.slow) clearTimeout(this.slow);
+    this.slow = null;
+    if (!this.saidSlow) return;
+    this.saidSlow = false;
+    if (!this.left) this.listener({ kind: "slow", waiting: false });
   }
   resize({ cols, rows }: Size): void {
     if (this.ready && !this.over && this.socket && this.socket.readyState === this.socket.OPEN) this.socket.send(JSON.stringify({ type: "resize", cols, rows }));
   }
-  leave(): void {
+  /**
+   * Looked away from. With nothing on its way the connection is closed. Otherwise it is kept until what was typed is known to be there, and reset
+   * if that does not come soon: it must not arrive long after nobody is looking.
+   */
+  leave(): Promise<void> {
     this.left = true;
-    this.forget();
     if (this.timer) clearTimeout(this.timer);
     if (this.flushing) clearTimeout(this.flushing);
     this.held = [];
-    this.socket?.close(1000);
-    this.socket = null;
+    const socket = this.socket, close = () => { this.forget(); socket?.close(1000); this.socket = null; };
+    if (!socket || !this.here() || !this.queue.length && this.typed <= this.arrived) { close(); return Promise.resolve(); }
+    return new Promise(done => {
+      const give = () => {
+        clearTimeout(late); this.leaving = null;
+        cut(socket); this.socket = null; this.forget(); done();
+      };
+      const late = setTimeout(give, 2 * (this.deps.beatMs ?? beatMs));
+      this.leaving = { give };
+      void (async () => {
+        while (this.queue.length || this.typed > this.arrived) {
+          if (!await this.ask() || !this.leaving) return;
+          this.send();
+        }
+        clearTimeout(late); this.leaving = null;
+        close(); done();
+      })();
+    });
   }
 }
 
 export class Terminals {
   private readonly looked = new Map<string, Set<Attached>>();
+  /** Looked away from, with something typed still on its way. */
+  private readonly going = new Set<Attached>();
   /** Kept apart from the connection: the page says its size before there is one. */
   private readonly sizes = new Map<string, Size>();
   constructor(private readonly deps: TerminalDeps) {}
@@ -233,19 +300,24 @@ export class Terminals {
     this.looked.set(key, set);
     const attached = new Attached(this.deps, sessionId, id, () => this.sizes.get(key), listener);
     set.add(attached);
-    return () => { attached.leave(); set.delete(attached); if (!set.size && this.looked.get(key) === set) this.looked.delete(key); };
+    return () => { this.let(attached); set.delete(attached); if (!set.size && this.looked.get(key) === set) this.looked.delete(key); };
+  }
+  private let(attached: Attached): void {
+    this.going.add(attached);
+    void attached.leave().then(() => this.going.delete(attached));
   }
   /** To the connection made last: the service keeps only that one. */
   private last(key: string): Attached | undefined { return [...this.looked.get(key) ?? []].at(-1); }
   input(sessionId: string, id: string, data: string): Promise<boolean> { return this.last(`${sessionId}:${id}`)?.input(data) ?? Promise.resolve(false); }
   /** The network is gone, or the computer slept: no connection from before is trusted with another key. */
-  drop(): void { for (const set of this.looked.values()) for (const attached of set) attached.drop(); }
+  drop(): void { for (const attached of [...[...this.looked.values()].flatMap(set => [...set]), ...this.going]) attached.drop(); }
   resize(sessionId: string, id: string, size: Size): void {
     this.sizes.set(`${sessionId}:${id}`, size);
     this.last(`${sessionId}:${id}`)?.resize(size);
   }
   stop(): void {
-    for (const set of this.looked.values()) for (const attached of set) attached.leave();
+    for (const set of this.looked.values()) for (const attached of set) this.let(attached);
+    for (const attached of this.going) attached.drop();
     this.looked.clear(); this.sizes.clear();
   }
 }
