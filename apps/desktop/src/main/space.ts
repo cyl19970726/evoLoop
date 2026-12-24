@@ -12,7 +12,7 @@ import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
-import { taskPictures } from "./pictures";
+import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -457,9 +457,11 @@ export class Space {
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
-  pictures(taskId: string): Promise<Reply<TaskPictures>> {
-    return taskPictures({ api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
-      onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } }, taskId);
+  pictures(taskId: string): Promise<Reply<TaskPictures>> { return taskPictures(this.pictureDeps(), taskId); }
+  documentPictures(documentId: string, revisionId: string): Promise<Reply<TaskPictures>> { return documentPictures(this.pictureDeps(), documentId, revisionId); }
+  private pictureDeps(): PictureDeps {
+    return { api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
+      onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } };
   }
   /** `wait`: answer only once the service has, with how the message stands then. */
   async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string): Promise<Reply<RequestValues["chat.send"]>> {

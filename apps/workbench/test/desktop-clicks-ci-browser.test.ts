@@ -30,7 +30,8 @@ const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unkno
   ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
 
 interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
-  /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown> }
+  /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
+  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> } }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -46,7 +47,8 @@ const bridge = `function (given) {
     "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
     "operation.dismiss": nothingBack,
     "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
-    "document.words": () => ({ words: "这是交来的那一版。", html: false, whole: true }),
+    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: false, whole: true }),
+    "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
     "account.dismissNotice": nothingBack,
@@ -149,7 +151,7 @@ async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
@@ -1690,6 +1692,42 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     await stood(page);
   };
 
+  await t.test("a picture in the Document handed in is that revision's own attachment, and one it does not have is said to be missing", async t => {
+    const two = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,2,0,0,0,123,64,232,221,0,0,0,11,73,68,65,84,120,156,99,104,0,3,0,10,135,3,1,196,198,31,102,0,0,0,0,73,69,78,68,174,66,96,130];
+    const handed = { words: "看这张\n\n![改后](shot.png)\n\n![另一张](gone.png)", pictures: [{ path: "shot.png", bytes: two }] };
+    const { page, sent } = await open(t, dist, { ...scene(detail()), handed });
+    await toTask(page);
+    const main = page.locator("main");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    const article = main.getByRole("article", { name: "盘点说明" });
+    await article.getByRole("img", { name: "改后" }).waitFor({ timeout: 5_000 });
+    assert.equal(await article.getByRole("img", { name: "改后" }).evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth)), 2);
+    await article.getByText("附件里没有这张图").waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("document.pictures")).map(input => [input.documentId, input.revisionId]), [[documentId, uuid(702)]]);
+  });
+
+  await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
+    const linked = "https://code.example/a/b/pull/12", named = "https://code.example/a/b/pull/7";
+    const pulls = { [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot: { number: 12, url: linked } }] }) };
+    for (const [delivery, handed] of [[{}, null], [{ artifactRef: named, artifactRevision: "a".repeat(40) }, named]] as const) {
+      const scened = scene(detail({}, delivery));
+      const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources, ...pulls } });
+      await toTask(page);
+      const main = page.locator("main"), head = main.locator("header");
+      await main.getByRole("tab", { name: "交来的" }).click();
+      const theirs = main.getByRole("region", { name: "这件任务关联的 PR" });
+      if (handed) {
+        await main.getByRole("button", { name: "打开 PR 7", exact: true }).first().waitFor({ timeout: 5_000 });
+        assert.equal(await theirs.count(), 0);
+        assert.equal(await head.getByRole("button", { name: /打开 PR/ }).innerText(), "打开 PR 7");
+      } else {
+        await theirs.getByRole("button", { name: "打开 PR 12" }).waitFor({ timeout: 5_000 });
+        assert.equal(await head.getByRole("button", { name: /打开 PR/ }).count(), 0);
+        assert.equal(await main.getByRole("button", { name: /打开 PR/ }).count(), 1);
+      }
+    }
+  });
+
   await t.test("the Document handed in is read on the right; a long title unfolds; Esc goes to the box first, then back", async t => {
     const { page, sent } = await open(t, dist, scene(detail()));
     await toTask(page);
@@ -1740,7 +1778,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
   });
 
   await t.test("after the hand-in the page says which it was: sent back, or passed", async t => {
-    for (const [press, said] of [["不对", "退回了，等它改"], ["看到了", "通过了"]] as const) {
+    for (const [press, said] of [["不对", "退回了，等返工"], ["看到了", "通过了"]] as const) {
       const { page, sent } = await open(t, dist, scene(detail()));
       await toTask(page);
       const main = page.locator("main");
@@ -1751,7 +1789,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
       }
       await stood(page);
       await main.getByRole("button", { name: press === "不对" ? "退回，让它改" : "看完了，没问题" }).click();
-      await main.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
+      await main.getByRole("status").filter({ hasText: said }).first().waitFor({ timeout: 5_000 });
       assert.equal((await sent("command.run")).length, 1);
       assert.equal(await main.getByText("好了", { exact: true }).count(), 0);
     }
@@ -1851,7 +1889,7 @@ test("words sent from a question card are said once, and what is said of them is
     await page.evaluate("window.slow = true");
     await box.press("Enter");
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 5_000 });
-    const record = () => sent("draft.write").then(written => written.filter(item => item.key === `ask-sent:${turnQuestion.id}`).map(item => item.text));
+    const record = () => sent("draft.write").then(written => written.filter(item => item.key.startsWith(`ask-sent:${turnQuestion.id}:`)).map(item => item.text));
     const [kept] = await record(), [{ command }] = await sent("command.run");
     assert.deepEqual(JSON.parse(kept!), { operationId: command.operationId, said: [turnKey, "放在右上角"] });
     await page.evaluate(() => (window as any).answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }));
@@ -1867,6 +1905,17 @@ test("words sent from a question card are said once, and what is said of them is
       assert.equal(await page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), told ? 1 : 0, standing);
       assert.equal((await sent("draft.write")).some(written => written.key === turnKey && written.text === ""), cleared, standing);
     }
+  });
+
+  await t.test("answered again before the first was confirmed: both are kept, and whichever got there is not told as never sent", async t => {
+    const second = uuid(804), record = (id: string, words: string) => [`ask-sent:${turnQuestion.id}:${id}`, JSON.stringify({ operationId: id, said: [turnKey, words] })];
+    const drafts = Object.fromEntries([[turnKey, "放在左下角"], record(operationId, "放在右上角"), record(second, "放在左下角")]);
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), drafts, standings: { [operationId]: { state: "applied" }, [second]: { state: "unknown" } } });
+    // The words in the box are the second ones, which the service never heard of: they are told, as they are.
+    await page.getByRole("alert").filter({ hasText: "现在不问了" }).filter({ hasText: "放在左下角" }).waitFor({ timeout: 5_000 });
+    const got = await open(t, dist, { chat: chatOf([], []), drafts: { ...drafts, [turnKey]: "放在右上角" }, standings: { [operationId]: { state: "applied" }, [second]: { state: "unknown" } } });
+    await got.page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), turnKey, { timeout: 5_000 });
+    assert.equal(await got.page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), 0);
   });
 });
 

@@ -293,6 +293,8 @@ test("the token stops being good: what was read goes, unsent words come back to 
 test("signing out with unsent words asks once, then removes them too", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir), spaceId = await signedIn(app, from);
   app.opened(spaceId)!.store.setDraft("chat:x", "草稿");
+  // The record of an answer that went out is a copy of what its box holds: one sentence, not two.
+  app.opened(spaceId)!.store.setDraft("ask-sent:x", JSON.stringify({ operationId: "x", said: ["ask:x:p", "草稿"] }));
   assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
   assert.equal(app.view().currentId, spaceId);
   assert.deepEqual(await app.logout(spaceId, true), { ok: true, value: { signedOut: true, unsent: 1, unreadable: false } });

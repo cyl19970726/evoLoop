@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ImageOff, X, ZoomIn, ZoomOut } from "lucide-react";
-import type { TaskPicture, TaskPictures } from "../../../shared/bridge";
+import type { Reply, TaskPicture, TaskPictures } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { Link, picturesNamed, PlaceImage } from "../agent/Markdown";
 import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
@@ -114,21 +114,17 @@ function Viewer({ picture, called, onClose }: { picture: Shown; called: string; 
     </div>, document.body);
 }
 
-/** Reads the Task's pictures once for the page and hands them to the words on it. */
-export function TaskImages({ taskId, detail, children }: { taskId: string; detail: Facts; children: ReactNode }) {
-  const { id: spaceId } = useSpace(), online = useLink().state === "online";
-  const { revision, basis } = detail;
-  const documents = revision.visualEvidence?.documents ?? [];
-  const fixed = documents.length > 0 || basis?.id === revision.basisSetId && basis.members.some(item => item.documentId !== revision.contentDocumentId);
-  // What can carry pictures changes only with these.
-  const of = `${taskId} ${revision.id} ${fixed ? `${revision.basisSetId} ${documents.map(item => item.revisionId).join(" ")}` : ""}`;
+/** Reads a set of pictures once, under `of`, and again when the service is back if some were not read. Null: still being read. */
+function usePictures(of: string, wanted: boolean, fetch: () => Promise<Reply<TaskPictures>>): Read | null {
+  const online = useLink().state === "online";
   const [got, setGot] = useState<{ of: string; read: Read } | null>(null);
   const [again, setAgain] = useState(0);
-  const urls = useRef<string[]>([]);
+  const urls = useRef<string[]>([]), asking = useRef(fetch);
+  asking.current = fetch;
   const unread = got?.of === of && got.read.unread;
   useEffect(() => { if (online && unread) setAgain(value => value + 1); }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!fixed) return undefined;
+    if (!wanted) return undefined;
     let here = true;
     const done = (answer: TaskPictures) => {
       const old = urls.current;
@@ -142,18 +138,44 @@ export function TaskImages({ taskId, detail, children }: { taskId: string; detai
       // Kept until the new ones are on screen.
       setTimeout(() => old.forEach(url => URL.revokeObjectURL(url)), 0);
     };
-    ask("task.pictures", { spaceId, taskId }).then(reply => { if (here) done(reply.ok ? reply.value : { pictures: [], unread: true, unlisted: true, problem: reply.error.message }); },
+    asking.current().then(reply => { if (here) done(reply.ok ? reply.value : { pictures: [], unread: true, unlisted: true, problem: reply.error.message }); },
       () => { if (here) done({ pictures: [], unread: true, unlisted: true, problem: null }); });
     return () => { here = false; };
-  }, [spaceId, taskId, of, fixed, again]);
+  }, [of, wanted, again]);
   useEffect(() => () => urls.current.forEach(url => URL.revokeObjectURL(url)), []);
+  return got?.of === of ? got.read : null;
+}
+
+/** Hands the pictures to the words inside it: each stands in its place, and can be looked at large. */
+function Placing({ read, fixed, words, children }: { read: Read | null; fixed: boolean; words: string; children: ReactNode }) {
   const [shown, setShown] = useState<{ picture: Shown; called: string } | null>(null);
-  const words = useMemo(() => stripAcceptanceBlock(revision.content), [revision.content]);
-  const value = { read: got?.of === of ? got.read : null, fixed, words, open: (picture: Shown, called: string) => setShown({ picture, called }) };
+  const value = { read, fixed, words, open: (picture: Shown, called: string) => setShown({ picture, called }) };
   return (
     <Pictures.Provider value={value}>
       <PlaceImage.Provider value={place}>{children}</PlaceImage.Provider>
       {shown && <Viewer picture={shown.picture} called={shown.called} onClose={() => setShown(null)} />}
     </Pictures.Provider>
   );
+}
+
+/** Reads the Task's pictures once for the page and hands them to the words on it. */
+export function TaskImages({ taskId, detail, children }: { taskId: string; detail: Facts; children: ReactNode }) {
+  const { id: spaceId } = useSpace();
+  const { revision, basis } = detail;
+  const documents = revision.visualEvidence?.documents ?? [];
+  const fixed = documents.length > 0 || basis?.id === revision.basisSetId && basis.members.some(item => item.documentId !== revision.contentDocumentId);
+  // What can carry pictures changes only with these.
+  const of = `${spaceId} ${taskId} ${revision.id} ${fixed ? `${revision.basisSetId} ${documents.map(item => item.revisionId).join(" ")}` : ""}`;
+  const read = usePictures(of, fixed, () => ask("task.pictures", { spaceId, taskId }));
+  const words = useMemo(() => stripAcceptanceBlock(revision.content), [revision.content]);
+  return <Placing read={read} fixed={fixed} words={words}>{children}</Placing>;
+}
+
+/** The words of one revision of a Document, with the pictures attached to that revision: a Task's are not looked in. */
+export function DocumentImages({ documentId, revisionId, words, children }: { documentId: string; revisionId: string; words: string; children: ReactNode }) {
+  const { id: spaceId } = useSpace();
+  // Asked for only when the words place one that is not an address outside.
+  const wanted = useMemo(() => picturesNamed(words).some(src => !external(src)), [words]);
+  const read = usePictures(`${spaceId} ${documentId} ${revisionId}`, wanted, () => ask("document.pictures", { spaceId, documentId, revisionId }));
+  return <Placing read={read} fixed words={words}>{children}</Placing>;
 }

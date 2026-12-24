@@ -121,16 +121,28 @@ async function listOf(deps: PictureDeps, ref: Fixed): Promise<{ files: Listed[] 
 /** One picture that will be shown if it is what the list says: with its bytes, or with why not. */
 interface Wanted { ref: Fixed; file: Listed; bytes: Uint8Array | null; problem: string | null }
 
-export async function taskPictures(deps: PictureDeps, taskId: string): Promise<Reply<TaskPictures>> {
+export function taskPictures(deps: PictureDeps, taskId: string): Promise<Reply<TaskPictures>> {
+  return picturesOf(deps, async () => {
+    // What the page shows is what is kept here; only a Task never kept is asked for.
+    const detail = deps.store.resource("task", taskId)?.body as TaskDetail | undefined
+      ?? (deps.mayRead() ? await deps.api.read<TaskDetail>(projectPath(deps.projectId, `/tasks/${taskId}`)) : null);
+    return detail ? fixedDocuments(detail) : null;
+  });
+}
+
+/** The attachments of one fixed revision of a Document: what was handed in places its own pictures, never a Task's of the same name. */
+export const documentPictures = (deps: PictureDeps, documentId: string, revisionId: string): Promise<Reply<TaskPictures>> =>
+  picturesOf(deps, async () => [{ documentId, revisionId, evidence: false }]);
+
+/** `of` null: which documents they are is not known. */
+async function picturesOf(deps: PictureDeps, of: () => Promise<Fixed[] | null>): Promise<Reply<TaskPictures>> {
   try {
     const { store, api } = deps;
-    // What the page shows is what is kept here; only a Task never kept is asked for.
-    const detail = store.resource("task", taskId)?.body as TaskDetail | undefined
-      ?? (deps.mayRead() ? await api.read<TaskDetail>(projectPath(deps.projectId, `/tasks/${taskId}`)) : null);
-    if (!detail) return { ok: true, value: { pictures: [], unread: true, unlisted: true, problem: null } };
+    const refs = await of();
+    if (!refs) return { ok: true, value: { pictures: [], unread: true, unlisted: true, problem: null } };
     const pictures: TaskPicture[] = [], wanted: Array<Wanted & { at: number }> = [];
     let unread = false, unlisted = false, problem: string | null = null, count = 0, total = 0;
-    for (const ref of fixedDocuments(detail)) {
+    for (const ref of refs) {
       const list = await listOf(deps, ref);
       if (!list.files) { unread = unlisted = true; problem ??= list.problem; continue; }
       for (const file of list.files) {
