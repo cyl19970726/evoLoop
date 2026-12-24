@@ -1,0 +1,62 @@
+/** The right half of a Session's page: the tabs, and what each shows. It speaks with the left half only through `SceneProps`, and with everything else through `SceneIO`. */
+import { useState } from "react";
+import { IconButton } from "@evoloop/ui";
+import { ArrowUpRight, ArrowDownLeft, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
+import { Changes } from "./Changes";
+import type { SceneProps, SceneTab } from "../session/slot";
+import { Files } from "./Files";
+import { useIO } from "./io";
+import { Pr } from "./Pr";
+import { PreviewTab } from "./Preview";
+import { TerminalTab } from "./Terminal";
+
+const names = { preview: ["预览", Globe], changes: ["改动", FileDiff], terminal: ["终端", SquareTerminal], files: ["文件", File], pr: ["PR", GitBranch] } as const;
+
+/** A team agent's Session is only read. One that only talks has nothing to change, and one that only looks commits nothing. */
+export function tabsOf(own: SceneProps["own"]): SceneTab[] {
+  if (!own) return ["changes", "files"];
+  if (own.mode === "talk") return ["preview", "terminal", "files"];
+  return own.mode === "look" ? ["preview", "changes", "terminal", "files"] : ["preview", "changes", "terminal", "files", "pr"];
+}
+
+function Side(props: SceneProps) {
+  const io = useIO();
+  const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
+  const [file, setFile] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const [port, setPort] = useState<number | null>(null);
+  const count = io.useRead("scene.changes", props.own ? null : { range: "uncommitted" }).data?.files.length;
+  const changed = props.own ? props.own.changes?.files : count;
+  const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  return (
+    <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
+        <div role="tablist" aria-label="现场页签" className="window-still flex min-w-0 overflow-x-auto">
+          {tabs.map(key => {
+            const [name, Icon] = names[key];
+            return (
+              <button key={key} type="button" role="tab" aria-selected={key === tab} onClick={() => to(key)}
+                className={`flex flex-none items-center gap-1.5 border-b-2 px-3 text-small ${key === tab ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}>
+                <Icon size={14} aria-hidden="true" />{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="window-still ml-auto flex items-center">
+          <IconButton compact label={props.wide ? "缩回右半边" : "放大右半边"} icon={props.wide ? <ArrowDownLeft aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />} onClick={() => props.onWide(!props.wide)} />
+          <IconButton compact label="收起右半边" icon={<X aria-hidden="true" />} onClick={props.close} />
+        </div>
+      </div>
+      <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
+        {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
+        {tab === "changes" && <Changes props={props} focus={focus} />}
+        {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
+        {tab === "files" && <Files props={props} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
+        {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
+      </div>
+    </section>
+  );
+}
+
+/** Under whatever reads and writes it is given. Nothing of one Session stays on screen for the next. */
+export function SceneView(props: SceneProps) { return <Side key={props.sessionId} {...props} />; }

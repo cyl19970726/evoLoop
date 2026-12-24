@@ -100,6 +100,9 @@ export const sources: Record<ResourceName, Source> = {
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
+  ownOptions: { read: from(() => "/own-sessions/options") },
+  // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
+  ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
@@ -113,7 +116,9 @@ export interface Affected { ref: ResourceRef; /** Null: stale whatever is stored
 export function affectedBy(event: StoredProjectEvent): Affected[] {
   // What becomes of words said to a seat is reported as something of its Session's, naming the seat.
   const seat = event.kind === "object.changed" && event.seatId && event.objectType !== "seat" ? [{ ref: { name: "seat" as const, id: event.seatId }, version: null }] : [];
-  return [...seat, ...affectedByObject(event)];
+  // One's own sessions are seats: whether one of them runs, or waits for an answer, is in their list.
+  const own = event.seatId || event.kind === "object.changed" && event.objectType === "seat" ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
+  return [...seat, ...own, ...affectedByObject(event)];
 }
 function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));

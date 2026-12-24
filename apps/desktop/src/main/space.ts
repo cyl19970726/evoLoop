@@ -1,3 +1,4 @@
+import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
@@ -7,7 +8,12 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
-import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits } from "./shapes";
+import { scenePath, Scenes } from "./scene";
+import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
+import type { SceneChangedFrame } from "@evoloop/contracts/scene";
+import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
@@ -16,6 +22,7 @@ import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
+import { duplexOver } from "./tunnel";
 import type { Store } from "./store";
 import { withSessionState } from "./team";
 
@@ -77,6 +84,11 @@ const counts: ReadonlySet<ResourceRef["name"]> = new Set(["decisions", "team", "
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
 /**
+ * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
+ * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
+ */
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }];
+/**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
  * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
  */
@@ -98,6 +110,9 @@ export class Space {
   private readonly chats: Chats;
   private readonly seats: SeatChats;
   private readonly outbox: Outbox;
+  private readonly scenes = new Scenes();
+  /** What has been logged once as not put together as agreed. */
+  private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
@@ -122,7 +137,7 @@ export class Space {
       open: (after, signal) => api.request(projectPath(info.projectId, `/events/stream${after === null ? "" : `?after=${after}`}`), { signal, headers: { Accept: "text/event-stream" } }),
       position: () => store.position(),
       heardAt: () => store.heardAt(),
-      wants: kind => this.inFront || !kind.startsWith("chat."),
+      wants: kind => this.inFront || !kind.startsWith("chat.") && !kind.startsWith("scene."),
       onFrame: frame => this.frame(frame),
       onView: view => { this.linkChanged(view); },
       onRefused: deps.onRefused,
@@ -168,9 +183,14 @@ export class Space {
 
   // ---- The event stream -------------------------------------------------------------------------------------------------------
 
-  private frame(frame: ProjectStreamFrame): void {
+  private frame(frame: ProjectStreamFrame | SceneChangedFrame): void {
     const { store } = this.deps;
     switch (frame.kind) {
+      case "scene.changed":
+        this.scenes.changed(frame);
+        // What a session of one's own has uncommitted is said in the list of them too.
+        this.touched({ name: "ownSessions" });
+        return;
       case "object.changed": case "decision.changed": case "session.state": {
         // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
         // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
@@ -195,6 +215,8 @@ export class Space {
         this.running.clear();
         this.chats.interrupted();
         this.outbox.resumed();
+        this.scenes.missed();
+        for (const ref of afresh) { store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0); }
         return;
       case "beat":
         store.setPosition(frame.head, frame.at);
@@ -202,6 +224,7 @@ export class Space {
       case "reset":
         store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
         for (const item of this.open.values()) this.touched(item.ref);
+        this.scenes.missed();
         return;
       case "closed":
         if (frame.code === "PERMISSIONS_CHANGED") this.deps.onPermissionsChanged();
@@ -272,7 +295,7 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && { data: row.body, readAt: row.readAt, stale: row.stale };
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -288,7 +311,7 @@ export class Space {
     return { data: item.ref.name === "team" ? this.team() : held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
   }
   /** Each is told how it is then: one that changes it in answer must not leave those after it with what it was before. */
-  private emit(item: Open): void { for (const listener of item.listeners) listener(this.snapshot(item)); if (counts.has(item.ref.name)) this.tell(); }
+  private emit(item: Open): void { for (const listener of item.listeners) listener(this.snapshot(item)); if (counts.has(item.ref.name)) this.tell(); if (item.ref.name === "ownSessions") this.chats.changed(); }
 
   /** Its local copy is out of date. On screen: read it soon. Not on screen: it is read when it is opened. */
   private touched(ref: ResourceRef, wait = this.deps.gatherMs ?? 100): void {
@@ -320,6 +343,7 @@ export class Space {
     try {
       const body = await source.read(api, info.projectId, id, item.held?.data);
       if (this.closed) return;
+      if (!resourceFits(ref.name, body)) throw this.unfit(ref.name);
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
@@ -345,6 +369,13 @@ export class Space {
     this.emit(item);
   }
 
+  /** By name only: what came is not written anywhere. */
+  private unfit(name: string): ShapeError {
+    if (!this.misshapen.has(name)) console.warn(`服务回的内容和合同对不上：${name}`);
+    this.misshapen.add(name);
+    return new ShapeError();
+  }
+
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
 
   private held<T>(name: "decisions" | "team"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
@@ -358,7 +389,14 @@ export class Space {
     }
     return this.overlaid.shown as TeamView;
   }
-  private sessionState(sessionId: string): ProjectSessionState | null { return this.team()?.members.find(member => member.sessionId === sessionId)?.state ?? null; }
+  private sessionState(sessionId: string): ProjectSessionState | null {
+    const member = this.team()?.members.find(item => item.sessionId === sessionId);
+    if (member) return member.state;
+    // A session of one's own is nobody of the team: its state is in the list of them, which the sidebar keeps read.
+    const own = (this.open.get("ownSessions:")?.held?.data as OwnSession[] | undefined)?.find(item => item.sessionId === sessionId);
+    if (!own) return null;
+    return this.running.has(sessionId) && (own.activity === "idle" || own.activity === "starting") ? "working" : own.activity;
+  }
   /** A request with a time limit is over at that time, whatever the connection does. */
   private count(): void {
     const decisions = this.held<DecisionsForMe>("decisions");
@@ -441,6 +479,54 @@ export class Space {
       if (entry.kind === "message") this.chats.whole(sessionKey, entry);
       return { ok: true, value: entry };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  watchScene(sessionId: string, listener: (push: ScenePush) => void): () => void { return this.scenes.watch(sessionId, listener); }
+  async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这些没有存在这台电脑上。" } };
+    try {
+      const value = await this.deps.api.read<SceneReads[N]>(projectPath(this.deps.info.projectId, scenePath(sessionId, read)));
+      if (!sceneFits(read.name, value)) throw this.unfit(`scene.${read.name}`);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** One press on a session of one's own. The page gives the operation ID, so pressing again after no answer does it once. */
+  async act<T>(path: string, body: unknown): Promise<Reply<T>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有做。" } };
+    try {
+      // Undoing writes files, and a pull request is asked of the agent: longer than a reading may take.
+      const value = await this.deps.api.write<T>(projectPath(this.deps.info.projectId, path), body, 60_000);
+      this.touched({ name: "ownSessions" }, 0);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** Making, retrying or taking up again a session of one's own: the answer is that session. */
+  async actOnSession(path: string, body: unknown): Promise<Reply<OwnSession>> {
+    const reply = await this.act<OwnSession>(path, body);
+    return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
+  }
+  /** Asked of the service each time: which of them are in use changes without a word. */
+  branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
+    return this.ask("ownBranches", `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`, branchesFit);
+  }
+  /** Whether one was made after all, when the answer to making it never came. Null: the service has none under this ID. */
+  async findOwn(id: string): Promise<Reply<OwnSession | null>> {
+    const reply = await this.ask<OwnSession>("ownSession", `/own-sessions/${id}`, sessionFits);
+    return !reply.ok && reply.error.code === "NOT_FOUND" ? { ok: true, value: null } : reply;
+  }
+  /** What there is to deal with before one is ended, as it is at this moment. */
+  ending(id: string): Promise<Reply<OwnSessionEnding>> { return this.ask("ownEnding", `/own-sessions/${id}/ending`, endingFits); }
+  private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean): Promise<Reply<T>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
+    try {
+      const value = await this.deps.api.read<T>(projectPath(this.deps.info.projectId, path));
+      if (!fits(value)) throw this.unfit(name);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A connection to a port a session's own development server listens on, on the service's machine. */
+  openTunnel(sessionId: string, port: number): Promise<Duplex> {
+    if (!this.mayRead()) return Promise.reject(new Error("offline"));
+    return duplexOver(this.deps.api.socket(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/scene/ports/${port}/tunnel`)));
   }
   async documentWords(documentId: string, revisionId: string): Promise<Reply<{ words: string; html: boolean; whole: boolean }>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份文档没有存在这台电脑上。" } };

@@ -1,0 +1,236 @@
+/** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
+import { Check, ChevronDown, ChevronRight, Redo2, Undo2, X } from "lucide-react";
+import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
+import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
+import type { SceneProps } from "../session/slot";
+import { columns, diffLines, type DiffLine, type Placed } from "./diff";
+import { refused, useIO } from "./io";
+import { useAskedForPr } from "./asked";
+import { useLines, within, type Range } from "./lines";
+import { lineLimit, Rest, useWhole } from "./long";
+import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
+import { Rows } from "./Rows";
+import { SayBox } from "./SayBox";
+
+type Row =
+  | { type: "file"; key: string; file: TurnDiffFile; open: boolean }
+  | { type: "line"; key: string; path: string; at: number; line: DiffLine }
+  | { type: "note"; key: string; path: string; text: string }
+  | { type: "say"; key: string; path: string };
+const heights: Record<Row["type"], number> = { file: 40, line: 24, note: 32, say: 62 };
+const heightOf = (row: Row) => row.type === "line" && row.line.kind === "hunk" ? 12 : heights[row.type];
+const keyOf = (row: Row) => row.key;
+const placeOf = (row: Row): Placed => row.type === "line" ? { group: row.path, kind: row.line.kind, text: row.line.text, number: row.line.now ?? row.line.old }
+  : { group: row.type === "file" ? row.file.path : row.path, kind: row.type, text: "", number: null };
+const tags = { add: "新", delete: "删", rename: "改名", update: null } as const;
+
+function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnType<typeof diffLines>>, shut: ReadonlySet<string>, said: Range | null): Row[] {
+  const all: Row[] = [];
+  for (const file of files) {
+    const { path } = file, open = !shut.has(path);
+    all.push({ type: "file", key: `f:${path}`, file, open });
+    if (!open) continue;
+    const read = lines.get(path)!;
+    // Between two hunks a gap; before the first nothing.
+    for (const [at, line] of read.lines.entries()) {
+      if (!(line.kind === "hunk" && at === 0)) all.push({ type: "line", key: `l:${path}:${at}`, path, at, line });
+      if (said?.group === path && said.to === at) all.push({ type: "say", key: `s:${path}`, path });
+    }
+    const note = read.binary ? "二进制文件，不显示内容" : file.patch === null ? "这个文件的改动太大，没带内容" : file.patchTruncated ? "后面还有，太大没带全"
+      : !read.lines.length ? file.change === "rename" ? "只改了名字" : "没有内容变化" : null;
+    if (note) all.push({ type: "note", key: `n:${path}`, path, text: note });
+  }
+  return all;
+}
+
+export function Changes({ props, focus }: { props: SceneProps; focus: string | null }) {
+  const io = useIO();
+  // Asked for from the files: among what is not committed it is sure to be.
+  const [range, setRange] = useState<SceneRange>(focus ? "uncommitted" : "turn");
+  const fresh = io.useRead("scene.changes", { range });
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  // What was picked, on the changes as they were then: they do not move while the person writes about them.
+  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
+  const saying = !!pick && samePointed(pick.pointed, props.pointed);
+  const data = saying ? pick.on : fresh.data;
+  // The same work tree read again is nothing new.
+  const newer = saying && !!fresh.data && (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree);
+
+  const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
+  const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
+  const { isCut, show, whole } = useWhole<string>();
+  const width = useMemo(() => {
+    let widest = 0;
+    for (const [path, read] of lines) read.lines.forEach((line, at) => { if (line.kind !== "hunk") widest = Math.max(widest, columns(whole.has(`${path}:${at}`) ? line.text : line.text.slice(0, lineLimit))); });
+    return widest;
+  }, [lines, whole]);
+
+  const { dragging, handlers } = useLines((picked, byNumber) => {
+    const file = lines.get(picked.group);
+    if (!file || !data) return;
+    const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
+    if (!chosen.length) return;
+    const pointed = pointedFromDiff(picked.group, chosen, range);
+    setPick({ range: picked, on: data, pointed, focus: byNumber });
+    props.point(pointed);
+  });
+  const chosen = dragging ?? (saying ? pick.range : null);
+
+  const render = useCallback((row: Row) => {
+    if (row.type === "say") return <div className="sticky left-0 w-[min(100%,720px)]"><SayBox props={props} focus={!!pick?.focus} inline /></div>;
+    if (row.type === "note") return <p className="sticky left-0 flex h-full w-fit items-center px-4 font-sans text-label text-text-secondary">{row.text}</p>;
+    if (row.type === "file") {
+      const { file, open } = row;
+      return (
+        <button type="button" aria-expanded={open} onClick={() => setShut(now => { const next = new Set(now); if (!next.delete(file.path)) next.add(file.path); return next; })}
+          className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 text-left">
+          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          <span className="min-w-0 truncate font-mono text-small" title={file.path}>{file.path}</span>
+          {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
+          <span className="ml-auto flex-none font-mono text-label"><span className="text-[var(--role-green)]">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
+        </button>
+      );
+    }
+    const { line, path, at } = row;
+    if (line.kind === "hunk") return <div className="mx-4 h-1/2 border-b border-dashed border-border" />;
+    const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : "";
+    return (
+      <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-[color-mix(in_srgb,var(--role-green)_13%,transparent)]" : line.kind === "del" ? "bg-danger-soft" : ""}`}>
+        <span data-gutter="" className="w-14 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.now ?? line.old ?? ""}</span>
+        <span aria-hidden={!sign} className="w-6 flex-none select-none">{sign}</span>
+        <span className={`select-text ${line.kind === "meta" ? "text-text-secondary" : ""}`}>{isCut(`${path}:${at}`, line.text) ? line.text.slice(0, lineLimit) : line.text}</span>
+        {isCut(`${path}:${at}`, line.text) && <Rest length={line.text.length} show={() => show(`${path}:${at}`)} />}
+      </div>
+    );
+  }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const file = focus ? `f:${focus}` : null;
+  // As the scene service says it; not in the shared contract here yet.
+  const unread = (data as (SceneChanges & { unread?: string[] }) | null)?.unread;
+  return (
+    <section aria-label="改动" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-11 flex-none items-center gap-3 border-b border-border px-3.5">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label={`看哪些改动：${rangeNames[range]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
+              {rangeNames[range]}<ChevronDown size={13} aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-[180px]">
+            {(Object.keys(rangeNames) as SceneRange[]).map(key => (
+              <DropdownMenuItem key={key} onSelect={() => { setRange(key); if (saying) props.point(null); }}>
+                <span className="min-w-0 flex-1">{rangeNames[key]}</span>
+                {key === range && <Check size={13} aria-label="已选" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
+        <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
+      </div>
+      {fresh.error && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{fresh.error}</p>}
+      {!data ? <p className="px-4 py-3 text-small text-text-secondary">{fresh.error ? null : "正在读改动…"}</p>
+        : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
+        : !data.files.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small text-text-secondary">这一段没有改动。</p>
+        : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={file} /></div>}
+      {!!unread?.length && <p role="status" className="max-h-20 flex-none overflow-y-auto border-t border-border px-4 py-1.5 text-small text-warning">没读到：{unread.join("、")}</p>}
+      {data?.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">改动太多，这里只列了一部分。</p>}
+      <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
+    </section>
+  );
+}
+
+const why = { mixed: "分不清是它改的还是你改的", later: "这一轮结束后又被改过", unsaved: "没有原样可退" } as const;
+/** As the scene service says it; the shared contract here does not have the last three fields yet. */
+type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[] };
+type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId: string; files: number } | null };
+/** A command that stops need not be pushed: while the reason for no undo is on screen, it is asked again this often. */
+const askAgainMs = 5_000;
+
+/** The check, 撤销本轮 or 恢复, and 提交并创建 PR. */
+function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | null; again(): void }) {
+  const io = useIO();
+  const check = io.useRead("scene.processes", {}).data?.check ?? null;
+  const [asked, setAsked] = useState<Offered & { tree: string } | null>(null);
+  const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Refused because the files moved on: the list is exchanged for the one read now.
+  const [stale, setStale] = useState(false);
+  const [sent, askedForPr] = useAskedForPr(props.sessionId, props.own?.activity === "working");
+  const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
+  const canCommit = !!own && !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && !!own.changes?.files;
+  const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
+  // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
+  const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
+  const reason = restorable ? null : withheld?.reason || null;
+  useEffect(() => {
+    if (!reason) return;
+    const timer = setInterval(() => { if (!document.hidden) again(); }, askAgainMs);
+    return () => clearInterval(timer);
+  }, [reason, again]);
+
+  const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
+  const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  const doUndo = async () => {
+    if (!asked) return;
+    const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include] }));
+    if (refused(result)) setStale(true); else setAsked(null);
+    again();
+  };
+  useEffect(() => {
+    if (asked && !undo && !busy) return setAsked(null);
+    if (!stale || !asked || !undo || !data?.tree || data.tree === asked.tree) return;
+    setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree });
+  }, [asked, undo, busy, stale, data?.tree]);
+  const restore = async () => { if (restorable) { await run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })); again(); } };
+  const back = asked ? (asked.paths?.length ?? asked.files) + include.size : 0;
+
+  if (!check && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  return (
+    <div className="flex-none border-t border-border">
+      {trouble && <p role="alert" className="px-4 pt-2 text-small text-warning">{trouble}</p>}
+      {reason && <p role="status" className="px-4 pt-2 text-small">{reason}</p>}
+      {asked && undo && (
+        <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
+          <p className="pb-1.5 text-small">会退回这些文件。这一轮期间变过的，包括你自己在这段时间改的。</p>
+          <div className="max-h-48 overflow-y-auto">
+            <ul aria-label="会退回的文件">{asked.paths?.map(path => <li key={path} className="truncate py-0.5 pl-5 font-mono text-small" title={path}>{path}</li>)}</ul>
+            {!!asked.kept.length && <>
+              <p className="pb-1 pt-2 text-small">这几个不退：</p>
+              <ul aria-label="不会跟着退的文件">
+                {asked.kept.map(item => (
+                  <li key={item.path} className="flex items-center gap-2 py-0.5 text-small">
+                    {item.why === "mixed" ? <label className="flex min-w-0 flex-1 items-center gap-2"><input type="checkbox" checked={include.has(item.path)} onChange={event => setInclude(now => { const next = new Set(now); if (event.target.checked) next.add(item.path); else next.delete(item.path); return next; })} />
+                      <span className="min-w-0 truncate font-mono">{item.path}</span><span className="flex-none text-text-secondary">也退掉</span></label>
+                      : <span className="min-w-0 flex-1 truncate pl-5 font-mono">{item.path}</span>}
+                    <span className="flex-none text-text-secondary">{why[item.why]}</span>
+                  </li>
+                ))}
+              </ul>
+            </>}
+          </div>
+          {!!asked.running?.length && <p className="pt-2 text-small text-warning">它开的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完它可能又写文件。</p>}
+          <div className="flex gap-2 pt-2">
+            <Button variant="primary" size="compact" disabled={busy || !back} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
+            <Button variant="ghost" size="compact" onClick={() => setAsked(null)}>不撤</Button>
+          </div>
+        </div>
+      )}
+      <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
+        {restorable ? <span role="status" className="text-small">已撤销本轮的 {restorable.files} 个文件</span>
+          : check && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
+              {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
+              <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
+              <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
+            </span>}
+        <span className="flex-1" />
+        {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
+          : (undo || withheld) && <Button variant="secondary" size="compact" disabled={busy || !undo} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
+        {canCommit && <Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(); })}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button>}
+      </div>
+    </div>
+  );
+}

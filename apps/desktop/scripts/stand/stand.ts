@@ -1,45 +1,74 @@
 /**
  * A service of one's own to try the client against: a real coordinator on a real PostgreSQL, a stand-in for the Codex program, and made-up data twice the
  * size of the largest instance (15 agents, 600 tasks with 300 under way, 2000 documents, one chat of 20,000 items, one with Turns of 400 steps), and a second small project.
- *   node --import tsx apps/desktop/scripts/stand/stand.ts up|stop|start|down <directory outside the repository>
- * `up` makes and fills it (some minutes), `stop` and `start` are for the coordinator alone, `down` stops everything and deletes the directory.
+ *   node --import tsx apps/desktop/scripts/stand/stand.ts up|stop|start|down|info|set|pr <directory outside the repository>
+ * `up` makes and fills it (some minutes), `stop` and `start` are for the coordinator alone (`stop --hard` kills it), `down` stops everything the
+ * stand started and deletes the directory. `up --own` makes the small one for trying coding Sessions: a repository of its own and three agents,
+ * no mass of data. README.md says what can be tried in it, and `--real`, which puts the real Codex there in place of the stand-in.
  * EVOLOOP_PG_BIN_DIR is a PostgreSQL 18 bin directory. The address is printed; the tokens are only in <directory>/tokens.json.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as startDatabase, stop as stopDatabase } from "../../../../scripts/ops/test-pg.mjs";
+import { makePrograms, makeRepository, type Repository } from "./repo.ts";
+import { SCENES } from "./scenes.mjs";
+import { note, same, startedAt } from "./pids.mjs";
+import { makeRealEngine, realEngine } from "./real.ts";
+import { directoryOf, end, inside, marker, survey } from "./sweep.ts";
 
-const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where] = process.argv;
-if (!action || !where || resolve(where).startsWith(resolve(repository) + sep)) throw new Error("stand.ts up|stop|start|down <directory outside the repository>");
-const root = resolve(where), binDir = process.env.EVOLOOP_PG_BIN_DIR ?? "", at = (name: string) => join(root, name), wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where, ...options] = process.argv;
+const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --hard | name=value | merged|closed <number>]";
+if (!action || !where || resolve(where).startsWith(resolve(repository) + sep)) throw new Error(usage);
+/** The nearest part that exists, resolved, and the rest. */
+function resolved(path: string): string {
+  const whole = resolve(path);
+  return existsSync(whole) ? realpathSync(whole) : whole === dirname(whole) ? whole : join(resolved(dirname(whole)), basename(whole));
+}
+/** Resolved, so that what a process calls its directory compares equal (/tmp is /private/tmp here). */
+const root = resolved(where), binDir = process.env.EVOLOOP_PG_BIN_DIR ?? "", at = (name: string) => join(root, name), wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const secret = (name: string, value: unknown) => writeFileSync(at(name), JSON.stringify(value, null, 2), { mode: 0o600 });
 const read = <T,>(name: string): T => JSON.parse(readFileSync(at(name), "utf8")) as T;
-interface Stand { origin: string; port: number; database: string; pid: number | null; projects: string[] }
+interface Stand { origin: string; port: number; database: string; pid: number | null; started?: string | null; projects: string[]; own?: Repository & { othersPort: number }; model?: string }
 const owner = "项目所有者", leader = "统筹", model = "gpt-6-sol", scope = "project";
 
 async function start(): Promise<void> {
   const stand = read<Stand>("stand.json"), log = openSync(at("coordinator.log"), "a");
+  // In a stand with a repository the coordinator finds the stand's own `gh` first, and no login of this machine's `gh`.
+  const own = stand.own ? { PATH: `${at("bin")}:${process.env.PATH}`, GH_CONFIG_DIR: at("gh"), EVOLOOP_STAND: root } : { PATH: process.env.PATH };
   const child = spawn(process.execPath, [join(repository, "apps/coordinator/dist/main.js")], { cwd: at("work"), detached: true, stdio: ["ignore", log, log],
-    env: { PATH: process.env.PATH, HOME: root, TMPDIR: process.env.TMPDIR, EVOLOOP_DATABASE_URL: stand.database, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"),
+    env: { ...own, HOME: root, TMPDIR: process.env.TMPDIR, EVOLOOP_DATABASE_URL: stand.database, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"),
       EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(stand.port) } });
   child.unref();
-  secret("stand.json", { ...stand, pid: child.pid });
+  const started = startedAt(child.pid!);
+  note(root, child.pid!, "协调服务", started);
+  secret("stand.json", { ...stand, pid: child.pid, started });
   for (let tries = 0; ; tries += 1) {
     if (await fetch(`${stand.origin}/health`).then(reply => reply.ok, () => false)) return;
     if (child.exitCode !== null || tries > 300) throw new Error(`the coordinator did not start; see ${at("coordinator.log")}`);
     await wait(100);
   }
 }
-async function stop(): Promise<void> {
-  const stand = read<Stand>("stand.json"), alive = () => { try { process.kill(stand.pid!, 0); return true; } catch { return false; } };
-  if (!stand.pid || !alive()) return;
-  process.kill(stand.pid, "SIGTERM");
-  for (let tries = 0; alive(); tries += 1) { if (tries === 100) process.kill(stand.pid, "SIGKILL"); await wait(100); }
-  secret("stand.json", { ...stand, pid: null });
+async function stop(hard = false): Promise<void> {
+  const stand = read<Stand>("stand.json");
+  if (!stand.pid || !isCoordinator(stand)) return;
+  // While it still runs, what it started can be told by its parent. Written down now, `down` can prove it later.
+  for (const one of survey(root).own) note(root, one.pid, one.why, one.started);
+  process.kill(stand.pid, hard ? "SIGKILL" : "SIGTERM");
+  for (let tries = 0; same(stand.pid, stand.started); tries += 1) { if (tries === 100) process.kill(stand.pid, "SIGKILL"); await wait(100); }
+  secret("stand.json", { ...stand, pid: null, started: null });
+}
+
+/**
+ * A process id is used again, and every instance on this machine runs a command of the same name. So it is this stand's coordinator only when it
+ * started at the moment written down, its directory is inside the stand, and it is that program.
+ */
+function isCoordinator({ pid, started }: Stand): boolean {
+  if (!pid || !same(pid, started) || !inside(root, directoryOf(pid))) return false;
+  try { return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString().includes(join("apps", "coordinator", "dist", "main.js")); } catch { return false; }
 }
 
 /** Sends one command; anything but `applied` stops the filling. */
@@ -61,26 +90,39 @@ const proposal = (title: string, firstTaskId: string, projectId: string) => ({ t
   alternatives: ["method", "knowledge", "another-instance", "temporary-assignment"].map(kind => ({ kind, assessment: "造的数据。", estimatedCost: "低" })),
   firstTaskId, baseline: "无", expectedEffect: "有人承接。", costLimit: "无", trialDays: 14, reviewAtUtc: soon, exitCriteria: "两周后看。" });
 
-async function up(): Promise<void> {
+async function up(asked: boolean, options: string[]): Promise<void> {
   if (existsSync(at("stand.json"))) throw new Error(`${root} is in use: stop it with "down" first`);
-  for (const dir of ["", "database", "blobs", "work", "codex"]) mkdirSync(at(dir), { recursive: true, mode: 0o700 });
+  const real = options.includes("--real") ? await realEngine(options) : null, own = asked || !!real, used = real?.model ?? model;
+  // `down` deletes this directory, so it may only be one the stand made or an empty one.
+  if (existsSync(root) && readdirSync(root).length) throw new Error(`${root} is not empty`);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  writeFileSync(at(marker), "A stand made by apps/desktop/scripts/stand/stand.ts. `stand.ts down` deletes this directory.\n");
+  for (const dir of ["database", "blobs", "work", "codex"]) mkdirSync(at(dir), { recursive: true, mode: 0o700 });
   const { url } = await startDatabase({ root: at("database"), name: "stand", worktree: repository, branch: undefined, binDir });
   execFileSync(process.execPath, [join(repository, "apps/coordinator/dist/migrate.js")], { env: { ...process.env, EVOLOOP_DATABASE_URL: url }, stdio: "ignore" });
   const port = await new Promise<number>(done => { const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address() as { port: number }; server.close(() => done(port)); }); });
   const [big, small] = [randomUUID(), randomUUID()], projects = [big, small], permissions = ["task", "document", "session", "management"];
-  const names = ["统筹", "开发甲", "开发乙", "开发丙", "独立体验", "复盘", "群助手", "需求", "设计", "文档", "发布", "巡检", "数据", "客服", "增长"];
-  const agents = names.map((name, n) => ({ name, projectId: big, sessionId: randomUUID(), cwd: at(`work/${n === 0 ? "talk-20000" : n === 1 ? "steps-8000" : `talk-${300 + n * 40}`}-${n}`) }));
-  agents.push(...["统筹", "群助手"].map((name, n) => ({ name, projectId: small, sessionId: randomUUID(), cwd: at(`work/talk-300-small-${n}`) })));
+  // The programs go in after the repository: the refusing hook belongs in the remote it makes.
+  const made = own ? makeRepository(root) : null;
+  if (made) makePrograms(root);
+  const names = own ? ["统筹", "开发甲", "开发乙"] : ["统筹", "开发甲", "开发乙", "开发丙", "独立体验", "复盘", "群助手", "需求", "设计", "文档", "发布", "巡检", "数据", "客服", "增长"];
+  // With a repository, two of the seats work in working trees of it, so there is real code to change before anybody can open a Session of their own.
+  const directory = (n: number) => made && n ? [made.worktrees.seat, made.worktrees.look][n - 1]! : at(`work/${n === 0 ? (own ? "talk-30" : "talk-20000") : n === 1 ? "steps-8000" : `talk-${300 + n * 40}`}-${n}`);
+  const agents = names.map((name, n) => ({ name, projectId: big, sessionId: randomUUID(), cwd: directory(n) }));
+  agents.push(...(own ? ["统筹"] : ["统筹", "群助手"]).map((name, n) => ({ name, projectId: small, sessionId: randomUUID(), cwd: at(`work/talk-${own ? 30 : 300}-small-${n}`) })));
   for (const { cwd } of agents) mkdirSync(cwd, { recursive: true });
   const key = () => randomBytes(24).toString("hex"), tokens = { owner: key(), leader: key(), other: key(), small: key() };
   secret("tokens.json", [{ token: tokens.owner, actorId: owner, projectIds: projects, permissions, identityKind: "human", decisions: true }, { token: tokens.leader, actorId: leader, projectIds: projects, permissions, identityKind: "agent", decisions: true },
     { token: tokens.other, actorId: "另一个人", projectIds: [big], permissions, identityKind: "human", decisions: true },
     { token: tokens.small, actorId: "只看小项目的人", projectIds: [small], permissions, identityKind: "human", decisions: true }]);
   const program = at("codex/codex");
-  writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\nexec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
+  const codexHome = real ? makeRealEngine(root, program, real).codexHome : at("codex");
+  if (!real) writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\n${own ? `export PATH='${at("bin")}':"$PATH"\n` : ""}exec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
+  // The stand-in can only pass the surface check; the real program passes the exact one, which asking a question with options needs.
   const integrations = (roles: Map<string, string>) => secret("integrations.json", {
-    runtime: { enabled: true, executable: program, protocolVersion: "0.170.0", protocolCheck: "surface", minimumVersion: "0.170.0", codexHome: at("codex"),
-      grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, actorId: leader, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model }] : []),
+    runtime: { enabled: true, executable: program, protocolVersion: "0.170.0", ...(real ? { protocolCheck: "exact" } : { protocolCheck: "surface", minimumVersion: "0.170.0" }), codexHome,
+      // The second is for the owner, without which stopping a Turn that is under way is refused.
+      grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [leader, owner].map(actorId => ({ projectId: agent.projectId, actorId, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model: used })) : []),
       // So the stand-in can ask a question with options. This file is the stand's own; whether a real instance turns it on is its owner's call.
       nativeUserInput: true, nativeUserInputRoles: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, roleId: roles.get(agent.sessionId) }] : []) },
     sessionMessages: { enabled: true, pollIntervalMs: 500, grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, receiverActorId: leader, receiverRoleId: roles.get(agent.sessionId), cwd: agent.cwd, enabled: true }] : []) },
@@ -88,7 +130,9 @@ async function up(): Promise<void> {
     directInputs: { enabled: true, grants: agents.map(agent => ({ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, canSteer: true, canStart: true })) },
   });
   integrations(new Map());
-  secret("stand.json", { origin: `http://127.0.0.1:${port}`, port, database: url, pid: null, projects } satisfies Stand);
+  // A service that belongs to nobody's working tree, for what must be refused.
+  const others = made ? await elsewhere() : 0;
+  secret("stand.json", { origin: `http://127.0.0.1:${port}`, port, database: url, pid: null, projects, ...(real ? { model: used } : {}), ...(made ? { own: { ...made, othersPort: others } } : {}) } satisfies Stand);
   await start();
 
   const send = (projectId: string, payload: Record<string, unknown>) => command(tokens.owner, projectId, payload), roles = new Map<string, string>(), tasks = projects.map(() => randomUUID());
@@ -111,7 +155,7 @@ async function up(): Promise<void> {
   }
   integrations(roles);
   await stop(); await start();
-  for (const agent of agents) await command(tokens.leader, agent.projectId, { type: "runtime.session.reserve", sessionId: agent.sessionId, roleId: roles.get(agent.sessionId), cwd: agent.cwd, authorizationScope: scope, model });
+  for (const agent of agents) await command(tokens.leader, agent.projectId, { type: "runtime.session.reserve", sessionId: agent.sessionId, roleId: roles.get(agent.sessionId), cwd: agent.cwd, authorizationScope: scope, model: used });
   // Saying something straight into a Turn asks for the Role and its Session to know each other, which needs the Session to be there.
   const get = (path: string) => fetch(`${read<Stand>("stand.json").origin}/api/projects/${path}`, { headers: { authorization: `Bearer ${tokens.owner}` } }).then(reply => reply.json()) as Promise<any>;
   for (const projectId of projects) for (let tries = 0; !(await get(`${projectId}/work-board`)).sessions.every((session: { state: string }) => session.state === "ready"); tries += 1) { if (tries > 300) throw new Error("the Sessions did not start"); await wait(100); }
@@ -124,18 +168,73 @@ async function up(): Promise<void> {
     if (!reply.ok) throw new Error(`seat ${name}: ${await reply.text()}`);
   }
   const lead = roles.get(agents[0]!.sessionId)!;
-  await many(599, async n => {
+  await many(own ? 3 : 599, async n => {
     const taskId = randomUUID();
     await task(big, `第 ${n + 1} 件事：${["把导出改对", "补一条验收", "看一遍旧数据", "写给新人的说明"][n % 4]}`, lead, taskId);
     if (n < 300) await send(big, { type: "task.start", taskId, expectedVersion: 1, reason: "造的数据" });
   });
-  await many(2000, n => send(big, { type: "document.create", documentId: randomUUID(), title: `第 ${n + 1} 篇`, body: `# 第 ${n + 1} 篇\n\n${"造的正文，占一点地方。\n\n".repeat(5 + n % 60)}` }));
-  await many(12, n => command(tokens.leader, n < 8 ? big : small, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: owner, subject: `第 ${n + 1} 个要你定的事`, question: "要不要这么做？", options: ["要", "不要"], ...(n < 8 ? { sessionId: agents[n]!.sessionId } : {}) }));
+  await many(own ? 3 : 2000, n => send(big, { type: "document.create", documentId: randomUUID(), title: `第 ${n + 1} 篇`, body: `# 第 ${n + 1} 篇\n\n${"造的正文，占一点地方。\n\n".repeat(5 + n % 60)}` }));
+  await many(own ? 0 : 12, n => command(tokens.leader, n < 8 ? big : small, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: owner, subject: `第 ${n + 1} 个要你定的事`, question: "要不要这么做？", options: ["要", "不要"], ...(n < 8 ? { sessionId: agents[n]!.sessionId } : {}) }));
   secret("agents.json", agents);
 }
 
-if (action === "up") { await up(); console.log(`${read<Stand>("stand.json").origin}  (tokens: ${at("tokens.json")})`); }
+/** Starts a server in a directory of the stand that is no working tree, and says its port. */
+async function elsewhere(): Promise<number> {
+  const home = at("elsewhere"), out = openSync(at("elsewhere.log"), "a");
+  mkdirSync(join(home, "web"), { recursive: true });
+  writeFileSync(join(home, "web", "checkout.html"), "<!doctype html><meta charset=utf-8><title>别人的服务</title><h1>别人的服务：客户端不该连得到这里</h1>");
+  const child = spawn(process.execPath, [fileURLToPath(new URL("server.mjs", import.meta.url))], { cwd: home, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
+  child.unref();
+  note(root, child.pid!, "不属于工作树的服务");
+  for (let tries = 0; tries < 100; tries += 1) { const port = /127\.0\.0\.1:(\d+)/.exec(readFileSync(at("elsewhere.log"), "utf8"))?.[1]; if (port) return Number(port); await wait(50); }
+  throw new Error("the other service did not start");
+}
+
+function info(): void {
+  const stand = read<Stand>("stand.json"), own = stand.own;
+  if (!own) return console.log(`${stand.origin}  (tokens: ${at("tokens.json")})`);
+  console.log(`服务 ${stand.origin}  令牌在 ${at("tokens.json")}（第一个是项目所有者）`);
+  console.log(`仓库 ${own.path}（默认分支 ${own.defaultBranch}，远端 ${own.remote}）
+开发甲的工作树 ${own.worktrees.seat}（${own.branches.seat}）；开发乙的 ${own.worktrees.look}（只看，游离检出）
+分支：空闲 ${own.branches.free}；已在别处检出 ${own.branches.checkedOut}（${own.worktrees.elsewhere}）；只在远端 ${own.branches.remoteOnly}；本地 ${own.defaultBranch} 比远端少一笔
+建好工作树后要跑的命令 ${at("bin/prepare")}；不属于任何工作树的服务在 127.0.0.1:${own.othersPort}
+开关：stand.ts set ${root} push=fail|lie|ok  gh=down|ok  prepare=slow|fail|ok
+${stand.model ? `真引擎，模型 ${stand.model}。直接对开发席位说要做什么；每一轮都花模型额度，一次试用控制在十来轮以内。push=lie 只对假引擎有用。`
+    : `对任一开发席位说：\n${Object.entries(SCENES).map(([word, what]) => `  ${word}：${what}`).join("\n")}`}`);
+}
+
+/** test-pg deletes the database's directory whether or not the server stopped, so that is looked at first. */
+function stopStandDatabase(): void {
+  if (!existsSync(at("database/stand"))) return;
+  const data = at("database/stand/data"), file = join(data, "postmaster.pid");
+  try { execFileSync(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
+  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : 0;
+  let command = "";
+  try { if (pid > 0) command = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString(); } catch { /* no such process */ }
+  if (command.includes("postgres")) throw new Error(`数据库没停下（进程 ${pid}），目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down`);
+  stopDatabase({ root: at("database"), name: "stand", binDir });
+}
+
+async function down(): Promise<void> {
+  if (!existsSync(at(marker))) throw new Error(`${root} has no ${marker} in it: not a stand, left alone`);
+  const stand = existsSync(at("stand.json")) ? read<Stand>("stand.json") : null;
+  if (stand) await stop();
+  const left = await end(root, survey(root).own);
+  for (const { pid, command, why } of survey(root).others) console.log(`没动 ${pid}（${why}）：${command.slice(0, 160)}`);
+  if (left.length) throw new Error(`没结束掉：${left.join(" ")}，目录留着：${root}`);
+  stopStandDatabase();
+  rmSync(root, { recursive: true, force: true });
+}
+
+if (action === "up") { await up(options.includes("--own"), options); info(); }
 else if (action === "start") await start();
-else if (action === "stop") await stop();
-else if (action === "down") { if (existsSync(at("stand.json"))) await stop(); stopDatabase({ root: at("database"), name: "stand", binDir }); rmSync(root, { recursive: true, force: true }); }
-else throw new Error(`unknown: ${action}`);
+else if (action === "stop") await stop(options.includes("--hard"));
+else if (action === "down") await down();
+else if (action === "info") info();
+else if (action === "set" && read<Stand>("stand.json").own) for (const option of options) {
+  const [name, value] = option.split("=");
+  if (!["push", "gh", "prepare"].includes(name!) || !value) throw new Error(usage);
+  writeFileSync(at(`switch/${name}`), value);
+} else if (action === "pr" && read<Stand>("stand.json").own && ["merged", "closed"].includes(options[0]!)) {
+  execFileSync(at("bin/gh"), ["pr", options[0] === "merged" ? "merge" : "close", options[1]!], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });
+} else throw new Error(usage);

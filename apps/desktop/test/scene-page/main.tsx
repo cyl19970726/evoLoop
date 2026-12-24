@@ -1,0 +1,79 @@
+// The right half of a Session's page on its own, with made-up reads and writes: what it is given and what it asks for are on `window.h`.
+import { useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import type { SceneProps, SceneTab } from "../../src/renderer/pages/session/slot";
+import { coverPreview } from "../../src/renderer/pages/scene/cover";
+import { SceneIOProvider, type SceneIO, type TerminalEvent, type PreviewState } from "../../src/renderer/pages/scene/io";
+import { SceneView } from "../../src/renderer/pages/scene/SceneView";
+import type { Pointed } from "../../src/shared/pointed";
+import "./page.css";
+
+// As the application does at its start (renderer/main.tsx): the menu library numbers its style sheet with this.
+(globalThis as { __webpack_nonce__?: string }).__webpack_nonce__ = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content ?? "";
+const given = (window as any).given;
+const listeners = new Set<() => void>(), reads = new Map<string, any>(Object.entries(given.reads)), kept = new Map<string, string>();
+const tell = () => listeners.forEach(listener => listener());
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const calls: unknown[][] = [], note = (...call: unknown[]) => { calls.push(call); };
+const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, (event: TerminalEvent) => void>();
+let previewState: ((state: PreviewState) => void) | null = null;
+const none = { data: null, error: null, reading: false, again: () => undefined };
+
+const keyOf = (name: string, input: any) => name === "scene.changes" ? `changes:${input.range}` : name === "scene.tree" ? `tree:${input.path}` : name === "scene.file" ? `file:${input.path}` : "processes";
+const io: SceneIO = {
+  useRead: ((name: string, input: unknown) => {
+    const key = input === null ? "" : keyOf(name, input);
+    const value = useSyncExternalStore(subscribe, () => reads.get(key));
+    const again = () => note("again", key);
+    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
+  }) as SceneIO["useRead"],
+  command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
+  undo: async input => { note("undo", input); const refusal = (window as any).h.refuseUndo; return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 }; },
+  restore: async input => { note("restore", input); return null; },
+  pullRequest: async () => { note("pullRequest"); return null; },
+  openExternal: url => note("openExternal", url),
+  useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
+  terminals: given.noTerminals ? null : {
+    list: async () => [...terminals],
+    open: async command => { const id = `t${terminals.length + 1}`; terminals.push({ id, title: `终端 ${terminals.length + 1}`, state: "open" }); note("terminal.open", command ?? null); return { id }; },
+    close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },
+    watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode(given.replay ?? "$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ "), replayed: !!given.replay }); return () => { note("terminal.leave", id); watching.delete(id); }; },
+    input: (id, data) => note("terminal.input", id, data),
+    resize: (id, cols, rows) => note("terminal.resize", id, cols, rows),
+  },
+  preview: {
+    show: input => note("show", input), hide: () => note("hide"), go: input => note("go", input), back: () => note("back"), reload: () => note("reload"), live: () => note("live"),
+    still: async () => {
+      note("still");
+      // Taking the picture is a round trip to the main process.
+      await new Promise(done => setTimeout(done, given.stillDelay ?? 0));
+      const canvas = document.createElement("canvas"); canvas.width = 390; canvas.height = 600;
+      const paint = canvas.getContext("2d")!; paint.fillStyle = "#fff"; paint.fillRect(0, 0, 390, 600); paint.fillStyle = "#222"; paint.fillRect(24, 540, 342, 44);
+      return { image: canvas.toDataURL(), width: 390, height: 600 };
+    },
+    at: async point => { note("at", point); return point.y > 530 ? { selector: "form.login > button.primary", text: "登录", rect: { x: 24, y: 540, width: 342, height: 44 } } : null; },
+    watch: listener => { previewState = listener; return () => { previewState = null; }; },
+  },
+};
+
+function App() {
+  const [tab, setTab] = useState<SceneTab>(given.tab ?? "changes"), [pointed, point] = useState<Pointed | null>(null), [wide, setWide] = useState(false);
+  const [more, setMore] = useState<Partial<SceneProps>>({});
+  Object.assign((window as any).h, { setProps: (next: Partial<SceneProps>) => setMore(now => ({ ...now, ...next })) });
+  const props: SceneProps = {
+    sessionId: "s1", own: given.own, tab, onTab: next => { note("tab", next); setTab(next); }, wide, onWide: setWide, close: () => note("close"),
+    pointed, point: next => { note("point", next); point(next); },
+    say: async words => { note("say", words, pointed); const failure = (window as any).h.refuse ?? null; if (failure === null) point(null); return failure; },
+    sayBlocked: null, covered: false, ...more,
+  };
+  return <SceneIOProvider value={io}><div style={{ height: "100%", display: "flex" }}><div style={{ flex: "none", width: 420 }} aria-label="左半边" /><div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--line)" }}><SceneView {...props} /></div></div></SceneIOProvider>;
+}
+
+(window as any).h = {
+  calls, set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
+  cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
+  preview: (state: PreviewState) => previewState?.(state),
+  terminal: (id: string, event: TerminalEvent) => watching.get(id)?.(event),
+  output: (id: string, text: string) => watching.get(id)?.({ kind: "data", bytes: new TextEncoder().encode(text), replayed: false }),
+};
+createRoot(document.getElementById("root")!).render(<App />);

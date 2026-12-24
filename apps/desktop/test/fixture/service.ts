@@ -1,5 +1,6 @@
 /** A stand-in service for tests and screenshots: made-up data, the few routes the shell reads, and an event stream that can be steered and broken. */
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import type { ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -72,6 +73,8 @@ export interface FakeService {
   refuse: { status: number; code: string; currentVersion?: number } | null;
   /** Routes a test adds, by the path after the project. Null: not one of them. */
   routes: ((method: string, path: string, body: Record<string, any> | null) => { status: number; body: unknown } | null) | null;
+  /** A WebSocket asked for; null: there is none to be had. */
+  upgrade: ((request: IncomingMessage, socket: Duplex) => void) | null;
   /** Null: a service from before there was one. */
   goalMap: GoalMap | null;
   head: number;
@@ -214,7 +217,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
     decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, lost: [],
-    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, goalMap: null,
+    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, upgrade: null, goalMap: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },
@@ -230,8 +233,15 @@ export async function fakeService(port = 0): Promise<FakeService> {
     settle(result) { const [last] = [...operations.keys()].slice(-1); operations.set(last!, { operationId: last, ...result }); },
     drop() { for (const res of streams.keys()) res.destroy(); streams.clear(); },
     connections: () => streams.size,
-    close: () => new Promise(done => { server.closeAllConnections(); server.close(() => done()); }),
+    close: () => new Promise(done => { for (const socket of upgraded) socket.destroy(); server.closeAllConnections(); server.close(() => done()); }),
   };
+  // Node does not count them among its connections once upgraded: closing would wait for them for ever.
+  const upgraded = new Set<Duplex>();
+  server.on("upgrade", (request, socket) => {
+    upgraded.add(socket);
+    socket.on("close", () => upgraded.delete(socket));
+    if (service.upgrade) service.upgrade(request, socket); else socket.destroy();
+  });
   await new Promise<void>(done => server.listen(port, "127.0.0.1", done));
   service.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return service;

@@ -1,3 +1,4 @@
+import type { PreviewHost } from "./preview-host";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +37,8 @@ export function narrower(before: Permissions, after: Permissions): boolean {
 const fail = <T>(error: Failure): Reply<T> => ({ ok: false, error });
 
 export interface ClientDeps {
+  /** The preview views; none where there is no window (checks). */
+  preview?: PreviewHost;
   /** The application's own data directory. */
   dir: string;
   vault: Vault;
@@ -183,6 +186,7 @@ export class Client {
     const space = this.live.get(spaceId);
     if (!space) return;
     this.live.delete(spaceId); this.waiting.delete(spaceId);
+    this.deps.preview?.drop(spaceId);
     space.engine.close(deleting); space.store.close();
     for (const watcher of this.watchers.values()) if (watcher.topic.kind !== "app" && watcher.topic.spaceId === spaceId) watcher.leave = null;
   }
@@ -444,10 +448,13 @@ export class Client {
     if (topic.kind === "link") send(space.engine.link.view);
     else if (topic.kind === "resource") watcher.leave = space.engine.watch(topic.ref, send);
     else if (topic.kind === "chat") watcher.leave = space.engine.watchChat(topic.target, send);
+    else if (topic.kind === "scene") watcher.leave = space.engine.watchScene(topic.sessionId, send);
+    else if (topic.kind === "preview") watcher.leave = this.deps.preview?.watch(spaceId, topic.sessionId, send) ?? null;
     else watcher.leave = space.engine.watchOperations(send);
   }
   private publishApp(): void { const view = this.view(); for (const { topic, send } of this.watchers.values()) if (topic.kind === "app") send(view); }
   private publishLink(spaceId: string, view: LinkView): void { for (const { topic, send } of this.watchers.values()) if (topic.kind === "link" && topic.spaceId === spaceId) send(view); }
+  get preview(): PreviewHost | undefined { return this.deps.preview; }
   /** The space the page means, when it is still signed in. */
   opened(spaceId: string): { engine: Space; store: Store } | null { return this.live.get(spaceId) ?? null; }
   /** For checks: whether anything of a space is left on disk. */

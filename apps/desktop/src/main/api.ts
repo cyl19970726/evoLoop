@@ -1,4 +1,5 @@
 import { IMAGE_TYPES, MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import { WebSocket } from "ws";
 import type { Failure } from "../shared/bridge";
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -21,8 +22,12 @@ export class UnreachableError extends Error {
 export class StrangerError extends UnreachableError {
   constructor(readonly status: number) { super(`${status} from something else`); }
 }
+/** The service answered yes, with something that is not put together as agreed (main/shapes.ts). */
+export class ShapeError extends Error {
+  readonly failure: Failure = { code: "SERVICE_SHAPE", message: "服务回的内容和这个客户端对不上。" };
+}
 export const failureOf = (error: unknown): Failure =>
-  error instanceof ServiceError || error instanceof UnreachableError || error instanceof NotShownError ? error.failure : { code: "CLIENT_ERROR", message: "客户端内部出错。" };
+  error instanceof ServiceError || error instanceof UnreachableError || error instanceof NotShownError || error instanceof ShapeError ? error.failure : { code: "CLIENT_ERROR", message: "客户端内部出错。" };
 
 /** The service's own codes for "not with this token" and "not for you". No other answer with these two numbers is taken for one. */
 const ownCodes: Record<number, string> = { 401: "UNAUTHENTICATED", 403: "FORBIDDEN" };
@@ -51,6 +56,12 @@ export class Api {
     if (this.deps.token === null) return Promise.reject(new Error("no token yet"));
     return this.deps.fetch(this.deps.origin + path, { ...init, redirect: "error", credentials: "omit", cache: "no-store",
       headers: { Accept: "application/json", ...init.headers, Authorization: `Bearer ${this.deps.token}` } });
+  }
+  /** A WebSocket of the service, under the same token. It takes no `Origin`, and only the main process can make one. */
+  socket(path: string): WebSocket {
+    if (this.deps.token === null) throw new Error("no token yet");
+    // The service takes the token nowhere else. No redirect is followed: it could hand the token to another address.
+    return new WebSocket(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` }, perMessageDeflate: false, maxPayload: 8 << 20, handshakeTimeout: 15_000 });
   }
   read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }
   /** An `UnreachableError` here says nothing about whether it was done. */

@@ -1,17 +1,18 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
-import { ask, useLink, useResource, useSpace } from "../data/hooks";
+import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
+import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { todayCount } from "../pages/today/order";
 import { useWaitingTasks } from "../pages/today/useWaitingTasks";
-import { stateNow, waitingForYou } from "./state";
+import { ownState, stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -36,14 +37,59 @@ function MemberRow({ member, waiting, offline, here, onOpen }: { member: TeamMem
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
+/** The new session, from anywhere: the button and ⌘N. */
+function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
+  useEffect(() => {
+    const pressed = (event: KeyboardEvent) => {
+      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== "n" || document.querySelector("[role=dialog],[role=alertdialog]")) return;
+      event.preventDefault();
+      onOpen();
+    };
+    window.addEventListener("keydown", pressed);
+    return () => window.removeEventListener("keydown", pressed);
+  }, [onOpen]);
+  return (
+    <button type="button" aria-current={here ? "page" : undefined} aria-keyshortcuts="Meta+N" onClick={onOpen}
+      className="mt-1.5 flex h-8 flex-none items-center justify-center gap-2 rounded-md border border-line-strong text-[13.5px] hover:bg-selected-on-shell">
+      <LineIcon name="plus" size={14} />新会话<span aria-hidden="true" className="text-caption text-muted-foreground">⌘N</span>
+    </button>
+  );
+}
+
+/** One's own sessions that are still going. One that was put aside is picked up from the page of a new one. */
+function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
+  const list = useResource("ownSessions"), zone = useZone();
+  const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
+  return (
+    <div className="flex max-h-[45%] flex-none flex-col">
+      <div className="flex h-8 flex-none items-center justify-between px-2.5">
+        <h2 className="text-label font-medium text-muted-foreground">我的会话</h2>
+        <button type="button" aria-label="开一个会话" onClick={onNew} className="-mr-1.5 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-selected-on-shell"><LineIcon name="plus" size={14} /></button>
+      </div>
+      <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto">
+        {going.map(item => {
+          const state = ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass}
+            mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
+        })}
+        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-warning">会话没读到</p>}
+      </nav>
+    </div>
+  );
+}
+
 /** What goes with signing out, said before it is done. */
 export const goes = ({ unsent, unreadable, with: names, others }: SignOut): string => [
   unsent && (names ? `跟${names.join("、")}说的话没发出去，或不知道发到没有，一共 ${unsent} 段。` : `还有 ${unsent} 段话没发出去，或不知道发到没有。`),
   unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", (unsent || unreadable) && "退出后都会删掉。",
   others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
 
-export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
+export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
+  // Nothing of one's own sessions is drawn unless the service says this identity may have them.
+  const own = useResource("ownOptions").data?.allowed === true;
+  const offline = link.state === "offline" || link.state === "stopped";
+  const newSession = useCallback(() => onPlace({ kind: "new-session" }), [onPlace]);
   const decisions = useResource("decisions"), team = useResource("team");
   const waiting = sessionsWaitingForYou(decisions.data), { stops } = useStops();
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
@@ -82,6 +128,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {own && <NewSession here={at.kind === "new-session"} onOpen={newSession} />}
+
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (
           <Row key={item.kind} here={at.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
@@ -90,10 +138,11 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
       </nav>
 
       <div className="mt-2 flex min-h-0 flex-1 flex-col">
+        {own && <OwnSessions at={at} waiting={waiting} offline={offline} onNew={newSession} onOpen={onOpenSession} />}
         <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            <MemberRow key={member.id} member={member} waiting={waiting} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
           {!team.data && team.error && <p role="status" className="px-2.5 text-label text-warning">团队没读到</p>}
         </nav>
