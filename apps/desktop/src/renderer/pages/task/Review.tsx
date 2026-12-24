@@ -11,9 +11,12 @@ import type { Place } from "./model";
 import { checking, readingBack } from "./send";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
+import { placeKey, useOnScreen } from "./Typed";
 
-export function Review({ situation, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+export function Review({ situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
   check: TaskCheck;
+  /** What the marks are of. */
+  marksOf: { taskId: string; deliveryId: string; revisionId: string };
   places: Place[];
   /** What somebody else saw of this delivery, as they wrote it. */
   others: Array<{ id: string; who: string; words: string; good: boolean }>;
@@ -44,6 +47,9 @@ export function Review({ situation, check, places, others, online, current, wait
   // Held over a reading: the marks pressed on are what goes, and they stay as they were meanwhile.
   const hold = useWhenCurrent<Said[]>(current, situation, onSubmit);
   const locked = !marks || busy || out || back || closed || !!waitingFor || hold.holding;
+
+  // A place that has been recorded shows what was recorded: words typed for it are not on screen.
+  useOnScreen(closed ? [] : looked.filter(place => !place.recorded).map(place => placeKey(marksOf.taskId, marksOf.deliveryId, marksOf.revisionId, place.number)));
 
   const set = (number: number, value: Parameters<typeof mark>[1]) => { mark(String(number), value); onTouch(); };
   const open = (number: number) => {

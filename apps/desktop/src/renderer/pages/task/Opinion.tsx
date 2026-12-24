@@ -9,6 +9,7 @@ import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
+import { useOnScreen } from "./Typed";
 
 export function Opinion({ situation, taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { situation: Situation; taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
   /** What the person has on record of this delivery. */
@@ -53,6 +54,7 @@ export function Opinion({ situation, taskId, deliveryId, question, mine, online,
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     hold.press(typed.trim());
   };
+  useOnScreen(taken || said || waitingFor ? [] : [at]);
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-heading">请你给意见</h2>

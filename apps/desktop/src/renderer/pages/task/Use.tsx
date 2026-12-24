@@ -12,6 +12,7 @@ import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
+import { useOnScreen } from "./Typed";
 
 export function Use({ situation, taskId, deliveryId, records, mine, asked, where, online, current, name, day, onUse }: {
   situation: Situation;
@@ -67,6 +68,8 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, where
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     hold.press([result, typed.trim()]);
   };
+  const form = asked && !said && taken === null;
+  useOnScreen(form ? [at] : []);
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex flex-col gap-3.5">
@@ -86,7 +89,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, where
         </ul>
       )}
       {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
-      {asked && !said && taken === null && (
+      {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className="flex flex-col gap-2.5 rounded-lg border border-warning p-3.5">
           <h2 className="text-heading">到{where}用一次</h2>
           <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }} placeholder="看到了什么"

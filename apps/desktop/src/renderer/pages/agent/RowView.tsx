@@ -57,6 +57,25 @@ export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" |
 
 const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
+/** How the queue's words to have a Task done begin (`session-line/dispatch-text`): ids and command names follow, which are for the agent. */
+const dispatch = /^Session 队伍(?:轮到任务|排到了：[^\n「]*?执行)「([^\n]*?)」（/;
+
+/** One line that says which Task; the words themselves are there for whoever opens it. */
+function Dispatched({ task, at, body }: { task: string; at: string | null; body: string }) {
+  const zone = useZone();
+  return (
+    <details className="group/sent py-1">
+      <summary className="flex min-h-7 w-fit max-w-full cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <CornerDownRight size={13} aria-hidden="true" className="flex-none" />
+        <span className="min-w-0 truncate">派了任务：{task}</span>
+        {at && <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>}
+        <ChevronRight size={12} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
+      </summary>
+      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-[1.7]"><Markdown source={body} /></div>
+    </details>
+  );
+}
+
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
   const { me, withdraw, held, releasable } = useChatActions();
@@ -67,6 +86,8 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  const task = !mine && dispatch.exec(entry.body)?.[1];
+  if (task) return <Dispatched task={task} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">

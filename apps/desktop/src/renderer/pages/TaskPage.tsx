@@ -23,10 +23,10 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
+import { asksMe, currentDelivery, mayRecordUse, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
-import { useCurrent } from "./trust";
+import { notThere, useCurrent, useTrust } from "./trust";
 import { askedOf } from "./today/order";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
@@ -83,6 +83,9 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
   const history = useResource("taskRevisions", taskId), revisions = history.data?.map(item => item.revision) ?? null;
   const assigned = useResource("taskAssignment", taskId), assignment = assigned.data?.assignment ?? null;
+  // A queue the service does not have at all holds nothing; one that was not read says nothing.
+  const line = useResource("taskLine", taskId), lineTrust = useTrust(line);
+  const queue = notThere(line) ? { trust: "fresh" as const, entry: null } : { trust: lineTrust, entry: line.data?.entry ?? null };
   // What a press goes by: the Task and how it stands, who has it, and where the goal map puts it.
   const current = useCurrent(useResource("task", taskId), assigned, map), pulls = useResource("taskPullRequests", taskId).data;
 
@@ -173,12 +176,12 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
     });
     setHanding(false);
   };
-  const others = othersSaw(detail, me).map(item => ({ id: item.id, who: name(item.observer), words: item.reason, good: item.result === "used" }));
+  const others = othersSaw(detail, me).map(item => ({ id: item.id, who: name(item.observer), words: wordsOf(item), good: item.result === "used" }));
 
   // ---- 做完了 ----------------------------------------------------------------------------------------------------------------------------------
   const records = detail.completion?.liveUse?.records ?? [];
   const useful = (detail.completion?.boundary === "used") && (records.length > 0 || !!detail.completion?.handedOver);
-  const asksUse = useful && detail.completion?.liveUse?.plan?.by === me && !records.some(record => record.result === "good" && record.deliveryId === delivery?.id);
+  const asksUse = mayRecordUse(detail, me);
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 
@@ -210,7 +213,8 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const given = personal && task.state !== "done" && task.state !== "cancelled" ? givenWords(personal, me, name) : null;
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
   const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me) === "关闭";
-  const accepted = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1)?.reason ?? "验收通过";
+  const passed = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1);
+  const accepted = passed ? wordsOf(passed) : "验收通过";
   const situation = useMemo(() => situationOf(detail), [detail]);
   const run: Run = command => ask("command.run", { spaceId, command });
 
@@ -242,7 +246,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
             <div className={`${column} flex flex-col gap-3.5`}>
               {opinion ? <Opinion key={delivery!.id} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
                   deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } } })} />
-                : <Review key={delivery!.id} situation={situation} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
+                : <Review key={delivery!.id} situation={situation} marksOf={{ taskId, deliveryId: delivery!.id, revisionId: detail.revision.id }} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
                     back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
               {opinion && yours}
             </div>
@@ -255,7 +259,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
               <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}>{yours}<Story detail={detail} /><OtherPictures /></TabsContent>
+              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
               <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
             </Tabs>
           )}
@@ -268,7 +272,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>

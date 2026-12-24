@@ -2,12 +2,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatTarget, CommandOutcome, OperationStanding, Reply } from "../../../shared/bridge";
 import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
-import { DraftBox, writeDraft } from "../../data/draft";
+import { draftText, DraftBox, writeDraft } from "../../data/draft";
 import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
 import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
+import { everyMinute } from "../../../shared/day";
+import { stillWaiting } from "../../../shared/team";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -187,15 +189,19 @@ export async function tellLost(spaceId: string, about: string, lost: Lost): Prom
 export function useSettleAsks() {
   const { id: spaceId } = useSpace(), online = useLink().state === "online", read = useResource("decisions");
   const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
-  const now = read.data && read.freshness === "current" ? JSON.stringify({
-    open: [...read.data.items, ...read.data.sessionQuestions ?? []].map(item => item.id),
-    closed: [...read.data.recentlyAnswered ?? [], ...read.data.recentlyExpired ?? []].map(item => [item.id, item.answer]),
+  const [minute, setMinute] = useState(Date.now);
+  useEffect(() => everyMinute(setMinute), []);
+  const waiting = read.data && read.freshness === "current" ? stillWaiting(read.data, new Date(minute)) : null;
+  const now = waiting ? JSON.stringify({
+    open: [...waiting.items, ...waiting.sessionQuestions ?? []].map(item => item.id),
+    closed: (waiting.recentlyAnswered ?? []).map(item => [item.id, item.answer]),
+    late: [...waiting.recentlyExpired ?? [], ...read.data!.items.filter(item => !waiting.items.includes(item))].map(item => item.id),
   }) : undefined;
   useEffect(() => {
     if (now === undefined || !online) return undefined;
     let live = true;
-    const at = JSON.parse(now) as { open: string[]; closed: Array<[string, string | null]> };
-    const open = new Set(at.open), answers = new Map(at.closed);
+    const at = JSON.parse(now) as { open: string[]; closed: Array<[string, string | null]>; late: string[] };
+    const open = new Set(at.open), answers = new Map(at.closed), late = new Set(at.late);
     void (async () => {
       // Answers in one's own words that went out, first: what got there is no word left unsent, and what is still on its way is waited for.
       const out = await ask("draft.under", { spaceId, prefix: askSentPrefix });
@@ -214,9 +220,10 @@ export function useSettleAsks() {
         const id = key.split(":")[1]!;
         if (!live || open.has(id) || onTheWay.has(id)) continue;
         if (delivered.has(JSON.stringify([key, text.trim()]))) { writeDraft(spaceId, key, ""); continue; }
-        const line = answers.has(id) ? "一个问题上写了一半的话没发出去：它已经定了" : "一个问题现在不问了，你在它上面写的话在这里";
+        const line = `一个问题上写了一半的话没发出去：${answers.has(id) ? "它已经定了" : late.has(id) ? "它过了时间" : "它现在不问了"}`;
         if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line, words: text })) continue;
-        writeDraft(spaceId, key, "");
+        // Only what was kept is cleared, not what was written while it was being kept.
+        if (await draftText(spaceId, key) === text) writeDraft(spaceId, key, "");
       }
       if (live) for (const key of settled) writeDraft(spaceId, key, "");
       const sent = await ask("draft.under", { spaceId, prefix: askSayKey("") });
@@ -300,12 +307,6 @@ export function useSettleKept(page: PageUp | undefined) {
         const what = say ? "say" : key.endsWith(":use") ? "use" : key.endsWith(":handoff") ? "handoff" : key.endsWith(":close") ? "close" : "opinion";
         const through = say ? fateOfWords(answer.value, kept.said[1] === "handed") === "said" : answer.value.state === "applied";
         await settle(what, kept, answer.value, () => { if (through) writeDraft(spaceId, takenFor(key), text); writeDraft(spaceId, key, ""); takenChanged(); });
-      }
-      // Words typed of an earlier delivery: its box is gone for good.
-      const typed = at && await ask("draft.under", { spaceId, prefix: `words:${at.taskId}:` });
-      for (const { key, text } of typed && typed.ok ? typed.value.drafts : []) {
-        if (!live || at!.now.includes(key.split(":")[2]!)) continue;
-        if (await tellLost(spaceId, key, { line: `任务“${at!.title}”上写了一半的话没发出去：交付换过了`, words: text })) writeDraft(spaceId, key, "");
       }
       // The verdict on a delivery is kept with the marks it was made from, not as a record of its own.
       if (!at || !live) return;

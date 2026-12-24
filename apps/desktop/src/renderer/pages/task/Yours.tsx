@@ -1,7 +1,7 @@
 /** What the person handed in on this delivery, in their own words, and how it came out. */
 import { Check, X } from "lucide-react";
 import type { ConsumerObservation, TaskDetail } from "@evoloop/contracts";
-import { returns } from "./model";
+import { returns, wordsOf } from "./model";
 
 /** How it came out, as the service counts it: not every answer that is not a pass sends the delivery back. */
 function Outcome({ item, flowName }: { item: ConsumerObservation; flowName: string | null | undefined }) {
@@ -20,7 +20,7 @@ export function Yours({ observations, opinion, flowName }: { observations: NonNu
         {observations.map(item => (
           <li key={item.id} className="flex items-start gap-2">
             {!opinion && <Outcome item={item} flowName={flowName} />}
-            <p className="min-w-0 select-text whitespace-pre-wrap">{item.reason}</p>
+            <p className="min-w-0 select-text whitespace-pre-wrap">{wordsOf(item)}</p>
           </li>
         ))}
       </ul>

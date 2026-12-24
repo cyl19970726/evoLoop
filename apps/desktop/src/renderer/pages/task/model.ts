@@ -2,7 +2,10 @@
  * Which of the four times a Task is at, the five steps at the head of its page, and the places somebody is asked to look at. Worked out
  * from the stored facts only: what is not stored is not said.
  */
-import { acceptanceConditions, sendsNothingBack, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
+import { acceptanceConditions, sendsNothingBack, taskOpinionReason, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
+import { capabilityName } from "@evoloop/contracts/capability-names";
+import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
+import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
@@ -110,6 +113,34 @@ export const unwritten = (detail: Facts): Array<{ number: number; missing: "how"
     ...item.how ? [] : [{ number: index + 1, missing: "how" as const }],
     ...item.expect ? [] : [{ number: index + 1, missing: "expect" as const }],
   ]);
+
+/** A page with one box fills the other field of the record with its own sentence: the service's for an opinion, the web page's for an acceptance. */
+const filled = new Set([taskOpinionReason, taskAcceptanceReason]);
+/** What whoever made the record wrote. */
+export const wordsOf = (item: Pick<ConsumerObservation, "reason" | "evidence">): string => filled.has(item.reason) ? item.evidence : item.reason;
+
+/**
+ * Why a Task that is in a Session's queue has not started, in the service's own terms. Null: it is in none. The queue writes `CODE: sentence`;
+ * what is lacking or cannot be tried stands in the sentence before its first full stop.
+ */
+export function queuedWords(entry: Pick<SessionLineEntry, "state" | "suspendReason"> | null | undefined): { words: string; waits: boolean } | null {
+  if (!entry || entry.state === "started" || entry.state === "withdrawn") return null;
+  if (entry.state !== "suspended") return { words: "已经排进队伍，等开工", waits: true };
+  if (!/^CAPABILITY_(LACKING|UNTRIED):/.test(entry.suspendReason ?? "")) return { words: "开工停住了，要统筹处理", waits: false };
+  const said = entry.suspendReason!.split("。")[0]!, lacking = Object.values(capabilityName).filter(name => said.includes(name));
+  return { words: `在等：${lacking.join("、") || "能力"}`, waits: true };
+}
+
+/**
+ * Whether the service takes this person's record of how it served, now: only of a Task under way, on its latest delivery, of the wording it has,
+ * while that one still counts as handed over, from the agreed user who did not deliver it, until somebody has recorded that it served well.
+ */
+export function mayRecordUse(detail: Facts, me: string): boolean {
+  const delivery = currentDelivery(detail), live = detail.completion?.liveUse;
+  return detail.completion?.boundary === "used" && detail.task.state === "in_progress" && !!detail.completion.handedOver && !!delivery
+    && live?.plan?.by === me && !(detail.deliveries ?? []).some(item => (item.submittedByActorId ?? item.actorId) === me)
+    && !(live.records ?? []).some(record => record.result === "good" && record.deliveryId === delivery.id);
+}
 
 /** What others saw of this delivery: not me. */
 export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
