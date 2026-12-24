@@ -66,6 +66,8 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   const key = `${spaceId}:${pendingId(pending)}`, flight = useSyncExternalStore(watchFlights, () => flights.get(key));
   const [picked, setChosen] = useState<Record<string, string>>({});
   const [own, setTrouble] = useState<string | null>(null);
+  // Why something said to the agent from this card did not get to it.
+  const [unsaid, setUnsaid] = useState<string | null>(null);
   const chosen = flight?.chosen ?? picked, sending = flight?.said ?? null, unsure = flight?.unsure ?? null;
   const trouble = own ?? (unsure ? checking : null);
   // A choice marked by its number and not yet taken, and the numbers typed to get there.
@@ -149,6 +151,13 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     if (before) document.execCommand("insertText", false, before);
   };
 
+  const line = foot ? "text-label" : "border-t border-border px-3 py-2 text-label";
+  const notices = <>
+    {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground">{sending}</span></p>}
+    {trouble && <p role="alert" className={`${line} text-warning`}>{trouble}</p>}
+    {unsaid && <p role="alert" className={`${line} text-warning`}>{unsaid}</p>}
+    {!online && trouble !== unsent && <p role="status" className={`${line} text-text-secondary`}>离线，接上以后才能选</p>}
+  </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
     <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
@@ -157,46 +166,44 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
-      {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
-      {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
-      {!online && trouble !== unsent && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+      {!foot && notices}
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
-        <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} />}
-      {foot}
+        <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
+      {/* Beside the button and no higher than its row: what is said of a press makes the card no taller. */}
+      {foot && <div className="flex min-h-[47px] items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
     </section>
   );
 }
 
 /** None of the options: words to the Session that asked. It does not answer the request, which stays until the asker changes it. */
-function Instead({ title, to, online }: { title: string; to: ChatTarget; online: boolean }) {
+function Instead({ title, to, online, onTrouble }: { title: string; to: ChatTarget; online: boolean; onTrouble: (words: string | null) => void }) {
   const { id: spaceId } = useSpace();
   const [open, setOpen] = useState(false), [words, setWords] = useState("");
-  const [sending, setSending] = useState(false), [outcome, setOutcome] = useState<string | null>(null), [trouble, setTrouble] = useState<string | null>(null);
+  const [sending, setSending] = useState(false), [outcome, setOutcome] = useState<string | null>(null);
   const busy = useRef(false);
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!words.trim() || busy.current || !online) return;
-    busy.current = true; setSending(true); setTrouble(null); setOutcome(null);
+    busy.current = true; setSending(true); onTrouble(null); setOutcome(null);
     // This card does not show the chat: it waits for the service before it says the words were said.
     const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject", wait: true });
     busy.current = false; setSending(false);
-    if (!reply.ok) setTrouble(refusalWords(reply.error));
-    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error ? refusalWords(reply.value.error) : "服务没有收"}`);
+    if (!reply.ok) onTrouble(refusalWords(reply.error));
+    else if (reply.value.state === "refused") onTrouble(`没发出去：${reply.value.error ? refusalWords(reply.value.error) : "服务没有收"}`);
     else { setOutcome(reply.value.state === "unconfirmed" ? "还没确认它收到" : "说给它了"); setOpen(false); setWords(""); }
   };
   return (
-    <div className="border-t border-border px-3 py-1.5">
+    <div className="border-t border-border px-3 py-[3px]">
       {open ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
         <input autoFocus readOnly={sending} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
-          className="h-[30px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          className="h-[28px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {sending ? <p role="status" className="flex-none text-label text-text-secondary">正在发</p>
           : words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
-      </form> : <div className="flex items-center gap-3">
+      </form> : <div className="flex min-h-[28px] items-center gap-3">
         <button type="button" onClick={() => { setOpen(true); setOutcome(null); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
         {outcome && <p role="status" className="text-label text-text-secondary">{outcome}</p>}
       </div>}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
     </div>
   );
 }
@@ -222,7 +229,7 @@ function PartView({ part, chosen, marked, disabled, onChoose }: { part: Part; ch
           const picked = chosen === option.label, chosenByKey = marked === option.label;
           return (
             <button key={option.label} type="button" disabled={disabled} aria-pressed={picked || chosenByKey} onClick={() => onChoose(option.label)}
-              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
+              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:aria-[pressed=false]:opacity-50 ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
               <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
               <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
               {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}

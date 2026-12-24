@@ -25,6 +25,8 @@ export interface Slots {
   pinned(): string[];
   /** The wrapper each card stands in: its height is what the line keeps. */
   slot(id: string): (element: HTMLElement | null) => void;
+  /** The keyboard goes to the card standing there. */
+  focus(id: string): void;
   /** The ids as they are to stand: one that was pressed stays where it was, the others fill the rest. */
   order(ids: string[]): string[];
   leave(id: string): void;
@@ -33,10 +35,13 @@ export interface Slots {
 /**
  * `present`: the ids there still is something about. `known`: they have been read. One that is pressed and leaves `present` gives its place to
  * a line, which says what `read` shows and not what was pressed: somebody else may have got there first, or it was taken back. One that comes
- * back unconfirmed is a card again, and what was remembered of its going is taken back (`onBack`).
+ * back unconfirmed is a card again, and what was remembered of its going is taken back (`onBack`). `replaced`: a newer one of the same thing
+ * is there, so one that nothing says was done leaves no line.
  */
-export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id: string, pressed: Below) => Seen, onDone: (id: string, below: Below) => void, onBack: (id: string) => void): Slots {
+export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id: string, pressed: Below) => Seen, onDone: (id: string, below: Below) => void, onBack: (id: string) => void, replaced: (id: string) => boolean = () => false): Slots {
   const pins = useRef(new Map<string, Pin>()), left = useRef(new Set<string>()), elements = useRef(new Map<string, HTMLElement>()), shown = useRef<string[]>([]);
+  // Pressed, and given way to a newer one before the answer came.
+  const dropped = useRef(new Map<string, Below>());
   const there = useRef(present);
   there.current = present;
   const [, setVersion] = useState(0), redraw = () => setVersion(value => value + 1);
@@ -47,6 +52,7 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
       if (present.has(id)) { pin.doneAt = null; pin.seen = unseen; continue; }
       // What shows it may be read a moment after it is gone.
       if (pin.seen === unseen) pin.seen = read(id, pin.below);
+      if (pin.seen === unseen && replaced(id)) { pins.current.delete(id); dropped.current.set(id, pin.below); continue; }
       pin.doneAt ??= Date.now();
     }
   }
@@ -63,7 +69,11 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
       pins.current.set(id, { line, below, height: elements.current.get(id)?.offsetHeight ?? 0, index: Math.max(0, at), doneAt: null, confirmed: false, seen: unseen, told: false });
       redraw();
     },
-    done(id) { const pin = pins.current.get(id); if (pin && !pin.confirmed) { pin.confirmed = true; pin.doneAt ??= Date.now(); redraw(); } },
+    done(id) {
+      const pin = pins.current.get(id), late = dropped.current.get(id);
+      if (pin && !pin.confirmed) { pin.confirmed = true; pin.doneAt ??= Date.now(); redraw(); }
+      else if (late) { dropped.current.delete(id); onDone(id, late); redraw(); }
+    },
     failed(id, refused) {
       if (!pins.current.has(id)) return;
       if (there.current.has(id) || !refused) pins.current.delete(id);
@@ -73,6 +83,7 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
     line: id => { const pin = pins.current.get(id); return !pin ? "" : pin.confirmed ? pin.line : pin.seen.line; },
     pinned: () => [...pins.current.keys()],
     slot: id => element => { if (element) elements.current.set(id, element); else elements.current.delete(id); },
+    focus: id => elements.current.get(id)?.querySelector<HTMLElement>("section")?.focus(),
     order(ids) {
       const all = ids.filter(id => !left.current.has(id) && !pins.current.has(id));
       for (const [id, pin] of [...pins.current].sort((a, b) => a[1].index - b[1].index)) all.splice(pin.index, 0, id);

@@ -17,7 +17,7 @@ import { useHeld } from "./today/held";
 import { progressOf, waitingId, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
-import { answeredHere, forget, remember, useCards, Waiting } from "./today/Waiting";
+import { agentOf, answeredHere, forget, remember, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList } from "./today/Stopped";
 import { useStops } from "./today/useStops";
@@ -90,7 +90,8 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const releasedSeen = (id: string, name: string) => released(id.split(":")[1]!) ? { line: `${name}接着做了`, below: { question: name, answer: "接着做了" } } : unseen;
   const back = (id: string) => forget(spaceId, id);
   const asks = useSlots(new Set(waiting.map(waitingId)), !!open, answeredSeen, keep, back);
-  const releases = useSlots(new Set(stops.map(stop => stop.id)), !!team, (id, { question }) => releasedSeen(id, question), keep, back);
+  const releases = useSlots(new Set(stops.map(stop => stop.id)), !!team, (id, { question }) => releasedSeen(id, question), keep, back,
+    id => stops.some(stop => stop.id !== id && stop.id.startsWith(agentOf(id))));
   const [among, region] = useHeld();
   const holding = asks.pinned().length + releases.pinned().length > 0;
   // Those the person can set going wait for them; the others are only said to stand.

@@ -13,8 +13,9 @@ interface Place { top: number; left: number; height: number }
 interface Seen { at: Map<Element, Place>; timer: ReturnType<typeof setTimeout> | undefined }
 const cards = new Map<HTMLElement, Seen>();
 
-// A card can stand still while what is in it moves: a line that arrives above the options, in a card with room to spare.
-const where = (card: HTMLElement) => new Map<Element, Place>([card, ...card.querySelectorAll("button, summary")].map(element => {
+// A card can stand still while what is in it moves: a line that arrives above the options, in a card with room to spare. What is not shown
+// has no place.
+const where = (card: HTMLElement) => new Map<Element, Place>([card, ...card.querySelectorAll("button, summary")].filter(element => element.getClientRects().length > 0).map(element => {
   const { top, left, height } = element.getBoundingClientRect();
   return [element, { top, left, height }];
 }));
@@ -31,7 +32,7 @@ function look(): void {
       return !!was && (Math.abs(is.top - was.top) >= far || Math.abs(is.left - was.left) >= far || Math.abs(is.height - was.height) >= far);
     });
     // One that is new is measured from here; the others keep where they were, so that small steps add up.
-    if (!moved) { for (const [element, is] of now) if (!seen.at.has(element)) seen.at.set(element, is); continue; }
+    if (!moved) { seen.at = new Map([...now].map(([element, is]) => [element, seen.at.get(element) ?? is])); continue; }
     seen.at = now;
     unsettle(card, seen);
   }

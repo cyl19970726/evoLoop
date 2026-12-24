@@ -40,7 +40,8 @@ export function useStops() {
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
     return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory),
-      state: !known || known.unread ? null : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
+      // Who may not speak to it is told nothing of what holds it, only who can set it going.
+      state: !known || known.unread ? null : !hold && mayRelease === false && known.gate?.causeState !== "unknown" ? "unpermitted" : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
   });
   /** Read to be over: the team says the agent is going on, or its reason read just now no longer holds it. */
   const released = (sessionId: string): boolean => {
