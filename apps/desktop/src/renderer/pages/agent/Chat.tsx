@@ -17,6 +17,7 @@ import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
+import { useStop } from "./useStop";
 import { Said } from "./Said";
 import { ChatContext, type ChatActions } from "./context";
 import { saidGoOn } from "./goOn";
@@ -119,6 +120,11 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
   const busy = view?.session === "working";
+  const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
+  const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
+  // Stopping is the same right as releasing: a decision on this Session.
+  const mayStop = useResource("me").data?.mayRelease === true;
+  const stoppedIds = [...byYou].join();
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
   const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end");
@@ -136,7 +142,7 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
     : <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
-    spaceId, me: space.actorId, offline, held: view?.session === "blocked", releasable: hold?.state === "ready",
+    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready",
     toggle: id => {
       const open = new Set(kept(name).open);
       // What a closed step held is let go: it is read again if it is opened again.
@@ -165,7 +171,7 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return who.roleId === roleId ? who : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, redraw, team, onOpenAgent]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, redraw, team, onOpenAgent, stoppedIds]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -210,7 +216,7 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} {...composer} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={busy && mayStop && !offline ? stopping : undefined} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </ChatContext.Provider>
   );

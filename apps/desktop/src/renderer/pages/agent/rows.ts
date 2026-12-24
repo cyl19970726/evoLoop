@@ -102,8 +102,10 @@ const stops: Record<string, Stopped> = {
 const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
 /** What stopped it in a few words, for when the service's sentence could not be read. */
 export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
-export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
+/** `byYou`: the person pressed "停下" on this Turn. */
+export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false): Stopped {
   const failure = turn.failure;
+  if (byYou && !failure && turn.state === "interrupted") return { title: "你让它停下了", next: "说一句，它就接着做。", retry: true };
   if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
   if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
   return stops[failure.category] ?? stops.native_failure!;
