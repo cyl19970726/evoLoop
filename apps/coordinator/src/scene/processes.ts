@@ -173,12 +173,18 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   if (!groups.length) return [];
   // This service itself is asked for as well: when not even that is told, the answer is worth nothing.
   const whereabouts = async (pids: number[]) => { const found = await homes([...pids, process.pid]); if (!found.has(process.pid)) throw new Unclear("where a process is at work is not told"); return found; };
-  const members = groups.flat().filter(pid => !all.get(pid)!.zombie), where = await whereabouts(members), missing = members.filter(pid => !where.has(pid));
-  if (missing.length) {
-    // Gone since, or not to be told this time. Those of another user never can be, and neither can some programs of the system's (on Linux those with more
-    // rights, like the one that looks after a login). One of these that hangs on nothing of ours is no command, or the undo would be kept away for good.
-    const still = [...await listProcesses(missing)].filter(([, what]) => !what.zombie && what.uid === process.getuid?.()).map(([pid]) => pid), again = await whereabouts(still);
-    for (const pid of still) { const cwd = again.get(pid); if (cwd) where.set(pid, cwd); else if (above(pid).length) throw new Unclear(`where process ${pid} is at work`); }
+  const members = groups.flat().filter(pid => !all.get(pid)!.zombie), where = await whereabouts(members);
+  for (let missing = members.filter(pid => !where.has(pid)), times = 1; missing.length; times++) {
+    // One that ended meanwhile has stopped, and one of another user can never be asked.
+    const still = [...await listProcesses(missing)].filter(([, what]) => !what.zombie && what.uid === process.getuid?.()).map(([pid]) => pid);
+    if (times > 3) {
+      // Some programs of the system's tell nobody (on Linux those with more rights, like the one that looks after a login). One that hangs on nothing of
+      // ours is no command, or it would keep the undo away for as long as it lives.
+      const ours = still.filter(pid => above(pid).length); if (ours.length) throw new Unclear(`where it is at work: ${ours.map(pid => `${nameOf(all.get(pid)!.args)} (${pid}, child of ${all.get(pid)!.ppid})`).join(", ")}`);
+      break;
+    }
+    const again = await whereabouts(still); for (const [pid, cwd] of again) if (pid !== process.pid) where.set(pid, cwd);
+    missing = still.filter(pid => !again.has(pid)); if (missing.length) await new Promise(done => setTimeout(done, 40));
   }
   const out: SceneRunning[] = [], services = await listServices(worktree, { ...options, terminalPids: [...terminals] }) ?? [];
   for (const group of groups) {

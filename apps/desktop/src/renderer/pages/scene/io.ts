@@ -5,7 +5,11 @@
 import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
+import type { PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
+import type { TerminalPush } from "../../../shared/terminal";
 import type { PickedElement } from "./pointed";
+
+export type { PreviewState };
 
 export interface Read<T> {
   /** Null: not read yet, or not to be had. Kept while it is read again. */
@@ -26,15 +30,14 @@ export interface Refused { message: string }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
 export interface TerminalInfo { id: string; title: string; state: "open" | "exited" }
-export type TerminalEvent =
-  /** What is on screen is from before: what follows starts over. */
-  | { kind: "reset" }
-  /** `replayed`: sent again from what the service kept (the first bytes after `ready`, contracts/terminal.ts), not new. */
-  | { kind: "data"; bytes: Uint8Array; replayed: boolean }
-  | { kind: "state"; state: "connecting" | "open" | "lost" | "exited"; code?: number };
+/** As the main process sends it (shared/terminal.ts). */
+export type TerminalEvent = TerminalPush;
 export interface Terminals {
-  list(): Promise<TerminalInfo[] | Refused>;
+  /** `off`: the service opens none for this Session, and why, in its words. */
+  list(): Promise<TerminalInfo[] | Refused | { off: string }>;
   open(command?: string): Promise<{ id: string } | Refused>;
+  /** What closing would end besides the shell. */
+  running(id: string): Promise<Array<{ pid: number; name: string }> | Refused>;
   close(id: string): Promise<Refused | null>;
   /** Watching attaches; leaving detaches and closes nothing. */
   watch(id: string, listener: (event: TerminalEvent) => void): () => void;
@@ -42,17 +45,17 @@ export interface Terminals {
   resize(id: string, cols: number, rows: number): void;
 }
 
-export interface Rect { x: number; y: number; width: number; height: number }
-export interface PreviewState { port: number | null; path: string; title: string; state: "loading" | "ready" | "failed"; message: string | null }
+export type Rect = PreviewRect;
 export interface Preview {
   /** Puts the native view over `rect`; `width` null: as wide as the rectangle. */
   show(input: { port: number; rect: Rect; width: number | null }): void;
-  hide(): void;
+  /** Answered when the view is gone. */
+  hide(): Promise<void> | void;
   go(input: { port: number; path: string }): void;
   back(): void;
   reload(): void;
-  /** A picture of the view, which is then out of the way. Null: there is nothing to take one of. */
-  still(): Promise<{ image: string; width: number; height: number } | null>;
+  /** A picture of the view, which stays until hidden. Null: there is nothing to take one of. */
+  still(): Promise<PreviewStill | null>;
   /** What is at this place of the page the picture was taken of. */
   at(point: { x: number; y: number }): Promise<PickedElement | null>;
   live(): void;
@@ -63,7 +66,8 @@ export interface SceneIO {
   useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
-  undo(input: { turnId: string; expectedTree: string; include: string[] }): Promise<{ undoId: string; tree: string; files: number } | Refused>;
+  /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */
+  undo(input: { turnId: string; expectedTree: string; include: string[]; exclude?: string[] }): Promise<{ undoId: string; tree: string; files: number } | (Refused & { noExclude?: boolean })>;
   restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
   pullRequest(): Promise<Refused | null>;
   openExternal(url: string): void;

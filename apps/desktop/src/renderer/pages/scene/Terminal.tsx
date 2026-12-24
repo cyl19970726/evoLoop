@@ -16,12 +16,16 @@ import { plain } from "./plain";
 import { pointedFromTerminal, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
+import { pasteable } from "./paste";
 
 /** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
 
 interface Line { at: number; text: string }
 const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
+
+/** As long as the main process refuses typing after a loss. */
+const quietMs = 1000;
 
 function Output({ props, command, again }: { props: SceneProps; command: SceneCommand; again: (() => void) | null }) {
   const io = useIO();
@@ -109,7 +113,14 @@ function coloured(screen: object): void {
 
 function Screen({ terminals, terminal, picked, typed, open }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void }) {
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<{ state: string; code?: number }>({ state: "connecting" });
+  const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
+  // How the command it was opened for ended, and what the network did to something typed.
+  const [ran, setRan] = useState<number | null>(null);
+  const [lost, setLost] = useState<{ maybe: boolean } | null>(null);
+  // After something was lost, what is typed at once is thrown away too, until a pause; and the line the shell is on may hold part of it.
+  const [shut, setShut] = useState(false);
+  const [half, setHalf] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ picked, typed, open });
   latest.current = { picked, typed, open };
@@ -132,28 +143,51 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       screen.registerLinkProvider(linksOn(screen, url => latest.current.open(url)));
       fit.fit();
       // What was kept is sent again with the questions programs once asked in it. The screen answers them as it reads; those answers are not
-      // the person's, and nothing goes to the shell until it has read all of it.
-      let replaying = 0;
-      screen.onData(data => { if (!replaying) terminals.input(id, data); });
+      // the person's and are held back until it has read all of it. What the person types, pastes or composes meanwhile goes through: the
+      // screen marks it so, just before it hands it over. Without the mark (another version of it) everything is held back, as the answers must be.
+      let replaying = 0, byHand = false;
+      (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
+      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
+      // The same second the main process waits for: every key within it starts it again.
+      let closed: ReturnType<typeof setTimeout> | undefined;
+      const close = () => { clearTimeout(closed); setShut(true); closed = setTimeout(() => { closed = undefined; setShut(false); }, quietMs); };
       const off = terminals.watch(id, event => {
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);
         else if (event.kind === "reset") screen.reset();
-        else setState({ state: event.state, ...event.code === undefined ? {} : { code: event.code } });
+        else if (event.kind === "command") setRan(event.code);
+        // What is thrown away afterwards surely did not go; that does not settle what may have got there before it.
+        else if (event.kind === "unsent") { setLost(before => ({ maybe: event.maybe || !!before?.maybe })); close(); }
+        else if (event.kind === "halfLine") setHalf(true);
+        else if (event.kind === "slow") setSlow(event.waiting);
+        else setState(event);
       });
       terminals.resize(id, screen.cols, screen.rows);
       screen.onResize(size => terminals.resize(id, size.cols, size.rows));
       const released = () => { if (screen.hasSelection() && screen.getSelection().trim()) latest.current.picked(screen.getSelection()); };
       element.addEventListener("pointerup", released);
       // A key or a paste here is for the shell: the person has gone on. By the key itself, since the screen also sends things nobody typed.
-      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) latest.current.typed(); };
-      const pasted = () => latest.current.typed();
+      // While it takes nothing, a key only starts the second again. Enter and Ctrl-C leave the shell on a line of its own.
+      const goneOn = () => { if (closed) return close(), false; setLost(null); return true; };
+      const pressed = (event: KeyboardEvent) => {
+        if (event.metaKey || ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+        if (goneOn() && (event.key === "Enter" && !event.isComposing || event.ctrlKey && event.key.toLowerCase() === "c")) setHalf(false);
+        latest.current.typed();
+      };
+      // The screen would hand on the clipboard as it is: taken here, ahead of its own listeners, and cleaned first.
+      const pasted = (event: ClipboardEvent) => {
+        event.preventDefault(); event.stopPropagation();
+        goneOn(); latest.current.typed();
+        const text = pasteable(event.clipboardData?.getData("text/plain") ?? "");
+        if (text) screen.paste(text);
+      };
       element.addEventListener("keydown", pressed, true);
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
       observer.observe(element);
       screen.focus();
       leave = () => {
+        clearTimeout(closed);
         off(); observer.disconnect(); screen.dispose();
         element.removeEventListener("pointerup", released); element.removeEventListener("keydown", pressed, true); element.removeEventListener("paste", pasted, true);
       };
@@ -163,7 +197,13 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   return (
     <>
       {state.state === "lost" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">连接断了，正在接回</p>}
-      {state.state === "exited" && <p role="status" className="flex-none px-4 py-1 text-label text-text-secondary">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}</p>}
+      {state.state === "elsewhere" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">这个终端在别处打开了，这里不再跟着走。切走再切回来，就接回这里。</p>}
+      {state.state === "exited" ? <p role="status" className="flex-none px-4 py-1 text-small">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}{state.reason ? `：${state.reason}` : ""}</p>
+        : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
+        : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
+      {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
+      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。"}{shut && "现在打不进去，停一秒再打。"}</p>}
+      {half && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">这一行可能不完整，看一眼再按回车。</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
@@ -189,12 +229,17 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
 
+  // Why none can be opened here. Not yet known until the list has been answered once, and nothing is offered before that.
+  const [off, setOff] = useState<string | null | undefined>(undefined);
+
   const list = useRef(terminals);
   list.current = terminals;
   const relist = useCallback(async () => {
     const result = await list.current?.list();
     if (!result) return;
-    if (refused(result)) setTrouble(result.message); else setMine(result);
+    if (refused(result)) return setTrouble(result.message);
+    setOff("off" in result ? result.off : null);
+    setMine("off" in result ? [] : result);
   }, []);
   useEffect(() => { void relist(); }, [relist, read.data]);
 
@@ -215,12 +260,23 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
     setShown(now => ({ ...now, terminal: result.id }));
     await relist();
   };
+  // What closing would end with it is said before; with nothing inside it closes at once.
+  const [closing, setClosing] = useState<{ id: string; said: string } | null>(null);
+  const askToClose = async (id: string) => {
+    const found = await terminals?.running(id);
+    if (!found) return;
+    if (refused(found)) return setClosing({ id, said: `读不到里面还有什么在跑（${found.message}）。关掉会一起停。` });
+    if (!found.length) return close(id);
+    setClosing({ id, said: `里面还在跑：${found.map(item => `${item.name}（进程 ${item.pid}）`).join("、")}。关掉会一起停。` });
+  };
   const close = async (id: string) => {
+    setClosing(null);
     const result = await terminals?.close(id);
     if (result) setTrouble(result.message);
     setShown(now => ({ ...now, terminal: null }));
     await relist();
   };
+  const can = off === null ? terminals : null;
   const caption = (text: string) => <h3 className="px-2.5 pb-1.5 pt-3 text-label text-text-secondary">{text}</h3>;
 
   return (
@@ -232,7 +288,8 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
           note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
         {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
         {!commands.length && !services.length && <p className="px-2.5 text-label text-text-secondary">{read.data?.unavailable ?? read.error ?? (read.data ? "还没跑过命令" : "正在读…")}</p>}
-        {terminals && <>
+        {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
+        {can && <>
           {caption("你开的")}
           {mine.map((item, index) => <Entry key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} dot={item.state === "open" ? "bg-done" : "bg-line-strong"}
             note={item.state === "open" ? "开着" : "已经结束"} onClick={() => setShown(now => ({ ...now, terminal: item.id }))} />)}
@@ -241,15 +298,20 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {trouble && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble}</p>}
-        {command && <Output props={props} command={command} again={terminals && rerunnable(command.command) ? () => void open(command.command) : null} />}
-        {terminals && terminal ? (
+        {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
+        {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
               <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
               <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
-              <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void close(terminal.id)} />
+              <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void askToClose(terminal.id)} />
             </div>
-            <Screen key={terminal.id} terminals={terminals} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
+            {closing?.id === terminal.id && <div role="group" aria-label="关掉终端前" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+              <p className="min-w-0 flex-1 basis-60 text-small">{closing.said}</p>
+              <Button variant="primary" size="compact" onClick={() => void close(terminal.id)}>关掉</Button>
+              <Button variant="ghost" size="compact" onClick={() => setClosing(null)}>不关</Button>
+            </div>}
+            <Screen key={terminal.id} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
