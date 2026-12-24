@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { at, chatOf, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -312,4 +313,27 @@ test("a team agent's Session is only read, and the PR tab of an own one", { skip
   await made.getByText("PR #12").waitFor();
   await made.getByRole("button", { name: "打开" }).click();
   assert.deepEqual(await calls(made, "openExternal"), [["https://example.test/pr/12"]]);
+});
+
+test("in the application: the scene is read through the bridge, and the writes go out as the service takes them", { skip, timeout: 120_000 }, async t => {
+  const session = { projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "登录页修一下", mode: "branch_new",
+    repository: { id: "r", name: "示例仓库" }, branch: "fix/login-mobile", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null, firstMessage: null,
+    activity: "idle", waitingYou: false, changes: { files: 1, added: 2, removed: 2 }, pullRequest: null, createdAt: at(0), lastAt: at(0), version: 1 };
+  const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), clock: "2026-01-01T09:00:00Z",
+    sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
+    resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session]) } });
+  await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
+  await page.getByText("检查通过").waitFor();
+  const wanted = (await sent("scene.read")).map(input => input.read);
+  assert.deepEqual([wanted.some(read => read.name === "changes" && read.range === "turn"), wanted.some(read => read.name === "processes")], [true, true]);
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await page.getByRole("button", { name: "恢复" }).click();
+  await page.getByRole("button", { name: "撤销本轮" }).waitFor();
+  await page.getByRole("button", { name: "提交并创建 PR" }).click();
+  const [undo] = await sent("scene.undo"), [restore] = await sent("scene.restore"), [pr] = await sent("own.pullRequest");
+  const shape = (input: Record<string, unknown>) => ({ ...input, operationId: /^[0-9a-f-]{36}$/.test(String(input.operationId)), spaceId: undefined });
+  assert.deepEqual(shape(undo), { spaceId: undefined, sessionId: uuid(801), operationId: true, turnId: "turn-1", expectedTree: "a".repeat(40), include: [] });
+  assert.deepEqual(shape(restore), { spaceId: undefined, sessionId: uuid(801), undoId: "u1", operationId: true, expectedTree: "after" });
+  assert.deepEqual(shape(pr), { spaceId: undefined, id: uuid(601), operationId: true });
 });

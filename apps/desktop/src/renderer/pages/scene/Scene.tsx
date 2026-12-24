@@ -5,5 +5,5 @@ import { SceneIOProvider } from "./io";
 import { SceneView } from "./SceneView";
 
 export function Scene(props: SceneProps) {
-  return <SceneIOProvider value={useBridgeIO(props.own)}><SceneView {...props} /></SceneIOProvider>;
+  return <SceneIOProvider value={useBridgeIO(props.sessionId, props.own)}><SceneView {...props} /></SceneIOProvider>;
 }
