@@ -82,6 +82,8 @@ export const sources: Record<ResourceName, Source> = {
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },
   stages: { read: from(() => "/stages") },
   milestones: { read: readMilestones },
+  // A service from before it has no such path: `HTTP_404`.
+  goalMap: { read: from(() => "/goal-map") },
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   me: { read: readMe },
@@ -106,16 +108,17 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
   // A stop, a release and an answer are each reported only as something of the Session's.
   const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
-  if (event.kind === "decision.changed") return [...stale({ name: "decisions" }), ...session(event.sessionId)];
+  if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
   if (event.kind === "session.state") return session(event.sessionId);
   const { objectId: id, revision: version } = event;
   switch (event.objectType) {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
-    case "task": return stale({ name: "task", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" });
+    // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
+    case "task": return stale({ name: "task", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
-    case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" })];
-    case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" });
-    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" })];
+    case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
+    case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
+    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];

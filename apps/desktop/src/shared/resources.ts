@@ -11,6 +11,7 @@ import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/sessio
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
+import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
 
 export interface OpenWork {
@@ -44,6 +45,8 @@ export interface ResourceTypes {
   stages: Stage[];
   /** Every stage with the count of its Tasks; the service gives them all at once. */
   milestones: StageProjection;
+  /** Goals, stages and every Task with where it stands. The sidebar counts from it and 目标与任务 is drawn from it. */
+  goalMap: GoalMap;
   openWork: OpenWork;
   closings: DayClosings;
   role: RoleRecord;
@@ -64,7 +67,7 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
 export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];

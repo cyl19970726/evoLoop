@@ -30,6 +30,7 @@ const team = useResource("team");             // 团队里的智能体
 | `tasks`、`documents` | 一页 100 | `nextCursor` 不为空 |
 | `goals` | 500 | `nextCursor` 不为空 |
 | `stages`、`milestones` | 全部 | — |
+| `goalMap`：目标、阶段、每件任务归哪和停在哪（`GET …/goal-map`） | 由服务定 | `truncated` |
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
 | `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
 
@@ -225,10 +226,10 @@ apps/desktop/
   scripts/       build.mjs 构建，look.ts 对着假服务开一遍并截图；
                  stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，measure.ts 量快慢，
                  hour.ts 放一小时再回来，away.ts 量关着窗的开销，
-                 cost.ts 量多一条连接的开销；package.mjs 打包
+                 goals.ts 对着假服务走一遍目标与任务，cost.ts 量多一条连接的开销；package.mjs 打包
 ```
 
-加一页：`pages/` 写页面，`shell/Shell.tsx` 放进去，`shell/places.ts` 加一行。侧栏只列做好的页。
+加一页：`pages/` 写页面，`shell/Shell.tsx` 放进去，`shell/places.ts` 加一行。侧栏只列做好的页。从一页点进任务页，`Place` 里的 `from` 记着从哪来，页头的返回按它回去。没有东西可显示时用 `pages/ReadState.tsx`：服务没有这个接口（`HTTP_404`）写“服务版本旧”，没有权限、找不到、离线、没读到各有一句。
 
 ## 10. 怎样测试
 

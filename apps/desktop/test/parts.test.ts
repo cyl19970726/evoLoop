@@ -35,8 +35,8 @@ test("every kind of object the service reports makes something stale that a page
   const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`];
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
-    task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "milestones:", "decisions:"],
-    role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [...of(1), "team:"],
+    task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
+    role: [`role:${uuid(1)}`, "team:", "decisions:", "goalMap:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [...of(1), "team:"],
     message: of(2), direct_input: of(2), run: of(2), seat: [`seat:${uuid(1)}`, "team:"],
   });
   // Words said to a seat that change are reported as something of its Session's, naming the seat.
