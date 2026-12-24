@@ -157,6 +157,10 @@ export async function fakeService(port = 0): Promise<FakeService> {
       return failing ? answer(failing.status, { code: failing.code, message: "测试里让它失败。" }) : answer(200, { principal: who, capabilities: {} });
     }
     const [, id, path = ""] = /^\/api\/projects\/([^/]+)(\/.*)?$/.exec(url.pathname) ?? [];
+    if (req.method === "DELETE") {
+      const reply = service.routes?.("DELETE", path, null) ?? { status: 404, body: { statusCode: 404, message: `Route DELETE:${url.pathname} not found` } };
+      return void res.writeHead(reply.status, { "content-type": "application/json" }).end(JSON.stringify(reply.body));
+    }
     if (req.method === "POST") {
       const parts: Buffer[] = [];
       for await (const part of req) parts.push(part as Buffer);

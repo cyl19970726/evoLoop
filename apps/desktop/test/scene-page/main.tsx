@@ -28,14 +28,21 @@ const io: SceneIO = {
     return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
-  undo: async input => { note("undo", input); const refusal = (window as any).h.refuseUndo; return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 }; },
+  undo: async input => {
+    note("undo", input);
+    const refusal = (window as any).h.refuseUndo;
+    // A service from before files could be left out refuses the field itself.
+    if ((window as any).h.noExclude && input.exclude?.length) return { message: "输入不符合当前接口合同。", noExclude: true };
+    return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 };
+  },
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); return null; },
   openExternal: url => note("openExternal", url),
   useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
   terminals: given.noTerminals ? null : {
-    list: async () => [...terminals],
+    list: async () => given.terminalsOff ? { off: given.terminalsOff } : [...terminals],
     open: async command => { const id = `t${terminals.length + 1}`; terminals.push({ id, title: `终端 ${terminals.length + 1}`, state: "open" }); note("terminal.open", command ?? null); return { id }; },
+    running: async () => given.running ?? [],
     close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },
     watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode(given.replay ?? "$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ "), replayed: !!given.replay }); return () => { note("terminal.leave", id); watching.delete(id); }; },
     input: (id, data) => note("terminal.input", id, data),

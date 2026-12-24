@@ -1,0 +1,428 @@
+import { createHash } from "node:crypto";
+import { watch, type FSWatcher } from "node:fs";
+import { readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
+import { DomainError } from "@evoloop/contracts/ports";
+import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
+import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
+import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
+import type { Step } from "./doings.js";
+import { checkOf, innerCommand } from "./checks.js";
+import { Unclear, leftRunning, listServices } from "./processes.js";
+import { diffFiles, listTree } from "./read.js";
+import { unlistedWords } from "./walk.js";
+import type { TurnStarts } from "./runtime.js";
+import { Shadow, type Snapshot } from "./shadow.js";
+import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
+import { plan, planTurn, RESTORE_MS, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
+
+/** An own Session's working tree and what its branch is compared with. */
+export interface OwnScene { worktree: string; base: string }
+export interface SceneDeps {
+  /** Where the private copies are kept: outside every repository. */
+  root: string;
+  session(projectId: string, sessionId: string): Promise<{ cwd: string } | null>;
+  /** From memory, because it is asked before every start of a Turn. Null: not a Session the owner opened, or one without a working tree. */
+  own(projectId: string, sessionId: string): OwnScene | null;
+  isOwner(projectId: string, actorId: string): Promise<boolean>;
+  canWrite(): boolean;
+  /** The one admission for starting a Turn; null while somebody else holds it. */
+  lock(projectId: string, sessionId: string): (() => void) | null;
+  /** Work is open in this Session, also what this process has not seen start. `unknown`: nobody can say whether it still runs. */
+  busy(projectId: string, sessionId: string): Promise<"working" | "unknown" | null>;
+  /** Another open Session works in the same directory. */
+  shared(projectId: string, sessionId: string, cwd: string): Promise<boolean>;
+  /** The latest Turn of a team Session as its runtime reported it. */
+  turnDiff(principal: Principal, projectId: string, sessionId: string): Promise<{ files: TurnDiffFile[]; truncated: boolean } | { reason: string }>;
+  commands(principal: Principal, projectId: string, sessionId: string): Promise<SceneCommand[]>;
+  /** The shells of this Session's open terminals. */
+  terminalPids?(sessionId: string): number[];
+  redact(text: string): string;
+  now(): string;
+  note(words: string): void;
+}
+export type SceneChanged = { projectId: string; sessionId: string; what: Array<"changes" | "files" | "processes"> };
+interface Place { worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
+  /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
+  stuck: { since: number; times: number; why: string } | null;
+  /** Why it could not be told last time whether something of the agent's still runs. */
+  unclear: string | null }
+interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; comparing: boolean; again: boolean; last: number; rest: number; seen: string | null; services: string | null }
+
+const LOOK_MS = 30 * 60_000, SETTLE_MS = 300, SPACE_MS = 1_000, SERVICES_MS = 10_000, IDLE_COPY_MS = 24 * 60 * 60_000;
+/** How long a start waits for an undo that was cut off, and how long that may keep a Session from working. */
+const FINISH_MS = 4_000, STUCK_MS = 30_000, STUCK_TIMES = 3;
+/** After this long somebody who was told "not known" is told to look again. */
+const AGAIN_MS = 2_500;
+const NO_REPOSITORY = "这个会话的工作目录不是一个 Git 工作树，看不了改动";
+const stateOf = (now: Snapshot) => `${now.tree} ${now.head} ${now.branch} ${JSON.stringify(now.unsaved)}`;
+const stuckWords = (why: string) => `上一次撤销还没收完（${why}）。收完之前不开新的一轮，会自动再试`;
+const words = (error: unknown) => error instanceof Error ? error.message.slice(0, 200) : "unknown";
+
+export class SceneService implements TurnStarts {
+  private readonly places = new Map<string, Place>();
+  private readonly looks = new Map<string, Look>();
+  private readonly listeners = new Set<(event: SceneChanged) => void>();
+  private poll: NodeJS.Timeout | null = null;
+  constructor(private readonly deps: SceneDeps) {}
+
+  // --- what the runtimes and the other parts of the service call ---
+
+  own(projectId: string, sessionId: string): boolean { return this.deps.own(projectId, sessionId) !== null; }
+  async before(projectId: string, sessionId: string, operationId: string): Promise<void> {
+    const own = this.deps.own(projectId, sessionId);
+    if (!own || !this.deps.canWrite()) return;
+    const place = this.place(own.worktree);
+    // Files half undone when the service stopped are put right before anybody works on them: two would write at the same time otherwise.
+    let timer: NodeJS.Timeout | undefined;
+    if (!place.journal.settled) await Promise.race([this.settle(place), new Promise<void>(done => { timer = setTimeout(done, FINISH_MS); })]); clearTimeout(timer);
+    if (!place.journal.settled) throw new RuntimeLocalBusyError("turn/start", "上一次撤销还没收完，收完就开始");
+    try {
+      await place.marks.begin(operationId);
+    } catch (error) { this.deps.note(`the start of a Turn was not copied: ${words(error)}`); }
+  }
+  /** Finishes an undo that was cut off. A disk that is full or a file that takes no writing may pass; after a while the Session goes on without it. */
+  private async settle(place: Place): Promise<void> {
+    if (place.journal.settled) return;
+    const { stuck } = place, letGo = !!stuck && stuck.times >= STUCK_TIMES && Date.now() - stuck.since > STUCK_MS;
+    try { await place.marks.serial(() => place.journal.finish(letGo)); place.stuck = null; if (letGo) this.deps.note(`an undo was left unfinished: ${stuck.why}`); }
+    catch (error) {
+      const now = place.stuck ?? { since: Date.now(), times: 0, why: "" }; place.stuck = { ...now, times: now.times + 1, why: words(error) };
+      this.deps.note(`an undo that was cut off is still open: ${words(error)}`);
+    }
+  }
+  after(projectId: string, sessionId: string, operationId: string, turnId: string): void { void this.ownPlace(projectId, sessionId)?.marks.bound(operationId, turnId).then(() => this.emit(projectId, sessionId, ["changes"])); }
+  notStarted(projectId: string, sessionId: string, operationId: string): void { void this.ownPlace(projectId, sessionId)?.marks.dropped(operationId); }
+  /** A Turn of any Session as the runtime reports it. */
+  onTurn(projectId: string, sessionId: string, turnId: string, running: boolean): void {
+    const place = this.ownPlace(projectId, sessionId);
+    if (!place) return;
+    if (running) place.marks.seen(turnId); else void place.marks.ended(turnId).then(() => this.emit(projectId, sessionId, ["changes", "files"]));
+  }
+  /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
+  onStep(projectId: string, sessionId: string, step: Omit<Step, "at">): void { this.ownPlace(projectId, sessionId)?.marks.doings.step({ ...step, at: Date.now() }); }
+  onFiles(projectId: string, sessionId: string, turnId: string, paths: string[]): void { this.ownPlace(projectId, sessionId)?.marks.doings.files(turnId, paths, Date.now()); }
+  /** A command of any Session ended. A check is kept with the working tree it ran on. */
+  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null): void {
+    this.emit(projectId, sessionId, ["processes"]);
+    const place = this.ownPlace(projectId, sessionId), inner = innerCommand(command), check = exitCode === null ? null : checkOf(inner, exitCode);
+    if (!place || !check) return;
+    void place.marks.serial(async () => {
+      // Which tree it ran on, not a copy of it.
+      const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(inner), passed: check.passed }));
+    }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
+  }
+  /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
+  async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> { await this.ownPlace(projectId, sessionId)?.marks.terminal(terminalId, active); }
+  /** Reads a new working tree once, so that its first Turn does not have to. Never throws. */
+  async warm(worktree: string): Promise<void> {
+    if (!this.deps.canWrite()) return;
+    try { const place = this.place(worktree); await place.marks.serial(() => place.marks.copy()); } catch (error) { this.deps.note(`a working tree was not read beforehand: ${words(error)}`); }
+  }
+  /** The Session has ended: its copies go at once. */
+  async forget(worktree: string): Promise<void> {
+    const place = this.place(worktree); this.places.delete(worktree);
+    await place.marks.serial(() => place.shadow.remove()).catch(error => this.deps.note(`copies were not removed: ${words(error)}`));
+  }
+  /** The latest check of an own Session; null when there is none on record. */
+  async latestCheck(projectId: string, sessionId: string): Promise<SceneCheck | null> {
+    const place = this.ownPlace(projectId, sessionId);
+    if (!place || !this.deps.canWrite()) return null;
+    try {
+      const ref = (await place.shadow.refs("refs/check")).at(0);
+      if (!ref) return null;
+      const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
+      const now = await place.shadow.look(view => view.snapshot());
+      return { ...saved, staleSinceChange: now.tree !== tree };
+    } catch (error) { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; }
+  }
+  /** What listens on a port from inside the Session's working directory. */
+  async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
+    const cwd = this.deps.own(projectId, sessionId)?.worktree ?? (await this.deps.session(projectId, sessionId))?.cwd;
+    return cwd ? await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }) ?? [] : [];
+  }
+  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId)).some(service => service.port === port); }
+  /** A runtime went away: how its Turns ended is not known unless it says so later. */
+  runtimeLost(): void { for (const place of this.places.values()) place.marks.lost(); }
+  /** Uncommitted changes and the tree they were counted on, for the dialog that ends a Session and for lists. */
+  async uncommitted(worktree: string): Promise<{ tree: string; files: number; added: number; removed: number }> {
+    const place = this.place(worktree); await place.marks.serial(async () => undefined);
+    return place.shadow.look(async view => { const now = await view.snapshot(), all = await diffFiles(view, await this.headTree(place, now), now.tree); return { tree: now.tree, files: all.total, added: all.added, removed: all.removed }; });
+  }
+
+  // --- reads ---
+
+  async changes(principal: Principal, projectId: string, sessionId: string, range: SceneRange): Promise<SceneChanges> {
+    const { cwd, own } = await this.see(principal, projectId, sessionId), asOf = this.deps.now();
+    const nothing = (unavailable: string, undo: SceneUndo = { available: false, reason: unavailable, restore: null }): SceneChanges => ({ range, base: null, branch: null, files: [], truncated: false, asOf, tree: null, unavailable, undo });
+    const place = await this.repository(cwd);
+    if (!place) return nothing(NO_REPOSITORY);
+    // After what is being written now: the end of a Turn, or an undo.
+    if (own) await this.settle(place); const turn = own ? await place.marks.serial(() => place.marks.latest()) : null;
+    return place.shadow.look(async view => {
+      const now = await view.snapshot();
+      this.look(projectId, sessionId, place, now);
+      const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
+      const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
+      if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
+      if (range === "branch") {
+        const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);
+        const from = name && now.head ? (await place.shadow.theirs(["merge-base", now.head, name], { answers: [0, 1, 128] })).text.trim() : "";
+        if (!from) return { ...base, base: name, files: [], truncated: false, unavailable: "找不到这条分支是从哪里开始的" };
+        const { files, truncated } = await diffFiles(view, (await place.shadow.theirs(["rev-parse", `${from}^{tree}`])).text.trim(), now.tree);
+        return { ...base, base: name, files, truncated };
+      }
+      if (!own) {
+        const shared = await this.deps.shared(projectId, sessionId, cwd), diff = await this.deps.turnDiff(principal, projectId, sessionId);
+        return "reason" in diff ? { ...base, base: null, files: [], truncated: false, unavailable: shared ? "有几个会话共用这个目录，分不清这一轮是谁改的" : diff.reason } : { ...base, base: null, ...diff };
+      }
+      const start = turn && startOf(turn), end = turn && endOf(turn);
+      if (!start) return { ...base, base: null, files: [], truncated: false, unavailable: turn ? "这一轮开始前没存成，说不出它改了什么" : "还没有跑过一轮" };
+      if (!end && !place.marks.running()) return { ...base, base: null, files: [], truncated: false, unavailable: "这一轮中途断过，结束时的样子没存到，说不出它改了什么" };
+      const to = end?.tree ?? now.tree;
+      // What has been undone is no longer a change of this Turn.
+      const left = state.undone ? new Set((await view.changes(start.tree, to)).map(c => c.path).filter(path => !state.undone!.has(path))) : undefined;
+      const { files, truncated } = await diffFiles(view, start.tree, to, left);
+      return { ...base, base: null, files, truncated };
+    });
+  }
+  async tree(principal: Principal, projectId: string, sessionId: string, path: string): Promise<SceneTree> {
+    const { cwd } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
+    if (!place) return listTree(cwd, path, null);
+    const changed = await place.shadow.look(async view => {
+      const now = await view.snapshot(); this.look(projectId, sessionId, place, now);
+      return new Map((await view.changes(await this.headTree(place, now), now.tree)).map(c => [c.path, !c.before ? "added" : !c.after ? "deleted" : "modified"] as [string, SceneTreeEntry["change"]]));
+    });
+    return listTree(cwd, path, changed);
+  }
+  async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
+    const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.deps.shared(projectId, sessionId, cwd);
+    this.look(projectId, sessionId, null, null);
+    const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId)]);
+    return { commands, services: services ?? [], check, asOf: this.deps.now(), unavailable: shared ? "有几个会话共用这个目录，分不清是谁开的" : services === null ? "这台机器上查不到谁在监听端口（没有 lsof）" : null };
+  }
+
+  // --- undo ---
+
+  async undo(principal: Principal, projectId: string, sessionId: string, request: SceneUndoRequest): Promise<SceneUndone> {
+    return this.alone(principal, projectId, sessionId, async (place, own) => {
+      const same = (await place.journal.list()).find(record => record.operationId === request.operationId);
+      if (same) {
+        if (same.kind !== "undo" || same.turnId !== request.turnId) throw new DomainError("OPERATION_REUSED", "这个操作编号已经用在另一件事上了");
+        return { undoId: same.operationId, undone: same.changes.map(c => c.path), kept: same.kept, ...same.excluded?.length ? { excluded: same.excluded } : {}, tree: same.result };
+      }
+      const turn = await place.marks.latest(), now = await this.unchanged(place, request.expectedTree), state = await this.undoState(projectId, sessionId, own, place, place.shadow, turn, now);
+      if (!turn || turn.turnId !== request.turnId) throw new DomainError("SCENE_CHANGED", "已经不是最近的一轮了，请重新看一遍");
+      if (!state.undo.available) throw new DomainError("UNDO_UNAVAILABLE", state.undo.reason);
+      const mixed = new Set(state.plan!.kept.filter(k => k.why === "mixed").map(k => k.path));
+      if (request.include?.some(path => !mixed.has(path))) throw new DomainError("INVALID_COMMAND", "点名要退的文件不在分不清的那几个里");
+      const offered = new Set(state.undo.paths), named = new Set(request.include);
+      if (request.exclude?.some(path => named.has(path))) throw new DomainError("INVALID_COMMAND", "同一个文件不能又要退又要留");
+      if (request.exclude?.some(path => !offered.has(path))) throw new DomainError("INVALID_COMMAND", "点名要留的文件不在会退的那几个里");
+      const todo = named.size || request.exclude?.length ? await planTurn(place.shadow, turn, now, request.include, request.exclude) : state.plan!;
+      if (todo.excluded.some(path => named.has(path))) throw new DomainError("INVALID_COMMAND", "改了名的文件，新旧两个名字要一起退或者一起留");
+      if (!todo.changes.length) throw new DomainError(todo.excluded.length ? "INVALID_COMMAND" : "UNDO_UNAVAILABLE", todo.excluded.length ? "要退的文件全勾掉了，没有可以退的" : "没有可以退的改动");
+      await place.journal.perform({ ...todo, kind: "undo", operationId: request.operationId, turnOperationId: turn.operationId, turnId: request.turnId, at: this.deps.now(), done: false });
+      return { undoId: request.operationId, undone: todo.changes.map(c => c.path), kept: todo.kept, ...todo.excluded.length ? { excluded: todo.excluded } : {}, tree: todo.result };
+    });
+  }
+  async restore(principal: Principal, projectId: string, sessionId: string, undoId: string, request: SceneRestoreRequest): Promise<SceneRestored> {
+    return this.alone(principal, projectId, sessionId, async place => {
+      const all = await place.journal.list(), same = all.find(record => record.operationId === request.operationId);
+      if (same) {
+        if (same.kind !== "restore" || same.of !== undoId) throw new DomainError("OPERATION_REUSED", "这个操作编号已经用在另一件事上了");
+        return { restored: same.changes.map(c => c.path), tree: same.result };
+      }
+      const last = all.find(record => record.operationId === undoId && record.kind === "undo");
+      if (!last || Date.now() - Date.parse(last.at) > RESTORE_MS) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经过了 7 天，或者没有这次撤销，拿不回来了");
+      if (all.some(record => record.kind === "restore" && record.of === undoId)) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经恢复过了");
+      const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
+      const { reason } = busy ? { reason: null } : await this.atWork(projectId, sessionId, place); if (reason) throw new DomainError("UNDO_UNAVAILABLE", reason);
+      if (busy) throw new DomainError("UNDO_UNAVAILABLE", busy === "working" ? "这一轮还在跑，停下来以后才能恢复" : "服务还没核清这一轮停没停，核清以后才能恢复");
+      const now = await this.unchanged(place, request.expectedTree), without = new Set([...now.altered, ...now.unsaved.map(file => file.path)]);
+      const back = await plan(place.shadow, last.result, last.changes.filter(c => !without.has(c.path)), now.tree);
+      if (!back.changes.length) throw new DomainError("UNDO_UNAVAILABLE", "撤销以后同样的地方都又改过了，没有可以恢复的");
+      await place.journal.perform({ now: now.tree, moved: [], excluded: [], result: back.result, changes: back.changes, kept: [...back.later.map(path => ({ path, why: "later" as const })), ...last.changes.filter(c => without.has(c.path)).map(({ path }) => ({ path, why: "unsaved" as const }))], kind: "restore", of: undoId,
+        operationId: request.operationId, turnOperationId: last.turnOperationId, turnId: last.turnId, at: this.deps.now(), done: false });
+      return { restored: back.changes.map(c => c.path), tree: back.result };
+    });
+  }
+  /** Holds the admission for a Turn's start from the first look to the last file, so that none starts in between. */
+  private async alone<T>(principal: Principal, projectId: string, sessionId: string, work: (place: Place, own: OwnScene) => Promise<T>): Promise<T> {
+    const { own } = await this.see(principal, projectId, sessionId);
+    if (!own || !await this.deps.isOwner(projectId, principal.actorId)) throw new DomainError("FORBIDDEN", "只有项目所有者能撤销，而且只能在自己开的会话里");
+    if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "这个服务现在不能写，稍后再试");
+    const release = this.deps.lock(projectId, sessionId);
+    if (!release) throw new DomainError("SESSION_INPUT_BUSY", "这个会话正在开始新的一轮，停下来以后再撤销");
+    try {
+      const place = this.place(own.worktree);
+      await this.settle(place);
+      if (place.stuck) throw new DomainError("UNDO_UNAVAILABLE", stuckWords(place.stuck.why));
+      return await place.marks.serial(() => work(place, own));
+    } finally { release(); this.emit(projectId, sessionId, ["changes", "files"]); }
+  }
+  private async unchanged(place: Place, expected: string): Promise<Snapshot> {
+    const now = await place.marks.copy();
+    if (now.tree !== expected) throw new DomainError("SCENE_CHANGED", "看过之后文件又变了，请重新看一遍");
+    return now;
+  }
+  /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
+  private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
+    let all: SceneRunning[]; const settling = place.marks.doings.settling(Date.now());
+    try {
+      all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
+      if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
+      place.unclear = null;
+    } catch (error) {
+      // Not known is not the same as nothing: said as such, and looked at again.
+      const why = words(error); if (place.unclear !== why && !settling) this.deps.note(`what still runs could not be told: ${why}`); place.unclear = why;
+      this.lookAgain(projectId, sessionId);
+      return { services: [], reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看" };
+    }
+    const others = all.filter(one => one.port === null), names = others.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、");
+    return { services: all.filter(one => one.port !== null), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
+  }
+  private readonly again = new Map<string, NodeJS.Timeout>();
+  /** Tells whoever has the page open to read it once more. */
+  private lookAgain(projectId: string, sessionId: string): void {
+    const key = `${projectId} ${sessionId}`; if (this.again.has(key)) return;
+    this.again.set(key, setTimeout(() => { this.again.delete(key); this.emit(projectId, sessionId, ["changes"]); }, AGAIN_MS).unref());
+  }
+  private async undoState(projectId: string, sessionId: string, own: OwnScene | null, place: Place, shadow: Shadow, turn: TurnRecord | null, now: Snapshot): Promise<{ undo: SceneUndo; plan: Plan | null; undone: Set<string> | null }> {
+    const no = (reason: string, last?: UndoRecord) => ({ undo: { available: false as const, reason, restore: last ? { undoId: last.operationId, at: last.at, files: last.changes.length } : null }, plan: null, undone: last ? new Set(last.changes.map(c => c.path)) : null });
+    if (!own) return no("只有自己开的会话能撤销");
+    if (!turn) return no("还没有跑过一轮");
+    if (place.stuck) return no(stuckWords(place.stuck.why));
+    const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
+    if (busy) return no(busy === "working" ? "这一轮还在跑，停下来以后才能撤销" : "服务还没核清这一轮停没停，核清以后才能撤销");
+    const start = startOf(turn), end = endOf(turn);
+    if (!start) return no("这一轮开始前没存成，退不回去");
+    if (!end || !turn.turnId) return no("这一轮中途断过，结束时的样子没存到，退不回去");
+    const last = (await place.journal.list()).filter(record => record.turnOperationId === turn.operationId).at(-1);
+    if (last?.kind === "undo") return no("这一轮已经撤销了", last);
+    if (now.head !== start.head || now.branch !== start.branch || turn.marks.some(mark => mark.head !== start.head)) return no("这一轮已经提交过，或者换了分支，不能再撤销");
+    const todo = await planTurn(shadow, turn, now);
+    if (!todo.changes.length && !todo.kept.length) return no("这一轮没有改文件");
+    const { services, reason } = await this.atWork(projectId, sessionId, place); if (reason) return no(reason);
+    if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no(todo.unlisted ? `${unlistedWords(todo.unlisted)}。这一轮没有能退的` : "这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的");
+    return { undo: { available: true, turnId: turn.turnId, files: todo.changes.length, paths: todo.changes.map(c => c.path), kept: todo.kept, running: services, ...todo.moved.length ? { moved: todo.moved } : {}, ...todo.unlisted ? { unlisted: unlistedWords(todo.unlisted) } : {} }, plan: todo, undone: null };
+  }
+
+  // --- places ---
+
+  private ownPlace(projectId: string, sessionId: string): Place | null { const own = this.deps.own(projectId, sessionId); return own ? this.place(own.worktree) : null; }
+  private place(worktree: string): Place {
+    let place = this.places.get(worktree);
+    if (!place) {
+      const dir = join(this.deps.root, createHash("sha256").update(worktree).digest("hex").slice(0, 32)), shadow = new Shadow(worktree, dir);
+      place = { worktree, dir, shadow, marks: new TurnMarks(shadow, { now: this.deps.now, note: this.deps.note }), journal: new UndoJournal(shadow), stuck: null, unclear: null };
+      this.places.set(worktree, place);
+    }
+    return place;
+  }
+  /** Null: not the top of a Git working tree. */
+  private async repository(cwd: string): Promise<Place | null> {
+    if (!this.deps.canWrite()) throw new DomainError("RUNTIME_UNAVAILABLE", "这个服务现在不能写，稍后再看改动");
+    const top = await new Shadow(cwd, this.deps.root).theirs(["rev-parse", "--path-format=absolute", "--show-toplevel"], { answers: [0, 128] }).catch(() => null), real = await realpath(cwd).catch(() => null);
+    if (!top || top.code !== 0 || !real || await realpath(top.text.trim()) !== real) return null;
+    return this.place(cwd);
+  }
+  private async headTree(place: Place, now: Snapshot): Promise<string> {
+    return now.head ? (await place.shadow.theirs(["rev-parse", `${now.head}^{tree}`])).text.trim() : (await place.shadow.run(["mktree"], { input: "" })).text.trim();
+  }
+  private async see(principal: Principal, projectId: string, sessionId: string): Promise<{ cwd: string; own: OwnScene | null }> {
+    if (!hasPermission(principal, projectId, "session") || !mayAccessSession(principal, projectId, sessionId)) throw new DomainError("FORBIDDEN", "看会话现场需要这个会话的权限");
+    const session = await this.deps.session(projectId, sessionId), own = this.deps.own(projectId, sessionId);
+    if (!session) throw new DomainError("NOT_FOUND", "没有这个会话");
+    return { cwd: own?.worktree ?? session.cwd, own };
+  }
+  /** Copies nobody needs: their working tree is gone, or they were made for a look at a Session without Turns of its own. */
+  async sweep(): Promise<void> {
+    for (const name of await readdir(this.deps.root).catch(() => [])) {
+      const dir = join(this.deps.root, name);
+      if (name.endsWith(".gone")) { await rm(dir, { recursive: true, force: true }); continue; }
+      const worktree = await readFile(join(dir, "worktree"), "utf8").catch(() => null);
+      if (worktree === null) continue;
+      const there = await stat(worktree).then(() => true, () => false), place = this.place(worktree);
+      if (there) await place.marks.serial(async () => { if (place.journal.settled) await place.journal.expire(Date.now()); }).catch(() => undefined);
+      if (there && ((await place.shadow.refs("refs/turns/").catch(() => [null])).length || Date.now() - (await stat(dir)).mtimeMs < IDLE_COPY_MS)) continue;
+      await this.forget(worktree);
+    }
+  }
+  /** Undos the last run of the service left half done. */
+  async resume(): Promise<void> {
+    for (const name of await readdir(this.deps.root).catch(() => [])) {
+      const worktree = await readFile(join(this.deps.root, name, "worktree"), "utf8").catch(() => null);
+      if (worktree === null || !await stat(worktree).then(() => true, () => false)) continue;
+      await this.settle(this.place(worktree));
+    }
+  }
+
+  // --- telling clients to read again ---
+
+  subscribe(listener: (event: SceneChanged) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  /** Only while somebody looks: a client that never read this scene has nothing to read again. */
+  private emit(projectId: string, sessionId: string, what: SceneChanged["what"]): void {
+    if (Date.now() - (this.looks.get(`${projectId}:${sessionId}`)?.at ?? 0) > LOOK_MS) return;
+    for (const listener of [...this.listeners]) listener({ projectId, sessionId, what });
+  }
+  /** Somebody read this scene: its working tree is watched for a while. Nobody looking, nothing watched. */
+  private look(projectId: string, sessionId: string, place: Place | null, now: Snapshot | null): void {
+    const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, comparing: false, again: false, last: 0, rest: SPACE_MS, seen: null, services: null };
+    look.at = Date.now(); this.looks.set(key, look);
+    if (now) look.seen = stateOf(now); // What the reader has: a change after it is news.
+    if (place && !look.watcher) {
+      look.place = place;
+      try {
+        look.watcher = watch(place.worktree, { recursive: true, persistent: false }, () => this.stir(look));
+        look.watcher.on("error", () => { look.watcher?.close(); look.watcher = null; });
+      } catch { look.watcher = null; }
+    }
+    if (!this.poll) { this.poll = setInterval(() => void this.rounds(), SERVICES_MS); this.poll.unref(); }
+  }
+  private stir(look: Look): void {
+    if (!this.listeners.size) return;
+    // It may have been written after the comparison under way read the file.
+    if (look.comparing) { look.again = true; return; }
+    if (look.timer) return;
+    // After things have settled, and not again at once: a build writes thousands of files.
+    look.timer = setTimeout(() => {
+      look.timer = null; look.comparing = true; look.again = false;
+      void this.compare(look).finally(() => { look.comparing = false; if (look.again && this.looks.get(`${look.projectId}:${look.sessionId}`) === look) this.stir(look); });
+    }, Math.max(SETTLE_MS, look.last + look.rest - Date.now())); look.timer.unref();
+  }
+  private async compare(look: Look): Promise<void> {
+    if (!look.place || !this.deps.canWrite()) return;
+    const place = look.place, from = Date.now(), now = await place.marks.serial(async () => undefined).then(() => place.shadow.look(view => view.snapshot())).catch(() => null);
+    // A tree that takes long to read is read less often.
+    look.last = Date.now(); look.rest = Math.max(SPACE_MS, 5 * (look.last - from));
+    if (!now) return;
+    const seen = stateOf(now);
+    // Ignored files, or a file written with what it had: nothing to read again.
+    if (seen !== look.seen) { look.seen = seen; this.emit(look.projectId, look.sessionId, ["changes", "files"]); }
+  }
+  private async rounds(): Promise<void> {
+    for (const [key, look] of this.looks) {
+      if (Date.now() - look.at > LOOK_MS) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); this.looks.delete(key); continue; }
+      if (!this.listeners.size) continue;
+      const cwd = look.place?.worktree ?? this.deps.own(look.projectId, look.sessionId)?.worktree;
+      // A commit changes no file in the working tree.
+      if (look.place) this.stir(look);
+      const services = cwd ? await listServices(cwd).catch(() => null) : null;
+      if (!services) continue;
+      const seen = JSON.stringify(services.map(s => [s.pid, s.port]));
+      if (look.services !== null && look.services !== seen) this.emit(look.projectId, look.sessionId, ["processes"]);
+      look.services = seen;
+    }
+    if (!this.looks.size && this.poll) { clearInterval(this.poll); this.poll = null; }
+  }
+  close(): void {
+    if (this.poll) clearInterval(this.poll); this.poll = null;
+    for (const timer of this.again.values()) clearTimeout(timer); this.again.clear();
+    for (const look of this.looks.values()) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); }
+    this.looks.clear(); this.listeners.clear();
+  }
+}

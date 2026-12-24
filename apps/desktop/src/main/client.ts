@@ -157,7 +157,7 @@ export class Client {
   }
   stop(): void { if (this.tidying) clearInterval(this.tidying); this.tidying = null; for (const id of [...this.checks.keys()]) this.uncheck(id); for (const id of [...this.live.keys()]) this.closeSpace(id); }
   /** The computer woke up: no connection from before is trusted. */
-  woke(): void { for (const { engine, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had") engine.link.retry(); }
+  woke(): void { for (const { engine, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had") { engine.dropTerminals(); engine.link.retry(); } }
   /**
    * "Try again" by the person: with a locked keychain that means asking the keychain again, with a project that could not be opened, opening it
    * again. False: there is no such project here.
@@ -450,6 +450,7 @@ export class Client {
     else if (topic.kind === "chat") watcher.leave = space.engine.watchChat(topic.target, send);
     else if (topic.kind === "scene") watcher.leave = space.engine.watchScene(topic.sessionId, send);
     else if (topic.kind === "preview") watcher.leave = this.deps.preview?.watch(spaceId, topic.sessionId, send) ?? null;
+    else if (topic.kind === "terminal") watcher.leave = space.engine.watchTerminal(topic.sessionId, topic.id, send);
     else watcher.leave = space.engine.watchOperations(send);
   }
   private publishApp(): void { const view = this.view(); for (const { topic, send } of this.watchers.values()) if (topic.kind === "app") send(view); }
