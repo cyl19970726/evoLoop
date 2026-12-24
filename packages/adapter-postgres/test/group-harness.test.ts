@@ -422,3 +422,14 @@ test("send gate: stored incoming text of a project left out of `keep` is deleted
   assert.ok(await PgGroupOutbound.pruneLeftoverIncoming(pool, "2026-11-15T00:00:00.000Z", []) >= 1);
   assert.equal(await old(), 0, "without an enabled entry: deleted after the default retention");
 });
+
+test("takeovers: one marked RECORD_ONLY (seen while the harness only recorded) is left out of what may be told, and is never waiting for a notice", async () => {
+  const turn = await turnOf(await settledTurn(2)); await observe(turn, []);
+  await takeovers.recordTakeovers([detected(turn, "3001"), detected(turn, "3002")]);
+  const recorded = takeoverId(p, groups[2]!, "3001"), told = takeoverId(p, groups[2]!, "3002");
+  await takeovers.markNotice(recorded, { refusal: "RECORD_ONLY", at: new Date().toISOString() });
+  assert.deepEqual((await takeovers.takeoversAwaitingNotice()).map(t => t.takeoverId).filter(id => id === recorded || id === told), [told]);
+  const open = (filter: { told?: boolean }) => takeovers.takeovers({ sessionId: sessions[2], state: "open", ...filter }).then(list => list.map(t => t.takeoverId).sort());
+  assert.deepEqual(await open({}), [recorded, told].sort(), "the ledger and the read routes still see both");
+  assert.deepEqual(await open({ told: true }), [told], "a Turn's context sees only the one that may be told");
+});

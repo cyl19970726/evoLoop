@@ -9,7 +9,7 @@ export const TURN_CONTEXT_LIMIT = 3500;
 export interface HarnessContextStore {
   sessionGroup(sessionId: string): Promise<SessionGroup | null>;
   practices(filter: { forGroup?: string | undefined; limit?: number | undefined }): Promise<Practice[]>;
-  takeovers(filter: { sessionId?: string | undefined; state?: "open" | "answered" | undefined; limit?: number | undefined }): Promise<Takeover[]>;
+  takeovers(filter: { sessionId?: string | undefined; state?: "open" | "answered" | undefined; limit?: number | undefined; told?: boolean | undefined }): Promise<Takeover[]>;
 }
 /** Lines later blocks add for one group (reminders), within the same budget. */
 export type ExtraLines = (entry: GroupHarnessEntry, group: SessionGroup) => Promise<string[]>;
@@ -28,7 +28,8 @@ export async function withHarnessContext(base: string | null, target: { projectI
   // No room: nothing is taken, so a reminder is not marked delivered without being shown.
   if (budget < 200) return base;
   const [practices, openTakeovers, lines] = await Promise.all([store.practices({ forGroup: group.groupId, limit: 100 }),
-    store.takeovers({ sessionId: target.sessionId, state: "open", limit: 50 }), extra ? extra(entry, group) : Promise.resolve([])]);
+    // Takeovers recorded while the harness only recorded are kept for the ledger and never put to the group assistant, also after it acts.
+    store.takeovers({ sessionId: target.sessionId, state: "open", limit: 50, told: true }), extra ? extra(entry, group) : Promise.resolve([])]);
   const harness = groupContext({ groupLabel: group.label, groupId: group.groupId, practices, openTakeovers: [...openTakeovers].reverse(), extra: lines, budget });
   if (!harness) return base;
   return base ? `${base}\n${harness}` : harness;

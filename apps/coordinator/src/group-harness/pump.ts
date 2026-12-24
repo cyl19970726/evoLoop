@@ -117,6 +117,8 @@ export class GroupHarnessPump {
   private busy: Promise<void> | null = null;
   private readonly readFailures = new Map<string, number>();
   private readonly prunedAt = new Map<string, number>();
+  /** Each project's retention in the last configuration that could be read: kept while the configuration is invalid (until a restart). */
+  private readonly retention = new Map<string, number>();
   /** The round in which this process first saw a project enabled with nothing observed yet: its start until a Turn is observed. */
   private readonly firstSeen = new Map<string, string>();
   constructor(private readonly deps: GroupHarnessDeps, private readonly pollMs = 15_000) {}
@@ -132,10 +134,16 @@ export class GroupHarnessPump {
     let entries: GroupHarnessEntry[];
     try { entries = await this.deps.entries(); }
     catch (error) {
-      // An invalid configuration turns the harness off; what it stored is still cleared on time.
-      try { await this.pruneLeftovers([]); } catch (pruneError) { this.deps.onError(pruneError, "incoming retention"); }
+      // An invalid configuration turns the harness off; what it stored is still cleared on time: a project by the retention its last readable
+      // configuration gave, any other after the default.
+      try {
+        for (const [projectId, days] of this.retention) await this.pruneProject(projectId, days);
+        await this.pruneLeftovers([...this.retention.keys()]);
+      } catch (pruneError) { this.deps.onError(pruneError, "incoming retention"); }
       throw error;
     }
+    this.retention.clear();
+    for (const entry of entries) if (entry.enabled) this.retention.set(entry.projectId, entry.incomingRetentionDays);
     try { await this.pruneLeftovers(entries.filter(entry => entry.enabled).map(entry => entry.projectId)); }
     catch (error) { this.deps.onError(error, "incoming retention"); }
     for (const entry of entries) {
@@ -160,11 +168,14 @@ export class GroupHarnessPump {
 
   /** At most hourly: delete the stored group messages older than the entry keeps them. */
   async pruneIncoming(entry: GroupHarnessEntry): Promise<void> {
-    const prune = this.deps.incoming?.(entry.projectId).pruneIncoming;
+    await this.pruneProject(entry.projectId, entry.incomingRetentionDays);
+  }
+  private async pruneProject(projectId: string, days: number): Promise<void> {
+    const prune = this.deps.incoming?.(projectId).pruneIncoming;
     const now = Date.parse(this.deps.now());
-    if (!prune || now - (this.prunedAt.get(entry.projectId) ?? -Infinity) < 3_600_000) return;
-    this.prunedAt.set(entry.projectId, now);
-    await this.deps.incoming!(entry.projectId).pruneIncoming!(new Date(now - entry.incomingRetentionDays * 86_400_000).toISOString());
+    if (!prune || now - (this.prunedAt.get(projectId) ?? -Infinity) < 3_600_000) return;
+    this.prunedAt.set(projectId, now);
+    await this.deps.incoming!(projectId).pruneIncoming!(new Date(now - days * 86_400_000).toISOString());
   }
 
   /**
@@ -240,8 +251,15 @@ export class GroupHarnessPump {
 
   /** Tell the group assistant of each new takeover once, with ids fixed by the takeover; a refusal is kept and not retried. */
   async noticeTakeovers(entry: GroupHarnessEntry): Promise<void> {
-    if (!acts(entry) || !this.deps.takeovers || !this.deps.post) return;
+    if (!this.deps.takeovers) return;
     const store = this.deps.takeovers(entry.projectId);
+    // Recording: every takeover still waiting is marked never to be told. One whose mark failed when its Turn was observed is marked here, a
+    // later round, so it never turns into a notice once the project acts.
+    if (!acts(entry)) {
+      for (const takeover of await store.takeoversAwaitingNotice()) await store.markNotice(takeover.takeoverId, { refusal: "RECORD_ONLY", at: this.deps.now() });
+      return;
+    }
+    if (!this.deps.post) return;
     for (const takeover of await store.takeoversAwaitingNotice()) {
       if (!this.deps.canWrite()) return;
       const messageId = stableUuid("group-takeover-notice", entry.projectId, takeover.takeoverId, "message");

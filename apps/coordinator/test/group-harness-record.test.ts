@@ -70,7 +70,7 @@ test("an enabled entry only records by default: every Turn is kept, nothing is a
   assert.deepEqual(h.observed, [["t1", true]], "observed and recorded, as a quiet Turn: its rejection counts on the card without asking for a Task");
   assert.deepEqual(h.noticed, [["k-1-0", "RECORD_ONLY"]], "its takeover is kept for the ledger and marked never to be told");
   assert.deepEqual(h.applied, [0], "its order failure counts and can never reach a reminder");
-  assert.deepEqual(h.acted, [], "no defect Task, no takeover notice, no reminder, no daily list, nothing posted");
+  assert.deepEqual(h.acted, ["takeoversAwaitingNotice"], "no defect Task, no reminder, no daily list, nothing posted: only the takeovers still waiting are looked at, to be marked");
 
   config.entry = entry({ mode: "act" });
   h.addTurn("t2");
@@ -109,5 +109,56 @@ test("stored incoming text of a project without an enabled entry is cleared hour
   assert.deepEqual(calls, [["2026-12-10T11:00:00.000Z", [projectId]]], "14 days; a recording entry keeps its own retention, a disabled one does not; once an hour");
   now = "2026-12-24T12:00:01.000Z"; broken = true;
   await pump.tick();
-  assert.deepEqual(calls[1], ["2026-12-10T12:00:01.000Z", []], "an invalid configuration: every project's stored text is cleared after 14 days");
+  assert.deepEqual(calls[1], ["2026-12-10T12:00:01.000Z", [projectId]],
+    "an invalid configuration: a project the last readable configuration enabled keeps its own retention; any other is cleared after 14 days");
+});
+
+test("from record to act: takeovers recorded while recording never reach the group assistant, not even when their mark failed at first", async () => {
+  const recorded: Array<{ takeoverId: string; noticeRefusal: string | null }> = [{ takeoverId: "k-old", noticeRefusal: null }];
+  let failMark = true;
+  const config = { entry: entry() };
+  const pump = new GroupHarnessPump({
+    canWrite: () => true, entries: async () => [config.entry], now: () => "2026-12-24T11:00:00.000Z", onError: () => {},
+    store: () => ({ unobservedTurns: async () => [], recordObservation: async () => true, cardsAwaitingTask: async () => [], markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] }),
+    items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
+    takeovers: () => ({
+      recordTakeovers: async () => [],
+      takeoversAwaitingNotice: async () => recorded.filter(t => t.noticeRefusal === null) as Takeover[],
+      markNotice: async (id, result) => {
+        if (failMark) throw new Error("connection reset");
+        recorded.find(t => t.takeoverId === id)!.noticeRefusal = "refusal" in result ? result.refusal : null;
+      },
+    }),
+    post: async () => { throw new Error("nothing is posted"); },
+  });
+  await pump.tick();
+  assert.equal(recorded[0]!.noticeRefusal, null, "the mark failed: still waiting");
+  failMark = false;
+  await pump.tick();
+  assert.equal(recorded[0]!.noticeRefusal, "RECORD_ONLY", "a later round marks it, while still recording");
+  config.entry = entry({ mode: "act" });
+  await pump.tick();   // acting now: nothing is waiting, so nothing is posted (post would throw)
+  // The next Turn's context asks only for takeovers that may be told.
+  const asked: unknown[] = [];
+  const store: HarnessContextStore = { sessionGroup: async () => ({ groupId, label: "一号群", state: "active", sessionActorId: "assistant" }), practices: async () => [],
+    takeovers: async filter => { asked.push(filter); return []; } };
+  await withHarnessContext(null, { projectId, sessionId: "s-1" }, [config.entry], store);
+  assert.deepEqual(asked, [{ sessionId: "s-1", state: "open", limit: 50, told: true }]);
+});
+
+test("while the configuration cannot be read, a project keeps the retention its last readable configuration gave", async () => {
+  const pruned: Array<[string, string]> = [];
+  let broken = false, now = "2026-12-24T11:00:00.000Z";
+  const pump = new GroupHarnessPump({
+    canWrite: () => true, now: () => now, onError: () => {},
+    entries: async () => { if (broken) throw new Error("invalid"); return [entry({ incomingRetentionDays: 30 })]; },
+    store: () => ({ unobservedTurns: async () => [], recordObservation: async () => true, cardsAwaitingTask: async () => [], markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] }),
+    items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
+    incoming: project => ({ recordIncoming: async () => {}, pruneIncoming: async before => { pruned.push([project, before]); return 0; } }),
+    pruneLeftoverIncoming: async () => 0,
+  });
+  await pump.tick();
+  now = "2026-12-24T12:00:01.000Z"; broken = true;
+  await pump.tick();
+  assert.deepEqual(pruned, [[projectId, "2026-11-24T11:00:00.000Z"], [projectId, "2026-11-24T12:00:01.000Z"]], "30 days, also while the configuration is invalid");
 });

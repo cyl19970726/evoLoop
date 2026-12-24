@@ -367,13 +367,24 @@ test("at the deadline the whole send command stops, not only /bin/sh: a program 
     const child = Number(await readFile(join(directory, "child"), "utf8"));
     await settled(100);
     assert.equal(alive(child), false, "the started program is stopped with sh");
-    // One that ignores SIGTERM: killed after the grace period.
-    const stubborn = await runGroupSendCommand(`sh -c 'trap "" TERM; echo $$ > "$0"; sleep 30' "${directory}/stubborn" & wait`,
+    // One that ignores SIGTERM and has sent its output elsewhere (so sh ends at once): the run ends only after it was killed, so a CLI that
+    // exits right after can never leave it running.
+    const stubborn = await runGroupSendCommand(`sh -c 'trap "" TERM; echo $$ > "$0"; sleep 30' "${directory}/stubborn" >/dev/null 2>&1 & wait`,
       { conversationId: "c", groupId: "g" }, "x", 300, 200);
     assert.equal(stubborn.timedOut, true);
-    await settled(400);
     const pid = Number((await readFile(join(directory, "stubborn"), "utf8")).trim());
     assert.ok(pid > 0);
-    assert.equal(alive(pid), false, "a program that ignores SIGTERM is killed after the grace period");
+    await settled(50);
+    assert.equal(alive(pid), false, "a program that ignores SIGTERM is killed before the run ends");
+    // This CLI stopped (SIGHUP here; SIGTERM and SIGINT alike) while the command runs: the group is stopped with it, and the run is uncertain.
+    const running = runGroupSendCommand(`sleep 30 & echo $! > "${directory}/hup"; wait`, { conversationId: "c", groupId: "g" }, "x", 60_000, 200);
+    await settled(200);
+    process.emit("SIGHUP", "SIGHUP");
+    const hup = await running;
+    assert.deepEqual([hup.timedOut, hup.interrupted], [true, "SIGHUP"]);
+    assert.match(hup.detail!, /收到 SIGHUP/);
+    await settled(50);
+    assert.equal(alive(Number(await readFile(join(directory, "hup"), "utf8"))), false, "the send program is stopped with the CLI");
+    assert.equal(process.listenerCount("SIGHUP"), 0, "its signal handlers are gone once the run ended");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -284,10 +284,13 @@ export class PgGroupTakeovers {
     const r = await this.pool.query(`${TAKEOVER_SELECT} WHERE t.project_id=$1 AND t.takeover_id=$2`, [this.projectId, id]);
     return r.rows[0] ? takeoverOf(r.rows[0]) : null;
   }
-  async takeovers(filter: { groupId?: string | undefined; sessionId?: string | undefined; state?: "open" | "answered" | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<Takeover[]> {
+  /** `told`: only takeovers the group assistant may be asked about, leaving out those recorded while the harness only recorded (RECORD_ONLY). */
+  async takeovers(filter: { groupId?: string | undefined; sessionId?: string | undefined; state?: "open" | "answered" | undefined; since?: string | undefined; limit?: number | undefined;
+    told?: boolean | undefined } = {}): Promise<Takeover[]> {
     const r = await this.pool.query(`${TAKEOVER_SELECT} WHERE t.project_id=$1 AND ($2::uuid IS NULL OR t.group_id=$2) AND ($3::uuid IS NULL OR t.session_id=$3)
-      AND ($4::text IS NULL OR t.state=$4) AND ($5::timestamptz IS NULL OR t.observed_at>=$5) ORDER BY t.observed_at DESC, t.takeover_id LIMIT $6`,
-      [this.projectId, filter.groupId ?? null, filter.sessionId ?? null, filter.state ?? null, filter.since ?? null, filter.limit ?? 100]);
+      AND ($4::text IS NULL OR t.state=$4) AND ($5::timestamptz IS NULL OR t.observed_at>=$5) AND (NOT $7::boolean OR t.notice_refusal IS DISTINCT FROM 'RECORD_ONLY')
+      ORDER BY t.observed_at DESC, t.takeover_id LIMIT $6`,
+      [this.projectId, filter.groupId ?? null, filter.sessionId ?? null, filter.state ?? null, filter.since ?? null, filter.limit ?? 100, filter.told === true]);
     return r.rows.map(takeoverOf);
   }
   /** Open takeovers whose notice to the group assistant was neither posted nor refused yet. */
