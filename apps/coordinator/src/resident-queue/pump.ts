@@ -72,7 +72,9 @@ export class ResidentQueuePump {
         // A held provider starts nothing: the entry stays queued with no saved result and is claimed afresh after the release.
         if(error instanceof DomainError&&error.code==='PROVIDER_HELD')return;
         // The entry still waits for its prerequisite's next handover, or its Session's recovery gate is busy; others may go on.
-        if(error instanceof DomainError&&(error.code==='QUEUE_DEPENDENCY_NOT_YET'||error.code==='QUEUE_CLAIM_NOT_YET'))continue;
+        if(error instanceof DomainError&&(error.code==='QUEUE_DEPENDENCY_NOT_YET'||error.code==='QUEUE_CLAIM_NOT_YET'||error.code==='CAPABILITY_UNTRIED'))continue;
+        // Its Session lacks what the Task needs: the entry stays, and goes on by itself once a new trial finds it.
+        if(error instanceof DomainError&&error.code==='CAPABILITY_LACKING'){this.deps.onError(error,queue.projectId);continue;}
         throw error;
       }
       if(result.status==="rejected"&&!["QUEUE_NOT_ADOPTED","VERSION_CONFLICT","ENTRY_UNAVAILABLE"].includes(result.code))

@@ -95,7 +95,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
   const chip = "selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label transition-colors duration-150 hover:bg-selected";
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="目标与任务" actions={map && <>
+      <PageHead title="目标与任务" wraps actions={map && <>
         <span ref={setStuckAt} className="mr-1.5 flex empty:hidden" />
         <button type="button" aria-pressed={!onlyOpen} onClick={() => change({ onlyOpen: false })} className={chip}>全部{count && <span className="font-normal tabular-nums text-muted-foreground">{count.all}</span>}</button>
         <button type="button" aria-pressed={onlyOpen} onClick={() => change({ onlyOpen: true })} className={`${chip} ml-1.5`}>只看没落地的{count && <span className="font-normal tabular-nums text-muted-foreground">{count.open}</span>}</button>

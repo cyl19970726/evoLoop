@@ -71,6 +71,7 @@ import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-mana
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
+import { recordSeatSender, registerTaskOriginRoutes } from "./group-harness/origin-routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import { registerGoalMapRoutes } from "./goal-map/routes.js";
 import { registerCapabilityRoutes } from "./capability-trial/routes.js";
@@ -257,6 +258,13 @@ export async function buildServer(options: {
   decisionRequestsWaitingAt?: (projectId: string, principal: Principal, query: DecisionRequestsWaitingQuery) => Promise<DecisionRequestsWaitingAt | null>;
   /** Called after a command was applied, so a background loop can act on it now instead of at its next poll. Must not throw. */
   onCommandApplied?: (command: Command, principal: Principal) => void;
+  /**
+   * Called after a command was applied, before the answer: records the caller's Session for a sent message and the origin of a created task
+   * (docs/architecture/group-assistant-harness.md §5.7). A failure is logged and never fails the command.
+   */
+  recordCommandOrigin?: (command: Command, principal: Principal, headers: import("node:http").IncomingHttpHeaders) => Promise<void>;
+  /** The task-origin read and set routes (§5.7). */
+  taskOrigins?: (projectId: string) => import("./group-harness/origin-routes.js").TaskOriginStore;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
   /** 群助手, adding a group in a few lines (group-add/routes.ts). */
@@ -544,6 +552,10 @@ export async function buildServer(options: {
       ? await options.manualStop!.execute(who(request.principal),command)
       : await options.service.execute(who(request.principal), command, bypassedStaffingChecks, undefined, undefined, true);
     if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
+    if (result.status === "applied" && options.recordCommandOrigin) {
+      try { await options.recordCommandOrigin(command, who(request.principal), request.headers); }
+      catch (error) { request.log.warn({ code: "TASK_ORIGIN_NOT_RECORDED", err: error instanceof Error ? error.message.slice(0, 200) : String(error) }, "origin not recorded"); }
+    }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
@@ -912,7 +924,9 @@ export async function buildServer(options: {
     ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
-  if (options.seats) registerSeatRoutes(app, options.seats);
+  if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
+    ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
+    : undefined);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
@@ -1159,6 +1173,7 @@ export async function buildServer(options: {
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
   if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
+  if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);

@@ -6,7 +6,7 @@ import { DraftBox, writeDraft } from "../../data/draft";
 import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 
 export const checking = "还没确认收到，正在核对。";
@@ -94,8 +94,13 @@ export function usePress(key: string, shown: (said: string[]) => boolean, back: 
 export function useSay(key: string, target: ChatTarget | null) {
   const { id: spaceId } = useSpace();
   const [kept, keep] = useKept(key), [taken, take] = useKept(takenFor(key));
+  // Said before and asked to be said again: the record of it goes first, and these words go out once it has.
+  const [anew, setAnew] = useState<{ key: string; words: string } | null>(null);
   const [wrong, setWrong] = useState<{ key: string; words: string } | null>(null);
+  // The answer was lost, and the client can send the very same operation once more.
+  const [again, setAgain] = useState<string | null>(null);
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
+    setAgain(standing.state === "pending" && standing.again ? kept!.operationId : null);
     const fate = heard(key, kept, standing, keep, take);
     if (fate === "refused" && standing.state === "refused") setWrong({ key, words: refusalWords(standing.error) });
     else if (fate === "unsure") setWrong({ key, words: "发出去没有不清楚，到对话里看一眼" });
@@ -106,9 +111,23 @@ export function useSay(key: string, target: ChatTarget | null) {
     const why = await sayOnce(key, words, kept, keep, operationId => ask("chat.send", { spaceId, target, content: words, operationId }));
     if (why) setWrong({ key, words: refusalWords(why) });
   }, [target, kept, key, keep, spaceId]);
+  useEffect(() => {
+    if (!anew || anew.key !== key || taken !== null || kept !== null) return;
+    setAnew(null);
+    void send(anew.words);
+  }, [anew, key, taken, kept, send]);
+  /** Nobody may have acted on it: the person says it once more. */
+  const repeat = (words: string) => { sayAnew(key); take(null); setAnew({ key, words }); };
   // Said before this window was opened: the record of it says so.
   const state = taken ? "told" as const : taken === undefined ? "reading" as const : sayState(key, kept);
-  return { state, trouble: wrong?.key === key ? wrong.words : null, send };
+  const resend = !kept || again !== kept.operationId ? null : async () => {
+    setAgain(null); setWrong(null);
+    const answer = await ask("chat.retry", { spaceId, operationId: kept.operationId });
+    // Taken by the client: from here on it is heard of like words it took the first time.
+    if (answer.ok) keep({ operationId: kept.operationId, said: [kept.said[0]!, "handed"] });
+    else setWrong({ key, words: refusalWords(answer.error) });
+  };
+  return { state, trouble: wrong?.key === key ? wrong.words : null, send, resend, repeat: repeat };
 }
 
 /** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */
@@ -128,6 +147,31 @@ export async function takingBack(spaceId: string, operationId: string, take: () 
 /** Who shows what did not get through, to be told when that list changes. */
 const lostWatchers = new Set<() => void>();
 const lostChanged = () => { for (const each of lostWatchers) each(); };
+const takenWatchers = new Set<() => void>();
+const takenChanged = () => { for (const each of takenWatchers) each(); };
+
+export interface Taken { key: string; said: string[] }
+/** What the service has taken and no page has seen read back, by Task; and how to let one record go. */
+export function useTakenRecords(): [tasks: Array<[taskId: string, records: Taken[]]>, clear: (key: string) => void] {
+  const { id: spaceId } = useSpace();
+  const [tasks, setTasks] = useState<Array<[string, Taken[]]>>([]);
+  useEffect(() => {
+    let live = true;
+    const look = () => void ask("draft.under", { spaceId, prefix: taskTakenPrefix }).then(reply => {
+      if (!live || !reply.ok) return;
+      const by = new Map<string, Taken[]>();
+      for (const { key, text } of reply.value.drafts) {
+        const kept = readKept(text), taskId = key.split(":")[1];
+        if (kept && taskId) by.set(taskId, [...by.get(taskId) ?? [], { key, said: kept.said }]);
+      }
+      setTasks([...by]);
+    });
+    takenWatchers.add(look);
+    look();
+    return () => { live = false; takenWatchers.delete(look); };
+  }, [spaceId]);
+  return [tasks, useCallback((key: string) => void ask("draft.write", { spaceId, key, text: "" }).then(takenChanged), [spaceId])];
+}
 /** Written down to be told; false: it could not be, and what it is about must be kept. */
 export async function tellLost(spaceId: string, about: string, lost: Lost): Promise<boolean> {
   const written = await ask("draft.write", { spaceId, key: lostKey(about).slice(0, 200), text: JSON.stringify(lost) });
@@ -255,7 +299,7 @@ export function useSettleKept(page: PageUp | undefined) {
         if (!live || !answer.ok || leaving.has(kept.operationId) || !finished(key, kept, answer.value, at)) continue;
         const what = say ? "say" : key.endsWith(":use") ? "use" : key.endsWith(":handoff") ? "handoff" : key.endsWith(":close") ? "close" : "opinion";
         const through = say ? fateOfWords(answer.value, kept.said[1] === "handed") === "said" : answer.value.state === "applied";
-        await settle(what, kept, answer.value, () => { if (through) writeDraft(spaceId, takenFor(key), text); writeDraft(spaceId, key, ""); });
+        await settle(what, kept, answer.value, () => { if (through) writeDraft(spaceId, takenFor(key), text); writeDraft(spaceId, key, ""); takenChanged(); });
       }
       // Words typed of an earlier delivery: its box is gone for good.
       const typed = at && await ask("draft.under", { spaceId, prefix: `words:${at.taskId}:` });

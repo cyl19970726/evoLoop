@@ -129,6 +129,14 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
       if (scene.seen.length > 40) scene.seen.shift();
     }, true);
   });
+  // While the drawer is open nothing under it takes the pointer, the report's frame included. The report is another process, and the browser
+  // learns that it takes presses again only with the next frame this page draws: a press sent before that lands on the iframe element and the
+  // report never gets it. Playwright waits for a still element inside the frame only, so it does not wait for that.
+  const closeDrawer = async () => {
+    await page.getByRole("button", { name: "关闭右栏" }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
   const followAnchor = async (at: string) => {
     const before = await page.evaluate(() => (window as unknown as { scene: { moving: boolean } }).scene.moving);
     await frame.getByRole("link", { name: "跳到末段" }).click();
@@ -200,7 +208,7 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
     await revise.click();
     await facts.getByText("当前版已经发布；要更新，先保存新的修订。").waitFor();
     await revise.click();
-    if (width === 390) await page.getByRole("button", { name: "关闭右栏" }).click();
+    if (width === 390) await closeDrawer();
     await followAnchor(`${width} wide`);
     const landing = await frame.locator("#end").boundingBox();
     assert.ok(landing && landing.y < (width === 390 ? height - 70 : height) && landing.y + landing.height > 0, "a report anchor scrolls the outer page");

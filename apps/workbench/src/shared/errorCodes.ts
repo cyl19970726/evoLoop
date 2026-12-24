@@ -110,6 +110,8 @@ const known: Record<string, string> = {
   TASK_BUSY: "任务正在处理别的请求",
   SELF_SESSION_LINE_FORBIDDEN: "不能把任务排给控制者自己的智能体；这项任务应直接执行，不进智能体队伍",
   TASK_DEPENDENCY_BLOCKED: "前置任务还没有放行",
+  CAPABILITY_LACKING: "接活的缺能力，不派",
+  CAPABILITY_UNTRIED: "要的能力还没试过",
   TASK_REOPEN_REQUIRED: "需要先重新打开任务",
   REOPEN_REQUIRED: "需要先重新打开",
   PARENT_NOT_READY: "上级记录还没有准备好",

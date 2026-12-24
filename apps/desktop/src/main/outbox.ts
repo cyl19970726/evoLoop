@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
+import { outboxPrefix } from "../shared/draft-keys";
 import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OperationStanding, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import type { SeatMessage } from "@evoloop/contracts/seats";
@@ -28,6 +29,18 @@ export interface OutboxDeps {
   /** For tests: the first wait before an unknown result is looked up again. */
   lookupMs?: number;
 }
+/**
+ * These carry no version the service could turn a second one down by: a person's opinion or check of a delivery, and how it served. Let go while
+ * the service had not heard of it, the first may still arrive. The same said again goes out as that very command under its operation ID, so that
+ * the service takes the two for one; something else said waits until half a minute has passed since the first went.
+ */
+const unversioned = new Set(["observation.record", "task.liveUse.record"]);
+interface LetGo { request: { type: string; operationId: string; taskId?: string; deliveryId?: string }; at: string }
+const letGoKey = (operationId: string) => `${outboxPrefix}let-go:${operationId}`;
+/** The ID the page asks by, where the command went out under an earlier one. */
+const asKey = (operationId: string) => `${outboxPrefix}as:${operationId}`;
+/** What the person said: without the ID, and without what is taken anew at every press. */
+const saidIn = (request: object): string => JSON.stringify(request, (key, value: unknown) => key === "operationId" || key === "usedAt" || key === "expectedVersion" ? undefined : value);
 const sessionIdOf = (target: string): string => (JSON.parse(target) as { sessionKey: string }).sessionKey.slice("owned:".length);
 const notSent: Failure = { code: "NOT_SENT", message: "没有发出去。" };
 const notKept = (trouble: Failure | null): Failure => ({ code: "NOT_SENT", message: `本机记不下这条，没有发出去。${trouble?.code === "STORAGE_FULL" ? "先腾出一点磁盘空间，再发一次。" : ""}` });
@@ -54,6 +67,8 @@ export class Outbox {
   private lookups = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly busyRows = new Set<string>();
+  /** Commands an application that has ended was sending, or had lost the answer to: their requests went with it. */
+  private readonly left: ReadonlySet<string>;
   private closed = false;
 
   constructor(private readonly deps: OutboxDeps) {
@@ -66,6 +81,7 @@ export class Outbox {
       deps.store.putOutgoing(settled);
       return settled;
     });
+    this.left = new Set(this.rows.filter(row => row.kind === "command" && row.state === "unconfirmed").map(row => row.operationId));
   }
   /**
    * What is on its way stays written down as it is: with a `way` it may have gone out and its result is unknown at the next start, without one it was
@@ -119,12 +135,13 @@ export class Outbox {
       .map(row => ({ operationId: row.operationId, type: (row.request as { type: string }).type, createdAt: row.createdAt, state: row.state as PendingOperation["state"], error: row.error }));
   }
   /** The person has seen that it was refused. */
-  dismiss(operationId: string): void { const row = this.find(operationId); if (row?.state === "refused") this.remove(row); }
+  dismiss(operationId: string): void { const row = this.find(this.sentAs(operationId)); if (row?.state === "refused") this.remove(row); }
+  private sentAs(operationId: string): string { return this.deps.store.draft(asKey(operationId)) || operationId; }
   /** What became of it: by what is still here, else by what the service recorded under this operation ID. Words leave here once the service has them. */
-  async fate(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> {
-    const row = this.find(operationId), { api, projectId } = this.deps;
+  async fate(asked: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> {
+    const operationId = this.sentAs(asked), row = this.find(operationId), { api, projectId } = this.deps;
     if (row) return { ok: true, value: row.state === "refused" ? { state: "refused", error: row.error! } : row.state === "waiting" ? { state: "applied" }
-      : { state: "pending", ...row.state === "unconfirmed" ? { unconfirmed: true as const } : {} } };
+      : { state: "pending", ...row.state === "unconfirmed" ? { unconfirmed: true as const, ...row.kind === "chat" && row.error?.code !== doubtful ? { again: true as const } : {} } : {} } };
     if (kind === "chat") return { ok: true, value: { state: "applied" } };
     try {
       const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${operationId}`));
@@ -332,18 +349,36 @@ export class Outbox {
   // ---- Commands -------------------------------------------------------------------------------------------------------------------------------
 
   async run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> {
-    const operationId = command.operationId ?? randomUUID(), request = { ...command, projectId: this.deps.projectId, operationId };
+    let operationId = command.operationId ?? randomUUID();
+    const request = { ...command, projectId: this.deps.projectId, operationId };
     if (this.find(operationId)) return { ok: true, value: { status: "unconfirmed", operationId } };
     const parsed = commandSchema.safeParse(request);
     if (!parsed.success) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条操作的内容不完整。" } };
     if (!this.deps.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送。" } };
-    const row = this.put({ operationId, kind: "command", target: null, messageId: null, request: parsed.data, state: "sending", error: null, createdAt: new Date().toISOString() });
+    // As far as it is looked at here: of most commands only the type and the ID.
+    let body = parsed.data as LetGo["request"], earlier: LetGo | null = null;
+    if (unversioned.has(body.type)) earlier = this.letGo(body);
+    if (earlier && saidIn(earlier.request) === saidIn(body)) {
+      this.deps.store.setDraft(asKey(operationId), earlier.request.operationId);
+      body = earlier.request;
+      operationId = body.operationId;
+      if (this.find(operationId)) return { ok: true, value: { status: "unconfirmed", operationId } };
+    } else if (earlier) {
+      const wait = 30_000 - (Date.now() - Date.parse(earlier.at));
+      if (wait > 0) return { ok: true, value: { status: "rejected", operationId, currentVersion: null,
+        error: { code: "EARLIER_MAY_ARRIVE", message: `刚才那次可能还在路上。原样现在就能交；改过的还要等 ${Math.ceil(wait / 1000)} 秒。` } } };
+      this.deps.store.setDraft(letGoKey(earlier.request.operationId), "");
+      earlier = null;
+    }
+    const row = this.put({ operationId, kind: "command", target: null, messageId: null, request: body, state: "sending", error: null, createdAt: new Date().toISOString() });
     try {
-      const result = await this.deps.api.write<CommandResult>("/api/commands", parsed.data, 30_000);
+      const result = await this.deps.api.write<CommandResult>("/api/commands", body, 30_000);
+      this.answered(earlier);
       this.remove(row);
       return { ok: true, value: outcome(result) };
     } catch (error) {
       if (!this.closed && !unclear(error)) {
+        this.answered(earlier);
         this.remove(row);
         if ((error as ServiceError).status === 401) this.deps.onUnauthenticated((error as ServiceError).code);
         const version = (error as ServiceError).currentVersion;
@@ -353,6 +388,17 @@ export class Outbox {
       this.lookAnew();
       return { ok: true, value: { status: "unconfirmed", operationId } };
     }
+  }
+
+  /** The service has said what it made of it: there is nothing left that may still arrive. */
+  private answered(earlier: LetGo | null): void { if (earlier) this.deps.store.setDraft(letGoKey(earlier.request.operationId), ""); }
+  /** What was let go of the same delivery, if anything still is. */
+  private letGo(like: LetGo["request"]): LetGo | null {
+    for (const { text } of this.deps.store.draftsUnder(letGoKey(""))) {
+      const found = JSON.parse(text) as LetGo;
+      if (found.request.type === like.type && found.request.taskId === like.taskId && found.request.deliveryId === like.deliveryId) return found;
+    }
+    return null;
   }
 
   // ---- What became of it ------------------------------------------------------------------------------------------------------------------------
@@ -395,11 +441,17 @@ export class Outbox {
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.
     const found = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`)).catch(error => {
       // A choice nobody has heard of half a minute on is let go, and may be made again: should the first still arrive, the second is refused by its version.
-      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > 30_000) return null;
+      // Left by an application that has ended, nothing is still sending it: a few seconds are given to what was already on the wire.
+      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > (this.left.has(row.operationId) ? 5_000 : 30_000)) return null;
       throw error;
     });
     if (!still()) return;
-    if (!found) { this.remove(row); return; }
+    if (!found) {
+      const request = row.request as LetGo["request"];
+      if (unversioned.has(request.type)) this.deps.store.setDraft(letGoKey(row.operationId), JSON.stringify({ request, at: row.createdAt } satisfies LetGo));
+      this.remove(row);
+      return;
+    }
     const { result } = found;
     if (row.kind === "chat") this.posted(row, result);
     // Whoever asked for it was told that nobody knows. That it was refused has to be said, or it would be taken for done.

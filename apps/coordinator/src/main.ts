@@ -110,6 +110,8 @@ import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
+import { recordCommandOrigin } from "./group-harness/origin-routes.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
@@ -167,7 +169,7 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
-import { managedSessionOf, remindDueRechecks } from "./task-attention/recheck.js";
+import { fixedId, managedSessionOf, remindDueRechecks } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
 import { escalateFlowChecks, listDeclaredRecipients, listFlowRecipients, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
@@ -295,6 +297,7 @@ const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionReco
 const communication = createCommunicationAuthority(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentity);
 const service = new WorkflowService({
   communicationCheck: communication.check,
+  capabilityGate: async (projectId, what, actorId) => await capabilityTrials?.verdict(projectId, what, actorId) ?? null,
   reviewNominatorClass: async (projectId, actorId) => {
     const {kind} = await senderClassOf({projectId, actorId});
     return kind === "leader" || kind === "requirements" ? kind : null;
@@ -1178,6 +1181,7 @@ const sessionLinePump = new SessionLinePump({workflow:service,canWrite:lease.can
   enabled:async()=>!!(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.enabled,
   pollIntervalMs:integrations.residentQueue?.pollIntervalMs??2000,
   recipientActorId:lineRecipient,
+  capability:async(projectId,sessionId,taskId,actorId)=>await capabilityTrials?.verdict(projectId,{sessionId,taskId},actorId,true)??null,
   onError:projectFaultLog("Session line tick","inspect the persisted line entry and its Run before retrying.")});
 // The team growth rules (DEC-038, DEC-055): one set of reads for the 分工检查 route, the door on new business Sessions and the review-Task pump.
 const staffingConfiguration = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).staffing;
@@ -1216,6 +1220,8 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   store: projectId => new PgGroupHarness(pool, projectId),
   orders: projectId => new PgGroupOrders(pool, projectId),
   incoming: projectId => new PgGroupOutbound(pool, projectId),
+  origins: projectId => new PgTaskOrigins(pool, projectId),
+  clearActingExcept: keep => PgTaskOrigins.clearActingExcept(pool, keep),
   pruneLeftoverIncoming: (before, keep) => PgGroupOutbound.pruneLeftoverIncoming(pool, before, keep),
   takeovers: projectId => new PgGroupTakeovers(pool, projectId),
   post: async (entry, sessionId, content, messageId, operationId) =>
@@ -1302,6 +1308,12 @@ const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ 
   standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
     : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
+  tellLeader: async (projectId, about, words) => {
+    const sessionId = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.sessionId;
+    if (!sessionId) return false;
+    const result = await postReminder(projectId, sessionId, words, fixedId("capability-obstacle-message", projectId, about), fixedId("capability-obstacle-operation", projectId, about));
+    return result.ok || !!result.definitelyRejected;
+  },
   onError: () => console.error("Trying a capability failed this round. Inspect capability_trial.") }) : null;
 // A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
 const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,
@@ -1488,6 +1500,8 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
   decisionRequestsWaitingAt: (projectId, principal, query) => readDecisionRequestsWaitingAt(pool, projectId, principal, query),
   // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
+  recordCommandOrigin: (command, principal, headers) => recordCommandOrigin(principal, command as never, headers, projectId => new PgTaskOrigins(pool, projectId), clock.now()),
+  taskOrigins: projectId => new PgTaskOrigins(pool, projectId),
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
     if (command.type === "session.message.post") void messagePump?.nudge();
@@ -1692,14 +1706,22 @@ async function shutdown() {
     await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
-    // Keep the coordinator lease while a native child may still be alive.
+    // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
     if (runner) await runner.stop();
     try { await lease.release(); } finally { await pool.end(); }
   }
 }
-process.once("SIGINT", () => void shutdown());
-process.once("SIGTERM", () => void shutdown());
+/**
+ * A stop that failed is said and ends the process. A child that outlived SIGKILL for 2 seconds comes here too: the lease is not given back then,
+ * but it goes with the database connection when this process ends, so another service may start while that child is still there.
+ */
+const stopOnSignal = () => void shutdown().catch(error => {
+  console.error(`The service did not stop cleanly: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}. Exiting anyway; check for engine processes left behind before starting it again.`);
+  process.exit(1);
+});
+process.once("SIGINT", stopOnSignal);
+process.once("SIGTERM", stopOnSignal);
 try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw

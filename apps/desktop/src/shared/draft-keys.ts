@@ -5,4 +5,6 @@
 export const askSentPrefix = "ask-sent:";
 /** Begins the record of what the service took and a reading does not show yet: sent, so not unsent. */
 export const taskTakenPrefix = "task-done:";
-export const isWordsKept = (key: string): boolean => !key.startsWith(askSentPrefix) && !key.startsWith(taskTakenPrefix);
+/** Begins what the outbox remembers of operations it has let go: nobody's words. */
+export const outboxPrefix = "outbox:";
+export const isWordsKept = (key: string): boolean => !key.startsWith(askSentPrefix) && !key.startsWith(taskTakenPrefix) && !key.startsWith(outboxPrefix);
