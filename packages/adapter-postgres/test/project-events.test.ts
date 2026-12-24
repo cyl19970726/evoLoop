@@ -79,6 +79,7 @@ because("history or evidence of an object whose own row, written in the same tra
 because("append-only log or index another reader owns", `operation_journal outbox_event outbox_delivery outbox_delivery_attempt sched_event sched_event_floor
   session_observation_change session_observation_head runtime_record_event session_start_event schedule_dispatch_log`);
 because("the event table itself", "project_event project_event_floor");
+because("the group harness's own bookkeeping of where a task came from and what it told that group's assistant; the task's own rows report the task, and the notice is a session message that reports itself", "task_origin task_origin_seen task_origin_notice session_message_sender group_harness_acting");
 because("group messages a group assistant read, kept only for the send gate's \"already answered\" rule and deleted after the retention days; no page shows them and an event would copy their text", "group_incoming_message");
 because("project setup; the desktop client reads it when it connects", `project team_revision flow_revision loop_policy_revision project_member_name_revision
   business_domain business_domain_revision resident_queue resident_queue_revision resident_queue_budget_revision resident_queue_release_decision

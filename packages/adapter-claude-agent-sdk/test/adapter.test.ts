@@ -28,7 +28,7 @@ async function setup(mode = "ok", extra: Partial<ClaudeAgentSdkAdapterOptions> =
   const spec: RuntimeSessionSpec = { actorId: "maintainer", sessionId: randomUUID(), roleId: "builder", projectId: randomUUID(), cwd,
     authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" };
   const launches = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean)
-    .map(line => JSON.parse(line) as { pid: number; argv: string[]; envKeys: string[]; configDir: string; disableMemory: string | null;
+    .map(line => JSON.parse(line) as { pid: number; argv: string[]; envKeys: string[]; configDir: string; disableMemory: string | null; evoloopSessionId: string | null;
       clientApp: string | null; claudeAiConnectors: string | null });
   return { root, configDir, cwd, options, adapter, spec, launches,
     cleanup: async () => { await adapter.close(); await rm(root, { recursive: true, force: true }); } };
@@ -101,6 +101,7 @@ test("a Turn runs in its own process under the fixed session and settles from th
       assert.equal(launch.clientApp, "evoloop/0.1.0");
       for (const name of ["SECRET_TOKEN", "DATABASE_URL", "NODE_OPTIONS"]) assert.ok(!launch.envKeys.includes(name), `${name} must not reach Claude`);
       assert.ok(launch.envKeys.includes("CLAUDE_CODE_MAX_RETRIES"), "the operator retry bound reaches Claude");
+      assert.equal(launch.evoloopSessionId, h.spec.sessionId, "the commands of a Turn know their evoLoop Session (the CLI tells the server)");
     }
     await assert.rejects(h.adapter.startTurn(binding, `${marker(first)}\nAgain`, first), (error: Error) =>
       error instanceof RuntimeProtocolError && !(error instanceof RuntimeNotSentError) && /already attempted/.test(error.message));

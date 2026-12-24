@@ -13,6 +13,17 @@ import { acts, DEFAULT_INCOMING_RETENTION_DAYS, type GroupHarnessEntry } from ".
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
 import { detectTakeovers, takeoverNotice } from "./takeovers.js";
 import { dailyTodoMessage, localClock, minutesOf, orderResults, remindAtMessage, stalledText } from "./orders.js";
+import { originNoticeText } from "./origins.js";
+import type { TaskOriginChange, TaskOriginNotice } from "@evoloop/adapter-postgres/task-origin";
+
+/** The group that raised a task (§5.7), and the moment the harness acts from. */
+export interface OriginStore {
+  actingSince(): Promise<string | null>;
+  setActing(since: string | null): Promise<string | null>;
+  collect(actingSince: string | null, text: (change: TaskOriginChange) => string, at: string): Promise<TaskOriginNotice[]>;
+  noticesAwaitingPost(limit?: number): Promise<TaskOriginNotice[]>;
+  markNoticePost(taskId: string, noticeKey: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
+}
 
 export interface GroupHarnessStore {
   unobservedTurns(lookbackHours: number, limit?: number, notBefore?: string | null): Promise<UnobservedGroupTurn[]>;
@@ -76,6 +87,11 @@ export interface GroupHarnessDeps {
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
   afterObserved?(entry: GroupHarnessEntry, turn: UnobservedGroupTurn, facts: TurnFacts): Promise<void>;
+  /**
+   * The moment the harness acts from, kept across restarts, and the group-origin notices (§5.7). Absent: no persisted moment (a Turn is acted on
+   * once the entry acts, whenever it settled) and no notices.
+   */
+  origins?(projectId: string): OriginStore;
   now(): string;
   onError(error: unknown, context: string): void;
 }
@@ -154,6 +170,7 @@ export class GroupHarnessPump {
       try { await this.remindOrders(entry); } catch (error) { this.deps.onError(error, `order reminders ${entry.projectId}`); }
       try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
       try { await this.pruneIncoming(entry); } catch (error) { this.deps.onError(error, `incoming retention ${entry.projectId}`); }
+      try { await this.notifyOrigins(entry); } catch (error) { this.deps.onError(error, `origin notices ${entry.projectId}`); }
     }
   }
 
@@ -194,17 +211,31 @@ export class GroupHarnessPump {
     return now;
   }
 
+  /**
+   * The moment the harness acts on this project from, kept across restarts: set when the entry is first found acting, cleared while it only
+   * records, so the next act is a new moment. null: it only records, or no store keeps the moment.
+   */
+  async actingFrom(entry: GroupHarnessEntry): Promise<string | null> {
+    const store = this.deps.origins?.(entry.projectId);
+    if (!store) return null;
+    return store.setActing(acts(entry) ? this.deps.now() : null);
+  }
+
   /** Observe each unobserved Turn once. */
   async observe(entry: GroupHarnessEntry): Promise<void> {
     const store = this.deps.store(entry.projectId);
     const start = await this.startOf(entry);
+    // Only the Turns settled after the moment it acts from are acted on: those from before (a backlog after the entry was off, or recorded
+    // only) are recorded, whatever order the configuration was changed in.
+    const actingSince = await this.actingFrom(entry);
     const notBefore = start === null ? null : new Date(Date.parse(start) - entry.firstLookbackHours * 3_600_000).toISOString();
     // mode record: every Turn is only recorded, and stays so after the project moves to act (it is observed once).
     const recording = !acts(entry);
     for (const turn of await store.unobservedTurns(entry.lookbackHours, undefined, notBefore)) {
       // A Turn from before the start is only recorded (quietStart): nothing is created, posted or reminded for it, and no takeover is looked for.
       const beforeStart = entry.quietStart && start !== null && Date.parse(turn.settledAt) < Date.parse(start);
-      const quiet = beforeStart || recording;
+      const beforeActing = actingSince !== null && Date.parse(turn.settledAt) < Date.parse(actingSince);
+      const quiet = beforeStart || recording || beforeActing;
       if (!this.deps.canWrite()) return;
       const key = `${entry.projectId}:${turn.sessionId}:${turn.turnId}`;
       let items: unknown[];
@@ -222,7 +253,7 @@ export class GroupHarnessPump {
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
         platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends,
         rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
-      if (saved && this.deps.takeovers && !beforeStart) {
+      if (saved && this.deps.takeovers && !beforeStart && !beforeActing) {
         const detected = detectTakeovers(entry, turn, facts, this.deps.now());
         if (detected.length) {
           try {
@@ -246,6 +277,26 @@ export class GroupHarnessPump {
       if (saved && this.deps.afterObserved && !quiet) {
         try { await this.deps.afterObserved(entry, turn, facts); } catch (error) { this.deps.onError(error, `after Turn ${turn.turnId}`); }
       }
+    }
+  }
+
+  /**
+   * Tell the Session that raised a task what became of it: done (or done and waiting to be really used), stopped, sent back, rescheduled. Each
+   * change once, with ids fixed by the change; only changes made after the moment the harness acts from (while it records, the changes are only
+   * taken in). A Session that is not ready keeps its notice for a later round; a refusal for good is kept and not retried.
+   */
+  async notifyOrigins(entry: GroupHarnessEntry): Promise<void> {
+    const store = this.deps.origins?.(entry.projectId);
+    if (!store) return;
+    const actingSince = await this.actingFrom(entry);
+    await store.collect(actingSince, change => originNoticeText(change, entry), this.deps.now());
+    if (actingSince === null || !this.deps.post) return;
+    for (const notice of await store.noticesAwaitingPost()) {
+      if (!this.deps.canWrite()) return;
+      const messageId = stableUuid("task-origin-notice", entry.projectId, notice.taskId, notice.noticeKey, "message");
+      const posted = await this.deps.post(entry, notice.sessionId, notice.text, messageId, stableUuid("task-origin-notice", entry.projectId, notice.taskId, notice.noticeKey, "operation"));
+      if (posted.ok) await store.markNoticePost(notice.taskId, notice.noticeKey, { messageId, at: this.deps.now() });
+      else if (posted.definitelyRejected && !/SESSION_NOT_READY/.test(posted.reason ?? "")) await store.markNoticePost(notice.taskId, notice.noticeKey, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
     }
   }
 
