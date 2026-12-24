@@ -73,4 +73,4 @@ export interface SceneProcesses {
 }
 
 /** A live frame only, never stored: read the named parts again. */
-export interface SceneChangedFrame { kind: "scene.changed"; sessionId: string; what: Array<"changes" | "files" | "processes"> }
+export interface SceneChangedFrame { kind: "scene.changed"; at: string; sessionId: string; sessionKey: string; seatId: string | null; what: Array<"changes" | "files" | "processes"> }

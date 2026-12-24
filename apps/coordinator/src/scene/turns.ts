@@ -90,6 +90,7 @@ export class TurnMarks {
   }
   private over: string | null = null;
   /** A Turn this process saw start has not ended. */
+  lost(): void { this.over = this.current?.operationId ?? null; }
   running(): boolean { return !!this.current && !endOf(this.current) && this.over !== this.current.operationId; }
   private endedBefore: string | null = null;
   /** The runtime says this Turn runs: the number of a start whose answer was lost. */

@@ -4,7 +4,7 @@ import { readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
+import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { checkOf, innerCommand } from "./checks.js";
 import { listServices } from "./processes.js";
@@ -110,10 +110,14 @@ export class SceneService implements TurnStarts {
       return { ...saved, staleSinceChange: now.tree !== tree };
     } catch (error) { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; }
   }
-  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> {
+  /** What listens on a port from inside the Session's working directory. */
+  async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
     const cwd = this.deps.own(projectId, sessionId)?.worktree ?? (await this.deps.session(projectId, sessionId))?.cwd;
-    return !!cwd && ((await listServices(cwd)) ?? []).some(service => service.port === port);
+    return cwd ? await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }) ?? [] : [];
   }
+  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId)).some(service => service.port === port); }
+  /** A runtime went away: how its Turns ended is not known unless it says so later. */
+  runtimeLost(): void { for (const place of this.places.values()) place.marks.lost(); }
   /** Uncommitted changes and the tree they were counted on, for the dialog that ends a Session and for lists. */
   async uncommitted(worktree: string): Promise<{ tree: string; files: number; added: number; removed: number }> {
     const place = this.place(worktree), now = await place.marks.serial(() => place.shadow.snapshot()), all = await diffFiles(place.shadow, await this.headTree(place, now), now.tree);
