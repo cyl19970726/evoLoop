@@ -245,6 +245,14 @@ test("a program of the system's that nobody may ask where it is at work does not
   if (mac) { const path = join(w.root, "..", "lsof"); writeFileSync(path, `#!/bin/sh\n${lsof} "$@" | /usr/bin/awk '/^p/ { out = $0 == "p${pid}" } !out'\n`, { mode: 0o755 }); tools.lsof = path; }
   assert.equal(await reasonOf(w), "available");
 });
+test("a program that ends while it is looked at has stopped; one of the engine's that keeps silent is named in the notes", { skip: process.platform !== "darwin" }, async t => {
+  const w = await world(t, { "a.txt": "1\n" }), agent = await hands(t), { lsof } = tools; t.after(() => { tools.lsof = lsof; }); let pid = 0;
+  const silent = (more: string) => { const path = join(w.root, "..", "lsof"); writeFileSync(path, `#!/bin/sh\n${more}\n${lsof} "$@" | /usr/bin/awk '/^p/ { out = $0 == "p${pid}" } !out'\n`, { mode: 0o755 }); tools.lsof = path; };
+  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); pid = await agent.run(w.wt, idle); await pause(300); }); }, "startTurn", randomUUID(), true);
+  silent(""); assert.match(await reasonOf(w), UNCLEAR); assert.match(w.notes.join("\n"), new RegExp(`where it is at work: node \\(${pid}, child of \\d+\\)`));
+  // Not told the first two times, and gone the third.
+  silent(`echo x >> "$0.count"; [ "$(wc -l < "$0.count")" -lt 3 ] || kill -9 ${pid} 2>/dev/null`); assert.equal(await reasonOf(w), "available");
+});
 test("the engine itself is not one of its commands, also when it was started again while a step was open", async t => {
   const w = await world(t, { "a.txt": "1\n" }); let engine!: ChildProcess; t.after(() => { engine.kill("SIGKILL"); });
   await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); engine = spawn(process.execPath, ["-e", idle], { cwd: w.wt, stdio: "ignore" }); await pause(300); }); }, "startTurn", randomUUID(), true);
