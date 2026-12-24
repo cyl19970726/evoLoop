@@ -4,6 +4,7 @@ import { useResource } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
+import { useSettleKept } from "../pages/task/send";
 import { TodayPage } from "../pages/TodayPage";
 import { places, type Place } from "./places";
 import { Sidebar } from "./Sidebar";
@@ -15,6 +16,8 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   /** A Task opened from another one goes back to that one first. */
   const openTask = useCallback((id: string) => setPlace(from => from.kind === "task" && from.id === id ? from : { kind: "task", id, from }), []);
   const team = useResource("team");
+  // On a Task page the page does it, knowing what is current there.
+  useSettleKept(place.kind === "task" ? undefined : null);
   const memberAt = (id: string) => team.data?.members.find(item => item.id === id);
   const nameOf = (at: Place): string => at.kind === "task" ? "上一个任务" : at.kind === "agent" ? memberAt(at.id)?.name ?? "今天" : places.find(item => item.kind === at.kind)!.name;
   const page = () => {
