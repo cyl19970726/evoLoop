@@ -74,6 +74,8 @@ export interface GroupSendRecord {
   text: string; textHash: string; state: GroupSendState; detail: string | null;
   /** judged: the gate judged this message; unavailable: the gate could not be reached and the message was sent without it (fail-open). */
   gate: "judged" | "unavailable"; gateError?: string;
+  /** --for-notice: the group notice this message relays, kept so that recording it later (a send while the gate was away) still names it. */
+  noticeId?: string;
   /** Whether the coordinator has the send result (for a send without the gate: whether it was recorded there afterwards). */
   resultRecorded: boolean;
   /** The coordinator refused the result for good (a 4xx such as FORBIDDEN or NOT_FOUND): never offered again, pruned like a recorded one. */
