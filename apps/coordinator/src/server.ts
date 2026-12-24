@@ -72,6 +72,8 @@ import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import { registerGoalMapRoutes } from "./goal-map/routes.js";
+import { registerCapabilityRoutes } from "./capability-trial/routes.js";
+import type { CapabilityTrialService } from "./capability-trial/service.js";
 import type { Pool } from "pg";
 import { registerEvaluationRoutes, type ReadEvaluationPacket } from "./evaluation/routes.js";
 import { OrchestrationError } from "@evoloop/core/orchestration";
@@ -266,6 +268,8 @@ export async function buildServer(options: {
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   goalMapPool?: Pool;
+  /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
+  capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
   workers?: { authenticate(header: string | undefined): Promise<WorkerIdentity | null>; facts(identity: WorkerIdentity): WorkerGuardFacts };
   ordinarySubmissions?: OrdinaryRunSubmissionRoutes;
@@ -1154,6 +1158,7 @@ export async function buildServer(options: {
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);
+  if (options.capabilityTrials !== undefined) registerCapabilityRoutes(app, options.capabilityTrials);
   registerEvaluationRoutes(app, options.service, options.readEvaluationPacket);
   registerProjectConfigurationRoutes(app, options.service, options.projectConfiguration);
   if (options.knowledge) registerKnowledgeRoutes(app, { workflow: options.service, ...options.knowledge });

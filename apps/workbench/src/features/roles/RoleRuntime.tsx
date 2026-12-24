@@ -9,6 +9,7 @@ import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { FactList, PanelSection, mutedText } from "../../shared/ui/PageParts";
+import { capabilityName } from "@evoloop/contracts/capabilities";
 import { actionTypeLabel } from "../discussions";
 import { presentRoleRuntime, runtimeCommand, runtimeFields, savedRuntimeNotice } from "./roleRuntimePresentation";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
@@ -35,6 +36,7 @@ export function RoleRuntime({ context, roleId }: { context: MutationContext; rol
       ["YAML 设定的 skill", settings.skills?.join("、")],
       ["YAML 设定的模型", settings.runtime?.models?.join("、")],
       ["YAML 设定的运行时", settings.runtime?.provider],
+      ["YAML 写的所需能力", settings.needs?.map(item => capabilityName[item]).join("、")],
       ["YAML 允许的工程动作", settings.can && (settings.can.map(action => actionTypeLabel[action]).join("、") || "无")],
     ] as [string, string | undefined][]).filter((row): row is [string, string] => !!row[1])} /></div>}
     {read.isPending && <p className={mutedText} role="status">正在读取运行时与 skill…</p>}

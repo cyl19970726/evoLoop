@@ -128,10 +128,14 @@ test("role.yml skills, can and runtime plan as role.settings.configure apart fro
     await writeFile(file, bad);
     assert.equal((await run(["role", "plan", file])).code, 2, bad);
   }
+  await writeFile(file, plain + "settingsVersion: 0\nneeds: [see-images, edit-code]\n");
+  assert.deepEqual((await run(["role", "plan", file])).data.settingsIntent.spec, { needs: ["see-images", "edit-code"] }, "what the work needs");
+  await writeFile(file, plain + "needs: [fly]\n");
+  assert.equal((await run(["role", "plan", file])).code, 2);
   await writeFile(file, plain);
   const noSettings = await run(["role", "plan", file]);
   const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: plan.data.intent.projectId };
   const refused = await run(["role", "apply", file, "--hash", noSettings.data.hash, "--settings-only"], env);
   assert.equal(refused.code, 2);
-  assert.match(refused.err, /no skills, can or runtime/);
+  assert.match(refused.err, /no skills, can, runtime or needs/);
 });

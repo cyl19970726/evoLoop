@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { capabilityNeedsSchema } from "./capabilities.js";
 
 // The operating part of `role.yml`: which business skills the Role's Sessions read, which engineering action
 // categories its members may be granted, and which runtime and models it runs on. Kept apart from the Role proposal
@@ -26,11 +27,13 @@ export const roleSettingsSpecSchema = z.strictObject({
     /** Models the Role's Sessions may use; replaces the models of the private runtime grants of this Role. */
     models: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/)).min(1).max(12).refine(unique, "Models must be unique").optional(),
   }).refine(r => r.provider !== undefined || r.models !== undefined, "Name a provider or models").optional(),
-}).refine(s => s.skills !== undefined || s.can !== undefined || s.runtime !== undefined, "Set skills, can or runtime");
+  /** What every piece of this Role's work needs of whoever does it (DEC-075); a Task may add to it. Not written: nothing is checked. */
+  needs: capabilityNeedsSchema.optional(),
+}).refine(s => s.skills !== undefined || s.can !== undefined || s.runtime !== undefined || s.needs !== undefined, "Set skills, can, runtime or needs");
 export type RoleSettingsSpec = z.infer<typeof roleSettingsSpecSchema>;
 export const roleSkillPath = (name: string) => `.agents/skills/${name}/SKILL.md`;
 
-/** Written from the `skills`, `can` and `runtime` of `role.yml`; `spec: null` clears them and the private file applies again. */
+/** Written from the `skills`, `can`, `runtime` and `needs` of `role.yml`; `spec: null` clears them and the private file applies again. */
 export const roleSettingsCommandSchema = z.strictObject({
   projectId: id, operationId: id, type: z.literal("role.settings.configure"), roleId: id,
   expectedVersion: z.number().int().min(0), spec: roleSettingsSpecSchema.nullable(), reason: z.string().trim().min(1).max(4000),

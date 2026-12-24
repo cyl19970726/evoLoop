@@ -312,6 +312,24 @@ export interface RuntimeTurnFailure {
 /** Outcome of one smallest request to a provider outside every Session: it answered, it refused (why), or the try itself did not finish. */
 export type ProviderProbeResult = { outcome: "passed" } | { outcome: "refused"; failure: RuntimeTurnFailure } | { outcome: "error"; detail: string };
 
+/**
+ * One Turn outside every Session, to see what the engine can do (DEC-075). Same model and same rights as a Session of the Role; `cwd` is an
+ * empty directory made for it. `skills` is what the Role's Sessions load, in the form this engine takes it.
+ */
+export interface CapabilityTrialTurn {
+  model: string | null;
+  cwd: string;
+  prompt: string;
+  /** What the engine's own question is answered with, at once and by the system. Null: a question gets no answer. */
+  questionReply: string | null;
+  skills: { codexConfig?: Record<string, unknown>; claudePlan?: RuntimeSkillPlan };
+}
+/** Only `answered` says something about the engine; `refused` and `error` are about the account, the service or the try itself. */
+export type CapabilityTrialTurnResult =
+  | { outcome: "answered"; text: string; asked: boolean; usage: RuntimeUsage | null }
+  | { outcome: "refused"; failure: RuntimeTurnFailure; usage: RuntimeUsage | null }
+  | { outcome: "error"; detail: string; usage: RuntimeUsage | null };
+
 /** Bounded native evidence for one maintenance compaction on an owned Thread. */
 export interface RuntimeCompactionObservation {
   threadId: string;

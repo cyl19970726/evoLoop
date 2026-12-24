@@ -300,6 +300,8 @@ export interface TaskProposal {
   /** The acceptance conditions as written (how to try, what to see); `acceptance` is their rendering. Absent: a free-text acceptance. */
   acceptanceItems?: import("./live-use.js").AcceptanceItem[];
   notPass?: string;
+  /** What this Task needs of whoever does it, on top of what the Role needs (DEC-075). Absent: nothing added. */
+  needs?: import("./capabilities.js").Capability[];
   taskSize?: import("./live-use.js").TaskSize;
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;

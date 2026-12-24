@@ -72,13 +72,47 @@
 
 普通消息和业务 Run 共用同一个槽位，轮流启动。协调服务另有**每 Session 一把进程内短锁**，业务 Run 或普通消息开新一轮、人的即时输入和通知包都要先拿它，只覆盖准入与原生发送，不覆盖整个 Turn，详见[第 3 节](#3-即时输入执行中收到的消息怎样处理)。
 
-### 开工前试能力（尚未实现）
+### 开工前试能力
 
-每个智能体开工前，先配能力，再真试一遍；缺能力不派给它（[DEC-075](../decisions.md#用户已确定的方向)）。四步、缺了怎么选、哪些要使用者点头，规则见 [Leader · 开工前先配能力](../product/leader.md#开工前先配能力)。本节只讲运行时这一侧。
+每个智能体开工前，先配能力，再真试一遍（[DEC-075](../decisions.md#用户已确定的方向)）。四步、缺了怎么选、哪些要使用者点头，规则见 [Leader · 开工前先配能力](../product/leader.md#开工前先配能力)。本节只讲运行时这一侧。
 
-**现状。** 职责设定（`role.yml`）能写 `skills`（业务 skill）、`can`（允许授予成员的工程动作类别）和 `runtime`（运行时与模型），合同在 `packages/contracts/src/role-settings.ts`。系统能读引擎报上来的 skill 和工具（`GET /api/projects/:projectId/roles/:roleId/runtime`，`apps/coordinator/src/session-preparation/role-runtime-view.ts`），但只给人看。开工前的检查只查身份、材料、任务有没有变，不查能力；缺能力的 Session 照样会被派活。
+**做到哪了。** 名单、试法、结果和手动试已实现。**缺能力就不派还没做**：结果现在只记录、只给人看，派活和以前一样；也还没有自动试、“暂时试不了”的自动重试和通知。
 
-**目标。** 引擎自带什么在启动时向运行时读取；试的结果按“职责＋引擎版本＋实例版本”记住，任何一项变了再试；派发前读这份结果，缺能力就拒绝派发并写明缺什么。结果存哪、任务怎样追加能力要求还没定；建议和职责设定的读取放在一起，不另建一套登记。
+**名单（固定五项）。** 合同在 `packages/contracts/src/capabilities.ts`。职责在 `role.yml` 顶层写 `needs`，任务在 `task.create`、`task.update` 写 `needs`，两边合起来算。没写就不查、不试。
+
+| 能力 | 当场出的题 | 怎么判 |
+| --- | --- | --- |
+| `edit-code` 读写代码 | 改好一个有错的小程序 | 系统用没给过它的数再算一遍 |
+| `run-commands` 跑命令 | 跑一个脚本 | 输出对得上 |
+| `see-images` 看图 | 图里几个色框，念出指定颜色框里的字 | 字对得上 |
+| `open-pages` 打开页面 | 一个只活到试完的本机页面，字要浏览器排过版才出来 | 字对得上，并且页面真的来取过 |
+| `ask-in-turn` 当场提问 | 停下来问，拿到答案再接着答 | 收到过提问，并且答案对得上 |
+
+- 题目每次现出，词和数都是随机的；答“我能”不算。
+- **当场提问**只指引擎自己的提问（在对话里停下来等答案）。经命令行提决定请求是另一条路，每个席位都有，不在名单里；这一项“没有”不等于这个席位不能问人。
+- 打开页面靠业务 skill `seat-browser`。职责没配它，或没给职责打开当场提问，不问引擎就能定，直接记“没有”，出路“补上”写明加哪个。
+
+**怎么试。** `apps/coordinator/src/capability-trial/`。
+
+- 一次试在正式 Session 之外开一个 Turn：Codex 用不落盘的 Thread，Claude 用 `persistSession: false`。不建 Session、Run、消息，不占任何席位，也不叫醒谁。
+- 模型、业务 skill、内置 skill 开关和完全访问都和正式会话一样，这样才试得出真话。工作目录是一个空的临时目录，每次清空；不给 evoLoop 的身份和令牌，也不带项目自己的说明文件。**不碰外面靠题目写明，没有技术封死。** 看图那道题同样：题目写明不许用程序读像素，没有技术拦住。
+- 几项一起试，一个 Turn 做完。只有答完了、答错了才算没做成；没做成的换一题再试一次，两次都不成才记“没有”。
+- 没额度、没登录、限流、断线、超过 6 分钟没答完、服务重启，都记“暂时试不了”，不记“没有”，也不盖掉以前试出来的结果。
+- 整个实例同一时间只试一个。实例停着（包括只放统筹一个的时候）或引擎因额度、登录暂停着，就等着，并写明在等什么。
+
+**结果算谁的。** 按职责、引擎和它的版本、实例版本、模型、skill 与提问开关记住；同职责、同样配置的 Session 共用一份。任何一样变了就回到“没试过”，变回去又认得原来的结果。结果只追加：判错了可以手动再试，历史里看得出哪次什么时候变的。
+
+**接口。**
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/projects/:projectId/capability-check?roleId=…` 或 `?sessionId=…`，可加 `taskId` | 五项各是 `untried`、`trying`、`has`、`lacks`、`unsure` 哪一种，谁要的，缺什么，四种出路，还有谁能做 |
+| `POST /api/projects/:projectId/capability-trials` | 手动试，要 `management` 决定权；同一个 `operationId` 重发不会多试 |
+| `GET /api/projects/:projectId/capability-trials`、`/:trialId` | 每次试的结果、轮数和实际用量，新的在前 |
+
+命令行是 `capability show`、`try`、`history`、`trial`，见 [Agent CLI](../development/agent-cli.md#试一试会不会)。表在迁移 203（`capability_trial`、`capability_result`）。
+
+**花费。** 估计一次 1–3 分钟、10–20 万输入 token（多数命中缓存）、1–2 千输出 token。**这是估数，没有在带额度的真引擎上量过**；每次的实际用量记在那次试上。
 
 ### Session 队伍
 
@@ -408,6 +442,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 归档 | 原生 `thread/archive` | 适配器账本登记，拒绝后续 Turn |
 | 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
 | 原生提问桥（`request_user_input`） | 默认关闭，可按配置打开 | 不支持；提问工具被禁用 |
+| 开工前试能力 | 不落盘的 Thread，同一个 App Server 进程 | 单独一个进程，不留会话记录；当场提问只能是“没有” |
 | 明确拒绝的启动结果 | 能区分“未发送”“被拒绝” | 只能区分“未发送”，其余为未知 |
 | 逐 Turn 用量与费用 | 不写入 Run（`usage: "unavailable"`）。Token 读数只在原生观察里，最近 24 个 Turn 的推理与输出 token 由 Thread 累计读数相减，显示在时间线。只有同一连接先看到该 Turn 的 `turn/started`、再看到它的第一个用量通知时才算确定读数；中途重启或重连看不到起点的 Turn 标“未知（读数不完整）”，不显示偏小的数字。投影超过 24 KiB 时先丢旧 Turn 的读数，再丢当前 Turn 的条目预览 | 写入 Run 的 `usage` 与 `cost_usd`（`usage: "per_turn"`、`cost: true`）；每轮思考 token 取 SDK `modelUsage.thinkingTokens` 的累计差，旧 CLI 不报时为未知 |
 | 浏览器只读桥 | 实验性，需单独配置 `browserRead` | 不支持 |

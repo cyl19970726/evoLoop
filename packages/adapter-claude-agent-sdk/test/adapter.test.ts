@@ -858,6 +858,35 @@ test("a model probe is one process of its own: answered, refused with its catego
   }
 });
 
+test("a trial Turn is one process of its own with a Session's tools and rights, and only a finished answer is an answer", async () => {
+  for (const [mode, expected] of [["ok", "answered"], ["auth", "refused"], ["hang", "error"], ["crash", "error"]] as const) {
+    const h = await setup(mode);
+    try {
+      const result = await h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "see-images=?", questionReply: null, skills: {} }, mode === "hang" ? 1_500 : 15_000);
+      assert.equal(result.outcome, expected, `${mode}: ${JSON.stringify(result)}`);
+      if (result.outcome === "answered") { assert.ok(result.text); assert.equal(result.asked, false); assert.deepEqual([result.usage?.inputTokens, result.usage?.outputTokens, result.usage?.cacheReadInputTokens], [10, 5, 2]); }
+      if (result.outcome === "refused") assert.equal(result.failure.category, "authentication_failed");
+      const [launch, ...more] = await h.launches();
+      assert.equal(more.length, 0);
+      assert.ok(launch!.argv.includes("--no-session-persistence"), "nothing of the trial is kept");
+      assert.ok(launch!.argv.includes("bypassPermissions") || launch!.argv.includes("--permission-mode=bypassPermissions"), "the rights of a Session");
+      assert.ok(launch!.argv.some(arg => arg.includes("AskUserQuestion")), "the tools of a Session: no question of its own");
+      assert.ok(!launch!.envKeys.includes("SECRET_TOKEN"));
+      const deadline = Date.now() + 5_000;
+      while (running(launch!.pid) && Date.now() < deadline) await new Promise(resolveWait => setTimeout(resolveWait, 25));
+      assert.equal(running(launch!.pid), false, "its process does not outlive it");
+    } finally { await h.cleanup(); }
+  }
+});
+
+test("the engine version is the bundled one's, or what the configured executable says", async () => {
+  const h = await setup();
+  try {
+    assert.equal(await h.adapter.engineVersion(), "claude 9.8.7-fake");
+    assert.match(await new ClaudeAgentSdkAdapter({ configDir: h.root }).engineVersion(), /^claude \d+\.\d+\.\d+$/);
+  } finally { await h.cleanup(); }
+});
+
 test("pictures are refused as not sent before anything starts; the same Turn without them runs", async () => {
   const h = await setup();
   try {

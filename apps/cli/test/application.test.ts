@@ -53,6 +53,34 @@ test("work attention CLI entry forwards filters and cursor while rejecting inval
     assert.equal(urls.length, commands.length, "invalid filters must not reach the API");
   } finally { fetch.mock.restore(); }
 });
+test("capability CLI names a Role or a Session, asks for a trial once and waits for its end only when told to", async () => {
+  const project = "00000000-0000-4000-8000-000000000001", role = "00000000-0000-4000-8000-000000000002", session = "00000000-0000-4000-8000-000000000003",
+    task = "00000000-0000-4000-8000-000000000004", trial = "00000000-0000-4000-8000-000000000005";
+  const sent: Array<{ path: string; body: unknown }> = [];
+  let state = "finished";
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const { pathname, search } = new URL(String(url));
+    sent.push({ path: pathname + search, body: init?.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify({ id: trial, state }), { status: 200 });
+  });
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project }, root = `/api/projects/${project}`;
+  try {
+    for (const command of [["show", "--session", session, "--task", task], ["history", "--role", role, "--limit", "5"], ["trial", trial],
+      ["try", "see-images,run-commands", "--role", role, "--operation", trial]]) {
+      const result = await run(["capability", ...command], env);
+      assert.equal(result.code, 0, result.stderr);
+    }
+    state = "waiting";
+    assert.equal((await run(["capability", "try", "--session", session, "--task", task, "--operation", trial], env)).code, 0, "without --until-done it comes back at once");
+    assert.deepEqual(sent, [{ path: `${root}/capability-check?sessionId=${session}&taskId=${task}`, body: null },
+      { path: `${root}/capability-trials?roleId=${role}&limit=5`, body: null }, { path: `${root}/capability-trials/${trial}`, body: null },
+      { path: `${root}/capability-trials`, body: { operationId: trial, roleId: role, capabilities: ["see-images", "run-commands"] } },
+      { path: `${root}/capability-trials`, body: { operationId: trial, sessionId: session, taskId: task } }]);
+    for (const command of [["show"], ["show", "--role", role, "--session", session], ["try", "--role", "nobody"], ["fly"]])
+      assert.equal((await run(["capability", ...command], env)).code, 2, command.join(" "));
+    assert.equal(sent.length, 5, "a mistake reaches nobody");
+  } finally { fetch.mock.restore(); }
+});
 test("connector status CLI reads the fixed route and bounded page without creating a subscription", async () => {
   const project = "00000000-0000-4000-8000-000000000001";
   const binding = "00000000-0000-4000-8000-000000000002";
