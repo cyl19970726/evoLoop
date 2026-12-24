@@ -11,13 +11,15 @@
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
+ * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { FEATURE_METHODS, USED_NOTIFICATIONS, USED_REQUESTS } from "../../../../packages/adapter-codex-app-server/dist/protocol-surface.js";
+import { playScene, sceneOf } from "./scenes.mjs";
 
 const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
 if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
@@ -137,7 +139,14 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/started", params: { threadId, turn: turn({}) } });
   active.say(input, clientId);
   const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
-  const made = await special(thread, turnId, text, item);
+  const scene = sceneOf(text), root = dirname(state);
+  // Only a stand made for this has the switches and the programs the scenes use.
+  const made = scene && existsSync(join(root, "switch"))
+    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
+      say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
+      // A scene that goes wrong ends its Turn saying why, and the program stays.
+      .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
+    : await special(thread, turnId, text, item);
   if (made) {
     thread.active = null;
     const ended = made.error ? { status: "failed", error: made.error } : { status: active.stop ? "interrupted" : "completed" };
