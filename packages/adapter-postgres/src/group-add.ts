@@ -85,10 +85,11 @@ export class PgGroupAddPlans {
   }
   /** The new group as it is now, if registered (retired included), and when its health was last reported. */
   async group(groupId: string): Promise<{ state: string; version: number; healthReportedAt: string | null; healthReportedBy: string | null;
-    provider: string; connectionId: string; conversationId: string; sessionId: string } | null> {
-    const r = (await this.pool.query(`SELECT state, version, health_reported_at, health_reported_by, provider, connection_id, conversation_id, session_id
-      FROM message_group WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId])).rows[0];
+    provider: string; connectionId: string; conversationId: string; sessionId: string; reporterActorId: string | null; ownerActorId: string; audience: string } | null> {
+    const r = (await this.pool.query(`SELECT state, version, health_reported_at, health_reported_by, provider, connection_id, conversation_id, session_id,
+      reporter_actor_id, owner_actor_id, audience FROM message_group WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId])).rows[0];
     return r ? { state: r.state, version: Number(r.version), healthReportedAt: iso(r.health_reported_at), healthReportedBy: r.health_reported_by ?? null,
-      provider: r.provider, connectionId: r.connection_id, conversationId: r.conversation_id, sessionId: r.session_id } : null;
+      provider: r.provider, connectionId: r.connection_id, conversationId: r.conversation_id, sessionId: r.session_id,
+      reporterActorId: r.reporter_actor_id ?? null, ownerActorId: r.owner_actor_id, audience: r.audience } : null;
   }
 }

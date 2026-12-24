@@ -128,7 +128,9 @@ test("from a plan to a registered group and a team member: asked once, each step
   assert.deepEqual(team.spec!.channels, [{ from: ["group-a", "group-b"], to: "lead", steer: false, start: false }, { from: ["lead"], to: "group-b", steer: false, start: false }]);
   assert.deepEqual(view.steps.filter(s => s.by === "evoLoop").map(s => s.status), ["done", "done", "done"]);
 
-  await call("POST", `/${plan.planId}/apply`);
+  const again = await app.inject({ method: "POST", url: `/api/projects/${projectId}/group-plans/${plan.planId}/apply`, headers: { authorization: "Bearer lead" } });
+  assert.equal(again.statusCode, 409, "nothing left for evoLoop to do: refused, saying what is next");
+  assert.match((again.json() as { message: string }).message, /先做“群助手配置”/);
   assert.equal(sent.length, 4, "a second apply sends nothing");
   assert.equal((await call("GET", `/${plan.planId}`)).undo.length, 3);
 });

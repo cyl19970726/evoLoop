@@ -12,6 +12,7 @@ import type { MessageGroup } from "@evoloop/contracts/message-groups";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupAddConflict, planUuid, type GroupAddPlanRecord, type GroupAddStepKey, type PgGroupAddPlans } from "@evoloop/adapter-postgres/group-add";
 import { changeLine, senderPlaceholder, signingChange, type ConfigChange } from "./config-changes.js";
+import { nextStep, type Situation } from "./next.js";
 import { APPROVE, DECLINE, GroupAddRefused, approvalQuestion, approvalSummary, groupAddInputSchema, teamHasPlanned, workOutPlan, type GroupAddInput, type WorkedOutPlan } from "./plan.js";
 
 export type GroupAddStore = Pick<PgGroupAddPlans, "create" | "plan" | "byOperation" | "plans" | "steps" | "recordStep" | "approval" | "session" | "group">;
@@ -53,9 +54,21 @@ const id = z.uuid();
 const STEP_TITLES = { grant: "运行时授权和目录", identity: "群助手身份", session: "开会话", group: "登记群（试用）", team: "加成员和通道", harness: "群助手配置（防错）", doorbell: "门铃" } as const;
 
 /** Where two records of a group's source and Session differ, named in words. */
-function sourceDiff(mine: WorkedOutPlan["group"], other: { provider: string; connectionId: string; conversationId: string; sessionId: string }, what: string): string[] {
-  const names = { provider: "软件", connectionId: "连接", conversationId: "会话号", sessionId: "会话" } as const;
-  return (Object.keys(names) as Array<keyof typeof names>).filter(k => mine[k] !== other[k]).map(k => `${names[k]}：这次 ${mine[k]}，${what}是 ${other[k]}`);
+function sourceDiff(mine: WorkedOutPlan["group"], other: { provider: string; connectionId: string; conversationId: string; sessionId: string }, what: string,
+  withSession = true): string[] {
+  const names = { provider: "软件", connectionId: "连接", conversationId: "会话号", ...(withSession ? { sessionId: "会话" } : {}) } as Record<string, string>;
+  return (Object.keys(names) as Array<"provider" | "connectionId" | "conversationId" | "sessionId">).filter(k => mine[k] !== other[k]).map(k => `${names[k]}：这次 ${mine[k]}，${what}是 ${other[k]}`);
+}
+/**
+ * A registration that is used as it is (carrying on from a voided plan) and never changed: who reports its health, its owner and whom it
+ * serves must be what this plan says, or the plan would say something the roster does not.
+ */
+function settingsDiff(mine: WorkedOutPlan["group"], registered: { reporterActorId: string | null; ownerActorId: string; audience: string }): string[] {
+  const out: string[] = [];
+  if (mine.reporterActorId !== registered.reporterActorId) out.push(`报健康的身份：这次 ${mine.reporterActorId}，已登记的是 ${registered.reporterActorId ?? "（没有）"}`);
+  if (mine.ownerActorId !== registered.ownerActorId) out.push(`本群负责人：这次 ${mine.ownerActorId}，已登记的是 ${registered.ownerActorId}`);
+  if (mine.audience !== registered.audience) out.push(`服务谁：这次 ${mine.audience}，已登记的是 ${registered.audience}`);
+  return out;
 }
 
 export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps): void {
@@ -125,9 +138,11 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     if (resume) {
       const voided = (await store.plan(resume.planId))!.plan as unknown as WorkedOutPlan;
       const registered = resume.groupId ? await store.group(resume.groupId) : null;
-      const differs = sourceDiff(plan.group, voided.group, "上一份清单").concat(registered ? sourceDiff(plan.group, registered, "已登记的群") : []);
+      // Its Session is compared only when the voided plan opened one: before that, this plan works out a Session of its own, as it should.
+      const differs = sourceDiff(plan.group, voided.group, "上一份清单", !!resume.sessionId)
+        .concat(registered ? [...sourceDiff(plan.group, registered, "已登记的群"), ...settingsDiff(plan.group, registered)] : []);
       if (resume.sessionId && plan.sessionId !== resume.sessionId) differs.push(`会话：这次 ${plan.sessionId}，上一份清单开的是 ${resume.sessionId}`);
-      if (differs.length) throw new DomainError("CONFLICT", `接着做的必须是同一个群，这几项不一样：${[...new Set(differs)].join("；")}`);
+      if (differs.length) throw new DomainError("CONFLICT", `接着做的必须是同一个群、同样的登记（登记的群接着用，不会改）。这几项不一样：${[...new Set(differs)].join("；")}`);
     }
     // A second live Session of the template's Role takes a Role-level signing entry away from the template: stopped here, before anything.
     const templateSigning = await deps.signing(p.projectId, templateSessionId);
@@ -137,7 +152,8 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     }
     if (!plan.existingSession && await deps.directory(plan.cwd) === "not-empty") throw new DomainError("CONFLICT", `新会话的目录 ${plan.cwd} 已经有东西了：换一个 --short 或 --cwd`);
     plan.changes = await changesFor(p.projectId, plan, principal.actorId, existingProfile?.actorId ?? null, templateSigning.command, !!harness);
-    const acting = !!harness?.enabled && harness.mode === "act";
+    plan.harnessMode = harness?.enabled ? harness.mode : "none";
+    const acting = plan.harnessMode === "act";
     plan.question = approvalQuestion(plan, principal.actorId, planId, acting);
     const owner = await deps.owner(p.projectId);
     if (!owner) throw new DomainError("CONFLICT", "这个项目没有配置所有者（projectOwners）：没有人能同意加群");
@@ -166,7 +182,12 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
 
   app.get(`${base}/:planId`, async request => {
     const p = z.strictObject({ projectId: id, planId: id }).parse(request.params);
-    await leader(request, p.projectId);
+    // The owner reads the plan they are asked about in full, without management authority; anyone else reads as the Leader does.
+    const principal = request.principal;
+    if (!principal) throw new DomainError("FORBIDDEN", "Sign in first");
+    await deps.service.getProject(principal, p.projectId);
+    if (principal.actorId !== await deps.owner(p.projectId) && !hasDecisionAuthority(principal, p.projectId, "management"))
+      throw new DomainError("FORBIDDEN", "A plan to add a group is read by the Leader or the project owner");
     const plan = await deps.store(p.projectId).plan(p.planId);
     if (!plan) throw new DomainError("NOT_FOUND", "No such plan");
     return view(p.projectId, plan);
@@ -178,20 +199,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const store = deps.store(p.projectId);
     const record = await store.plan(p.planId);
     if (!record) throw new DomainError("NOT_FOUND", "No such plan");
-    const approval = await approvalOf(store, record);
-    if (approval.state !== "approved")
-      throw new DomainError("CONFLICT", approval.state === "waiting" ? `项目所有者（${approval.from}）还没同意这份清单：等回答“加一个群”那条决定请求` :
-        approval.state === "declined" ? "项目所有者选了先不加：要加就改好以后重新出一份清单" : "问所有者的那条请求已经撤回：重新出一份清单");
     const plan = record.plan as unknown as WorkedOutPlan;
-    // First of all, before anything is opened or registered: a team changed since the plan voids it, and nothing is done.
-    const teamFirst = await deps.teamNow(p.projectId);
-    if (plan.team && !teamHasPlanned(teamFirst?.spec ?? null, plan.team.spec, plan.memberName, plan.sessionId) && teamFirst?.version !== record.teamVersion)
-      throw new DomainError("CONFLICT", `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamFirst?.version ?? 0}），这份清单作废，这次什么都没做。`
-        + `重新出一份接着做：同样填一遍，加上 --resume ${record.planId}（它开过的会话、登记过的群会接着用）`);
-    // The new Session is reserved by whoever applies, and its own signing entry names that identity: until it is opened, only the writer.
-    // Once it is there, anyone who may decide carries on.
-    if (!plan.existingSession && principal.actorId !== record.createdBy && !await store.session(plan.sessionId))
-      throw new DomainError("CONFLICT", `这份清单的新会话按 ${record.createdBy} 的授权和签名配置算的：会话开之前由 ${record.createdBy} 来 apply`);
     const steps = await store.steps(record.planId);
     const run = async (step: GroupAddStepKey, body: Record<string, unknown>): Promise<boolean> => {
       const operationId = planUuid(p.projectId, record.planId, step, String(steps[step]?.attempts ?? 0));
@@ -200,26 +208,24 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
         : { state: "refused", operationId, refusal: `${done.code}: ${done.message}`.slice(0, 500), actorId: principal.actorId, at: deps.now() });
       return done.ok;
     };
-    // In order, stopping at the first that is refused or must wait: the group needs the Session, the team member a ready Session.
-    // A group that already has its assistant's Session: nothing is opened; its registration waits for that Session to be there.
-    if (plan.existingSession && !await store.session(plan.sessionId)) return view(p.projectId, record);
-    if (!plan.existingSession && !await store.session(plan.sessionId)) {
-      if (await deps.directory(plan.cwd) === "not-empty") throw new DomainError("CONFLICT", `新会话的目录 ${plan.cwd} 出清单以后放进了东西：不开会话，换一个目录重新出清单`);
-      const { model, reasoningEffort, ...session } = plan.session;
-      if (!await run("session", { type: "runtime.session.reserve", sessionId: plan.sessionId, ...session, ...(model ? { model } : {}),
-        ...(reasoningEffort ? { reasoningEffort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" })) return view(p.projectId, record);
+    // Only what nextStep names (next.ts), the same that the plan's read says: each step taken, then the situation looked at again.
+    for (let taken = 0; ; taken++) {
+      const { situation, view: now } = await look(p.projectId, record);
+      const next = nextStep(situation);
+      if (!next.run) {
+        if (taken > 0 || next.who === "nobody") return now;
+        throw new DomainError("CONFLICT", `这次没有可做的：${next.say}`);
+      }
+      // The new Session is reserved by whoever applies, and its own signing entry names that identity: until it is opened, the writer only.
+      if (next.run === "session" && principal.actorId !== record.createdBy)
+        throw new DomainError("CONFLICT", `这份清单的新会话按 ${record.createdBy} 的授权和签名配置算的：会话开之前由 ${record.createdBy} 来 apply`);
+      const ok = next.run === "session" ? await run("session", { type: "runtime.session.reserve", sessionId: plan.sessionId, roleId: plan.session.roleId, cwd: plan.session.cwd,
+          authorizationScope: plan.session.authorizationScope, ...(plan.session.model ? { model: plan.session.model } : {}),
+          ...(plan.session.reasoningEffort ? { reasoningEffort: plan.session.reasoningEffort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" })
+        : next.run === "group" ? await run("group", { type: "message.group.register", ...plan.group })
+        : await run("team", { type: "team.configure", expectedVersion: record.teamVersion, spec: plan.team!.spec, reason: `加一个群：${plan.group.label}（清单 ${record.planId}）` });
+      if (!ok || taken >= 2) return (await look(p.projectId, record)).view;
     }
-    const registered = await store.group(plan.groupId);
-    if (registered?.state === "retired") return view(p.projectId, record);   // retired since: nothing more is done for it
-    if (registered && sourceDiff(plan.group, registered, "").length) return view(p.projectId, record);   // registered otherwise: never built on
-    if (!registered && !await run("group", { type: "message.group.register", ...plan.group })) return view(p.projectId, record);
-    const team = await deps.teamNow(p.projectId);
-    const inTeam = team?.spec?.members.some(m => m.sessionId === plan.sessionId) ?? false;
-    // The team binds a member only to a ready Session that signs as it: until then this waits, rather than being sent to be refused.
-    if (plan.team && !inTeam && team?.version === record.teamVersion && (await store.session(plan.sessionId))?.ready
-        && await deps.signer(p.projectId, plan.sessionId) === plan.assistantActorId)
-      await run("team", { type: "team.configure", expectedVersion: record.teamVersion, spec: plan.team.spec, reason: `加一个群：${plan.group.label}（清单 ${record.planId}）` });
-    return view(p.projectId, record);
   });
 
   /**
@@ -256,7 +262,9 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
   }
 
   /** The plan with each step looked at again now. */
-  async function view(projectId: string, record: GroupAddPlanRecord): Promise<GroupAddView> {
+  async function view(projectId: string, record: GroupAddPlanRecord): Promise<GroupAddView> { return (await look(projectId, record)).view; }
+  /** Each step looked at again now, and the situation the next step is decided from (next.ts): the read and apply decide alike. */
+  async function look(projectId: string, record: GroupAddPlanRecord): Promise<{ view: GroupAddView; situation: Situation }> {
     const store = deps.store(projectId);
     const plan = record.plan as unknown as WorkedOutPlan, input = record.input as unknown as GroupAddInput;
     const [approval, done, session, group, harness, identity] = await Promise.all([approvalOf(store, record), store.steps(record.planId), store.session(plan.sessionId),
@@ -273,11 +281,11 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const refused = (step: GroupAddStepKey) => done[step]?.state === "refused" ? done[step]!.refusal! : null;
     const steps: GroupAddStepView[] = [];
 
-    let granted = false;
+    let granted = false, dir: "missing" | "empty" | "not-empty" = "missing";
     if (plan.existingSession) steps.push({ key: "grant", title: STEP_TITLES.grant, by: "person", status: "done", detail: `用这个群现有的会话 ${plan.sessionId}，不开新会话，不用另配` });
     else {
     granted = await deps.runtimeGranted(projectId, record.createdBy, plan.session);
-    const dir = await deps.directory(plan.cwd);
+    dir = await deps.directory(plan.cwd);
     steps.push({ key: "grant", title: STEP_TITLES.grant, by: "person", status: session || (granted && dir === "empty") ? "done" : "todo",
       detail: session ? "会话已经开了" : [dir === "missing" ? `目录 ${plan.cwd} 还没建` : dir === "not-empty" ? `目录 ${plan.cwd} 已经有东西，不能用` : `目录 ${plan.cwd} 已建好，是空的`,
         granted ? `${record.createdBy} 在这个目录开这类会话的授权已经配好` : `还没有 ${record.createdBy} 在这个目录开这类会话的运行时授权`].join("；"),
@@ -333,22 +341,24 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       lines: [...linesOf(c => c.file === "doorbell"),
         `门铃以 ${plan.group.reporterActorId} 报健康（清单里写的报告身份；登记的群只收它报的）`] });
 
-    const pending = steps.find(s => s.status !== "done");
-    // A refused command step is tried again by apply (under its next operation) once what it waited on is done: the grant for the Session; a
-    // refused registration or team change as it is. Not a retired or different group, nor a team changed since the plan.
-    const retryable = (key: string) => (key === "session" && !!refused("session") && steps.find(s => s.key === "grant")?.status === "done")
-      || (key === "group" && !!refused("group") && !group) || (key === "team" && !!refused("team") && !teamMoved);
-    const status = (key: string) => steps.find(s => s.key === key)?.status;
-    // The first of evoLoop's steps apply can take now: what it needs is done (the grant for the Session; the Session for the group; a ready
-    // Session that signs as the assistant for the member). A person's step that none of them needs does not hold it back.
-    const ready = (key: string) => key === "session" ? status("grant") === "done" : key === "group" ? !!session : status("identity") === "done" && !!session?.ready;
-    const runnable = steps.find(step => step.by === "evoLoop" && (step.status === "todo" || retryable(step.key)) && ready(step.key));
-    const next = approval.state === "waiting" ? `等项目所有者（${approval.from}）回答“加一个群：${plan.group.label}”；先把人做的几步做了也行`
-      : approval.state === "declined" ? "所有者选了先不加；要加就改好以后重新出一份清单" : approval.state === "withdrawn" ? "问所有者的请求撤回了：重新出一份清单"
-      : !pending ? `都好了。群还在试用；改成正式（message.group.update，state active）由统筹决定，群助手 act 另外问使用者`
-      // apply only when it can move a step on; a step that is refused or waits on something else says what to do instead.
-      : runnable ? `evoloop group apply ${record.planId}${runnable.status === "refused" ? `（上次被拒：${runnable.detail}）` : ""}`
-      : `先处理“${pending.title}”：${pending.detail}`;
+    // What comes next, decided in one place (next.ts) from the same facts the steps show; apply takes the step it names.
+    const modeOf = (entry: typeof harness) => !entry || !entry.enabled ? "none" as const : entry.mode;
+    const situation: Situation = {
+      planId: record.planId, writer: record.createdBy, approval: approval.state, owner: approval.from,
+      teamChanged: plan.team && !teamDone && !inTeam && teamNow && teamNow.version !== record.teamVersion ? { from: record.teamVersion, to: teamNow.version } : null,
+      modeChanged: plan.harnessMode !== undefined && plan.harnessMode !== modeOf(harness) ? { told: plan.harnessMode, now: modeOf(harness) } : null,
+      acting: modeOf(harness) === "act", existingSession: plan.existingSession,
+      session: !session ? (plan.existingSession ? "gone" : "none") : session.ready ? "ready" : "reserved",
+      directoryFilled: !plan.existingSession && !session && dir === "not-empty",
+      grant: plan.existingSession || !!session || (granted && dir === "empty"),
+      identity: identity !== "missing" && listed && (signingEntry === plan.assistantActorId || (!!session && signer === plan.assistantActorId)),
+      signs: session ? signer === plan.assistantActorId : null,
+      group: !group ? "none" : group.state === "retired" ? "retired" : "registered", groupDiff,
+      team: !plan.team ? "not-needed" : teamDone ? "done" : inTeam ? "partial" : "none",
+      harness: !!harness?.enabled && !!harnessGroup?.owners.length, doorbell: rang,
+      refused: Object.fromEntries((["session", "group", "team"] as const).flatMap(k => refused(k) ? [[k, refused(k)!]] : [])),
+    };
+    const next = nextStep(situation).say;
     const undo: string[] = [];
     if (plan.team && inTeam) undo.push(`团队：去掉成员 ${plan.memberName} 和清单加的通道（team.configure，以当时的团队文件为准）`);
     if (group && group.state !== "retired") undo.push(`群名册：群 ${plan.groupId} 改成 retired（message.group.update，写明原因；退役是终态，记录保留）`);
@@ -361,6 +371,6 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const opened = !plan.existingSession || plan.sessionFromResumed, by = plan.sessionFromResumed ? `（上一份清单 ${plan.resumedFrom} 开的）` : "";
     if (opened && (session || granted)) undo.push(`私有 integrations：去掉 runtime.grants 里目录 ${plan.cwd} 那一项${by}（还有用到它的会话就留着）`);
     if (opened && session && session.state !== "closed") undo.push(`会话：关掉 ${plan.sessionId}${by}（runtime.session.close；要 ready 以后才能关）`);
-    return { planId: record.planId, createdBy: record.createdBy, createdAt: record.createdAt, input, plan, approval, steps, next, undo };
+    return { situation, view: { planId: record.planId, createdBy: record.createdBy, createdAt: record.createdAt, input, plan, approval, steps, next, undo } };
   }
 }

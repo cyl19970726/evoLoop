@@ -74,6 +74,8 @@ export interface WorkedOutPlan {
   resumedFrom: string | null;
   /** The Session this plan uses was opened by the plan it resumes (so undoing this plan closes it too). */
   sessionFromResumed: boolean;
+  /** The project's harness mode when the owner was asked (none: no entry, or off): registering under another is not what they agreed to. */
+  harnessMode?: "record" | "act" | "none";
   /** The full question, as the plan shows it; the decision request carries it, or its summary when it is too long (approvalSummary). */
   question: string;
   /** The team member whose Role and identity the new member takes (null when the Session was a member already). */
@@ -284,6 +286,7 @@ export function approvalQuestion(plan: WorkedOutPlan, creator: string, planId: s
     actLine(acting),
   ].join("\n");
 }
+const short = (text: string, max: number) => text.length <= max ? text : `${text.slice(0, max)}…（全文见清单）`;
 /**
  * The question when the full one is longer than a decision request takes: the plan id to open it by, the Session it opens, what the identity
  * gains, and which private files change; the full text stays with the plan (`evoloop group plan <id>`).
@@ -297,6 +300,8 @@ export function approvalSummary(plan: WorkedOutPlan, creator: string, planId: st
     plan.team ? `权限：${plan.team.gains.length ? `身份 ${plan.assistantActorId} 多出 ${plan.team.gains.join("；")}（共用这个身份的其他群助手也会有）` : `身份 ${plan.assistantActorId} 不会多出权限`}。` : "权限：团队不用改。",
     `要改的私有配置：${where.join("、")}，共 ${plan.changes.length} 处。`,
     actLine(acting),
+    // Last, shortened if need be: whom the new member may reach (and interrupt), who may reach it. The full lines are in the plan.
+    ...(plan.team ? plan.team.lines.slice(0, 2).map(line => `新成员：${short(line, 900)}`) : []),
   ].join("\n").slice(0, 4000);
 }
 export const APPROVE = "同意照这份做", DECLINE = "先不加";
