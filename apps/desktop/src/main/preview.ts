@@ -3,7 +3,7 @@
  * that it can ask nothing of this application; every permission refused, no window opened, nothing downloaded; and no way out but its proxy
  * (main/preview-proxy.ts). It lies over our page, where the page says; what has to lie on top of it asks for a still picture first.
  */
-import { BrowserWindow, session as sessions, WebContentsView, type WebContents } from "electron";
+import { BrowserWindow, session as sessions, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
@@ -14,8 +14,11 @@ import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 const kept = 4;
 /** A page whose own thread does not answer within this is taken for stuck. */
 const answerMs = 3000;
-/** Over http the proxy's header keeps the print dialog shut (preview-proxy.ts); this does it for a server of this machine spoken to in https. */
-const unprintable = 'Object.defineProperty(window, "print", { value: () => undefined, writable: false, configurable: false });';
+/**
+ * `window.print` does nothing to begin with. The page may still write over it or declare its own: a preview behaves as a browser does, and that
+ * matters more than the dialog. A frame of another site is not reached by this, and can open it.
+ */
+const unprintable = 'Object.defineProperty(window, "print", { value: () => undefined, writable: true, configurable: true });';
 
 /** `undefined` when it failed, or did not come in time. */
 const soon = <T>(work: Promise<T>, ms = answerMs): Promise<T | undefined> => new Promise(done => {
@@ -27,6 +30,8 @@ interface Entry {
   spaceId: string; sessionId: string; state: PreviewState; listeners: Set<(state: PreviewState) => void>;
   made: Promise<{ view: WebContentsView; proxy: PreviewProxy }> | null;
   view: WebContentsView | null; proxy: PreviewProxy | null;
+  /** Kept through every view of this session's: what the page stored, a sign-in among it, is there when it is made anew. */
+  partition: Session | null;
   place: { rect: PreviewRect; width: number | null } | null;
   /** The port the pane last asked for. The page may move itself to another one of the session's, and is left there. */
   asked: number | null;
@@ -71,7 +76,7 @@ export class Previews implements PreviewHost {
   private entry(spaceId: string, sessionId: string): Entry {
     const key = `${spaceId}:${sessionId}`;
     let entry = this.entries.get(key);
-    if (!entry) this.entries.set(key, entry = { spaceId, sessionId, state: noPreview, listeners: new Set(), made: null, view: null, proxy: null, place: null, asked: null, shown: false, turn: 0, refusal: null, used: 0, gone: false });
+    if (!entry) this.entries.set(key, entry = { spaceId, sessionId, state: noPreview, listeners: new Set(), made: null, view: null, proxy: null, partition: null, place: null, asked: null, shown: false, turn: 0, refusal: null, used: 0, gone: false });
     return entry;
   }
   private found(spaceId: string, sessionId: string): Entry | undefined { return this.entries.get(`${spaceId}:${sessionId}`); }
@@ -89,10 +94,7 @@ export class Previews implements PreviewHost {
 
   show(spaceId: string, sessionId: string, { port, rect, width }: { port: number; rect: PreviewRect; width: number | null }): void {
     const entry = this.entry(spaceId, sessionId), turn = ++entry.turn;
-    const back = !entry.shown && !!entry.view;
     entry.place = { rect, width }; entry.shown = true; entry.used = Date.now();
-    // Opened again: a page that got stuck meanwhile would stand there for good.
-    if (back) void this.revive(entry).catch(() => undefined);
     void this.make(entry).then(({ view }) => {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
@@ -111,7 +113,7 @@ export class Previews implements PreviewHost {
 
   go(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): void {
     const entry = this.entry(spaceId, sessionId);
-    void this.revive(entry).then(() => this.make(entry)).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
+    void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
   }
   back(spaceId: string, sessionId: string): void {
     const history = this.found(spaceId, sessionId)?.view?.webContents.navigationHistory;
@@ -129,7 +131,10 @@ export class Previews implements PreviewHost {
       if (!had || state === "failed") { if (entry.shown) { this.put(entry); view.setVisible(true); } this.load(entry, port, path); } else view.webContents.reload();
     }).catch(() => undefined);
   }
-  /** A page that no longer answers can be neither left nor read again: its process is ended and the view made anew, at the same address. */
+  /**
+   * A page that no longer answers can be neither left nor read again: its process is ended and the view made anew, at the same address. Only when
+   * the person asks for it to be read again: a page that is merely busy keeps what was typed into it.
+   */
   private async revive(entry: Entry): Promise<boolean> {
     const view = entry.view;
     if (!view) return false;
@@ -189,6 +194,7 @@ export class Previews implements PreviewHost {
     this.entries.delete(key);
     entry.gone = true;
     this.giveUp(entry);
+    void entry.partition?.clearStorageData().catch(() => undefined);
   }
   /** The page and what it holds go; where it was, and who listens, stay. */
   private giveUp(entry: Entry): void {
@@ -213,13 +219,10 @@ export class Previews implements PreviewHost {
   private make(entry: Entry): Promise<{ view: WebContentsView; proxy: PreviewProxy }> {
     return entry.made ??= (async () => {
       const proxy = await startProxy({ tunnel: port => this.deps.tunnel(entry.spaceId, entry.sessionId, port), refused: message => { entry.refusal = message; } });
-      // No "persist:": what the page stores is in memory, and goes with the application.
-      const partition = sessions.fromPartition(`preview-${++this.count}`);
+      const partition = entry.partition ??= this.partition();
+      // Connections kept from the view before go to a proxy that is gone.
+      await partition.closeAllConnections();
       await partition.setProxy({ proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-      partition.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
-      partition.setPermissionCheckHandler(() => false);
-      partition.setDevicePermissionHandler(() => false);
-      partition.on("will-download", event => event.preventDefault());
       const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false,
         spellcheck: false, navigateOnDragDrop: false, disableDialogs: true } });
       view.setVisible(false);
@@ -234,6 +237,16 @@ export class Previews implements PreviewHost {
       this.deps.window()?.contentView.addChildView(view);
       return { view, proxy };
     })().catch(error => { entry.made = null; throw error; });
+  }
+
+  private partition(): Session {
+    // No "persist:": what the page stores is in memory, and goes with the application.
+    const partition = sessions.fromPartition(`preview-${++this.count}`);
+    partition.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
+    partition.setPermissionCheckHandler(() => false);
+    partition.setDevicePermissionHandler(() => false);
+    partition.on("will-download", event => event.preventDefault());
+    return partition;
   }
 
   private wire(entry: Entry, view: WebContentsView, proxy: PreviewProxy): void {
@@ -254,12 +267,15 @@ export class Previews implements PreviewHost {
     contents.on("will-attach-webview", event => event.preventDefault());
     // A site that asks who this computer is gets no certificate; left alone, the first one found would be given.
     contents.on("select-client-certificate", (event, _url, _list, answer) => { event.preventDefault(); (answer as () => void)(); });
-    // Seen only when somebody clicks or types into it. Not made anew at once: a page that loops as it loads would do so for ever.
-    contents.on("unresponsive", () => {
-      if (entry.view !== view) return;
-      this.giveUp(entry);
-      this.tell(entry, { state: "failed", message: "页面没有响应，已经停掉。点刷新重开。" });
-    });
+    // Seen only when somebody clicks or types into it. It is said, and left alone: it may be busy and come back.
+    const stuck = "页面没有响应。点刷新会停掉它重开。";
+    contents.on("unresponsive", () => say({ message: stuck }));
+    contents.on("responsive", () => { if (entry.state.message === stuck) say({ message: null }); });
+    // The empty page the view started with is taken out of its history: the page's own "back" would land on it, and nothing would bring it back.
+    const forget = () => {
+      const history = contents.navigationHistory;
+      if (history.getActiveIndex() > 0 && history.getEntryAtIndex(0)?.url === "about:blank") history.clear();
+    };
     const where = (value: string) => { const url = local(value); return url ? { port: Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
@@ -269,10 +285,11 @@ export class Previews implements PreviewHost {
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      if (status < 400) forget();
       this.put(entry);
     });
     contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say(where(url)); });
-    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") say({ state: "ready" }); });
+    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready" }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
