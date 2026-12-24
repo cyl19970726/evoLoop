@@ -1,8 +1,8 @@
 // Finding a terminal's processes and ending them, and finding who listens on a port and where it runs. Through `ps` and `lsof`, which both
 // macOS and Linux have; every call has a time limit. Start times guard against a pid the system has given to another process since.
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { readlink, realpath } from "node:fs/promises";
+import { basename, isAbsolute, relative } from "node:path";
 
 export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null }
 type Run = (file: string, args: string[]) => Promise<string>;
@@ -34,6 +34,35 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
   }
   return facts;
 }
+/**
+ * Whether a shell is in front on its terminal: its own process group is the terminal's foreground group. Not by the foreground process's
+ * name: a re-run or a script runs in a shell too, under the same name. null when it cannot be told.
+ */
+export async function shellInFront(pid: number, exec: Run = run): Promise<boolean | null> {
+  const p = (await exec("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)]).catch(() => "")).trim().split(/\s+/);
+  return p.length === 2 && Number(p[1]) > 0 ? p[0] === p[1] : null;
+}
+
+/**
+ * The programs' names: the executable's file name only, never its arguments or a title the program set itself (a password on its command
+ * line stays out). From the executable itself: /proc on Linux, lsof's text entry on macOS.
+ */
+export async function executableNames(pids: number[], exec: Run = run): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!pids.length) return out;
+  if (process.platform === "linux") {
+    await Promise.all(pids.map(async pid => { const path = await readlink(`/proc/${pid}/exe`).catch(() => null); if (path) out.set(pid, basename(path.replace(/ \(deleted\)$/, ""))); }));
+    return out;
+  }
+  const text = await exec("lsof", ["-a", "-p", pids.join(","), "-d", "txt", "-Fpn"]).catch(() => "");
+  let pid = 0;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid && !out.has(pid)) out.set(pid, basename(line.slice(1)));
+  }
+  return out;
+}
+
 /** Same process: same pid, started within a second of the time recorded (ps shows whole seconds). */
 export const sameStart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 1500;
 
@@ -55,6 +84,26 @@ export function terminalProcesses(all: ProcessFact[], shell: { pid: number; star
   }
   if (tty) for (const p of all) if (p.tty === tty && Date.parse(p.startedAt) >= since) found.set(p.pid, p);
   return [...found.values()];
+}
+
+/**
+ * What a shell that has just exited left behind: processes started after its terminal opened and before it exited, that descend from it
+ * or from a process already seen as its (their parent links walked up), plus those still on its device that do. A process started later on
+ * a device the system gave to a new terminal window is neither, and is never taken.
+ */
+export function leftByExitedShell(all: ProcessFact[], shell: { pid: number; startedAt: string }, seen: Array<{ pid: number; startedAt: string }>, openedAt: string, exitedAt: number): ProcessFact[] {
+  const since = Date.parse(openedAt) - 1500, until = exitedAt + 1500;
+  const ours = new Map<number, string>([[shell.pid, shell.startedAt], ...seen.map(p => [p.pid, p.startedAt] as [number, string])]);
+  const byPid = new Map(all.map(p => [p.pid, p]));
+  const linked = (p: ProcessFact) => {
+    for (let at: ProcessFact | undefined = p, steps = 0; at && steps < 64; at = byPid.get(at.ppid), steps++) {
+      const known = ours.get(at.pid);
+      if (known && sameStart(known, at.startedAt)) return true;
+      if (at.ppid === shell.pid && !byPid.has(shell.pid)) return true;   // still names the exited shell as parent (its pid not yet reused)
+    }
+    return false;
+  };
+  return all.filter(p => Date.parse(p.startedAt) >= since && Date.parse(p.startedAt) <= until && linked(p));
 }
 
 /**

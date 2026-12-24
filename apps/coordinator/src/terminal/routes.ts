@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
-import { terminalClientFrame, terminalOpenRequest, type TerminalList } from "@evoloop/contracts/terminal";
+import { terminalClientFrame, terminalOpenRequest, type TerminalList, type TerminalRunning } from "@evoloop/contracts/terminal";
 import { checkAccess, checkUpgrade, stillSigned, type GateDeps } from "./gate.js";
 import { SWEEP_MS, TerminalRefused, type TerminalManager } from "./manager.js";
 import { checkPort, openPort, type PortDeps } from "./tunnel.js";
@@ -81,6 +81,16 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRoute
     deps.log({ event: "terminal.open", projectId: p.projectId, sessionId: p.sessionId, terminalId: terminal.id, actorId: principal.actorId, withCommand: !!body.command });
     return terminal;
   });
+  // What closing it will end too (background programs included), for the page to say before the owner closes it.
+  app.get(`${BASE}/:id/running`, async request => {
+    const p = z.strictObject({ projectId: uuid, sessionId: uuid, id: uuid }).parse(request.params);
+    const { principal } = await allowed(request, p.projectId, p.sessionId);
+    const of = deps.manager.terminalOf(p.projectId, p.id);
+    if (!of || of.sessionId !== p.sessionId || of.actorId !== principal.actorId) throw new DomainError("NOT_FOUND", "没有这个终端");
+    const items = await deps.manager.running(p.projectId, p.id).catch(refused);
+    return { items } satisfies TerminalRunning;
+  });
+
   app.delete(`${BASE}/:id`, async request => {
     const p = z.strictObject({ projectId: uuid, sessionId: uuid, id: uuid }).parse(request.params);
     const { principal, access } = await allowed(request, p.projectId, p.sessionId);

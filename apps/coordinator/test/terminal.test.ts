@@ -194,6 +194,8 @@ test("connecting again: the last 256 KB first, a line where older output was let
     assert.ok(ready.replayed <= REPLAY_BYTES + 64 && ready.replayed > REPLAY_BYTES - 11 * 1024);
     assert.deepEqual(second.got.text.at(-1), { type: "commandExit", code: 2 }, "told again to whoever connects");
     link.input(Buffer.from("ls\r")); link.input(Buffer.from([0xe4, 0xb8])); link.input(Buffer.from([0xad]));
+    // Typing goes to the shell in order, a line after its look (at most 200 ms).
+    for (let i = 0; i < 100 && p.written.length < 3; i++) await new Promise(r => setTimeout(r, 5));
     assert.deepEqual(p.written, ["ls\r", "", "中"], "a character split across frames arrives whole");
     first.a.sendBinary(Buffer.from("late"));   // the replaced connection is not fed any more
     m.attach(projectId, t.id, attachment().a);
