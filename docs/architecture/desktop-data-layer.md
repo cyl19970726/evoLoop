@@ -227,6 +227,8 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 启动时不等钥匙串：先显示本机内容，令牌到了再连，没有令牌时一个请求都不发。
 
+**一个项目建不起来时**（打开本机那一份的途中出错），别的项目照开；它记在 `AppView.unopened`，窗口里写“打不开这个项目”，可以再试一次（`link.retry`）、换项目或退出登录，不画它的页面。退出登录照样先数里面没发的话。应用在发送途中被杀掉不算这种情况：那些行在启动时直接记成 `unconfirmed` 或 `refused`。
+
 ## 9. 目录
 
 ```text
