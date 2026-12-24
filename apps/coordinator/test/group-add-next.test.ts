@@ -15,7 +15,7 @@ const notStarted: Partial<Situation> = { session: "none", signs: null, group: "n
 export const table: Array<[string, Partial<Situation>, string, string | null, RegExp]> = [
   ["all done, recording", {}, "nobody", null, /^都好了。群还在试用[\s\S]*act）要另外问使用者/],
   ["all done, the project acts", { acting: true }, "nobody", null, /^都好了。项目的群助手 harness 是 act，这个群已经在被干预/],
-  ["waiting for the owner", { ...notStarted, approval: "waiting" }, "owner", null, /^等项目所有者（boss）回答/],
+  ["waiting for the owner: nothing is touched, the private lines neither", { ...notStarted, approval: "waiting" }, "owner", null, /^等项目所有者（boss）回答[\s\S]*之前什么都不要动/],
   ["the owner said not now", { approval: "declined" }, "leader", null, /先不加/],
   ["the question was withdrawn", { approval: "withdrawn" }, "leader", null, /撤回/],
   ["voided by the team, Session not opened", { ...notStarted, teamChanged: { from: 3, to: 5 } }, "leader", null, /版本 3 → 5[\s\S]*--resume P[\s\S]*（会话还没开）/],

@@ -51,7 +51,7 @@ export function nextStep(s: Situation): Next {
   if (s.group === "retired") return { who: "leader", run: null, say: "群已经退役（终态）：这份清单不再往下做；还要加这个群就重新出一份清单" };
   if (s.groupDiff.length) return { who: "leader", run: null, say: `登记的群和清单不一样（${s.groupDiff.join("；")}）：不往下做，先查清是不是同一个群` };
   if (s.session === "gone") return { who: "leader", run: null, say: "这个群现有的会话不在了：这份清单用不了，重新出一份" };
-  if (s.approval === "waiting") return { who: "owner", run: null, say: `等项目所有者（${s.owner ?? "未知"}）回答“加一个群”那条决定请求；人做的几步可以先做` };
+  if (s.approval === "waiting") return { who: "owner", run: null, say: `等项目所有者（${s.owner ?? "未知"}）回答“加一个群”那条决定请求；之前什么都不要动，私有配置那几行也在要点头的范围里` };
   if (s.modeChanged && s.group === "none")
     return { who: "leader", run: null, say: `项目的群助手 harness 从问所有者时的 ${s.modeChanged.told} 变成了 ${s.modeChanged.now}，说给所有者的已经不对，这份清单作废：${resumeHint(s)}` };
   if (s.teamChanged) return { who: "leader", run: null, say: `团队在出清单以后改过（版本 ${s.teamChanged.from} → ${s.teamChanged.to}），这份清单作废：${resumeHint(s)}` };
