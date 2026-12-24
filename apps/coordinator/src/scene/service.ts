@@ -41,7 +41,7 @@ export interface SceneDeps {
 }
 export type SceneChanged = { projectId: string; sessionId: string; what: Array<"changes" | "files" | "processes"> };
 interface Place { worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal }
-interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; last: number; seen: string | null; services: string | null }
+interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; comparing: boolean; again: boolean; last: number; seen: string | null; services: string | null }
 
 const LOOK_MS = 30 * 60_000, SETTLE_MS = 300, SPACE_MS = 1_000, SERVICES_MS = 10_000, IDLE_COPY_MS = 24 * 60 * 60_000;
 const NO_REPOSITORY = "这个会话的工作目录不是一个 Git 工作树，看不了改动";
@@ -296,7 +296,7 @@ export class SceneService implements TurnStarts {
   private emit(projectId: string, sessionId: string, what: SceneChanged["what"]): void { for (const listener of [...this.listeners]) listener({ projectId, sessionId, what }); }
   /** Somebody read this scene: its working tree is watched for a while. Nobody looking, nothing watched. */
   private look(projectId: string, sessionId: string, place: Place | null, now: Snapshot | null): void {
-    const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, last: 0, seen: null, services: null };
+    const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, comparing: false, again: false, last: 0, seen: null, services: null };
     look.at = Date.now(); this.looks.set(key, look);
     if (now) look.seen = stateOf(now); // What the reader has: a change after it is news.
     if (place && !look.watcher) {
@@ -309,9 +309,15 @@ export class SceneService implements TurnStarts {
     if (!this.poll) { this.poll = setInterval(() => void this.rounds(), SERVICES_MS); this.poll.unref(); }
   }
   private stir(look: Look): void {
-    if (look.timer || !this.listeners.size) return;
+    if (!this.listeners.size) return;
+    // It may have been written after the comparison under way read the file.
+    if (look.comparing) { look.again = true; return; }
+    if (look.timer) return;
     // After things have settled, and not again at once: a build writes thousands of files.
-    look.timer = setTimeout(() => void this.compare(look).finally(() => { look.timer = null; }), Math.max(SETTLE_MS, look.last + SPACE_MS - Date.now())); look.timer.unref();
+    look.timer = setTimeout(() => {
+      look.timer = null; look.comparing = true; look.again = false;
+      void this.compare(look).finally(() => { look.comparing = false; if (look.again && this.looks.get(`${look.projectId}:${look.sessionId}`) === look) this.stir(look); });
+    }, Math.max(SETTLE_MS, look.last + SPACE_MS - Date.now())); look.timer.unref();
   }
   private async compare(look: Look): Promise<void> {
     if (!look.place || !this.deps.canWrite()) return;

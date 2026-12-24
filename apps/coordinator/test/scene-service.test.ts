@@ -249,3 +249,13 @@ test("clients hear of a change only while somebody looks, and only of a real one
   await w.get("changes"); await pause(400); heard.length = 0; w.put("built/out.js", "x"); w.put("a.txt", "nobody looks\n"); await pause(1_500); assert.equal(changes(), 0, "ignored, and written with what it had");
   w.put("a.txt", "a change\n"); for (let i = 0; i < 40 && !changes(); i++) await pause(100); assert.deepEqual(heard[0], { projectId, sessionId: own, what: ["changes", "files"] });
 });
+test("what is written while a comparison is under way is not lost", async t => {
+  const w = await world(t), heard: SceneChanged[] = []; w.state.scene.subscribe(event => heard.push(event)); await w.get("changes");
+  const { shadow } = (w.state.scene as unknown as { places: Map<string, { shadow: { snapshot(): Promise<{ tree: string }> } }> }).places.get(w.wt)!, read = shadow.snapshot.bind(shadow);
+  const pause = (ms: number) => new Promise(done => setTimeout(done, ms)); let slow = true, first = "";
+  // The copy is taken, then the file is written again, and the system has told of it before the comparison is done.
+  shadow.snapshot = async () => { const now = await read(); if (slow) { slow = false; first = now.tree; w.put("a.txt", "second\n"); await pause(1_000); } return now; };
+  w.put("a.txt", "first\n");
+  for (let i = 0; i < 50 && heard.filter(e => e.what.includes("changes")).length < 2; i++) await pause(100);
+  assert.equal(heard.filter(e => e.what.includes("changes")).length, 2, "told of both"); assert.notEqual((await w.get<SceneChanges>("changes")).body.tree, first);
+});
