@@ -8,6 +8,7 @@ import type { Principal } from "@evoloop/contracts";
 import { WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { PgDirectInputs } from "../src/direct-input.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^evoloop(?:_[a-z0-9]+)*_test$/.test(new URL(url).pathname.slice(1)))
@@ -29,7 +30,7 @@ function boot() {
     hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
     communicationCheck: async () => {}, memberRegistered: async () => true };
   return { pool, uow, workflow: new WorkflowService(deps as ConstructorParameters<typeof WorkflowService>[0]),
-    messages: new SessionMessageService(deps as unknown as ConstructorParameters<typeof SessionMessageService>[0]) };
+    messages: new SessionMessageService({ ...deps, principalOf: async (_project: string, actorId: string) => [owner, second, agent].find(one => one.actorId === actorId) ?? null } as unknown as ConstructorParameters<typeof SessionMessageService>[0]) };
 }
 let service = boot();
 const query = (sql: string, values: unknown[] = []) => service.pool.query(sql, values);
@@ -53,9 +54,9 @@ async function session() {
 async function running(sessionId: string) {
   const messageId = randomUUID(), turnId = `turn-${messageId}`;
   await query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
-    VALUES($1,$2,$3,'owned',$4,'owner','the work','processing',1,now() - interval '1 minute',now())`, [projectId, messageId, randomUUID(), sessionId]);
+    VALUES($1,$2,$3,'owned',$4,'owner','the work','processing',1,now() - interval '1 minute',now() - interval '1 second')`, [projectId, messageId, randomUUID(), sessionId]);
   await query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), turnId, "a".repeat(64)]);
   return { messageId, turnId };
 }
@@ -199,6 +200,35 @@ test("a restart in between changes nothing", async () => {
 });
 
 // Last: a held provider holds every Session of this project.
+test("words said after the press, before the Turn has ended, release the stop as soon as it has", async () => {
+  const id = await session(), turn = await running(id);
+  const before = await say(owner, id, "said while it worked");
+  const inputs = new PgDirectInputs(service.pool);
+  assert.equal((await inputs.inspect(projectId, id, "owner")).stopping, false);
+  await pressStop(owner, id, turn);
+  assert.equal((await inputs.inspect(projectId, id, "owner")).stopping, true);
+  await say(owner, id, "change it to this");
+  await ends(turn);
+  assert.deepEqual(await gate(id), { phase: "message_pending", resume_message_id: before });
+  assert.deepEqual(await decisions(id), [{ actor_id: "owner", reason: REASON, kind: "resume" }]);
+  assert.deepEqual(await words(id), ["the work:failed", "said while it worked:queued", "change it to this:queued"]);
+});
+
+test("what others say while it stops releases nothing, nor does a Turn that did not end as interrupted", async () => {
+  const id = await session(), turn = await running(id);
+  await pressStop(owner, id, turn);
+  await say(agent, id, "an agent's words");
+  await say(second, id, "another person's words");
+  await ends(turn);
+  assert.equal((await gate(id)).phase, "blocked");
+  const broke = await session(), other = await running(broke);
+  await pressStop(owner, broke, other);
+  await say(owner, broke, "said after the press");
+  await ends(other, { status: "failed", error: { category: "native_failure", summary: "broke" } });
+  assert.equal((await gate(broke)).phase, "blocked");
+  assert.deepEqual([await decisions(id), await decisions(broke)], [[], []]);
+});
+
 test("a paused model account is not this to release", async () => {
   const id = await stopped();
   await service.uow.transaction(projectId, tx => tx.recovery!.openProviderHold({ id: randomUUID(), provider: "codex", category: "quota_exhausted",

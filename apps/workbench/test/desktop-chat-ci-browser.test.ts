@@ -948,6 +948,15 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 
+  await t.test("words queued while it is stopping say they go once it has stopped", async t => {
+    const messageId = uuid(71), chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "running", completedAt: null })], { session: "working",
+      outgoing: [{ operationId: messageId, messageId, content: "改成这样", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } }] });
+    const { page } = await open(t, dist, { chat });
+    assert.equal(await page.getByText("停好就送").count(), 0);
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    await page.getByText("停好就送").waitFor({ timeout: 3_000 });
+  });
+
   await t.test("without the right to decide on the Session there is no button", async t => {
     const { page } = await open(t, dist, { chat: working(), resources: { "resource:me": read({ mayRelease: false, mayMessage: true }) } });
     await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });

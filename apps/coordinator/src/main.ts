@@ -83,7 +83,7 @@ import { createCommunicationAuthority } from "./session-messages/communication.j
 import { SeatDeliveryPump } from "./seats/pump.js";
 import { SeatService } from "./seats/service.js";
 import { createSenderWriter } from "./session-messages/sender-writer.js";
-import type { Principal } from "@evoloop/contracts";
+import { principalFromAuthEntry, type Principal } from "@evoloop/contracts";
 import { LocalBlobStore } from "@evoloop/adapter-local-blobs";
 import { PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@evoloop/adapter-postgres/chat-media";
 import { MediaFiles } from "./chat-media/files.js";
@@ -790,6 +790,8 @@ const connectorLinks = new PgConnectorMessageLinks(pool);
 const connectorRoutes = new PgConnectorRoutes(pool);
 const connectorDecisions = new PgConnectorDeliveryDecisions(pool);
 const messageService = new SessionMessageService({ uow, clock, ids,
+  principalOf: async (projectId, actorId) => (await currentIdentity()).filter(entry => entry.actorId === actorId && entry.projectIds.includes(projectId))
+    .map(principalFromAuthEntry)[0] ?? null,
   usageDay: at => usageDay(at, configuredUsageTimeZone), grantFor: async (message, session, reader) => {
   const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   const current = configured.sessionMessages;

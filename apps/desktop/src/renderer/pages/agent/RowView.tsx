@@ -79,7 +79,7 @@ function Dispatched({ task, at, body }: { task: string; at: string | null; body:
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw, held, releasable, ownStop } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
@@ -105,7 +105,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
         {media}
         {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-          <span>排队中{waiting ? `：${waiting}` : ""}</span>
+          <span>{halting ? "停好就送" : `排队中${waiting ? `：${waiting}` : ""}`}</span>
           {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
         </p>}
         {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
