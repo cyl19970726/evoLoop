@@ -18,6 +18,11 @@ export class OwnSessionSnapshot {
   hasRole(projectId: string, roleId: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.roleId === roleId);
   }
+  /** The code an own Session works on and where it started from, answered at once: asked before each Turn starts. */
+  sceneOf(projectId: string, sessionId: string): { worktree: string; base: string } | null {
+    const found = this.current.find(value => value.projectId === projectId && value.sessionId === sessionId);
+    return found?.repository && found.baseRef ? { worktree: found.cwd, base: found.baseRef } : null;
+  }
   hasDirectory(projectId: string, cwd: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.cwd === cwd);
   }

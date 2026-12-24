@@ -31,6 +31,8 @@ export interface OwnSessionHooks {
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
   /** Told of a new worktree; never awaited. */
   warm?(worktree: string): Promise<void>;
+  /** The worktree is gone: what was kept about it can go. */
+  forget?(worktree: string): void;
 }
 export interface OwnSessionServiceDeps {
   uow: UnitOfWork;
@@ -131,6 +133,15 @@ export class OwnSessionService {
   }
 
   // ---- reading ----
+
+  /**
+   * What terminals and tunnels ask before they open anything: whose own Session this is, whether it is open, and where.
+   * Null for every other Session.
+   */
+  async ownSession(projectId: string, sessionId: string): Promise<{ id: string; state: OwnSessionRecord["state"]; ownerActorId: string; cwd: string } | null> {
+    const found = (await this.read(projectId, records => records.list())).find(value => value.sessionId === sessionId);
+    return found ? { id: found.id, state: found.state, ownerActorId: found.owner, cwd: found.cwd } : null;
+  }
 
   private read<T>(projectId: string, action: (records: OwnSessionStore, reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0]) => Promise<T>) {
     return this.deps.uow.read(projectId, reader => action(store(reader), reader));
@@ -519,6 +530,7 @@ export class OwnSessionService {
       if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
       await repo.removeWorkingCopy(record.repository.path, record.cwd, state ? state.dirty : true);
     } else if (!record.repository) await repo.removeWorkingCopy(null, record.cwd, false);
+    this.deps.hooks?.forget?.(record.cwd);
     await this.move(record, { state: "ended", problem: null, lastAt: this.deps.now() });
     await this.deps.refresh();
   }

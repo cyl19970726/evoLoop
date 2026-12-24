@@ -160,6 +160,7 @@ import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "./own-sessions/service.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -239,6 +240,8 @@ await ownSessionSnapshot.refresh();
 useOwnSessions(ownSessionSnapshot.records);
 setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+// A mistake in the ownSessions section turns that feature off only; say once what to correct.
+if (integrations.ownSessionsError) console.warn(integrations.ownSessionsError);
 /** As the file allows, and the worktrees of the owner's own Sessions, which come and go while the service runs. */
 const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolean> => await integrations.allowedRuntimeCwd(projectId, cwd) ||
   ownSessionSnapshot.hasDirectory(projectId, cwd) && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
@@ -1445,6 +1448,13 @@ const messageSendAuthority = async (principal: Principal, projectId: string, ses
   if (!mayAccessSession(principal, projectId, sessionId))
     return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
   try {
+    // Only the one who opened an own Session speaks in it, whatever else would let another identity through.
+    const own = await uow.read(projectId, async reader => {
+      const scope = (await reader.getRuntimeSession(sessionId))?.authorizationScope;
+      return isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope!.slice("own-session:".length)) ?? null : null;
+    });
+    if (own && own.owner !== principal.actorId)
+      return {code:"FORBIDDEN", message:"这是别人自己开的会话，只有开的人能在里面说话。"};
     await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
       origin:principal.origin, action:"message", taskId}));
     return null;
