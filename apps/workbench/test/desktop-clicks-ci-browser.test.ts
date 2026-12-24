@@ -25,14 +25,35 @@ const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "comple
 const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) =>
   ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
 
-interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string }
+interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
+  /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
   const listeners = new Map(), sent = [];
   const keyOf = topic => topic.kind === "resource" ? "resource:" + topic.ref.name + (topic.ref.id ? ":" + topic.ref.id : "") : topic.kind;
+  const drafts = new Map(Object.entries(given.drafts || {}));
+  // One answer for each request of the bridge's contract (shared/bridge.ts) that the pages send. A name that is not here fails the test by name.
+  const nothingBack = () => null;
   const answers = {
-    "draft.read": () => ({ text: "" }),
+    "draft.read": input => ({ text: drafts.get(input.key) || "" }),
+    "draft.under": input => ({ drafts: [...drafts].filter(([key]) => key.startsWith(input.prefix)).map(([key, text]) => ({ key, text })) }),
+    "draft.write": input => { if (input.text) drafts.set(input.key, input.text); else drafts.delete(input.key); return null; },
+    "operation.look": input => (given.standings || {})[input.operationId] || { state: "pending" },
+    "operation.dismiss": nothingBack,
+    "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
+    "place.read": () => ({ text: null }),
+    "place.write": nothingBack,
+    "account.dismissNotice": nothingBack,
+    "space.select": nothingBack,
+    "link.retry": nothingBack,
+    "network.back": nothingBack,
+    "resource.refresh": nothingBack,
+    "chat.older": nothingBack,
+    "chat.away": nothingBack,
+    "chat.withdraw": nothingBack,
+    "chat.retry": nothingBack,
+    "chat.edit": () => ({ text: "" }),
     "chat.send": () => {
       const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
       // Held until the test says how the service answered.
@@ -49,7 +70,12 @@ const bridge = `function (given) {
     request: async (name, input) => {
       sent.push([name, input]);
       if (name === "external.open" && !input.url.startsWith("https:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "没有这个请求。" } };
-      return { ok: true, value: answers[name] ? await answers[name](input) : null };
+      if (!Object.hasOwn(answers, name)) {
+        const why = "假桥没有登记这个请求：" + name;
+        setTimeout(() => { throw new Error(why); });
+        return { ok: false, error: { code: "INVALID_REQUEST", message: why } };
+      }
+      return { ok: true, value: await answers[name](input) };
     },
     subscribe: (topic, listener) => {
       const key = keyOf(topic);
@@ -65,6 +91,23 @@ const bridge = `function (given) {
 /** Every card has stood still long enough to take a press. */
 const stood = (page: any) => page.waitForFunction(() => !document.querySelector("[data-settling]"), undefined, { timeout: 3_000 });
 
+const opened = new WeakMap<TestContext, { closing: Array<() => unknown>; problems: string[] }>();
+/**
+ * What a test has opened, and what went wrong on its pages. Everything is closed before anything is asserted, in one hook: a hook that throws
+ * stops the ones after it, and a browser left open keeps the process alive until the whole run is cut off.
+ */
+function held(t: TestContext) {
+  const known = opened.get(t);
+  if (known) return known;
+  const mine = { closing: [] as Array<() => unknown>, problems: [] as string[] };
+  opened.set(t, mine);
+  t.after(async () => {
+    await Promise.allSettled(mine.closing.map(async close => close()));
+    assert.deepEqual(mine.problems, []);
+  });
+  return mine;
+}
+
 /** The built pages in a browser, signed in to one project with one agent, on that agent's page. */
 async function open(t: TestContext, dist: string, scene: Scene) {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -77,12 +120,11 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     } catch { response.writeHead(404); response.end(); }
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  t.after(() => server.close());
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const { closing, problems } = held(t);
+  closing.push(() => server.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); closing.push(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  const problems: string[] = [];
   page.on("pageerror", (error: Error) => problems.push(error.message));
-  t.after(() => assert.deepEqual(problems, []));
   const spaceId = "a".repeat(32);
   const topics: Record<string, unknown> = {
     app: { spaces: [{ id: spaceId, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: spaceId, waiting: {}, notice: null, storage: null },
@@ -99,7 +141,7 @@ async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
@@ -140,6 +182,17 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
       if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
+    const gone = `task-out:${taskId}:${uuid(301)}:opinion`, still = `task-out:${taskId}:${uuid(302)}:opinion`;
+    const kept = (operationId: string) => JSON.stringify({ operationId, said: ["要第二版"] });
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
+      drafts: { [gone]: kept(uuid(501)), [still]: kept(uuid(502)) }, standings: { [uuid(501)]: { state: "applied" } } });
+    await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.deepEqual([...new Set((await sent("operation.look")).map(asked => asked.operationId))].sort(), [uuid(501), uuid(502)]);
+    assert.deepEqual((await sent("draft.write")).filter(written => written.key.startsWith("task-")).map(written => written.key), [gone]);
   });
 
   await t.test("a release nobody confirmed still says go on, once the stop is seen to be gone", async t => {

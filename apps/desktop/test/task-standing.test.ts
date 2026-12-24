@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { phaseOf, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import type { GoalMap, TaskPlace } from "../src/shared/goal-map";
+import { goalMap } from "./fixture/goal-map";
 
 const at = (minute: number) => `2026-10-01T08:${String(minute).padStart(2, "0")}:00.000Z`;
 const detail = (over: { boundary?: string; precondition?: string } = {}) => ({
@@ -13,8 +14,11 @@ const detail = (over: { boundary?: string; precondition?: string } = {}) => ({
   observations: [], closures: [],
   completion: over.boundary ? { boundary: over.boundary } : null,
 } as unknown as Facts);
-const map = (place: TaskPlace, waitingOn: string | null = null, asOf = at(2)): GoalMap => ({ asOf, today: "2026-10-01", timeZone: "UTC", goals: [], stages: [], truncated: false,
-  tasks: [{ id: "t1", title: "导出", goalId: null, stageId: null, place, since: null, waitingOn, waitingTaskId: null, owner: "开发甲", forYou: place === "waiting_you", closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+const map = (place: TaskPlace, waitingOn: string | null = null, asOf = at(2)): GoalMap => {
+  // From the made-up project, so a field the contract gains is here without writing it again.
+  const made = goalMap(1);
+  return { ...made, asOf, tasks: [{ ...made.tasks[0]!, id: "t1", place, waitingOn, waitingTaskId: null, owner: "开发甲", forYou: place === "waiting_you", closed: false }] };
+};
 const seen = (facts: Facts, list: GoalMap | null) => {
   const standing = standingOf(list, facts);
   return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing).map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
@@ -34,8 +38,18 @@ test("the service's place decides which time it is, and what the step it stands 
   assert.equal(phaseOf(detail(), "我", standingOf(map("cancelled"), detail())), "cancelled");
 });
 
+test("sent back by the record or by the service: the work is not shown as done", () => {
+  const facts = { ...detail(), observations: [{ deliveryId: "d1", observer: "我", result: "failed", createdAt: at(1) }] } as unknown as Facts;
+  for (const place of ["waiting_other", "doing", "rework"] as const) assert.match(seen(facts, map(place))[2]!, /^做:now:/, place);
+});
+
 test("a goal map read before something happened here, or without this Task, says nothing of it", () => {
   assert.equal(standingOf(map("rework", null, at(0)), detail()), null);
   assert.equal(standingOf({ ...map("rework"), tasks: [] }, detail()), null);
   assert.equal(standingOf(null, detail()), null);
+  // Started, reworded or closed since: each writes something the map has not seen.
+  const reworded = detail();
+  reworded.revision = { ...reworded.revision, createdAt: at(3) };
+  assert.equal(standingOf(map("rework"), reworded), null);
+  assert.equal(standingOf(map("handed_over"), { ...detail(), closures: [{ createdAt: at(3) }] } as unknown as Facts), null);
 });

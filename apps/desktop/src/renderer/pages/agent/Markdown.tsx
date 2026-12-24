@@ -2,7 +2,7 @@
  * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
  * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
  */
-import { createElement, memo, useState, type ReactNode } from "react";
+import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { Check, Copy } from "lucide-react";
 import { ask } from "../../data/hooks";
@@ -24,6 +24,10 @@ const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): bo
 export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
   .flatMap(child => child.type === "image" && child.content.trim() ? [[fileName(String(child.attrGet("src") ?? "")), child.content.trim()] as const] : []));
 
+/** The address of every picture the words place. */
+export const picturesNamed = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "image" ? [String(child.attrGet("src") ?? "")] : []);
+
 /** The source of each top block, in order; those that only place `shown` pictures are left out. */
 export function blocksOf(source: string, shown: ReadonlySet<string> = new Set()): string[] {
   const lines = source.split("\n"), ranges: Array<[number, number]> = [];
@@ -38,7 +42,7 @@ export function blocksOf(source: string, shown: ReadonlySet<string> = new Set())
 
 const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
 
-function Link({ href, children }: { href: string; children: ReactNode }) {
+export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   if (!openable(href)) return <span>{children}</span>;
   const open = () => void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
@@ -71,6 +75,15 @@ const blockClass: Record<string, string> = {
   table: "w-full min-w-max text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
 };
 
+/** Where a picture can be shown in its place, the page says how; elsewhere only its name is written. */
+export const PlaceImage = createContext<((src: string, alt: string) => ReactNode) | null>(null);
+function Image({ src, alt }: { src: string; alt: string }) {
+  const place = useContext(PlaceImage);
+  if (place) return place(src, alt);
+  // The picture itself is shown under the message, from what the service kept; here is where it was named.
+  return <span className="text-text-secondary">图：{alt || "图片"}</span>;
+}
+
 /** The inline tokens of one line of text. */
 function inline(tokens: Token[]): ReactNode[] {
   const stack: Array<{ tag: string; href: string; children: ReactNode[] }> = [{ tag: "", href: "", children: [] }];
@@ -82,8 +95,7 @@ function inline(tokens: Token[]): ReactNode[] {
       if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
     } else if (token.type === "code_inline") put(<code key={index} className="rounded-sm bg-selected px-[5px] py-px font-mono text-label">{token.content}</code>);
     else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
-    // The picture itself is shown under the message, from what the service kept; here is where it was named.
-    else if (token.type === "image") put(<span key={index} className="text-text-secondary">图：{token.content || "图片"}</span>);
+    else if (token.type === "image") put(<Image key={index} src={String(token.attrGet("src") ?? "")} alt={token.content} />);
     else put(token.content);
   });
   return stack[0]!.children;

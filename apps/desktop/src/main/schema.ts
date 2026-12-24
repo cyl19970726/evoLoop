@@ -74,4 +74,11 @@ CREATE TABLE outgoing (
 `, `
 -- Copies that were set aside and whose words are in this one (main/store.ts). Written in the same transaction as the words.
 CREATE TABLE taken (file TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+`, `
+-- Pictures of Tasks (main/pictures.ts), from the service, by their own hash: the same picture is kept once.
+CREATE TABLE picture (
+  hash     TEXT PRIMARY KEY,
+  bytes    BLOB NOT NULL,
+  used_at  TEXT NOT NULL
+) STRICT;
 `];
