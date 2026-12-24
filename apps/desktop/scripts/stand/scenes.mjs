@@ -4,9 +4,10 @@
  * The files, the commands and the Turn's diff are reported the way `codex app-server` reports them.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { randomUUID } from "node:crypto";
+import { note as writeDown, noted, same } from "./pids.mjs";
 import { ownSessionPullRequestText } from "../../../../packages/contracts/dist/own-sessions.js";
 
 export const SCENES = {
@@ -14,7 +15,8 @@ export const SCENES = {
   "改一大批": "200 多个文件：修改、新增、删除、改名、二进制、中文和带空格的路径，还有一个很大的文件",
   "刷屏": "一条命令打出三万行",
   "开服务": "开一个开发服务（网页和 WebSocket），一直开着",
-  "停服务": "停掉这个工作树里开过的服务",
+  "停服务": "停掉这个工作树里开过的服务和长命令",
+  "跑长命令": "一条不会自己结束的命令，每秒往工作树里写一行。中途按停住：这一轮结束了，命令还在跑",
   "慢慢改": "一个一个改二十个文件，两秒一个，好让你中途停住、断网、停服务",
   "改坏了": "改出一处语法错误，测试不过，这一轮以出错结束",
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
@@ -75,6 +77,7 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     const began = Date.now(), child = spawn(program, args, { cwd: thread.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1", NODE_TEST_CONTEXT: undefined } });
     let output = "", sent = 0;
     const flush = () => { if (output.length > sent) { note("item/commandExecution/outputDelta", { itemId: id, delta: output.slice(sent) }); sent = output.length; } };
+    writeDown(root, child.pid, "命令");
     const timer = setInterval(flush, 100), take = chunk => { output += chunk; };
     child.stdout.setEncoding("utf8").on("data", take); child.stderr.setEncoding("utf8").on("data", take);
     const exitCode = await new Promise(done => child.on("close", code => done(code ?? 1)));
@@ -117,7 +120,7 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     const log = join(root, "logs", `dev-${randomUUID()}.log`), out = openSync(log, "a");
     const child = spawn(process.execPath, ["server.mjs"], { cwd: thread.cwd, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
     child.unref(); closeSync(out);
-    appendFileSync(join(root, "pids"), `${JSON.stringify({ pid: child.pid, holds: "server.mjs" })}\n`);
+    writeDown(root, child.pid, "服务");
     for (let tries = 0; tries < 100 && !readFileSync(log, "utf8").includes("listening"); tries += 1) await pause(50);
     const output = readFileSync(log, "utf8"), value = { type: "commandExecution", id: `run-${randomUUID()}`, command: "npm run dev", cwd: thread.cwd, status: "completed", commandActions: [], aggregatedOutput: output, exitCode: 0, durationMs: 300 };
     item("item/started", { ...value, status: "inProgress", aggregatedOutput: null, exitCode: null }); item("item/completed", value);
@@ -125,16 +128,37 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     return done(address ? `开发服务开着：${address}` : "开发服务没起来，看日志。");
   }
   if (name === "停服务") {
-    const file = join(root, "pids");
     let count = 0;
-    for (const line of existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []) {
-      const { pid } = JSON.parse(line);
+    for (const { pid, started, what } of noted(root)) {
+      if (!["服务", "长命令"].includes(what) || !same(pid, started)) continue;
       try {
         const where = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "en_US.UTF-8" } }).toString().split("\n").find(row => row.startsWith("n"))?.slice(1);
         if (where && realpathSync(where) === realpathSync(thread.cwd)) { process.kill(pid, "SIGTERM"); count += 1; }
       } catch { /* it had ended */ }
     }
-    return done(count ? `停掉了 ${count} 个服务。` : "这个工作树里没有开着的服务。");
+    return done(count ? `停掉了 ${count} 个。` : "这个工作树里没有开着的服务或长命令。");
+  }
+  if (name === "跑长命令") {
+    // As a real engine can: interrupted, the Turn ends and the command does not. It ends by itself when the working tree is gone.
+    const program = "const fs = require('fs'), home = process.cwd(); setInterval(() => { if (!fs.existsSync(home)) process.exit(0); fs.appendFileSync('后台命令.log', new Date().toISOString() + '\\n'); console.log('还在跑'); }, 1000)";
+    const log = join(root, "codex", `long-${randomUUID()}.log`), out = openSync(log, "a");
+    const child = spawn(process.execPath, ["-e", program], { cwd: thread.cwd, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
+    child.unref(); closeSync(out);
+    writeDown(root, child.pid, "长命令");
+    const id = `run-${randomUUID()}`, value = { type: "commandExecution", id, command: "npm run watch", cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", value);
+    const began = Date.now();
+    let sent = 0;
+    while (!stopped() && child.exitCode === null && child.signalCode === null && Date.now() - began < 600_000) {
+      await pause(500);
+      const output = readFileSync(log, "utf8");
+      if (output.length > sent) { note("item/commandExecution/outputDelta", { itemId: id, delta: output.slice(sent) }); sent = output.length; }
+    }
+    // Interrupted: no item/completed, and the process stays.
+    if (stopped()) return done("");
+    child.kill("SIGTERM");
+    item("item/completed", { ...value, status: "completed", aggregatedOutput: readFileSync(log, "utf8"), exitCode: 0, durationMs: Date.now() - began });
+    return done("命令结束了。");
   }
   if (name === "慢慢改") {
     for (let n = 1; n <= 20 && !stopped(); n += 1) { await change([{ path: `慢/第 ${n} 个.txt`, content: `第 ${n} 个，${Date.now()}\n` }]); await pause(2000); }

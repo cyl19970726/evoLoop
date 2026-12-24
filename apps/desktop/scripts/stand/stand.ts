@@ -9,14 +9,15 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as startDatabase, stop as stopDatabase } from "../../../../scripts/ops/test-pg.mjs";
 import { makePrograms, makeRepository, type Repository } from "./repo.ts";
 import { SCENES } from "./scenes.mjs";
-import { end, marker, survey } from "./sweep.ts";
+import { note, same, startedAt } from "./pids.mjs";
+import { directoryOf, end, inside, marker, survey } from "./sweep.ts";
 
 const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where, ...options] = process.argv;
 const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own | --hard | name=value | merged|closed <number>]";
@@ -30,7 +31,7 @@ function resolved(path: string): string {
 const root = resolved(where), binDir = process.env.EVOLOOP_PG_BIN_DIR ?? "", at = (name: string) => join(root, name), wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const secret = (name: string, value: unknown) => writeFileSync(at(name), JSON.stringify(value, null, 2), { mode: 0o600 });
 const read = <T,>(name: string): T => JSON.parse(readFileSync(at(name), "utf8")) as T;
-interface Stand { origin: string; port: number; database: string; pid: number | null; projects: string[]; own?: Repository & { othersPort: number } }
+interface Stand { origin: string; port: number; database: string; pid: number | null; started?: string | null; projects: string[]; own?: Repository & { othersPort: number } }
 const owner = "项目所有者", leader = "统筹", model = "gpt-6-sol", scope = "project";
 
 async function start(): Promise<void> {
@@ -41,7 +42,9 @@ async function start(): Promise<void> {
     env: { ...own, HOME: root, TMPDIR: process.env.TMPDIR, EVOLOOP_DATABASE_URL: stand.database, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"),
       EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(stand.port) } });
   child.unref();
-  secret("stand.json", { ...stand, pid: child.pid });
+  const started = startedAt(child.pid!);
+  note(root, child.pid!, "协调服务", started);
+  secret("stand.json", { ...stand, pid: child.pid, started });
   for (let tries = 0; ; tries += 1) {
     if (await fetch(`${stand.origin}/health`).then(reply => reply.ok, () => false)) return;
     if (child.exitCode !== null || tries > 300) throw new Error(`the coordinator did not start; see ${at("coordinator.log")}`);
@@ -49,15 +52,21 @@ async function start(): Promise<void> {
   }
 }
 async function stop(hard = false): Promise<void> {
-  const stand = read<Stand>("stand.json"), alive = () => { try { process.kill(stand.pid!, 0); return true; } catch { return false; } };
-  if (!stand.pid || !alive() || !isCoordinator(stand.pid)) return;
+  const stand = read<Stand>("stand.json");
+  if (!stand.pid || !isCoordinator(stand)) return;
+  // While it still runs, what it started can be told by its parent. Written down now, `down` can prove it later.
+  for (const one of survey(root).own) note(root, one.pid, one.why, one.started);
   process.kill(stand.pid, hard ? "SIGKILL" : "SIGTERM");
-  for (let tries = 0; alive(); tries += 1) { if (tries === 100) process.kill(stand.pid, "SIGKILL"); await wait(100); }
-  secret("stand.json", { ...stand, pid: null });
+  for (let tries = 0; same(stand.pid, stand.started); tries += 1) { if (tries === 100) process.kill(stand.pid, "SIGKILL"); await wait(100); }
+  secret("stand.json", { ...stand, pid: null, started: null });
 }
 
-/** A process id can be used again after the coordinator has gone. */
-function isCoordinator(pid: number): boolean {
+/**
+ * A process id is used again, and every instance on this machine runs a command of the same name. So it is this stand's coordinator only when it
+ * started at the moment written down, its directory is inside the stand, and it is that program.
+ */
+function isCoordinator({ pid, started }: Stand): boolean {
+  if (!pid || !same(pid, started) || !inside(root, directoryOf(pid))) return false;
   try { return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString().includes(join("apps", "coordinator", "dist", "main.js")); } catch { return false; }
 }
 
@@ -171,7 +180,7 @@ async function elsewhere(): Promise<number> {
   writeFileSync(join(home, "web", "checkout.html"), "<!doctype html><meta charset=utf-8><title>别人的服务</title><h1>别人的服务：客户端不该连得到这里</h1>");
   const child = spawn(process.execPath, [fileURLToPath(new URL("server.mjs", import.meta.url))], { cwd: home, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
   child.unref();
-  appendFileSync(at("pids"), `${JSON.stringify({ pid: child.pid, holds: "server.mjs" })}\n`);
+  note(root, child.pid!, "不属于工作树的服务");
   for (let tries = 0; tries < 100; tries += 1) { const port = /127\.0\.0\.1:(\d+)/.exec(readFileSync(at("elsewhere.log"), "utf8"))?.[1]; if (port) return Number(port); await wait(50); }
   throw new Error("the other service did not start");
 }
@@ -189,18 +198,26 @@ function info(): void {
 ${Object.entries(SCENES).map(([word, what]) => `  ${word}：${what}`).join("\n")}`);
 }
 
+/** test-pg deletes the database's directory whether or not the server stopped, so that is looked at first. */
+function stopStandDatabase(): void {
+  if (!existsSync(at("database/stand"))) return;
+  const data = at("database/stand/data"), file = join(data, "postmaster.pid");
+  try { execFileSync(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
+  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : 0;
+  let command = "";
+  try { if (pid > 0) command = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString(); } catch { /* no such process */ }
+  if (command.includes("postgres")) throw new Error(`数据库没停下（进程 ${pid}），目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down`);
+  stopDatabase({ root: at("database"), name: "stand", binDir });
+}
+
 async function down(): Promise<void> {
   if (!existsSync(at(marker))) throw new Error(`${root} has no ${marker} in it: not a stand, left alone`);
   const stand = existsSync(at("stand.json")) ? read<Stand>("stand.json") : null;
-  // Looked at while the coordinator still runs, when what it started can be told by its parent.
-  const found = survey(root, stand?.pid && isCoordinator(stand.pid) ? stand.pid : null);
   if (stand) await stop();
-  if (existsSync(join(root, "database", "stand"))) stopDatabase({ root: at("database"), name: "stand", binDir });
-  const later = survey(root, null);
-  const left = await end(root, [...found.own.filter(one => one.why !== "协调服务"), ...later.own.filter(one => !found.own.some(known => known.pid === one.pid))]);
-  const others = survey(root, null).others;
-  for (const { pid, command } of others) console.log(`没动 ${pid}（目录在试场里，不是试场开的）：${command.slice(0, 160)}`);
+  const left = await end(root, survey(root).own);
+  for (const { pid, command, why } of survey(root).others) console.log(`没动 ${pid}（${why}）：${command.slice(0, 160)}`);
   if (left.length) throw new Error(`没结束掉：${left.join(" ")}，目录留着：${root}`);
+  stopStandDatabase();
   rmSync(root, { recursive: true, force: true });
 }
 

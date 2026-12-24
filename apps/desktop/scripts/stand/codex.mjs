@@ -19,6 +19,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { FEATURE_METHODS, USED_NOTIFICATIONS, USED_REQUESTS } from "../../../../packages/adapter-codex-app-server/dist/protocol-surface.js";
+import { note as writeDown } from "./pids.mjs";
 import { playScene, sceneOf } from "./scenes.mjs";
 
 const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
@@ -31,7 +32,9 @@ if (args.includes("generate-json-schema")) {
   process.exit(0);
 }
 
-const state = process.env.EVOLOOP_STAND_STATE, book = join(state, "threads.jsonl"), send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
+const state = process.env.EVOLOOP_STAND_STATE;
+writeDown(dirname(state), process.pid, "假引擎");
+const book = join(state, "threads.jsonl"), send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
 const words = "把这一段写长一点，读的人才看得出换行和间距。先说结论，再说依据，最后说接下来做什么。".repeat(8), firstTurnAt = Date.UTC(2026, 10, 1) / 1000;
 /** @type {Map<string, { id: string; cwd: string; model: string; name?: string; made: number; perTurn: number; turns: any[]; items: any[]; active: null | { id: string; stop: boolean } }>} */
 const threads = new Map();
