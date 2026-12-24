@@ -141,3 +141,22 @@ test("a session is made once however often it is asked, and the list is read aga
   assert.equal((await ask("own.create", { spaceId, create: { ...create, mode: "look" } }) as { ok: boolean }).ok, false);
   assert.equal(sent.length, 2);
 });
+
+test("what stands before ending is read as it is now, and ending is sent as the person chose", async t => {
+  const from = await service(t), id = uuid(600), sent: unknown[] = [];
+  const stands = { changes: { files: 3, added: 24, removed: 9 }, unpushed: 0, checks: null, services: [], terminals: [], tree: "abc" };
+  const session = { id, seatId: uuid(700), sessionId: uuid(800), state: "kept" };
+  let answer: unknown = stands;
+  from.routes = (method, path, body) => method === "GET" && path === `/own-sessions/${id}/ending` ? { status: 200, body: answer }
+    : method === "POST" && path === `/own-sessions/${id}/end` ? (sent.push(body), { status: 200, body: session })
+      : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
+  assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: stands });
+  answer = { changes: null };
+  assert.equal((await ask("own.ending", { spaceId, id }) as { error: { code: string } }).error.code, "SERVICE_SHAPE");
+  const end = { operationId: uuid(1), expectedVersion: 2, expectedTree: "abc", how: "keep" };
+  assert.deepEqual(await ask("own.end", { spaceId, id, end }), { ok: true, value: session });
+  assert.equal((await ask("own.end", { spaceId, id, end: { ...end, how: "delete" } }) as { ok: boolean }).ok, false);
+  assert.deepEqual(sent, [end]);
+});

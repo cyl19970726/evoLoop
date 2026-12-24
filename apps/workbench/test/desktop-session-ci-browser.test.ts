@@ -297,4 +297,56 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, "resource:ownSessions", { ...all, data: [session(6, "先放下的", { version: 2 }), session(7, "结束了的", { state: "ended" })] });
     await page.getByRole("textbox", { name: "给它发消息" }).waitFor({ timeout: 5_000 });
   });
+
+  /** The service's side of ending: what stands, and `window.moved` when the files changed since that was read. */
+  const ends = (page: any, stands: unknown) => page.evaluate((given: unknown) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: unknown) => {
+      const reply = await request(name, input);
+      if (name === "own.ending") return { ok: true, value: given };
+      if (name !== "own.end") return reply;
+      return (window as any).moved ? { ok: false, error: { code: "CHANGES_MOVED", message: "改动在你看的时候又变了，再看一眼。" } } : { ok: true, value: {} };
+    };
+  }, stands);
+  const standing = { changes: { files: 3, added: 24, removed: 9 }, unpushed: 0, checks: { command: "npm test", passed: true, staleSinceChange: false },
+    services: [{ pid: 1, name: "vite", port: 5173 }], terminals: [{ id: "t", title: "终端" }], tree: "abc" };
+
+  await t.test("ending shows what stands, and each way is sent for what was shown; throwing changes away asks again", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
+    await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await dialog.getByRole("listitem").allInnerTexts()).map((item: string) => item.replace(/\s+/g, " ").trim()),
+      ["3 个文件，还没提交 +24 −9", "检查 通过", "开发服务 结束后停掉", "终端 1 结束后关掉"]);
+    assert.equal(await dialog.getByRole("button", { name: "结束会话" }).count(), 0, "with changes there is no plain ending");
+    await dialog.getByRole("button", { name: /丢掉这些改动/ }).click();
+    const sure = page.getByRole("alertdialog", { name: "丢掉 3 个文件的改动？" });
+    await sure.getByRole("button", { name: "取消" }).click();
+    assert.equal((await sent("own.end")).length, 0);
+    await page.evaluate(() => { (window as any).moved = true; });
+    await dialog.getByRole("button", { name: /提交并创建 PR/ }).click();
+    await dialog.getByRole("alert").filter({ hasText: "又变了" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.ending")).length, 2, "read when opened, and again after it had moved");
+    await page.evaluate(() => { (window as any).moved = false; });
+    await dialog.getByRole("button", { name: /丢掉这些改动/ }).click();
+    await sure.getByRole("button", { name: "丢掉并结束" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    const asked = (await sent("own.end")).map(({ id, end }: any) => ({ id, ...end, operationId: typeof end.operationId }));
+    assert.deepEqual(asked, ["pull_request", "discard"].map(how => ({ id: uuid(605), operationId: "string", expectedVersion: 1, expectedTree: "abc", how })));
+  });
+
+  await t.test("with nothing left it is simply ended, or put aside", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
+    await ends(page, { changes: { files: 0, added: 0, removed: 0 }, unpushed: 0, checks: null, services: [], terminals: [], tree: "abc" });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束这个会话" });
+    await dialog.getByRole("button", { name: /先留着/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByRole("button", { name: /PR|丢掉/ }).count(), 0);
+    await dialog.getByRole("button", { name: "结束会话" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal((await sent("own.end"))[0].end.how, "plain");
+  });
 });
