@@ -13,6 +13,7 @@ import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
+import { useSteadyRead } from "./steady";
 
 type Row =
   | { type: "file"; key: string; file: TurnDiffFile; open: boolean }
@@ -46,10 +47,9 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
 }
 
 export function Changes({ props, focus }: { props: SceneProps; focus: string | null }) {
-  const io = useIO();
   // Asked for from the files: among what is not committed it is sure to be.
   const [range, setRange] = useState<SceneRange>(focus ? "uncommitted" : "turn");
-  const fresh = io.useRead("scene.changes", { range });
+  const fresh = useSteadyRead("scene.changes", { range });
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
   const [pick, setPick] = useState<{ range: Range; on: SceneChanges; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
@@ -146,9 +146,10 @@ const why = { mixed: "分不清是它改的还是你改的", later: "这一轮�
 /** As the scene service says it; the shared contract here does not have the last three fields yet. */
 type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[]; moved?: { from: string; to: string }[]; unlisted?: string };
 type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId: string; files: number } | null };
-/** The reasons that pass by themselves and need not be pushed when they do: while one is on screen it is asked again, this often. Each asking takes
- * a picture of the whole directory, so no other reason is asked about. */
-const passing = /命令.*(还在跑|停没停)|还没收完|还没核清/, askAgainMs = 10_000;
+/** The reasons that pass by themselves and need not be pushed when they do: while one is on screen and the session is not at work it is asked
+ * again, soon at first (the push of a Turn's end comes a moment before the state has settled), then this often. Each asking takes a picture of the
+ * whole directory, so no other reason is asked about. */
+const passing = /还在跑|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
 /** What goes back, a line each: the two names of a file that was only renamed are one line, left or taken together. */
 function goingBack({ paths = [], moved = [] }: Offered): { label: string; names: string[] }[] {
   const to = new Map(moved.map(move => [move.from, move.to])), second = new Set(to.values());
@@ -158,7 +159,7 @@ function goingBack({ paths = [], moved = [] }: Offered): { label: string; names:
 /** The check, 撤销本轮 or 恢复, and 提交并创建 PR. */
 function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | null; again(): void }) {
   const io = useIO();
-  const check = io.useRead("scene.processes", {}).data?.check ?? null;
+  const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const [asked, setAsked] = useState<Offered & { tree: string } | null>(null);
   const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
   // The files unticked, by name, and whether the service turned out not to know how to leave one out.
@@ -179,11 +180,12 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
   const reason = restorable ? null : withheld?.reason || null;
-  const passes = !!reason && passing.test(reason);
+  const passes = !!reason && own?.activity !== "working" && passing.test(reason);
   useEffect(() => {
     if (!passes) return;
-    const timer = setInterval(() => { if (!document.hidden) again(); }, askAgainMs);
-    return () => clearInterval(timer);
+    const ask = () => { if (!document.hidden) again(); };
+    const soon = setTimeout(ask, soonMs), timer = setInterval(ask, askAgainMs);
+    return () => { clearTimeout(soon); clearInterval(timer); };
   }, [passes, again]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
