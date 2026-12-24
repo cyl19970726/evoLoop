@@ -163,7 +163,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
-          : nothing ? <Empty words={`跟${member.name}说第一句话`} />
+          : nothing ? <Empty words={maySpeak ? `跟${member.name}说第一句话` : "还没有对话"} />
           : <LongList ref={list} key={name} name={name} label="对话" items={rows} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
               startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
               onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}

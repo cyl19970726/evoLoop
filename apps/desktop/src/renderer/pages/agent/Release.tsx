@@ -140,7 +140,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
       {hold.halfDone && <p className="text-warning">上一步可能已经做了一半。</p>}
       {hold.state === "unpermitted" ? <p>要统筹来点“让它接着做”。</p> : <>
         <p>{hold.plan}</p>
-        <div className="flex items-center gap-3">
+        <div data-release="" className="flex items-center gap-3">
           <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>让它接着做</button>
           {hold.trouble && <p role="alert" className="text-label text-warning">{hold.trouble}</p>}
         </div>

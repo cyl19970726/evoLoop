@@ -2,8 +2,8 @@
  * 等你: the first one or two large, answered where they are; the rest in a row of small ones, brought up with a press. While the person is
  * among them nothing moves: what is done or gone leaves a line in its place, and what arrives comes after everything.
  */
-import { useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { useRef, useState, type ReactNode, useLayoutEffect } from "react";
+import { Minus } from "lucide-react";
 import { useLink } from "../../data/hooks";
 import { topicValue, watchTopic } from "../../data/store";
 import type { AppView } from "../../../shared/bridge";
@@ -17,6 +17,8 @@ export interface Answered { id: string; question: string; answer: string; at: nu
 /** What was answered here while the window lives, by project: the line that stays behind for the rest of that day. */
 const answered = new Map<string, Answered[]>();
 export const answeredHere = (spaceId: string): Answered[] => answered.get(spaceId) ?? [];
+/** It was not so after all. */
+export function forget(spaceId: string, id: string): void { answered.set(spaceId, answeredHere(spaceId).filter(item => item.id !== id)); }
 
 const app = { kind: "app" } as const;
 let watching = false;
@@ -40,9 +42,14 @@ const action = "flex h-[30px] w-fit items-center rounded-md border border-line-s
 /** Where everything stood when the person came among the cards; `after`: what has arrived since. */
 interface Layout { stops: string[]; large: string[]; small: string[]; after: string[] }
 
-/** A stop whose reason was read since has another id, and is the same card. */
-function followStops(layout: Layout, now: string[]): void {
-  const follow = (id: string): string => now.includes(id) || !id.endsWith(":") ? id : now.find(other => other.startsWith(id)) ?? id;
+/** What every stop of one agent begins with. */
+export const agentOf = (id: string): string => id.slice(0, id.lastIndexOf(":") + 1);
+/**
+ * A stop card gives its place to what is read of the same agent's stop now: the reason arrives late, or what stood there was the stop before,
+ * shown from what was last read. A line keeps its place.
+ */
+function followStops(layout: Layout, now: string[], done: (id: string) => boolean): void {
+  const follow = (id: string): string => now.includes(id) || done(id) ? id : now.find(other => other.startsWith(agentOf(id))) ?? id;
   layout.stops = layout.stops.map(follow);
   layout.after = layout.after.map(follow);
 }
@@ -67,7 +74,7 @@ export function useCards(items: Item[], slots: Slots, stops: Stop[], everyStop: 
   else if (!frozen.current) { if (live.stops.length + live.large.length + live.small.length) frozen.current = { ...live, after: [] }; }
   else {
     const layout = frozen.current;
-    followStops(layout, live.stops);
+    followStops(layout, live.stops, id => !!stopSlots.pin(id)?.doneAt);
     const known = new Set([...layout.stops, ...layout.large, ...layout.small, ...layout.after]);
     layout.after = [...layout.after, ...[...live.stops, ...live.large, ...live.small].filter(id => !known.has(id))];
   }
@@ -76,20 +83,33 @@ export function useCards(items: Item[], slots: Slots, stops: Stop[], everyStop: 
   const done = (id: string) => !!slotsOf(id).pin(id)?.doneAt;
   const there = (id: string) => isStop(id) ? everyStop.some(stop => stop.id === id) : byId.has(id);
   const next = layout.small.filter(id => byId.has(id)).length;
+  // The card the keyboard brought up takes it; empty: the first of those just brought up.
+  const aim = useRef<string | null>(null), brought = useRef(0);
+  useLayoutEffect(() => {
+    if (aim.current === null) return;
+    const id = aim.current || layout.large[0];
+    aim.current = null;
+    if (id) slotsOf(id).focus(id);
+  });
   return {
     layout, byId, titles: titles.current, slotsOf, done, next, everyStop, stops, items, held,
     /** Every large place is done with: the rest come up only when the person asks. */
     spent: held && next > 0 && layout.large.every(id => done(id) || !there(id)),
     /** What stands in a place of its own, done or not. */
     standing: [...layout.stops, ...layout.large, ...layout.after],
-    relayout() {
+    relayout(keyboard: boolean) {
+      if (keyboard) aim.current = "";
       for (const id of [...layout.stops, ...layout.large, ...layout.after]) if (done(id)) slotsOf(id).leave(id);
       frozen.current = null;
       setPicked(null);
       setRound(round => round + 1);
     },
     /** Brought up by a press: the one in the first large place takes its place in the row. */
-    bring(id: string) {
+    bring(id: string, keyboard: boolean) {
+      if (keyboard) aim.current = id;
+      // The second press of a double one lands on the card that has just gone down there.
+      else if (Date.now() - brought.current < 500) return;
+      brought.current = Date.now();
       setPicked(id);
       const kept = frozen.current, at = kept?.small.indexOf(id) ?? -1;
       if (kept && at >= 0) { const [first, ...rest] = kept.large; kept.large = [id, ...rest]; kept.small = kept.small.flatMap((other, n) => n !== at ? [other] : first ? [first] : []); }
@@ -115,9 +135,9 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
         {by && <span>{by}</span>}<span className="text-muted-foreground">{waited(since(waitingSince(item), now))}</span>
       </p>
     );
-    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>去聊天</button></div> : null;
+    const foot = member ? <button type="button" className={`${action} flex-none`} onClick={() => onOpenAgent(member.id)}>去聊天</button> : null;
     if (item.kind === "other") return (
-      <section key={waitingId(item)} aria-label={item.item.title} className="appear flex flex-col overflow-hidden rounded-lg border border-line-strong">
+      <section key={waitingId(item)} aria-label={item.item.title} tabIndex={-1} className="appear flex flex-col overflow-hidden rounded-lg border border-line-strong">
         {head}
         <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text">{item.item.title}</span></h3>
         {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{item.item.detail}</p>}
@@ -126,17 +146,22 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
     );
     const id = waitingId(item);
     return <Question key={id} pending={item} online={online} className="flex flex-1 flex-col" head={head} foot={foot}
-      onPress={(question, answer) => slotsOf(id).press(id, `定了：${answer}`, { question, answer })}
+      onPress={(question, answer) => slotsOf(id).press(id, answer, { question, answer })}
       onAnswered={() => slotsOf(id).done(id)} onFailed={refused => slotsOf(id).failed(id, refused)} />;
   };
   // A pressed one that is done, or gone, is a line in its own place.
   const content = (id: string): ReactNode => {
-    const pins = slotsOf(id), pin = pins.pin(id), elsewhere = said.get(id);
-    if (pin?.doneAt) return <Kept line={elsewhere ? `已经定了：${elsewhere}` : pins.line(id)} height={pin.height} doneAt={pin.doneAt} held={held}
-      onLeave={() => { pins.leave(id); cards.put(id); }} />;
+    const pins = slotsOf(id), pin = pins.pin(id), elsewhere = said.get(id), name = titles.get(id) ?? "";
+    // Which thing a line was about; a release's own words begin with the name.
+    const about = (line: string): string | undefined => isStop(id) && line.startsWith(name) ? undefined : name;
+    if (pin?.doneAt) {
+      const line = elsewhere ? `已经定了：${elsewhere}` : pins.line(id);
+      return <Kept about={about(line)} line={line} height={pin.height} doneAt={pin.doneAt} held={held} onLeave={() => { pins.leave(id); cards.put(id); }} />;
+    }
     const stop = everyStop.find(item => item.id === id), item = byId.get(id);
     if (isStop(id) ? stop : item) return isStop(id) ? renderStop(stop!) : card(item!);
-    return <Line>{gone(id, titles.get(id) ?? "")}</Line>;
+    const line = gone(id, name);
+    return <Line about={about(line)}>{line}</Line>;
   };
   const place = (id: string): ReactNode => <Place key={id} held={held} register={slotsOf(id).slot(id)}>{content(id)}</Place>;
   const shown = layout.stops.length + layout.large.length + layout.small.length + layout.after.length > 0;
@@ -144,7 +169,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
   return (
     <section ref={region} aria-label="等你" className={`flex flex-col gap-2 ${shown ? "" : "hidden"}`}>
       <h2 className="flex h-6 items-center gap-2 font-semibold">等你{total > 0 && <span className="text-label font-normal text-muted-foreground">{total} 件</span>}
-        {spent && <button type="button" onClick={cards.relayout} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
+        {spent && <button type="button" onClick={event => cards.relayout(event.detail === 0)} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
       </h2>
       {layout.stops.length > 0 && <div className={`grid items-start gap-3.5 ${layout.stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.stops.map(place)}</div>}
       {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
@@ -153,8 +178,8 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
           const item = byId.get(id);
           return (
             <li key={id} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
-              <button type="button" disabled={!item} onClick={() => cards.bring(id)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
-                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Check size={14} aria-label="不用再等了" className="flex-none text-(--role-green)" />}
+              <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
+                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={14} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
                 <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
                 {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
               </button>

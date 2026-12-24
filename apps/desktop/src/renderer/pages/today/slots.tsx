@@ -3,7 +3,7 @@
  * to 今天定过的, with the others, once the person has left the cards (held.ts) and two seconds after it was done.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 
 const stays = 2_000;
 /** What stays of it among what was done today. */
@@ -25,6 +25,8 @@ export interface Slots {
   pinned(): string[];
   /** The wrapper each card stands in: its height is what the line keeps. */
   slot(id: string): (element: HTMLElement | null) => void;
+  /** The keyboard goes to the card standing there. */
+  focus(id: string): void;
   /** The ids as they are to stand: one that was pressed stays where it was, the others fill the rest. */
   order(ids: string[]): string[];
   leave(id: string): void;
@@ -32,19 +34,25 @@ export interface Slots {
 
 /**
  * `present`: the ids there still is something about. `known`: they have been read. One that is pressed and leaves `present` gives its place to
- * a line, which says what `read` shows and not what was pressed: somebody else may have got there first, or it was taken back.
+ * a line, which says what `read` shows and not what was pressed: somebody else may have got there first, or it was taken back. One that comes
+ * back unconfirmed is a card again, and what was remembered of its going is taken back (`onBack`). `replaced`: a newer one of the same thing
+ * is there, so one that nothing says was done leaves no line.
  */
-export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id: string, pressed: Below) => Seen, onDone: (id: string, below: Below) => void): Slots {
+export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id: string, pressed: Below) => Seen, onDone: (id: string, below: Below) => void, onBack: (id: string) => void, replaced: (id: string) => boolean = () => false): Slots {
   const pins = useRef(new Map<string, Pin>()), left = useRef(new Set<string>()), elements = useRef(new Map<string, HTMLElement>()), shown = useRef<string[]>([]);
+  // Pressed, and given way to a newer one before the answer came.
+  const dropped = useRef(new Map<string, Below>());
   const there = useRef(present);
   there.current = present;
   const [, setVersion] = useState(0), redraw = () => setVersion(value => value + 1);
   if (known) {
     // A later stop of the same agent is a new card.
     for (const id of left.current) if (!present.has(id)) left.current.delete(id);
-    for (const [id, pin] of pins.current) if (!present.has(id) && !pin.confirmed) {
+    for (const [id, pin] of pins.current) if (!pin.confirmed) {
+      if (present.has(id)) { pin.doneAt = null; pin.seen = unseen; continue; }
       // What shows it may be read a moment after it is gone.
       if (pin.seen === unseen) pin.seen = read(id, pin.below);
+      if (pin.seen === unseen && replaced(id)) { pins.current.delete(id); dropped.current.set(id, pin.below); continue; }
       pin.doneAt ??= Date.now();
     }
   }
@@ -52,6 +60,7 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
     for (const [id, pin] of pins.current) {
       const below = pin.confirmed ? pin.below : pin.seen.below;
       if (below && !pin.told) { pin.told = true; onDone(id, below); }
+      else if (!below && pin.told) { pin.told = false; onBack(id); }
     }
   });
   return {
@@ -60,7 +69,11 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
       pins.current.set(id, { line, below, height: elements.current.get(id)?.offsetHeight ?? 0, index: Math.max(0, at), doneAt: null, confirmed: false, seen: unseen, told: false });
       redraw();
     },
-    done(id) { const pin = pins.current.get(id); if (pin && !pin.confirmed) { pin.confirmed = true; pin.doneAt ??= Date.now(); redraw(); } },
+    done(id) {
+      const pin = pins.current.get(id), late = dropped.current.get(id);
+      if (pin && !pin.confirmed) { pin.confirmed = true; pin.doneAt ??= Date.now(); redraw(); }
+      else if (late) { dropped.current.delete(id); onDone(id, late); redraw(); }
+    },
     failed(id, refused) {
       if (!pins.current.has(id)) return;
       if (there.current.has(id) || !refused) pins.current.delete(id);
@@ -70,6 +83,7 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
     line: id => { const pin = pins.current.get(id); return !pin ? "" : pin.confirmed ? pin.line : pin.seen.line; },
     pinned: () => [...pins.current.keys()],
     slot: id => element => { if (element) elements.current.set(id, element); else elements.current.delete(id); },
+    focus: id => elements.current.get(id)?.querySelector<HTMLElement>("section")?.focus(),
     order(ids) {
       const all = ids.filter(id => !left.current.has(id) && !pins.current.has(id));
       for (const [id, pin] of [...pins.current].sort((a, b) => a[1].index - b[1].index)) all.splice(pin.index, 0, id);
@@ -79,17 +93,24 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
   };
 }
 
-/** The line in a card's place. */
-export function Line({ children, height }: { children: string; height?: number }) {
+/** The line in a card's place. `about`: which thing it was, where the line does not say that itself. */
+export function Line({ about, children, height }: { about?: string | undefined; children: string; height?: number }) {
   return (
     <div data-kept="" tabIndex={-1} style={{ minHeight: height }} className="rounded-lg border border-border px-3 py-2 -outline-offset-2">
-      <p role="status" className="appear flex items-center gap-2.5"><Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /><span className="min-w-0 flex-1 truncate font-semibold">{children}</span></p>
+      <p role="status" className="appear flex items-center gap-2.5">
+        {/* Gone with nothing to say it was done: no tick. */}
+        {children === unseen.line ? <Minus size={14} aria-hidden="true" className="flex-none text-muted-foreground" /> : <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />}
+        <span className="flex min-w-0 flex-1 font-semibold">
+          {about && <><span className="min-w-0 truncate">{about}</span><span className="flex-none">：</span></>}
+          <span className={about ? "max-w-[60%] flex-none truncate" : "min-w-0 truncate"}>{children}</span>
+        </span>
+      </p>
     </div>
   );
 }
 
 /** The line of one done here. It calls `onLeave` when it may go: not while the person is among the cards. */
-export function Kept({ line, height, doneAt, held, onLeave }: { line: string; height: number; doneAt: number; held: boolean; onLeave: () => void }) {
+export function Kept({ about, line, height, doneAt, held, onLeave }: { about?: string | undefined; line: string; height: number; doneAt: number; held: boolean; onLeave: () => void }) {
   const leave = useRef(onLeave);
   useLayoutEffect(() => { leave.current = onLeave; });
   useEffect(() => {
@@ -97,7 +118,7 @@ export function Kept({ line, height, doneAt, held, onLeave }: { line: string; he
     const timer = setTimeout(() => leave.current(), Math.max(0, doneAt + stays - Date.now()));
     return () => clearTimeout(timer);
   }, [doneAt, held]);
-  return <Line height={height}>{line}</Line>;
+  return <Line about={about} height={height}>{line}</Line>;
 }
 
 /**
@@ -110,8 +131,8 @@ export function Place({ held, register, children }: { held: boolean; register: (
   useLayoutEffect(() => {
     const element = box.current!;
     if (!held) setHeight(null);
-    // One still being read has not reached its height.
-    else if (height === null && element.offsetHeight && !element.querySelector("[data-loading]")) setHeight(element.offsetHeight);
+    // Held as it is, read or not: what comes later is seen inside it.
+    else if (height === null && element.offsetHeight) setHeight(element.offsetHeight);
     if (focused.current && document.activeElement === document.body) element.querySelector<HTMLElement>("[data-kept]")?.focus({ preventScroll: true });
   });
   // The wrapper is registered anew with each drawing: `register` is a new function each time.
