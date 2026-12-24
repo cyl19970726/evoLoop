@@ -211,13 +211,15 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
     const gone = `task-out:${taskId}:${uuid(301)}:opinion`, still = `task-out:${taskId}:${uuid(302)}:opinion`;
+    const done = `task-done:${taskId}:${uuid(301)}:opinion`;
     const kept = (operationId: string) => JSON.stringify({ operationId, said: ["要第二版"] });
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
       drafts: { [gone]: kept(uuid(501)), [still]: kept(uuid(502)) }, standings: { [uuid(501)]: { state: "applied" } } });
     await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
     await page.waitForTimeout(300);
     assert.deepEqual([...new Set((await sent("operation.look")).map(asked => asked.operationId))].sort(), [uuid(501), uuid(502)]);
-    assert.deepEqual((await sent("draft.write")).filter(written => written.key.startsWith("task-")).map(written => written.key), [gone]);
+    // The one that went through is remembered as taken, until a reading has it; of the other nothing is written.
+    assert.deepEqual((await sent("draft.write")).filter(item => item.key.startsWith("task-")).map(item => [item.key, item.text]), [[done, kept(uuid(501))], [gone, ""]]);
   });
 
   await t.test("a release nobody confirmed still says go on, once the stop is seen to be gone", async t => {
@@ -2189,6 +2191,31 @@ test("the Task page: what only the person can do is said there, only on what is 
     assert.equal(await main.getByText("等你接手，见上面").count(), 0);
   });
 
+  await t.test("turned back to whoever gave it, a Task is not set going; let go, it can be again", async t => {
+    const returned = step("returned", 3, "这两天不在");
+    const { page } = await open(t, dist, scene(detail({ personalHandoff: returned })));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await main.getByText("已经退回给统筹，等统筹处理").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+    assert.equal(await main.getByText("可以开工了").count(), 0);
+    await push(page, resource, read(detail({ personalHandoff: step("released", 4, "先放着") })));
+    await start.waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a history read before this hand-off does not give what an earlier one asked for", async t => {
+    const earlier = [step("accepted", 3, "接手了"), handoff], now = step("accepted", 6, "接手了");
+    const given = scene(detail({ personalHandoff: now }));
+    given.resources![history] = { ...read({ items: earlier, nextCursor: null }), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } };
+    const { page } = await open(t, dist, given);
+    await toTask(page);
+    const box = page.locator("main").getByRole("region", { name: "你接手的" });
+    await box.getByText("导出对不上").waitFor({ timeout: 5_000 });
+    assert.equal(await box.getByText("给老客打电话，记下怎么说的").count(), 0);
+    await push(page, history, read({ items: [now, step("assigned", 5, "原判据 1：甲\n退回原因：少两位"), ...earlier], nextCursor: null }));
+    await box.getByText("退回原因：少两位").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("nothing is set going or handed in on a Task that could not be read again", async t => {
     const { page } = await open(t, dist, scene(detail()));
     await toTask(page);
@@ -2241,6 +2268,8 @@ test("the Task page: what only the person can do is said there, only on what is 
     await push(again.page, resource, read({ ...review, observations: [{ id: uuid(500), deliveryId: delivery.id, observer: "owner", result: "used", reason: "1 处都看到了", evidence: "在客户端任务页逐处看的", createdAt: at(8), actorId: "owner", observerKind: "human",
       conditionReview: { results: [{ number: 1, result: "passed" }] } }] }));
     await again.page.locator("main").getByText("已经记下，还在读回").waitFor({ state: "detached", timeout: 5_000 });
+    // Read back: the record of it goes.
+    await again.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key.startsWith("task-done:") && input.text === ""), undefined, { timeout: 5_000 });
   });
 
   await t.test("what was accepted says it is to be closed: closed here with the right to, else said where", async t => {
