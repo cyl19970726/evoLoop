@@ -2204,7 +2204,12 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await push(page, resource, { ...read(before), freshness: "checking" });
     await stood(page);
     await press();
-    await page.locator("main").getByText("正在核对最新的").waitFor({ timeout: 5_000 });
+    await page.locator("main").getByText(/正在核对/).waitFor({ timeout: 5_000 });
+  };
+  /** Nothing went, whatever is said of it: looked at first, so that a press that went anyway is what fails. */
+  const notSent = async (page: any, sent: (name: string) => Promise<any[]>) => {
+    await page.waitForTimeout(500);
+    assert.deepEqual((await commands(sent)).map((command: any) => command.type), []);
   };
   const use = async () => {
     const opened = await open(t, dist, scene(accepted));
@@ -2226,8 +2231,8 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     const { page, sent, main, box, good } = await use();
     await overAReading(page, accepted, () => good.click());
     await push(page, resource, read({ ...(accepted as object), ...meanwhile }));
+    await notSent(page, sent);
     await main.getByText(`${said}，没有发。看一眼再点。`).waitFor({ timeout: 5_000 });
-    assert.equal((await commands(sent)).length, 0);
     assert.equal(await box.inputValue(), "对得上");
   });
 
@@ -2240,8 +2245,8 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await stood(page);
     await overAReading(page, mine, () => main.getByRole("button", { name: "交结果" }).click());
     await push(page, resource, read(detail({ personalHandoff: handoff, deliveries: [delivery] })));
+    await notSent(page, sent);
     await main.getByText("换了新的交付，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
-    assert.equal((await commands(sent)).length, 0);
     assert.equal(await box.inputValue(), "打过了，说好周三");
   });
 
@@ -2254,8 +2259,8 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await stood(page);
     await overAReading(page, review, () => main.getByRole("button", { name: "看完了，没问题" }).click());
     await push(page, resource, read(under({ observations: [saw(503, uuid(101), result)] })));
+    await notSent(page, sent);
     await main.getByText("这份交付刚有人交过验收或意见，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
-    assert.equal((await commands(sent)).length, 0);
   });
 
   await t.test("what goes is what was there at the press: the box is locked meanwhile", async () => {
