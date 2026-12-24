@@ -19,14 +19,14 @@ const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
 const opening = (n: number) => ({ operationId: `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`, cols: 80, rows: 24 });
 const quiet = { sendBinary: () => {}, sendText: () => {}, close: () => {} };
 
-type Fake = PtyProcess & { written: string[]; killed: number; process: string; exit(c: number): void };
+type Fake = PtyProcess & { written: string[]; killed: number; process: string; exit(c: number): void; emit(d: string): void };
 function manager(more: Partial<ManagerDeps> = {}) {
   const made: Fake[] = [];
   let pid = 7000, id = 0;
   const spawn = () => {
-    const exits: Array<(e: { exitCode: number }) => void> = [];
+    const exits: Array<(e: { exitCode: number }) => void> = [], data: Array<(d: string) => void> = [];
     const p = { pid: pid++, process: "zsh", written: [] as string[], killed: 0, _pty: "/dev/ttys900",
-      onData: () => ({ dispose() {} }), onExit: (l: (e: { exitCode: number }) => void) => { exits.push(l); return { dispose() {} }; },
+      onData: (l: (d: string) => void) => { data.push(l); return { dispose() {} }; }, emit(d: string) { for (const l of data) l(d); }, onExit: (l: (e: { exitCode: number }) => void) => { exits.push(l); return { dispose() {} }; },
       write(d: string) { p.written.push(d); }, resize() {}, kill() { p.killed++; }, exit(c: number) { for (const l of exits) l({ exitCode: c }); } };
     made.push(p as never);
     return p;
@@ -96,23 +96,98 @@ test("a paste of many lines waits once", async () => {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("the shell back in front for half a second: the scene hears the owner is done, once", async () => {
+/** The holder and the owner's shell inside it, as ps would list them, for the terminal the fake pty made last. */
+function shells(made: Fake[], more: (holder: number) => Array<{ pid: number; ppid: number; name?: string }> = () => []) {
+  const later = new Date(Date.now() + 1000).toISOString();
+  return async () => {
+    const holder = made.at(-1)?.pid;
+    return holder === undefined ? [] : [{ pid: holder, ppid: 1, startedAt: later, tty: "ttys900" }, { pid: holder + 1000, ppid: holder, startedAt: later, tty: "ttys900" },
+      ...more(holder).map(p => ({ pid: p.pid, ppid: p.ppid, startedAt: later, tty: "ttys900" }))];
+  };
+}
+
+test("the shell's own process group back in front for half a second: the scene hears the owner is done, once; not by the program's name", async () => {
   const told: boolean[] = [];
-  const { m, made } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); } });
+  let front = false;
+  const asked: number[] = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made),
+    inFront: async pid => { asked.push(pid); return front; } });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(4));
+    made.push(...madeHere);
     const link = m.attach(projectId, t.id, quiet);
-    made[0]!.process = "node";            // what the line started is in front
-    link.input(Buffer.from("npm run dev\r"));
+    link.input(Buffer.from("npm run dev\r"));      // the shell is not in front: the command it started is (whatever its name)
     await delay(CALM_MS + 400);
-    assert.deepEqual(told, [true], "still at work while the program is in front");
-    made[0]!.process = "zsh";             // back at the prompt
+    assert.deepEqual(told, [true], "still at work while the command is in front");
+    assert.equal(asked.at(-1), madeHere[0]!.pid + 1000, "asked about the owner's shell inside the holder");
+    front = true;                                   // back at the prompt
     await delay(CALM_MS + 400);
     assert.deepEqual(told, [true, false]);
     await m.stopAll();
     assert.deepEqual(told, [true, false]);
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("a re-run is at work until its exit marker, even with the shell's group in front (zsh -c runs it under the shell's name)", async () => {
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const cwd = await folder();
+  try {
+    await m.open(projectId, sessionId, "owner", cwd, { ...opening(9), command: "npm test" });
+    made.push(...madeHere);
+    await delay(CALM_MS + 500);
+    assert.deepEqual(told, [true], "the command has not finished");
+    // The command finishes: the marker as the launch script prints it, with this terminal's random string.
+    madeHere[0]!.emit(`\n退出码 0\n\u001b]777;evoloop-exit;${(m as unknown as { live: Map<string, { nonce: string }> }).live.values().next().value!.nonce};0\u0007`);
+    await delay(CALM_MS + 500);
+    assert.deepEqual(told, [true, false]);
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("another line starts the half second again", async () => {
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(10));
+    made.push(...madeHere);
+    const link = m.attach(projectId, t.id, quiet);
+    link.input(Buffer.from("ls\r"));
+    await delay(CALM_MS - 100);
+    link.input(Buffer.from("ls\r"));
+    // Without the restart, the half second since the first line would be over by now (the watch runs every 250 ms).
+    await delay(CALM_MS - 50);
+    assert.deepEqual(told, [true], "not done: a line came in between");
+    await delay(600);
+    assert.deepEqual(told, [true, false]);
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("held-down Enter: 300 lines go through at once, the processes looked at in the background at most once a second", async () => {
+  let looks = 0;
+  for (const activity of [undefined, async () => { await delay(30); }]) {
+    looks = 0;
+    const { m, made } = manager({ ...(activity ? { activity } : {}), listProcesses: async () => { looks++; await delay(40); return []; } });
+    const cwd = await folder();
+    try {
+      const t = await m.open(projectId, sessionId, "owner", cwd, opening(activity ? 12 : 11));
+      looks = 0;
+      const link = m.attach(projectId, t.id, quiet);
+      const at = Date.now();
+      for (let i = 0; i < 300; i++) link.input(Buffer.from("\r"));
+      while (made[0]!.written.length < 300 && Date.now() - at < 5000) await delay(5);
+      assert.equal(made[0]!.written.length, 300);
+      assert.ok(Date.now() - at < 500, `${Date.now() - at} ms for 300 lines`);
+      assert.ok(looks <= 2, `${looks} looks`);
+      await m.stopAll();
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  }
 });
 
 test("without a scene, a line goes straight on; a re-run is at work from the start; the shells of a Session's open terminals", async () => {
@@ -159,10 +234,13 @@ test("what an exited shell left: what descends from it or from what was seen as 
 test("what closing a terminal will end too, by name, for the page to say first", async () => {
   const shellStart = new Date().toISOString();
   let shellPid = 0;
+  const later = new Date(Date.now() + 1000).toISOString();
+  // The holder, the owner's shell in it, a server the shell started; its name is the executable's, never its title or arguments.
   const { m, made } = manager({ listProcesses: async () => shellPid ? [
-    { pid: shellPid, ppid: 1, startedAt: shellStart, tty: "ttys900", name: "zsh" },
-    { pid: shellPid + 500, ppid: shellPid, startedAt: new Date(Date.now() + 1000).toISOString(), tty: "ttys900", name: "node" },
-  ] : [] });
+    { pid: shellPid, ppid: 1, startedAt: shellStart, tty: "ttys900" },
+    { pid: shellPid + 1, ppid: shellPid, startedAt: later, tty: "ttys900" },
+    { pid: shellPid + 500, ppid: shellPid + 1, startedAt: later, tty: "ttys900" },
+  ] : [], names: async pids => new Map(pids.map(pid => [pid, "node"])) });
   const cwd = await folder();
   const app = Fastify();
   try {
@@ -180,4 +258,16 @@ test("what closing a terminal will end too, by name, for the page to say first",
     assert.equal(missing.json().code, "NOT_FOUND", "the service answers it 404 (this bare app has no error handler)");
     await m.stopAll();
   } finally { await app.close(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("a program's name is its executable's file name, not a title it set or its arguments", async () => {
+  const { spawn } = await import("node:child_process");
+  const { basename } = await import("node:path");
+  const { executableNames } = await import("../src/terminal/processes.ts");
+  const child = spawn(process.execPath, ["-e", "process.title='login pw=hunter2';setInterval(()=>{},1000)", "--", "--password=hunter2"], { stdio: "ignore" });
+  try {
+    await delay(300);
+    const names = await executableNames([child.pid!]);
+    assert.equal(names.get(child.pid!), basename(process.execPath));
+  } finally { child.kill("SIGKILL"); }
 });

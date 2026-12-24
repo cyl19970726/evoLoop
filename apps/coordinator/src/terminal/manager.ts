@@ -8,7 +8,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { leftByExitedShell, terminalProcesses, type ProcessFact } from "./processes.js";
+import { executableNames, leftByExitedShell, shellInFront, terminalProcesses, type ProcessFact } from "./processes.js";
 
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
@@ -59,6 +59,10 @@ export interface ManagerDeps {
    * back in front, or the terminal ends). Absent when there is no scene to tell.
    */
   activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
+  /** Whether a shell is in front on its terminal (its process group is the foreground one); null: cannot tell. Default: `ps`. */
+  inFront?(shellPid: number): Promise<boolean | null>;
+  /** Programs' names (the executable's file name only). Default: /proc or lsof. */
+  names?(pids: number[]): Promise<Map<number, string>>;
   onError(error: unknown, context: string): void;
 }
 
@@ -80,7 +84,9 @@ interface Live {
   /** Lines go to the shell one after another through this, each after its wait. */
   chain: Promise<void>;
   /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
-  active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; shellNames: Set<string>;
+  active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
+  /** The owner's shell inside the holder (its child), once known; when it was last looked at, and whether a look is under way. */
+  inner: number | null; lookedAt: number; looking: boolean;
 }
 
 export class TerminalManager {
@@ -148,7 +154,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      shellNames: new Set([launch.file, this.deps.env.SHELL ?? "/bin/zsh"].map(f => f.split("/").pop()!.replace(/^-/, ""))) };
+      checking: false, inner: null, lookedAt: 0, looking: false };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -261,7 +267,11 @@ export class TerminalManager {
     if (!live || live.projectId !== projectId) throw new TerminalRefused("NOT_FOUND", "没有这个终端");
     if (live.state !== "open" || !live.shell) return [];
     const all = await this.deps.listProcesses();
-    return terminalProcesses(all, live.shell, live.tty, live.openedAt).filter(p => p.pid !== live.shell!.pid).map(p => ({ pid: p.pid, name: p.name ?? "（不知道名字）" }));
+    const holder = live.shell.pid;
+    // Not the holder, nor the owner's shell inside it (its child).
+    const found = terminalProcesses(all, live.shell, live.tty, live.openedAt).filter(p => p.pid !== holder && p.ppid !== holder);
+    const names = await (this.deps.names ?? executableNames)(found.map(p => p.pid)).catch(() => new Map<number, string>());
+    return found.map(p => ({ pid: p.pid, name: names.get(p.pid) ?? "（不知道名字）" }));
   }
 
   /** The terminals still open on a Session, for the end-of-session dialog. */
@@ -298,15 +308,22 @@ export class TerminalManager {
     if (live.state === "exited") attachment.sendText({ type: "exit", code: live.exitCode, signal: null });
     const decoder = new TextDecoder("utf-8");
     return {
-      // In the order typed. A line (Enter) waits, at most BEFORE_LINE_MS, for the scene to hear the owner is at work and for a look at the
-      // processes (what a following `exit` would leave behind is then known); slow or failing, the line goes on all the same. A paste of
-      // many lines waits once.
+      // In the order typed. A line (Enter) waits only for the scene to hear the owner is at work, when it has not yet, at most BEFORE_LINE_MS:
+      // slow or failing, the line goes on all the same. A paste of many lines waits once; held-down Enter never piles up. The processes are
+      // looked at in the background, at most once a second; never waited for.
       input: data => {
         if (live.state !== "open" || live.attachment !== attachment) return;
         const text = decoder.decode(data, { stream: true });
         const line = /[\r\n]/.test(text);
         live.chain = live.chain.then(async () => {
-          if (line) await Promise.race([Promise.allSettled([this.atWork(live), this.look(live)]), new Promise(r => setTimeout(r, BEFORE_LINE_MS))]);
+          if (line) {
+            this.lookSoon(live);
+            if (this.deps.activity && !live.active) {
+              let timer: NodeJS.Timeout | undefined;
+              await Promise.race([this.atWork(live).catch(() => {}), new Promise(r => { timer = setTimeout(r, BEFORE_LINE_MS); })]);
+              clearTimeout(timer);
+            } else await this.atWork(live).catch(() => {});
+          }
           if (live.state === "open") live.pty?.write(text);
         }).catch(error => this.deps.onError(error, `terminal ${live.id} input`));
       },
@@ -341,20 +358,32 @@ export class TerminalManager {
   }
   /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be back in front. */
   private async atWork(live: Live): Promise<void> {
-    if (!this.deps.activity || live.active || live.state !== "open") return;
-    live.active = true; live.calmSince = null;
+    if (!this.deps.activity || live.state !== "open") return;
+    live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
+    if (live.active) return;
+    live.active = true;
     live.calmTimer ??= setInterval(() => this.watchCalm(live), 250);
     live.calmTimer.unref();
     await this.deps.activity(live.projectId, live.sessionId, live.id, true);
   }
-  /** The shell in front again for CALM_MS (node-pty names the terminal's foreground process): the owner is done here. */
+  /**
+   * The owner's shell back in front for CALM_MS: the owner is done here. A re-run is at work until its exit marker. Otherwise the shell is in
+   * front when its own process group is the terminal's foreground group (a command it started is not); a loop the shell runs itself
+   * (`while …; do …; done` of builtins) cannot be told from the prompt (see the document).
+   */
   private watchCalm(live: Live): void {
     if (!live.active || live.state !== "open" || !live.pty) { this.calm(live); return; }
-    let front = "";
-    try { front = (live.pty.process ?? "").split("/").pop()!.replace(/^-/, ""); } catch { /* the shell just ended */ }
-    if (!live.shellNames.has(front)) { live.calmSince = null; return; }
-    live.calmSince ??= Date.now();
-    if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
+    if (live.command !== null && live.commandExit === null) { live.calmSince = null; return; }
+    if (live.checking) return;
+    live.checking = true;
+    void (async () => {
+      if (live.inner === null) await this.look(live).catch(() => {});
+      const front = live.inner === null ? null : await (this.deps.inFront ?? shellInFront)(live.inner).catch(() => null);
+      if (!live.active || live.state !== "open") return;
+      if (front !== true) { live.calmSince = null; return; }
+      live.calmSince ??= Date.now();
+      if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
+    })().finally(() => { live.checking = false; });
   }
   /** Done: the scene is told once, the watch stops. Also when the terminal ends. */
   private calm(live: Live): void {
@@ -363,11 +392,22 @@ export class TerminalManager {
     live.active = false; live.calmSince = null;
     void this.deps.activity?.(live.projectId, live.sessionId, live.id, false).catch(() => {});
   }
-  /** One terminal's processes looked at now. */
+  /** One terminal's processes looked at now (and the owner's shell inside the holder found). */
   private async look(live: Live): Promise<void> {
     if (live.state !== "open" || !live.shell) return;
+    live.lookedAt = Date.now();
     const all = await this.deps.listProcesses();
-    if (live.state === "open" && live.shell) live.seen = terminalProcesses(all, live.shell, live.tty, live.openedAt).map(p => ({ pid: p.pid, startedAt: p.startedAt }));
+    if (live.state !== "open" || !live.shell) return;
+    const mine = terminalProcesses(all, live.shell, live.tty, live.openedAt);
+    live.seen = mine.map(p => ({ pid: p.pid, startedAt: p.startedAt }));
+    const holder = live.shell.pid;
+    live.inner ??= mine.find(p => p.ppid === holder)?.pid ?? null;
+  }
+  /** A look in the background, unless one is under way or was made within the last second. */
+  private lookSoon(live: Live): void {
+    if (live.looking || Date.now() - live.lookedAt < 1000) return;
+    live.looking = true;
+    void this.look(live).catch(() => {}).finally(() => { live.looking = false; });
   }
 
   /** Each open terminal's processes, looked at (one ps for all), kept in memory. */

@@ -10,7 +10,7 @@ import Fastify from "fastify";
 import { WebSocket } from "ws";
 import type { TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { GateDeps } from "../src/terminal/gate.ts";
-import { TerminalManager, type Attachment } from "../src/terminal/manager.ts";
+import { TerminalManager, type ManagerDeps, type Attachment } from "../src/terminal/manager.ts";
 import { loadPty } from "../src/terminal/pty.ts";
 import { endProcesses, listProcesses } from "../src/terminal/processes.ts";
 import { attachTerminalUpgrades, registerTerminalRoutes } from "../src/terminal/routes.ts";
@@ -20,10 +20,10 @@ const pty = loadPty();
 const skip = "problem" in pty ? pty.problem : false;
 const projectId = "10000000-0000-4000-8000-000000000001", sessionId = "20000000-0000-4000-8000-000000000001", token = "o".repeat(32);
 
-function realManager() {
+function realManager(activity?: ManagerDeps["activity"]) {
   const rows = new Map<string, TerminalRecord>();
   let id = 0;
-  return new TerminalManager({ pty: loadPty, host: "test", env: process.env, now: () => new Date().toISOString(),
+  return new TerminalManager({ ...(activity ? { activity } : {}), pty: loadPty, host: "test", env: process.env, now: () => new Date().toISOString(),
     ids: () => `30000000-0000-4000-8000-${String(++id).padStart(12, "0")}`, listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets, 3000),
     stillAllowed: async () => null, onError: error => { throw error; },
     store: {
@@ -184,5 +184,28 @@ test("third review B: a nohup job, then `exit` at once (before any periodic look
     let free = false;
     for (let i = 0; i < 80 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
     assert.ok(free, "the job was ended with its shell");
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+
+test("the scene with a real shell: at work while a command runs in front (a sleep, a re-run under zsh -c), done once the prompt is back", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-calm-"));
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000401", cols: 100, rows: 30 });
+    const link = m.attach(projectId, t.id, collect().a);
+    await new Promise(r => setTimeout(r, 1500));     // the login shell is up
+    link.input(Buffer.from("sleep 2\r"));
+    await new Promise(r => setTimeout(r, 1500));
+    assert.deepEqual(told, [true], "sleep is in front: still at work");
+    await until(() => told.length === 2, 6000);
+    assert.deepEqual(told, [true, false]);
+    told.length = 0;
+    await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000402", cols: 100, rows: 30, command: "sleep 2" });
+    await new Promise(r => setTimeout(r, 1500));
+    assert.deepEqual(told, [true], "the re-run has not finished");
+    await until(() => told.length === 2, 8000);
+    assert.deepEqual(told, [true, false]);
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
