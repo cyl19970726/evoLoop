@@ -8,7 +8,8 @@ import { parseArtifactReference, type ArtifactReference } from "@evoloop/contrac
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ask, useLink, useResource, useSpace } from "../../data/hooks";
-import { Markdown } from "../agent/Markdown";
+import { Markdown, PlaceImage } from "../agent/Markdown";
+import { DocumentImages } from "./Pictures";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 
@@ -65,13 +66,21 @@ function DocumentWords({ documentId, revisionId }: { documentId: string; revisio
   return (
     <article aria-label={title} className="flex flex-col gap-3">
       <h3 className="select-text text-heading">{title}</h3>
-      <div className="text-body"><Markdown source={read.words} /></div>
+      <div className="text-body"><DocumentImages documentId={documentId} revisionId={revisionId} words={read.words}><Markdown source={read.words} /></DocumentImages></div>
       {!read.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}
     </article>
   );
 }
 
-function Thing({ delivery, pull }: { delivery: Delivery; pull: { number: number; url: string | null } | null }) {
+type Pull = { number: number; url: string | null };
+
+function PullRequest({ pull }: { pull: Pull }) {
+  return <Named name={`PR ${pull.number}`} how={pull.url ? undefined : "它的地址没有读到，到代码仓库里按号找。"}>
+    {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
+  </Named>;
+}
+
+function Thing({ delivery, pull }: { delivery: Delivery; pull: Pull | null }) {
   const ref = referenceOf(delivery), number = pullRequestNumberOf(delivery.artifactRef);
   if (ref?.kind === "document") return <DocumentWords documentId={ref.documentId} revisionId={ref.revisionId} />;
   // The pull request is below, with its own button: the same address is not offered twice.
@@ -81,17 +90,22 @@ function Thing({ delivery, pull }: { delivery: Delivery; pull: { number: number;
   return <Named name={delivery.artifactRef} how={`在代码仓库里找它，版本 ${delivery.artifactRevision}。`}><CopyButton text={delivery.artifactRef} /></Named>;
 }
 
-export function Handed({ delivery, pull, who, when }: { delivery: Delivery; /** The pull request of this work; no address when it was not read. */ pull: { number: number; url: string | null } | null; who: string; when: string }) {
+export function Handed({ delivery, pull, linked, who, when }: { delivery: Delivery; /** The pull request the delivery names; no address when it was not read. */ pull: Pull | null;
+  /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; who: string; when: string }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-label text-muted-foreground">{who} · {when}</p>
-      {pull && <Named name={`PR ${pull.number}`} how={pull.url ? undefined : "它的地址没有读到，到代码仓库里按号找。"}>
-        {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
-      </Named>}
+      {pull && <PullRequest pull={pull} />}
       <Thing delivery={delivery} pull={pull} />
+      {linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
+        <h3 className="font-semibold">这件任务关联的 PR</h3>
+        <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
+        {linked.map(item => <PullRequest key={item.number} pull={item} />)}
+      </section>}
       {delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
         <h3 className="font-semibold">交的人说</h3>
-        <div className="text-text-secondary"><Markdown source={delivery.technicalEvidence} /></div>
+        {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
+        <div className="text-text-secondary"><PlaceImage.Provider value={null}><Markdown source={delivery.technicalEvidence} /></PlaceImage.Provider></div>
       </section>}
     </div>
   );
