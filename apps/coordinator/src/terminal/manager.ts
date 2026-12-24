@@ -6,14 +6,17 @@
 import { randomBytes } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
-import type { Terminal, TerminalServerFrame } from "./contract.js";
+import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { terminalProcesses, type ProcessFact } from "./processes.js";
+import { sameStart, terminalProcesses, type ProcessFact } from "./processes.js";
 
 export const REPLAY_BYTES = 256 * 1024;
 export const UNATTENDED_MS = 24 * 60 * 60 * 1000;
 export const SWEEP_MS = 30_000;
 export const MAX_PER_SESSION = 8;
+/** An exited terminal keeps this much of its output (for its exit to be read), and is let go this long after it exited with nobody on it. */
+export const EXITED_KEEP_BYTES = 16 * 1024;
+export const EXITED_KEEP_MS = 60 * 60 * 1000;
 const DROPPED_NOTE = Buffer.from("\r\n[前面的输出太长，没留]\r\n", "utf8");
 
 /** A connection to a terminal, as the WebSocket gives it (or a test). */
@@ -50,7 +53,7 @@ interface Live {
   projectId: string; sessionId: string; id: string; actorId: string; title: string; command: string | null; nonce: string;
   pty: PtyProcess | null; shell: { pid: number; startedAt: string } | null; tty: string | null; openedAt: string;
   state: "open" | "exited" | "closed"; exitCode: number | null; commandExit: number | null; closedAt: string | null;
-  cols: number; rows: number;
+  cols: number; rows: number; exitedAt: number | null;
   /** The output kept for the next connection, oldest first, at most REPLAY_BYTES; `dropped`: older output was let go. */
   kept: Buffer[]; keptBytes: number; dropped: boolean; tail: string;
   attachment: Attachment | null; lastAttachedAt: number;
@@ -59,6 +62,8 @@ interface Live {
 export class TerminalManager {
   private readonly live = new Map<string, Live>();
   private readonly opening = new Map<string, Promise<Terminal>>();
+  /** Opens under way per Session, counted at once, so several sent together never pass the limit between them. */
+  private readonly pending = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   constructor(private readonly deps: ManagerDeps) {}
 
@@ -71,14 +76,24 @@ export class TerminalManager {
    */
   open(projectId: string, sessionId: string, actorId: string, cwd: string, request: { operationId: string; cols: number; rows: number; command?: string | undefined }): Promise<Terminal> {
     const key = `${projectId}:${request.operationId}`;
-    const pending = this.opening.get(key);
-    if (pending) return pending;
-    const work = this.openOnce(projectId, sessionId, actorId, cwd, request).finally(() => this.opening.delete(key));
+    const same = this.opening.get(key);
+    if (same) return same;
+    const sessionKey = `${projectId}:${sessionId}`;
+    // Counted before it starts (its synchronous start reads the count), and let go when it is done either way.
+    this.pending.set(sessionKey, (this.pending.get(sessionKey) ?? 0) + 1);
+    const work = this.openOnce(projectId, sessionId, actorId, cwd, request, sessionKey).finally(() => {
+      this.opening.delete(key);
+      this.pending.set(sessionKey, (this.pending.get(sessionKey) ?? 1) - 1);
+    });
     this.opening.set(key, work);
     return work;
   }
 
-  private async openOnce(projectId: string, sessionId: string, actorId: string, cwd: string, request: { operationId: string; cols: number; rows: number; command?: string | undefined }): Promise<Terminal> {
+  private async openOnce(projectId: string, sessionId: string, actorId: string, cwd: string, request: { operationId: string; cols: number; rows: number; command?: string | undefined },
+    sessionKey: string): Promise<Terminal> {
+    // Counted before anything waits: the open ones, and the others being opened now (this one among them).
+    const openNow = [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId && t.state === "open").length;
+    const tooMany = openNow + (this.pending.get(sessionKey) ?? 0) > MAX_PER_SESSION;
     const pty = this.deps.pty();
     if ("problem" in pty) throw new TerminalRefused("TERMINAL_UNAVAILABLE", pty.problem);
     const claimed = await this.deps.store.claim({ projectId, terminalId: this.deps.ids(), sessionId, operationId: request.operationId, actorId,
@@ -90,8 +105,7 @@ export class TerminalManager {
       return this.recordView(claimed.record);
     }
     const id = claimed.record.terminalId;
-    const open = [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId && t.state === "open");
-    if (open.length >= MAX_PER_SESSION) {
+    if (tooMany) {
       await this.deps.store.close(projectId, id, "spawn_failed", this.deps.now(), null);
       throw new TerminalRefused("TERMINAL_LIMIT", `这个会话已经开着 ${MAX_PER_SESSION} 个终端，先关掉一个`);
     }
@@ -106,7 +120,7 @@ export class TerminalManager {
     const launch = shellLaunch(this.deps.env.SHELL, command, nonce);
     const sessionCount = [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId).length;
     const live: Live = { projectId, sessionId, id, actorId, title: command ?? `终端 ${sessionCount + 1}`, command, nonce, pty: null, shell: null, tty: null,
-      openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows,
+      openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now() };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
@@ -142,10 +156,14 @@ export class TerminalManager {
 
   private async exited(live: Live, exitCode: number): Promise<void> {
     if (live.state !== "open") return;
-    live.state = "exited"; live.exitCode = exitCode;
+    live.state = "exited"; live.exitCode = exitCode; live.exitedAt = Date.now();
     live.attachment?.sendText({ type: "exit", code: exitCode, signal: null });
-    // The shell is gone; what it left running on this terminal goes with it.
+    // The shell is gone; what it left running on this terminal goes with it, found now while the device is still this terminal's. After
+    // this the device and the shell's pid are no longer its own: the next terminal often gets the same device, and the pid goes to someone
+    // else; closing this one later must reach neither.
     await this.endTerminalProcesses(live).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    live.tty = null; live.shell = null; live.pty = null;
+    if (live.keptBytes > EXITED_KEEP_BYTES) { const all = Buffer.concat(live.kept); live.kept = [all.subarray(all.length - EXITED_KEEP_BYTES)]; live.keptBytes = EXITED_KEEP_BYTES; live.dropped = true; }
     live.closedAt = this.deps.now();
     await this.deps.store.close(live.projectId, live.id, "closed", live.closedAt, exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
@@ -170,7 +188,10 @@ export class TerminalManager {
     live.attachment?.sendText({ type: "closed", reason: CLOSE_WORDS[reason] });
     live.attachment?.close(reason === "access_lost" ? 4403 : 1000, reason);
     live.attachment = null;
-    try { live.pty?.kill("SIGHUP"); } catch { /* already gone */ }
+    // The shell is signalled only while its pid is still its own (same start time): a pid the system gave to someone else is never touched.
+    const shell = live.shell;
+    if (live.pty && shell && (await this.deps.listProcesses().catch(() => [])).some(p => p.pid === shell.pid && sameStart(p.startedAt, shell.startedAt)))
+      try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
     await this.endTerminalProcesses(live).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
     live.closedAt ??= this.deps.now();
     if (wasOpen) await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
@@ -235,6 +256,7 @@ export class TerminalManager {
     const all = await this.deps.listProcesses().catch(() => null);
     for (const live of [...this.live.values()]) {
       try {
+        if (live.state === "exited" && !live.attachment && live.exitedAt !== null && Date.now() - live.exitedAt >= EXITED_KEEP_MS) { this.live.delete(live.id); continue; }
         if (live.state !== "open") continue;
         const refused = await this.deps.stillAllowed(live.projectId, live.sessionId, live.actorId);
         if (refused) { await this.end(live, "access_lost"); this.live.delete(live.id); continue; }

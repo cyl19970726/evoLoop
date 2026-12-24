@@ -7,23 +7,40 @@ import { realpath } from "node:fs/promises";
 import { inside, portListeners, processCwd } from "./processes.js";
 
 export interface PortDeps {
-  listeners(port: number): Promise<number[]>;
-  cwdOf(pid: number): Promise<string | null>;
+  /** Who listens on a port, from a look started no earlier than `since` (ms): looks are shared, so a page opening ten connections runs one. */
+  listeners(port: number, since?: number): Promise<number[]>;
+  cwdOf(pid: number, since?: number): Promise<string | null>;
   /** Ports never passed through: the service's own, its pages', its database's. */
   denied(): Set<number>;
 }
-export const realPortDeps = (denied: () => Set<number>): PortDeps => ({ listeners: port => portListeners(port), cwdOf: pid => processCwd(pid), denied });
+/**
+ * A look shared by everyone who asks for one at least as recent as they need: one in flight is joined, a finished one reused while it is new
+ * enough. The look made once a connection is up asks for one started after it connected, so it is never answered from before.
+ */
+export function sharedLooks<K, V>(look: (key: K) => Promise<V>, keep = 2000): (key: K, since?: number) => Promise<V> {
+  const runs = new Map<K, { startedAt: number; value: Promise<V> }>();
+  return (key, since = Date.now()) => {
+    const run = runs.get(key);
+    if (run && run.startedAt >= since) return run.value;
+    const startedAt = Date.now(), value = look(key);
+    runs.set(key, { startedAt, value });
+    setTimeout(() => { if (runs.get(key)?.value === value) runs.delete(key); }, keep).unref();
+    return value;
+  };
+}
+export const realPortDeps = (denied: () => Set<number>): PortDeps =>
+  ({ listeners: sharedLooks((port: number) => portListeners(port)), cwdOf: sharedLooks((pid: number) => processCwd(pid)), denied });
 
 /** Whether this port belongs to the Session: the pids listening on it, or why not. */
-export async function checkPort(deps: PortDeps, cwd: string, port: number): Promise<{ pids: number[] } | { status: number; reason: string }> {
+export async function checkPort(deps: PortDeps, cwd: string, port: number, since = Date.now()): Promise<{ pids: number[] } | { status: number; reason: string }> {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return { status: 403, reason: "只转 1024 到 65535 的端口" };
   if (deps.denied().has(port)) return { status: 403, reason: "这是服务自己或数据库的端口，不转" };
   let root: string;
   try { root = await realpath(cwd); } catch { return { status: 404, reason: "这个会话的工作目录不在了" }; }
-  const pids = await deps.listeners(port);
+  const pids = await deps.listeners(port, since);
   if (!pids.length) return { status: 404, reason: `本机没有进程在听 ${port} 端口` };
   for (const pid of pids) {
-    const where = await deps.cwdOf(pid);
+    const where = await deps.cwdOf(pid, since);
     if (!where || !inside(root, where)) return { status: 403, reason: `${port} 端口不是在这个会话的工作目录里起的，不转` };
   }
   return { pids: pids.sort((a, b) => a - b) };
@@ -31,17 +48,20 @@ export async function checkPort(deps: PortDeps, cwd: string, port: number): Prom
 
 /** Connect to the port on this machine (IPv4 first, then IPv6), then check it once more: the same processes must be listening. */
 export async function openPort(deps: PortDeps, cwd: string, port: number, before: number[]): Promise<Socket | { status: number; reason: string }> {
+  let connectedAt = 0;
   const socket = await new Promise<Socket | null>(resolve => {
     const v4 = connect({ host: "127.0.0.1", port });
-    v4.once("connect", () => resolve(v4));
+    v4.once("connect", () => { connectedAt = Date.now(); resolve(v4); });
     v4.once("error", () => {
       const v6 = connect({ host: "::1", port });
-      v6.once("connect", () => resolve(v6));
+      v6.once("connect", () => { connectedAt = Date.now(); resolve(v6); });
       v6.once("error", () => resolve(null));
     });
   });
   if (!socket) return { status: 502, reason: `连不上 ${port} 端口` };
-  const again = await checkPort(deps, cwd, port);
+  socket.on("error", () => socket.destroy());
+  // Looked at again once connected, from a look started after the connection was made: shared with others, never older.
+  const again = await checkPort(deps, cwd, port, connectedAt);
   if ("status" in again || again.pids.join(",") !== before.join(",")) {
     socket.destroy();
     return "status" in again ? again : { status: 409, reason: `${port} 端口刚换了进程在听，不转` };

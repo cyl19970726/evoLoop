@@ -7,15 +7,16 @@ import { isAbsolute, relative } from "node:path";
 export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null }
 type Run = (file: string, args: string[]) => Promise<string>;
 const run: Run = (file, args) => new Promise((resolve, reject) =>
-  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "C" } },
+  // TZ fixed: `ps` prints start times in its own zone, read here as UTC, whatever zone the service and the system each think they are in.
+  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "C", TZ: "UTC" } },
     (error, stdout) => (error && !stdout ? reject(error) : resolve(stdout))));
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** `ps -o lstart` ("Thu Dec 24 08:01:10 2026", local time) as an ISO time. */
+/** `ps -o lstart` ("Thu Dec 24 08:01:10 2026", printed in UTC: see `run`) as an ISO time. */
 export function startTimeOf(day: string, month: string, date: string, time: string, year: string): string | null {
   const m = MONTHS.indexOf(month), [h, min, s] = time.split(":").map(Number);
   if (m < 0 || !day) return null;
-  const at = new Date(Number(year), m, Number(date), h, min, s);
+  const at = new Date(Date.UTC(Number(year), m, Number(date), h, min, s));
   return Number.isNaN(at.getTime()) ? null : at.toISOString();
 }
 /** Every process this user may see: pid, parent, start time, terminal device ("??" or "?" is none). */

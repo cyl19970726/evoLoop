@@ -12,12 +12,16 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
-import { terminalClientFrame, terminalOpenRequest, type TerminalList } from "./contract.js";
+import { terminalClientFrame, terminalOpenRequest, type TerminalList } from "@evoloop/contracts/terminal";
 import { checkAccess, checkUpgrade, stillSigned, type GateDeps } from "./gate.js";
 import { SWEEP_MS, TerminalRefused, type TerminalManager } from "./manager.js";
 import { checkPort, openPort, type PortDeps } from "./tunnel.js";
 
 const uuid = z.uuid();
+/** A connection that has this much output waiting to go is let go (4408): the terminal keeps its last 256 KB for the next one. */
+export const BACKLOG_LIMIT = 4 * 1024 * 1024;
+/** Preview connections at once, per Session and identity: a page opens a few, a runaway one is stopped. */
+export const MAX_TUNNELS = 64;
 const BASE = "/api/projects/:projectId/sessions/:sessionId/terminals";
 const statusOf: Record<TerminalRefused["code"], number> = { TERMINAL_UNAVAILABLE: 503, TERMINAL_LIMIT: 409, NOT_FOUND: 404, OPERATION_CONFLICT: 409, SESSION_UNAVAILABLE: 409 };
 
@@ -27,8 +31,11 @@ export interface TerminalRouteDeps { gate: GateDeps; manager: TerminalManager; p
 export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRouteDeps): void {
   const allowed = async (request: FastifyRequest, projectId: string, sessionId: string) => {
     const principal = request.principal;
+    // As on the WebSocket: never from a web page, and the token as the identity file has it now (one taken away stops working at once).
+    if (request.headers.origin !== undefined) throw new DomainError("FORBIDDEN", "网页不能用终端，只有客户端能用");
     if (!principal) throw new DomainError("FORBIDDEN", "需要有效的本机访问令牌");
     if (principal.origin === "hub") throw new DomainError("FORBIDDEN", "经 Hub 转来的身份不能用终端");
+    if (!await stillSigned(deps.gate, request.headers.authorization, principal.actorId)) throw new DomainError("FORBIDDEN", "这个令牌已经不能用了");
     return { principal, access: await checkAccess(deps.gate, "terminal", projectId, sessionId, principal.actorId) };
   };
   const refused = (error: unknown): never => {
@@ -68,9 +75,11 @@ const IO = /^\/api\/projects\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})\/termin
 const TUNNEL = /^\/api\/projects\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})\/scene\/ports\/(\d{1,5})\/tunnel$/i;
 
 function refuseUpgrade(socket: Duplex, status: number, reason: string): void {
+  if (socket.destroyed) return;
   const body = JSON.stringify({ code: status === 401 ? "UNAUTHENTICATED" : status === 404 ? "NOT_FOUND" : "FORBIDDEN", message: reason });
   const text = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 502: "Bad Gateway", 503: "Service Unavailable" }[status] ?? "Forbidden";
-  socket.end(`HTTP/1.1 ${status} ${text}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+    () => socket.destroy());
 }
 
 /**
@@ -79,7 +88,11 @@ function refuseUpgrade(socket: Duplex, status: number, reason: string): void {
  */
 export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps): () => void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
+  const tunnels = new Map<string, number>();
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // First, before anything waits: the other side may reset the connection while it is being checked, and an error nobody listens to would
+    // end the service.
+    socket.on("error", () => socket.destroy());
     const path = (request.url ?? "").split("?")[0]!;
     const io = IO.exec(path), tunnel = TUNNEL.exec(path);
     if (!io && !tunnel) { refuseUpgrade(socket, 404, "没有这个接口"); return; }
@@ -95,13 +108,20 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
         return;
       }
       const port = Number(tunnel![3]);
-      const owned = await checkPort(deps.ports, allowed.cwd, port);
+      const key = `${projectId}:${sessionId}:${allowed.principal.actorId}`;
+      if ((tunnels.get(key) ?? 0) >= MAX_TUNNELS) { refuseUpgrade(socket, 409, `这个会话的预览连接已经有 ${MAX_TUNNELS} 条，先关掉一些`); return; }
+      const owned = await checkPort(deps.ports, allowed.cwd, port, Date.now() - 1000);
       if ("status" in owned) { refuseUpgrade(socket, owned.status, owned.reason); return; }
       const target = await openPort(deps.ports, allowed.cwd, port, owned.pids);
       if ("status" in target) { refuseUpgrade(socket, target.status, target.reason); return; }
+      if (socket.destroyed) { target.destroy(); return; }
       deps.log({ event: "tunnel.open", projectId, sessionId, port, actorId: allowed.principal.actorId });
+      tunnels.set(key, (tunnels.get(key) ?? 0) + 1);
       wss.handleUpgrade(request, socket, head, ws => {
+        ws.on("error", () => { target.destroy(); });
+        target.on("error", () => ws.close(1011, "端口那边断了"));
         const stream = createWebSocketStream(ws);
+        stream.on("error", () => {});
         // Back pressure both ways: a slow side holds the other back instead of filling memory.
         pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
         const recheck = setInterval(() => {
@@ -112,7 +132,7 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
           })().catch(() => {});
         }, SWEEP_MS);
         recheck.unref();
-        ws.once("close", () => { clearInterval(recheck); target.destroy(); });
+        ws.once("close", () => { clearInterval(recheck); target.destroy(); tunnels.set(key, Math.max(0, (tunnels.get(key) ?? 1) - 1)); });
       });
     })().catch(error => { deps.log({ event: "terminal.upgrade.error", message: (error as Error).message }); refuseUpgrade(socket, 503, "出错了，没连上"); });
   };
@@ -123,10 +143,20 @@ const checkUpgradeAccess = (deps: TerminalRouteDeps, projectId: string, sessionI
 
 /** One terminal connection: bytes both ways, resize, and every 30 seconds its token looked at again (gone: this terminal is ended). */
 function terminalConnection(ws: WebSocket, deps: TerminalRouteDeps, projectId: string, sessionId: string, terminalId: string, authorization: string | undefined, actorId: string): void {
+  // A frame over the limit (a paste not split into frames), or a broken connection: that connection ends, never the service.
+  // (ws closes the connection itself, with the right code, 1009 for a frame too large; listening is what keeps the service up.)
+  ws.on("error", () => {});
   let link: ReturnType<TerminalManager["attach"]>;
+  let overflowed = false;
   try {
     link = deps.manager.attach(projectId, terminalId, {
-      sendBinary: data => { if (ws.readyState === ws.OPEN) ws.send(data, { binary: true }); },
+      sendBinary: data => {
+        if (ws.readyState !== ws.OPEN || overflowed) return;
+        // A slow network or a sleeping laptop: output piles up here. Past the limit the connection is let go; whoever connects again gets the
+        // last 256 KB the terminal keeps.
+        if (ws.bufferedAmount > BACKLOG_LIMIT) { overflowed = true; ws.close(4408, "连接跟不上输出，重连会补回最近的输出"); return; }
+        ws.send(data, { binary: true });
+      },
       sendText: frame => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); },
       close: (code, reason) => ws.close(code, reason.slice(0, 120)),
     });
