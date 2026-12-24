@@ -17,7 +17,7 @@ export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(ke
 /** What the dialog before ending goes through. */
 export const endingFits: Check = body => lists("services", "terminals")(body)
   && (at(body, "unsent") === undefined || Array.isArray(at(body, "unsent"))) && (at(body, "ignored") === undefined || Array.isArray(at(at(body, "ignored"), "names")))
-  && ["unread", "ignored.partial"].every(path => { const value = path.split(".").reduce(at, body); return value === undefined || Array.isArray(value); });
+  && ["unread", "ignored.partial", "repositories"].every(path => { const value = path.split(".").reduce(at, body); return value === undefined || Array.isArray(value); });
 export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
 
 const resources: Record<ResourceName, Check> = {
