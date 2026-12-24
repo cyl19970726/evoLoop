@@ -14,6 +14,7 @@ import { useChatActions } from "./context";
 import { Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
+import { Said } from "./Said";
 import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, stoppedWords, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
@@ -111,7 +112,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
         {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
         {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
       </>}>
-      {entry.body}
+      <Said text={entry.body} />
     </Bubble>
   );
 }
@@ -336,7 +337,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
 
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
-  if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}>{receipt.question}</Bubble>;
+  if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
