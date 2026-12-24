@@ -2,8 +2,9 @@
 // checked by the system; "could not be tried just now" is kept apart from "cannot". A trial runs in no Session and wakes nobody.
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import { browserSkill, capabilities, capabilityName, orderedCapabilities, type Capability, type CapabilityKey, type CapabilityResult, type CapabilityStanding,
+import { browserSkill, capabilities, orderedCapabilities, type Capability, type CapabilityKey, type CapabilityResult, type CapabilityStanding,
   type CapabilityTarget, type CapabilityTrial, type CapabilityView, type CapabilityWayOut } from "@evoloop/contracts/capabilities";
+import { capabilityName } from "@evoloop/contracts/capability-names";
 import type { CapabilityTrialRequest } from "@evoloop/contracts/capability-requests";
 import { sessionProvider, type CapabilityTrialTurnResult, type RuntimeProvider, type RuntimeSessionRecord, type RuntimeUsage } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";

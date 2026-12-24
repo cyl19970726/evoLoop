@@ -10,13 +10,12 @@ import type { RuntimeProvider, RuntimeUsage } from "./runtime.js";
  */
 export const capabilities = ["edit-code", "run-commands", "see-images", "open-pages", "ask-in-turn"] as const;
 export type Capability = typeof capabilities[number];
-export const capabilityName: Record<Capability, string> = {
-  "edit-code": "读写代码", "run-commands": "跑命令", "see-images": "看图", "open-pages": "打开页面", "ask-in-turn": "当场提问",
-};
 export const capabilitySchema = z.enum(capabilities);
-/** What a Role or a Task says it needs. Not written: nothing is needed, nothing is checked. */
-export const capabilityNeedsSchema = z.array(capabilitySchema).min(1).max(capabilities.length)
-  .refine(values => new Set(values).size === values.length, "Capabilities must be unique");
+/**
+ * What a Role or a Task says it needs. Not written: nothing is needed, nothing is checked. A Task keeps each one once, in the order of the list.
+ * The workbench loads this with its first page: the words for people are in capability-names.ts, the requests in capability-requests.ts.
+ */
+export const capabilityNeedsSchema = z.array(capabilitySchema).min(1);
 /** In the order of the list, each once. */
 export const orderedCapabilities = (values: Iterable<Capability>): Capability[] => {
   const wanted = new Set(values);

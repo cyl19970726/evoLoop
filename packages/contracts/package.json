@@ -27,6 +27,7 @@
     "./live-use": "./dist/live-use.js",
     "./capabilities": "./dist/capabilities.js",
     "./capability-requests": "./dist/capability-requests.js",
+    "./capability-names": "./dist/capability-names.js",
     "./manifests": "./dist/manifests.js",
     "./role-settings": "./dist/role-settings.js",
     "./roles": "./dist/roles.js",

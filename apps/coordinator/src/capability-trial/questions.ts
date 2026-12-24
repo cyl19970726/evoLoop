@@ -3,7 +3,8 @@ import { randomInt } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { capabilityName, type Capability } from "@evoloop/contracts/capabilities";
+import type { Capability } from "@evoloop/contracts/capabilities";
+import { capabilityName } from "@evoloop/contracts/capability-names";
 import { framedWords, frameColours, randomWord } from "./picture.js";
 import { openTrialPage } from "./page.js";
 

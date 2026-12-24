@@ -9,7 +9,7 @@ import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { FactList, PanelSection, mutedText } from "../../shared/ui/PageParts";
-import { capabilityName } from "@evoloop/contracts/capabilities";
+import { capabilityName } from "@evoloop/contracts/capability-names";
 import { actionTypeLabel } from "../discussions";
 import { presentRoleRuntime, runtimeCommand, runtimeFields, savedRuntimeNotice } from "./roleRuntimePresentation";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
