@@ -140,6 +140,8 @@ test("the token stops being good: back to sign-in with the reason, and nothing o
   assert.equal(view.notice?.code, "UNAUTHENTICATED");
   assert.equal(view.notice?.origin, from.origin);
   assert.deepEqual(files(dir).map(file => file.slice(dir.length + 1)), ["identities.json"]);
+  // What was on its way when the token was refused is let arrive.
+  await new Promise(done => setTimeout(done, 50));
   const asked = from.requests.length;
   await new Promise(done => setTimeout(done, 150));
   assert.equal(from.requests.length, asked, "it does not try again");

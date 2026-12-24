@@ -114,6 +114,8 @@ test("a request over only by this computer's clock: its Task does not come up as
   assert.deepEqual(decisions.last!.data!.items.map(item => item.id), [from.decisions[1]!.id]);
   assert.equal(decisions.last!.freshness, "checking");
   assert.equal(settledTasks(undefined, decisions.last!, map.last!), null);
+  // The copy on this computer is out of date too: closed now and opened again, nothing is made of it before the service has been asked.
+  assert.equal(app.opened(spaceId)!.store.resource("decisions", "")!.stale, true);
   assert.equal(todayCount(decisions.last!.data, settledTasks(undefined, decisions.last!, map.last!), map.last!, { decisions: false, map: false }, 0), null);
 });
 
@@ -164,11 +166,17 @@ async function two(t: TestContext) {
 
 test("a project opened while its map is being read for the number", async t => {
   const at = await two(t), release = at.held();
-  changed(at.from, otherProjectId);
+  // Answered: the request is gone, and its Task no longer waits. The map is asked for after that, and is not in yet.
+  at.from.goalMap = { ...at.from.goalMap!, tasks: at.from.goalMap!.tasks.map(task => task.id === uuid(700) ? { ...task, place: "doing" as const } : task) };
+  at.from.decisions = [at.from.decisions[1]!];
+  for (const project of [otherProjectId, projectId]) at.from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(301), revision: 2, state: "answered", sessionId: null, seatId: null }, project);
   await at.asked(otherProjectId, 1);
-  // Accepted after that reading was asked for.
-  at.accept(); changed(at.from, otherProjectId); changed(at.from);
+  await at.seen.until(item => item.waiting[at.second] === all - 1, "one fewer before the map is in");
+  const from = at.seen.all.length - 1;
   await at.look(at.second);
+  await pause(100);
+  // The map from before the answer is not taken for the newest: the Task of what was answered is not counted again.
+  assert.deepEqual(at.seen.all.slice(from).map(item => item.waiting[at.second]).filter(value => value !== all - 1), []);
   release();
   await at.settled(at.second, all - 1);
 });
