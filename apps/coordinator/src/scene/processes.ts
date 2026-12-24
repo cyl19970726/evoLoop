@@ -104,13 +104,21 @@ async function homes(pids: number[]): Promise<Map<number, string>> {
  * between Turns as well. A command has nothing to read from it (Codex: `/dev/null` or a terminal), or writes to a file (Claude). `engines`: who may hold the
  * other ends, by process.
  */
-async function helpers(engines: Map<number, number>): Promise<Set<number>> {
+async function helpers(engines: Map<number, number>, parentOf: (pid: number) => number | undefined): Promise<Set<number>> {
   const out = new Set<number>(), held = new Map<number, Set<string>>();
   if (process.platform === "linux") {
     const link = (pid: number, fd: string) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "");
-    // Both ends of a pipe have one name there. The engine's own three are not what it made for a helper.
-    for (const engine of new Set(engines.values())) held.set(engine, new Set((await Promise.all((await readdir(`/proc/${engine}/fd`).catch(() => [])).filter(fd => Number(fd) > 2).map(fd => link(engine, fd)))).filter(name => name.startsWith("pipe:"))));
-    for (const [pid, engine] of engines) { const [reads, writes] = await Promise.all([link(pid, "0"), link(pid, "1")]); if (held.get(engine)!.has(reads) && held.get(engine)!.has(writes)) out.add(pid); }
+    // Both ends of a pipe have one name there; those of a socket, which Node makes instead, do not, and nothing tells which belong together. But a child of the
+    // engine's has only what the engine gave it. The engine's own three are not what it made for a helper.
+    const inherited = new Map<number, string[]>();
+    for (const engine of new Set(engines.values())) {
+      const all = await Promise.all((await readdir(`/proc/${engine}/fd`).catch(() => [])).map(async fd => [Number(fd), await link(engine, fd)] as const));
+      held.set(engine, new Set(all.flatMap(([fd, name]) => fd > 2 && name.startsWith("pipe:") ? [name] : []))); inherited.set(engine, all.flatMap(([fd, name]) => fd <= 2 ? [name] : []));
+    }
+    for (const [pid, engine] of engines) {
+      const ends = await Promise.all([link(pid, "0"), link(pid, "1")]);
+      if (ends.every(name => held.get(engine)!.has(name) || name.startsWith("socket:") && parentOf(pid) === engine && !inherited.get(engine)!.includes(name))) out.add(pid);
+    }
     return out;
   }
   const { lsof } = tools;
@@ -154,7 +162,7 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   const groups: number[][] = []; let starts = [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
   /** Up to what this service started itself. */
   const above = (pid: number): number[] => { const way = [pid]; for (let at = all.get(pid)!.ppid; at > 1 && at !== self && all.has(at); at = all.get(at)!.ppid) way.push(at); return all.get(way.at(-1)!)!.ppid === self ? way : []; };
-  const ways = new Map(starts.map(pid => [pid, above(pid)])), serving = await helpers(new Map([...ways.values()].flatMap(way => way.slice(0, -1).map(pid => [pid, way.at(-1)!] as const))));
+  const ways = new Map(starts.map(pid => [pid, above(pid)])), serving = await helpers(new Map([...ways.values()].flatMap(way => way.slice(0, -1).map(pid => [pid, way.at(-1)!] as const))), pid => all.get(pid)?.ppid);
   starts = starts.filter(pid => !ways.get(pid)!.some(one => serving.has(one)));
   const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
   for (const pid of starts) {
@@ -163,11 +171,14 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
     groups.push(group);
   }
   if (!groups.length) return [];
-  const members = groups.flat().filter(pid => !all.get(pid)!.zombie), where = await homes(members), missing = members.filter(pid => !where.has(pid));
+  // This service itself is asked for as well: when not even that is told, the answer is worth nothing.
+  const whereabouts = async (pids: number[]) => { const found = await homes([...pids, process.pid]); if (!found.has(process.pid)) throw new Unclear("where a process is at work is not told"); return found; };
+  const members = groups.flat().filter(pid => !all.get(pid)!.zombie), where = await whereabouts(members), missing = members.filter(pid => !where.has(pid));
   if (missing.length) {
-    // Gone since, or not to be told this time. Those of another user never can be.
-    const still = [...await listProcesses(missing)].filter(([, what]) => !what.zombie && what.uid === process.getuid?.()).map(([pid]) => pid), again = await homes(still);
-    for (const pid of still) { const cwd = again.get(pid); if (cwd) where.set(pid, cwd); else throw new Unclear(`where process ${pid} is at work`); }
+    // Gone since, or not to be told this time. Those of another user never can be, and neither can some programs of the system's (on Linux those with more
+    // rights, like the one that looks after a login). One of these that hangs on nothing of ours is no command, or the undo would be kept away for good.
+    const still = [...await listProcesses(missing)].filter(([, what]) => !what.zombie && what.uid === process.getuid?.()).map(([pid]) => pid), again = await whereabouts(still);
+    for (const pid of still) { const cwd = again.get(pid); if (cwd) where.set(pid, cwd); else if (above(pid).length) throw new Unclear(`where process ${pid} is at work`); }
   }
   const out: SceneRunning[] = [], services = await listServices(worktree, { ...options, terminalPids: [...terminals] }) ?? [];
   for (const group of groups) {

@@ -38,8 +38,8 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
       catch { return at(path.replaceAll("/", "-")); } // Below a link to nowhere.
     };
     const did: string[] = [], act = (who: string) => {
-      const path = any(); if (!path) return; const what = pick(14);
-      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside", "puts a link to its new place where was the directory of", "puts a link to nowhere where was the directory of"][what]} ${path}`);
+      const path = any(); if (!path) return; const what = pick(15);
+      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside", "puts a link to its new place where was the directory of", "puts a link to nowhere where was the directory of", "puts a file where was the directory of"][what]} ${path}`);
       const others = files().filter(p => p !== path), other = others[pick(Math.max(1, others.length))];
       if (what === 0) writeFileSync(room(place()), `${who} ${n}\n`);
       else if (what === 1) writeFileSync(at(path), `${readFileSync(at(path), "utf8")}${who} ${++n}\n`);
@@ -52,12 +52,15 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
       else if (what === 8) chmodSync(at(path), [0o600, 0o644, 0o755][pick(3)]!);
       else if (what === 9) { if (other) renameSync(at(path), at(other)); }
       else if (what === 10) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true, preserveTimestamps: true }); rmSync(at(dir), { recursive: true }); } } }
+      else if (what === 14) { const dir = path.split("/")[0]!; if (dir !== path) { rmSync(at(dir), { recursive: true }); writeFileSync(at(dir), `${who} ${++n}\n`); } }
       else if (what >= 12) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (what === 13) rmSync(at(dir), { recursive: true }); else if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true }); rmSync(at(dir), { recursive: true }); } symlinkSync(to, at(dir)); } }
       else rmSync(at("inner/.git"), { recursive: true, force: true });
     };
     const before = everything(w.wt);
     await w.turn(async () => { for (let i = 3 + pick(6); i > 0; i--) act("agent"); });
     for (let i = pick(3); i > 0; i--) act("owner");
+    /** Only a name for a file that is somewhere else: when the link goes, the file stays where it is. */
+    const links = readdirSync(w.wt, { withFileTypes: true }).filter(item => item.isSymbolicLink()).map(item => `${item.name}/`), named = (path: string) => links.some(link => path.startsWith(link));
     const then = everything(w.wt), now = (await w.get<SceneChanges>("changes")).body, says = () => `round ${round}:\n${did.join("\n")}`;
     assert.ok(now.undo, `${says()}\n${JSON.stringify(now)}`);
     if (!now.undo.available) continue;
@@ -67,14 +70,17 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
     const after = everything(w.wt);
     if (done.status !== 200) { assert.deepEqual([...after], [...then], `${says()}\nrefused, so nothing changed`); assert.equal(done.body.code, exclude.length ? "INVALID_COMMAND" : "UNDO_UNAVAILABLE", `${says()}\n${JSON.stringify(done.body)}`); continue; }
     undone += done.body.undone.length; stayed += done.body.kept.length;
-    // By name: as before the Turn or as before the undo.
-    for (const [path, text] of before) { const is = after.get(path); assert.ok(is === text || is === then.get(path), `${says()}\n${path} is neither: ${JSON.stringify(is)}`); }
+    const written = (text = "") => new Set(text.match(/owner \d+/g)), all = (files: Map<string, string>) => written([...files.values()].join("\n"));
+    // By name: as before the Turn or as before the undo, or both at once where the owner went on in the same file.
+    for (const [path, text] of before) { const is = after.get(path), own = written(then.get(path)); assert.ok(is === text || is === then.get(path) || is === undefined && named(path) || is && own.size && [...own].every(words => is.includes(words)), `${says()}\n${path} is neither: ${JSON.stringify(is)}`); }
     // By content: what was there before the Turn and had survived it, under whatever name, is still somewhere.
     const left = new Set(after.values());
     for (const [path, text] of before) if (text && [...then.values()].includes(text)) assert.ok(left.has(text), `${says()}\nwhat was in ${path} is nowhere any more; undone ${done.body.undone}`);
+    // What the owner wrote after the Turn is there, whatever was taken out around it.
+    const kept = all(after); for (const words of all(then)) assert.ok(kept.has(words), `${says()}\n"${words}" is nowhere any more; undone ${done.body.undone}`);
     // And what is said to stay did.
-    for (const { path } of done.body.kept) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was to stay`);
-    for (const path of done.body.excluded ?? []) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was taken off the list`);
+    for (const { path } of done.body.kept) if (!named(path)) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was to stay`);
+    for (const path of done.body.excluded ?? []) if (!named(path)) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was taken off the list`);
     for (const path of exclude) assert.ok(done.body.excluded?.includes(path), `${says()}\n${path} is not said to stay`);
     for (const { from, to } of now.undo.moved ?? []) assert.equal(done.body.undone.includes(from), done.body.undone.includes(to), `${says()}\nhalf of ${from} -> ${to}`);
     assert.ok(existsSync(w.wt)); assert.deepEqual(w.notes, [], says());
