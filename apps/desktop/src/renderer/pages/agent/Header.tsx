@@ -5,6 +5,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
 import { useResource } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
+import { useFloating } from "../scene/cover";
 import { sessionStates, waitingForYou } from "../../shell/state";
 import { duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
 
@@ -62,7 +63,8 @@ type Row = Step | Extract<WorkspaceEntry, { kind: "message" }>;
 const shownSteps = 14;
 
 function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[] }) {
-  const [open, setOpen] = useState(false);
+  // The list drops over the right half, where the preview is a view of its own: that is put out of the way before the list opens.
+  const [open, setOpen] = useFloating();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -70,7 +72,7 @@ function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); root.current?.querySelector("button")?.focus(); } };
     window.addEventListener("pointerdown", outside); window.addEventListener("keydown", escape);
     return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape); };
-  }, [open]);
+  }, [open, setOpen]);
   const mark = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span></>;
   if (!steps.length) return <p role="status" className="flex min-w-0 items-center gap-2">{mark}</p>;
   return (
