@@ -33,4 +33,7 @@ export interface SceneProps {
   sayBlocked: string | null;
   /** A dialog or a menu of the page lies over the right half: what the system draws above the page is to be hidden. */
   covered: boolean;
+  /** From the 任务 tab to the Task, and to who is trying it. */
+  onOpenTask?(taskId: string): void;
+  onOpenAgent?(memberId: string): void;
 }

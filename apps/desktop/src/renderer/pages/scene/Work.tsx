@@ -1,0 +1,144 @@
+/**
+ * 任务 (canvas boards 77 and 78): where the pull request of this Session has got to, what was found of each thing to try, and whose turn it is.
+ * Nothing is pressed here to move it along. The step is the service's to say; what was seen is read from the Task.
+ */
+import { Check, ExternalLink, X } from "lucide-react";
+import { Button } from "@evoloop/ui";
+import type { OwnSession, OwnSessionWork } from "@evoloop/contracts/own-sessions";
+import type { ConsumerObservation } from "@evoloop/contracts";
+import { dayOf, shortDay } from "../../../shared/day";
+import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
+import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { Asks, useTaskAsks } from "../task/Asks";
+import { itemsOf, type Facts } from "../task/model";
+import { resultsOf, type Mark } from "../task/results";
+import { knownName } from "../task/side";
+import { useSteadyRead } from "./steady";
+
+const tones: Record<StepTone, { text: string; dot: string }> = {
+  working: { text: "text-running", dot: "bg-running" }, yours: { text: "text-warning", dot: "bg-warning" },
+  done: { text: "text-(--role-green)", dot: "bg-(--role-green)" }, idle: { text: "text-text-secondary", dot: "bg-idle" },
+};
+
+function Dot({ mark, label }: { mark: StepMark; label: string }) {
+  const ring = "flex size-[18px] flex-none items-center justify-center rounded-full border-[1.5px]";
+  if (mark === "done") return <span role="img" aria-label={`${label}：完`} className={`${ring} border-(--role-green) text-(--role-green)`}><Check size={11} aria-hidden="true" /></span>;
+  if (mark === "red") return <span role="img" aria-label={`${label}：没过`} className={`${ring} border-destructive bg-destructive text-background`}><X size={11} aria-hidden="true" /></span>;
+  if (mark === "now") return <span role="img" aria-label={`${label}：在做`} className={`${ring} border-running`}><i className="size-[7px] rounded-full bg-running" /></span>;
+  if (mark === "yours") return <span role="img" aria-label={`${label}：等你`} className={`${ring} border-warning`}><i className="size-[7px] rounded-full bg-warning" /></span>;
+  return <span role="img" aria-label={`${label}：还没到`} className={`${ring} border-line-strong`} />;
+}
+
+function Seen({ mark }: { mark: Mark }) {
+  if (mark === "passed") return <Dot mark="done" label="看过" />;
+  if (mark === "failed") return <Dot mark="red" label="看过" />;
+  return <span role="img" aria-label="还没试" className="flex size-[18px] flex-none rounded-full border-[1.5px] border-line-strong" />;
+}
+
+export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask, onOpenAgent }: {
+  own: OwnSession; work: OwnSessionWork;
+  /** Of a preview that is running, where there is one. */
+  port: number | null; openPreview: (port: number) => void; toChanges: () => void; open: (url: string) => void;
+  onOpenTask?: ((taskId: string) => void) | undefined; onOpenAgent?: ((memberId: string) => void) | undefined;
+}) {
+  const space = useSpace(), zone = useZone(), online = useLink().state === "online";
+  const read = useResourceIf("task", work.taskId), detail: (Facts & { completion?: { liveUse?: { records: Array<{ actorId: string; usedAt: string }> } } | null }) | null = read.data ?? null;
+  const members = useResource("team").data?.members ?? [];
+  const name = (id: string) => knownName(id, space.actorId, members);
+  const tester = detail?.proposal?.consumer ?? null, who = tester ? name(tester) : null;
+  const view = workShown(work, who, detail?.deliveries?.length ?? 0);
+  const branch = useSteadyRead("scene.changes", { range: "branch" }).data;
+  const asks = useTaskAsks(work.taskId ?? "");
+
+  const when = (at: string) => dayOf(at, zone) === dayOf(new Date(), zone)
+    ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : shortDay(at, zone);
+  const newest = <T,>(items: readonly T[] | undefined, at: (item: T) => string) => items?.reduce<T | undefined>((best, item) => !best || at(item) >= at(best) ? item : best, undefined);
+  const looked = newest<ConsumerObservation>(detail?.observations, item => item.createdAt), used = newest(detail?.completion?.liveUse?.records, item => item.usedAt);
+  const said = (actor: string | undefined, at: string | undefined) => at ? [actor ? name(actor) : null, when(at)].filter(Boolean).join("，") : "";
+  const notes = ["PR", looked ? said(looked.observer, looked.createdAt) : view?.marks[1] === "now" ? who ?? "" : "",
+    work.mergedAt ? `合并，${when(work.mergedAt)}` : "", used ? said(used.actorId, used.usedAt) : ""];
+
+  // What each thing to try came to: before the merge, and after it where somebody has looked since.
+  const items = detail ? itemsOf(detail) : [], conditions = items.map(item => item.how);
+  const records = detail?.observations ?? [], out = work.mergedAt;
+  const later = out ? records.filter(item => item.createdAt > out) : [];
+  const stages = !detail ? [] : (later.length ? [records.filter(item => item.createdAt <= out!), later] : [records]).map(observations => {
+    const results = resultsOf({ ...detail, observations }, conditions);
+    return { results, standing: results.columns.findIndex(column => column.current) };
+  });
+  const rows = items.map((item, index) => {
+    const marks = stages.map(({ results, standing }): Mark => standing < 0 ? "untried" : results.rows[index]!.cells[standing] ?? "untried");
+    const last = stages.map(({ results, standing }) => ({ seen: results.rows[index]!.seen, standing })).findLast(stage => stage.seen);
+    const failed = marks.includes("failed"), earlier = !!last && last.seen!.column !== last.standing;
+    const words = last ? `${earlier ? "前一版：" : ""}${last.seen!.words}` : item.expect ? `应该看到：${item.expect}` : "";
+    return { key: index, how: item.how, marks, words, failed };
+  }).sort((a, b) => Number(b.failed) - Number(a.failed));
+
+  const pr = own.pullRequest!;
+  const sum = branch && !branch.unavailable ? branch.files.reduce((all, file) => ({ added: all.added + file.added, removed: all.removed + file.removed }), { added: 0, removed: 0 }) : null;
+  const member = tester ? members.find(each => each.roleId === tester || each.sessionIds.includes(tester)) : undefined;
+  const watch = (work.step === "trying" || work.step === "to_use") && member && onOpenAgent;
+  const wrong = (work.step === "used" || work.step === "owner_only") && work.taskId && onOpenTask;
+
+  return (
+    <section aria-label="任务" className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <header className="border-b border-border px-5 pb-4 pt-3.5">
+          <div className="flex min-w-0 items-baseline gap-3">
+            <h2 className="min-w-0 truncate text-body font-semibold">
+              {work.taskId && onOpenTask ? <button type="button" className="max-w-full truncate hover:underline" onClick={() => onOpenTask(work.taskId!)}>{detail?.task.title ?? own.title}</button>
+                : detail?.task.title ?? own.title}
+            </h2>
+            <button type="button" className="flex-none font-mono text-label text-text-secondary hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}</button>
+            {view && <p role="status" className={`ml-auto flex flex-none items-center gap-1.5 text-small ${online ? tones[view.tone].text : "text-text-secondary"}`}>
+              <i aria-hidden="true" className={`size-[7px] rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线，没读到最新的"}
+            </p>}
+          </div>
+          {view && work.step !== "not_registered" && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
+            {view.marks.map((mark, at) => (
+              <li key={stepNames[at]} className="relative flex min-w-0 flex-col items-center gap-1.5 text-center">
+                {at > 0 && <i aria-hidden="true" className={`absolute right-[calc(50%+17px)] top-[9px] h-px w-[calc(100%-34px)] ${mark ? "bg-(--role-green)" : "bg-line-strong"}`} />}
+                <Dot mark={mark} label={stepNames[at]!} />
+                <span className="text-small font-semibold">{stepNames[at]}</span>
+                <span className={`min-h-[18px] max-w-full truncate px-1 text-label ${mark === "red" ? "text-destructive" : "text-text-secondary"}`}>{mark ? notes[at] : ""}</span>
+              </li>
+            ))}
+          </ol>}
+        </header>
+        <div className="px-5 py-3">
+          {work.why && <p className="select-text pb-3 text-small">{work.why}</p>}
+          {work.step === "asks_owner" && asks.shown && <div className="pb-3">
+            <Asks asks={asks} memberOf={sessionId => members.find(each => each.sessionIds.includes(sessionId))} onOpenAgent={memberId => onOpenAgent?.(memberId)} />
+          </div>}
+          {work.taskId && !detail && <p role="status" className="text-small text-text-secondary">{read.error ? "任务没读到" : "任务还没读到"}</p>}
+          {!!rows.length && <>
+            {stages.length > 1 && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
+            <ul aria-label="逐条">
+              {rows.map(row => (
+                <li key={row.key} className="flex items-start gap-3 border-t border-border py-3">
+                  {stages.length === 1 && <span className="pt-0.5"><Seen mark={row.marks[0]!} /></span>}
+                  <span className="min-w-0 flex-1">
+                    <span className="block select-text font-semibold">{row.how}</span>
+                    {row.words && <span className={`block select-text whitespace-pre-wrap pt-0.5 text-small ${row.failed ? "text-destructive" : "text-text-secondary"}`}>{row.words}</span>}
+                  </span>
+                  {stages.length > 1 && row.marks.map((mark, at) => <span key={at} className="flex w-11 flex-none justify-center pt-0.5"><Seen mark={mark} /></span>)}
+                </li>
+              ))}
+            </ul>
+          </>}
+          <p className="flex items-center gap-3 border-t border-border pt-3 text-small">
+            <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={12} aria-hidden="true" /></button>
+            {branch && !branch.unavailable && <span className="flex-none text-text-secondary">{branch.files.length} 个文件</span>}
+            {sum && <span className="ml-auto flex-none font-mono text-label"><span className="text-(--role-green)">+{sum.added}</span> <span className="text-destructive">−{sum.removed}</span></span>}
+            <button type="button" className={`flex-none text-text-secondary hover:text-foreground ${sum ? "" : "ml-auto"}`} onClick={toChanges}>看改动</button>
+          </p>
+        </div>
+      </div>
+      {(watch || port !== null || wrong) && <div className="flex flex-none justify-end gap-2 border-t border-border px-5 py-3">
+        {watch && <Button variant="secondary" size="compact" onClick={() => onOpenAgent!(member!.id)}>去看它试</Button>}
+        {port !== null && <Button variant="secondary" size="compact" onClick={() => openPreview(port)}>打开网页</Button>}
+        {wrong && <Button variant="secondary" size="compact" onClick={() => onOpenTask!(work.taskId!)}>我用着不对</Button>}
+      </div>}
+    </section>
+  );
+}

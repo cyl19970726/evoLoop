@@ -13,7 +13,8 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
 export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
-  if (asks) return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
+  if (asks || session.work?.step === "asks_owner") return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
+  if (session.work?.step === "used") return { dot: "bg-(--role-green)", side: "用过了" };
   if (session.state === "preparing") return { dot: "bg-idle", side: "正在准备" };
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
   if (session.state === "kept") return { dot: "bg-idle", side: "先留着" };
