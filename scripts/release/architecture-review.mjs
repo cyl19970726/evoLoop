@@ -12,10 +12,15 @@ const riskPaths = [
   ["跨模块入口", /(?:^|\/)(?:routes|ports|[^/]+-ports|contracts)\.[cm]?[jt]s$/],
   ["连接器收发或重试", /^(?:packages\/connector-[^/]+\/src\/|apps\/coordinator\/src\/(?:message-connectors\/|hub\/connector\.ts$)|packages\/adapter-postgres\/src\/(?:connector-|message-connectors\.ts))/],
   ["授权、会话恢复或派发", /^(?:apps\/(?:coordinator|hub)\/src\/(?:auth\.ts|configuration\.ts|project-configuration\/|identity\.ts|hub\/(?:identity|credentials|roots)\.ts|runtime\/(?:recovery-authority|runner|recipient-preflight|session-usability)\.ts|session-messages\/|session-line\/|ordinary-run-submission\/|direct-input\/|acceptance-relay\/|scheduling\/direct-authorization\.ts)|scripts\/prepare-unlimited-message-grants\.mjs)/],
+  // What the five required checks run, and how strict they are. The workflows themselves stand above.
+  ["检查怎么跑", /^(?:package\.json$|\.oxlintrc\.json$|scripts\/(?:check-|test-|lib\/|docs\/)|apps\/workbench\/bundle-budget\.json$)/],
 ];
+const testFile = /(?:(?:^|\/)(?:tests?|__tests__)\/.*|\.(?:spec|test))\.[cm]?[jt]sx?$/;
 
-export function riskReasons(files) {
+export function riskReasons(files, deleted = []) {
   const reasons = new Set();
+  // A whole test taken away loosens the checks as much as a change of the command that runs it.
+  if (deleted.some(file => testFile.test(file))) reasons.add("检查怎么跑");
   for (const file of files) {
     if (/^(?:docs|tests)\//.test(file) || /\.(?:md|css|scss)$/.test(file)) continue;
     if (/(?:^|\/)(?:test|__tests__)\//.test(file) || /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(file)) continue;
@@ -24,13 +29,14 @@ export function riskReasons(files) {
   return [...reasons];
 }
 
-export function assessArchitecture({ files, facts, chain, acceptedTask, linked }) {
-  const reasons = riskReasons(files);
+/** `named`: for a Task that goes by itself the review must also say, in a line of its own, whether any check is loosened. */
+export function assessArchitecture({ files, deleted, facts, chain, acceptedTask, linked, named = false }) {
+  const reasons = riskReasons(files, deleted);
   const required = new Set(facts.nominatedTasks);
   if (required.size) reasons.push("统筹或需求点名");
   for (const review of facts.reviews) required.add(review.taskId);
   if (facts.reviews.length) reasons.push("已有架构审核记录");
-  if (!reasons.length) return { required:false, missing:[] };
+  if (!reasons.length) return { required:false, missing:[], relaxed:[] };
   if (acceptedTask) required.add(acceptedTask);
   else if (required.size === 0) for (const id of linked) required.add(id);
   const heads = [];
@@ -38,16 +44,21 @@ export function assessArchitecture({ files, facts, chain, acceptedTask, linked }
     heads.push(entry.sha);
     if (!entry.safe) break;
   }
-  const blockingVerdicts = [];
+  const blockingVerdicts = [], relaxed = [];
   const missing = [...required].filter(taskId => {
     // Facts arrive newest first. A tied negative verdict is conservative.
     const applicable = facts.reviews.filter(record => record.taskId === taskId && heads.includes(record.head));
     const latest = applicable[0];
     const blocked = applicable.find(r => r.at === latest.at && r.passed !== true);
     if (blocked) blockingVerdicts.push(`Task ${taskId} 最近具名结论：${blocked.verdict ?? "未通过"}（${blocked.at}）`);
-    return !latest || Boolean(blocked);
+    if (!latest || blocked) return true;
+    const lines = applicable.filter(r => r.at === latest.at).flatMap(r => r.relaxed ?? []);
+    relaxed.push(...lines);
+    if (!named || lines.length) return false;
+    blockingVerdicts.push(`Task ${taskId} 的架构审没写“放松检查”那一行，请审的人补一份：放松检查：没有；或者 有，哪一道；或者 说不准，为什么`);
+    return true;
   });
-  return { required:true, reasons, missing, blockingVerdicts, tasks:[...required], noTask:!required.size };
+  return { required:true, reasons, missing, relaxed, blockingVerdicts, tasks:[...required], noTask:!required.size };
 }
 
 function operationId(parts) {
