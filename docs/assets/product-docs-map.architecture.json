@@ -56,6 +56,20 @@
       ]
     },
     {
+      "id": "model",
+      "type": "frontend",
+      "label": "核心模型",
+      "sublabel": "效果到底座 · 走到哪",
+      "pos": [
+        1020,
+        70
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
       "id": "task",
       "type": "backend",
       "label": "任务",
@@ -199,11 +213,12 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "入口 · 先读这三页",
+      "label": "入口 · 先读这四页",
       "wraps": [
         "def",
         "scn",
-        "day"
+        "day",
+        "model"
       ],
       "pad": 26
     },

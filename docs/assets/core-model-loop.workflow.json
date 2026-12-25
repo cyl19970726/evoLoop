@@ -1,0 +1,274 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "能力循环：缺什么、怎么补、配给谁、留不留",
+    "locale": "zh-CN",
+    "output": "docs/assets/core-model-loop.html",
+    "quality_profile": "standard",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "智能体"
+        },
+        "cloud": {
+          "label": "系统"
+        },
+        "database": {
+          "label": "记录"
+        },
+        "security": {
+          "label": "检查"
+        },
+        "external": {
+          "label": "人和外面"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "see",
+      "label": "哪里看出缺能力"
+    },
+    {
+      "id": "sort",
+      "label": "先分清缺的是什么 · 复盘和分工"
+    },
+    {
+      "id": "make",
+      "label": "补上，试过，再配给人"
+    },
+    {
+      "id": "watch",
+      "label": "下一件真活里看"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "stuck",
+      "lane": "see",
+      "col": 1,
+      "type": "database",
+      "label": "同一处卡了两次",
+      "sublabel": "真活里的毛病"
+    },
+    {
+      "id": "mismatch",
+      "lane": "see",
+      "col": 2,
+      "type": "cloud",
+      "label": "开工前对不上",
+      "sublabel": "活要的，没人会"
+    },
+    {
+      "id": "newbiz",
+      "lane": "see",
+      "col": 3,
+      "type": "external",
+      "label": "要开新业务",
+      "sublabel": "你说一句"
+    },
+    {
+      "id": "people",
+      "lane": "sort",
+      "col": 1,
+      "type": "database",
+      "label": "缺人手",
+      "sublabel": "转到分工"
+    },
+    {
+      "id": "sort",
+      "lane": "sort",
+      "col": 2,
+      "type": "backend",
+      "label": "分清缺什么",
+      "sublabel": "一次只认一处"
+    },
+    {
+      "id": "fault",
+      "lane": "sort",
+      "col": 3,
+      "type": "database",
+      "label": "做法或系统的毛病",
+      "sublabel": "转到复盘"
+    },
+    {
+      "id": "find",
+      "lane": "make",
+      "col": 0,
+      "type": "backend",
+      "label": "先找现成的",
+      "sublabel": "有就直接配"
+    },
+    {
+      "id": "make",
+      "lane": "make",
+      "col": 1,
+      "type": "backend",
+      "label": "没有就做一项",
+      "sublabel": "做法加工具"
+    },
+    {
+      "id": "allow",
+      "lane": "make",
+      "col": 2,
+      "type": "external",
+      "label": "定准许到哪",
+      "sublabel": "碰钱和对外的你定"
+    },
+    {
+      "id": "trial",
+      "lane": "make",
+      "col": 3,
+      "type": "security",
+      "label": "真试一遍",
+      "sublabel": "不过就不装"
+    },
+    {
+      "id": "give",
+      "lane": "make",
+      "col": 4,
+      "type": "cloud",
+      "label": "装给要用的人",
+      "sublabel": "分工定给谁"
+    },
+    {
+      "id": "use",
+      "lane": "watch",
+      "col": 4,
+      "type": "security",
+      "label": "下一件真活里用",
+      "sublabel": "不拿试题当数"
+    },
+    {
+      "id": "check",
+      "lane": "watch",
+      "col": 3,
+      "type": "backend",
+      "label": "还卡不卡",
+      "sublabel": "对着原来的毛病看"
+    },
+    {
+      "id": "keep",
+      "lane": "watch",
+      "col": 1,
+      "type": "backend",
+      "label": "留下、改版或撤掉",
+      "sublabel": "用它的人一起换"
+    },
+    {
+      "id": "list",
+      "lane": "watch",
+      "col": 0,
+      "type": "database",
+      "label": "同一张能力单",
+      "sublabel": "全队只有这一份"
+    }
+  ],
+  "edges": [
+    {
+      "id": "stuck-sort",
+      "from": "stuck",
+      "to": "sort"
+    },
+    {
+      "id": "mismatch-sort",
+      "from": "mismatch",
+      "to": "sort"
+    },
+    {
+      "id": "newbiz-sort",
+      "from": "newbiz",
+      "to": "sort"
+    },
+    {
+      "id": "sort-people",
+      "from": "sort",
+      "to": "people"
+    },
+    {
+      "id": "sort-fault",
+      "from": "sort",
+      "to": "fault"
+    },
+    {
+      "id": "sort-find",
+      "from": "sort",
+      "to": "find",
+      "label": "就是缺能力"
+    },
+    {
+      "id": "find-make",
+      "from": "find",
+      "to": "make"
+    },
+    {
+      "id": "make-allow",
+      "from": "make",
+      "to": "allow"
+    },
+    {
+      "id": "allow-trial",
+      "from": "allow",
+      "to": "trial"
+    },
+    {
+      "id": "trial-give",
+      "from": "trial",
+      "to": "give"
+    },
+    {
+      "id": "trial-make",
+      "from": "trial",
+      "to": "make",
+      "label": "没过，回去改",
+      "variant": "security"
+    },
+    {
+      "id": "find-give",
+      "from": "find",
+      "to": "give",
+      "label": "有现成的，直接装",
+      "variant": "emphasis"
+    },
+    {
+      "id": "give-use",
+      "from": "give",
+      "to": "use",
+      "label": "装好了"
+    },
+    {
+      "id": "use-check",
+      "from": "use",
+      "to": "check",
+      "label": "看结果"
+    },
+    {
+      "id": "check-keep",
+      "from": "check",
+      "to": "keep",
+      "label": "定去留"
+    },
+    {
+      "id": "keep-list",
+      "from": "keep",
+      "to": "list",
+      "label": "写回去"
+    },
+    {
+      "id": "list-find",
+      "from": "list",
+      "to": "find",
+      "label": "下次先查它",
+      "variant": "emphasis"
+    },
+    {
+      "id": "keep-stuck",
+      "from": "keep",
+      "to": "stuck",
+      "label": "又卡了",
+      "variant": "dashed"
+    }
+  ]
+}
