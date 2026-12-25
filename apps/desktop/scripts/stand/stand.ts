@@ -210,7 +210,7 @@ ${stand.model ? `真引擎，模型 ${stand.model}。直接对开发席位说要
 function stopStandDatabase(): void {
   if (!existsSync(at("database/stand"))) return;
   try { stopDatabase({ root: at("database"), name: "stand", binDir }); }
-  catch (error) { throw new Error(`数据库没停下，目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down（${(error as Error).message}）`); }
+  catch (error) { throw new Error(`数据库没收掉，目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down（${(error as Error).message}）`); }
 }
 
 async function down(): Promise<void> {
