@@ -173,7 +173,9 @@ function alerts(options: { deliver?: () => boolean; childLossHoldMs?: number; ch
       sent.push(message); return { ok: true };
     },
     onError: error => { throw error; } });
-  return { sent, tick: () => pump.tick() };
+  // The pump delivers at most 20 alerts a round, and earlier tests leave many: go round until nothing more goes out.
+  const tick = async () => { for (let i = 0; i < 10; i++) { const before = sent.length; await pump.tick(); if (sent.length === before) break; } };
+  return { sent, tick };
 }
 async function onCall(sessionId: string, options?: { childLossHoldMs?: number; childLossMinAgeMs?: number; onCallFirstMs?: () => Promise<number> }) {
   const store = pgSessionAttentionStore(pool, options);
