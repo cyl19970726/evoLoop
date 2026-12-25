@@ -1,7 +1,7 @@
 // The column beside a Task spread over the window: whose turn it is, who has to do with it, and whether its first words are set larger.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { leadFirst, knownName, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
+import { addressIn, askedInChat, leadFirst, knownName, linkedOf, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const facts = (more: { state?: string; [key: string]: unknown } = {}) => {
@@ -14,7 +14,7 @@ const on = (more: object) => ({ place: "waiting_you", forYou: true, closed: fals
 const titles = (id: string) => ({ t2: "门铃第 2 版" })[id];
 
 test("whose turn it is: the first that holds, and nothing is guessed", () => {
-  const turn = (detail: never, standing: never, asked = false) => whoseTurn(detail, "me", standing, titles, asked);
+  const turn = (detail: never, standing: never, asked: "card" | "chat" | null = null) => whoseTurn(detail, "me", standing, titles, asked);
   // Not read, or older than the Task.
   assert.equal(turn(facts(), null as never), null);
   // Over: really used, dropped, closed.
@@ -23,7 +23,9 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.equal(turn(facts({ state: "done" }), on({ place: "handed_over" })), null);
   assert.equal(turn(facts(), on({ place: "handed_over", closed: true, forYou: false })), null);
   // Mine: the question first, then an opinion, then what 今天 says is asked, and no more than 你 where it says nothing.
-  assert.deepEqual(turn(facts(), on({}), true), { who: "你", what: "回答问题", mine: true, taskId: null });
+  assert.deepEqual(turn(facts(), on({}), "card"), { who: "你", what: "回答问题", mine: true, taskId: null });
+  // One that stands in the conversation is gone to there.
+  assert.deepEqual(turn(facts(), on({ place: "doing", forYou: false }), "chat"), { who: "你", what: "回答问题", mine: true, taskId: null, side: "chat" });
   assert.equal(turn(facts({ proposal: { acceptancePurpose: "opinion", consumer: "role-tester" } }), on({}))!.what, "给意见");
   assert.equal(turn(facts(), on({}))!.what, "验收");
   assert.equal(turn(facts({ completion: { liveUse: { plan: { where: "订单页" } } } }), on({ place: "handed_over" }))!.what, "去用一次");
@@ -33,8 +35,8 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.deepEqual(turn(facts(), on({ place: "waiting_other", forYou: false, waitingOn: "独立体验" })), { who: "独立体验", what: null, mine: false, taskId: null });
   assert.equal(turn(facts(), on({ place: "doing", forYou: false })), null);
   // A question of the Task is mine to answer wherever the map has the Task: sent back, the map says it is another's turn.
-  assert.deepEqual(turn(facts(), on({ place: "rework", forYou: false, waitingOn: "开发" }), true), { who: "你", what: "回答问题", mine: true, taskId: null });
-  assert.equal(turn(facts({ state: "done" }), on({ place: "handed_over", forYou: false }), true), null);
+  assert.deepEqual(turn(facts(), on({ place: "rework", forYou: false, waitingOn: "开发" }), "card"), { who: "你", what: "回答问题", mine: true, taskId: null });
+  assert.equal(turn(facts({ state: "done" }), on({ place: "handed_over", forYou: false }), "card"), null);
   // An opinion is what is asked only where the thing to do is to look at it.
   const opinion = facts({ proposal: { acceptancePurpose: "opinion", consumer: "role-tester" }, completion: { liveUse: { plan: { by: "me", where: "订单页" } } } });
   assert.equal(turn(opinion, on({ place: "handed_over" }))!.what, "去用一次");
@@ -66,4 +68,30 @@ test("the first block is set larger only where it is one short paragraph", () =>
   assert.equal(leadFirst("助手正忙时客户又发一条，没人叫它。\n\n## 出了什么事\n…"), true);
   for (const content of ["## 出了什么事\n导出对不上", "- 第一条\n- 第二条", "1. 甲", "![图](a.png)", "> 引的话", "```\nx\n```", "| a |\n|---|", "长".repeat(81), ""])
     assert.equal(leadFirst(content), false, content.slice(0, 12));
+});
+
+test("a question of the seat's conversation is this Task's, unless it names another", () => {
+  const now = new Date(at(2)), question = { id: "q", sessionId: "s1", questions: [{ id: "a" }] };
+  const request = (more: object) => ({ kind: "decision_request", id: "d", sessionId: "s1", taskId: null, ...more });
+  const asked = (items: unknown[], sessionQuestions: unknown[] = []) => askedInChat({ items, sessionQuestions, observedAt: at(1) } as never, ["s1"], "t1", now);
+  assert.equal(asked([], [question]), true);
+  assert.equal(asked([], [{ ...question, sessionId: "s2" }]), false);
+  assert.equal(asked([request({})]), true);
+  assert.equal(asked([request({ taskId: "t2" })]), false);
+  assert.equal(askedInChat(null, ["s1"], "t1", now), false);
+});
+
+test("a hand-in's address is the one it writes, whatever stands behind the number", () => {
+  for (const ref of ["https://github.com/Other/Thing/pull/12", "https://github.com/other/thing/pull/12/checks", "https://github.com/other/thing/pull/12/commits/1a2b3c4", "https://github.com/other/thing/pull/12#note"])
+    assert.equal(addressIn(ref), "https://github.com/other/thing/pull/12", ref);
+  for (const ref of ["#12", "docs/export.md", "repo:pull/x"]) assert.equal(addressIn(ref), null, ref);
+});
+
+test("a linked number that the hand-ins name of another repository is not listed", () => {
+  const items = [{ number: 12, snapshot: { url: "https://github.com/this/repo/pull/12" } }, { number: 7, snapshot: null }];
+  const listed = (...refs: string[]) => linkedOf(items, refs.map(artifactRef => ({ artifactRef }))).map(item => item.number);
+  assert.deepEqual(listed("https://github.com/other/thing/pull/12", "docs/export.md"), [7]);
+  assert.deepEqual(listed("https://github.com/This/Repo/pull/12/files"), [12, 7]);
+  assert.deepEqual(listed("#12", "https://github.com/other/thing/pull/12"), [12, 7]);
+  assert.deepEqual(listed(), [12, 7]);
 });

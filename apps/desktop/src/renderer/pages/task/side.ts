@@ -1,10 +1,38 @@
 /** What stands beside a Task spread over the window: whose turn it is, who has to do with it, and whether its first words are set larger. */
+import { pullRequestUrl } from "@evoloop/contracts";
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import type { TeamMember } from "../../../shared/team";
+import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { askedOf } from "../today/order";
 import type { Facts } from "./model";
 
-export interface Turn { who: string; /** What the person is to do, when it is theirs and something says what. */ what: string | null; mine: boolean; /** Another Task that is waited for. */ taskId: string | null }
+export interface Turn { who: string; /** What the person is to do, when it is theirs and something says what. */ what: string | null; mine: boolean; /** Another Task that is waited for. */ taskId: string | null;
+  /** Where it is done, when that is not where the two columns already stand. */ side?: "chat" }
+
+/** Where a question that waits for me stands: a card of this page, or one in the conversation of the seat that has the Task. */
+export type Asked = "card" | "chat" | null;
+
+/** Whether that conversation draws a question that is this Task's: a Turn's question names no Task at all. */
+export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, taskId: string, now: Date): boolean {
+  if (!decisions) return false;
+  const open = stillWaiting(decisions, now), mine = new Set(sessions);
+  return (open.sessionQuestions ?? []).some(question => mine.has(question.sessionId) && question.questions.length > 0)
+    || open.items.some(item => item.kind === "decision_request" && (!item.taskId || item.taskId === taskId) && !!item.sessionId && mine.has(item.sessionId));
+}
+
+/** The pull request address in a hand-in, cut after the number: whatever stands behind it, it is that one, of that repository. */
+export const addressIn = (artifactRef: string): string | null => pullRequestUrl(/^.*?\/pull\/\d+/i.exec(artifactRef.trim())?.[0] ?? "");
+
+export const repository = (address: string) => address.replace(/^https?:\/\//i, "").split("/").slice(0, 3).join("/").toLowerCase();
+
+/** The Task's linked pull requests. The service reads each by number in this Project's repository: one the hand-ins name of another's is not it. */
+export function linkedOf(items: ReadonlyArray<{ number: number; snapshot: { url: string } | null }>, deliveries: ReadonlyArray<{ artifactRef: string }>): Array<{ number: number; url: string | null }> {
+  return items.map(item => ({ number: item.number, url: item.snapshot?.url ?? null })).filter(({ number, url }) => {
+    const named = deliveries.filter(each => pullRequestNumberOf(each.artifactRef) === number).map(each => addressIn(each.artifactRef));
+    return !url || !named.length || !named.every(address => !!address && repository(address) !== repository(url));
+  });
+}
 
 const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
@@ -14,13 +42,13 @@ export const named = (standing: GoalMapTask | null): GoalMapTask | null =>
 
 /**
  * One only, the first that holds. `standing` is the goal map's entry, null when the map is not read or older than the Task: then nothing is said.
- * `asked`: a question or a decision of this Task waits for an answer.
+ * `asked`: a question or a decision of this Task waits for an answer, and where.
  */
-export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: boolean): Turn | null {
+export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: Asked): Turn | null {
   const { state } = detail.task;
   if (!standing || state === "done" || state === "cancelled" || standing.closed || standing.place === "used" || standing.place === "cancelled") return null;
   // A question waits for me wherever the map has the Task: sent back, it says the turn is somebody else's.
-  if (asked) return { who: "你", what: "回答问题", mine: true, taskId: null };
+  if (asked) return { who: "你", what: "回答问题", mine: true, taskId: null, ...(asked === "chat" ? { side: "chat" as const } : {}) };
   if (standing.forYou) {
     const todo = askedOf(detail, me, standing), look = todo === "验收" || todo === null;
     return { who: "你", what: look && detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : todo, mine: true, taskId: null };

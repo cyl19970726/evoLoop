@@ -1369,6 +1369,11 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await option.waitFor({ timeout: 5_000 });
     assert.equal(await option.getAttribute("aria-pressed"), "true");
     assert.equal((await sent("command.run")).length, 0);
+    // A question that stands in the conversation is mine to answer, though the map has the Task waiting for another; pressed, it goes there.
+    await page.getByRole("tab", { name: "记录" }).click();
+    await page.getByRole("button", { name: "铺满" }).click();
+    await beside(page, "轮到谁").getByRole("button", { name: /你.*回答问题/ }).click();
+    await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("a state is said only of the pull request the hand-in names, and the linked ones are listed where it names none", async t => {
@@ -1391,6 +1396,24 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await open_(second.page);
     await beside(second.page, "成果").getByRole("button", { name: /docs\/export\.md/ }).waitFor({ timeout: 5_000 });
     await beside(second.page, "成果").getByRole("button", { name: /PR 7.*开着/ }).waitFor({ timeout: 5_000 });
+
+    // With something behind the number it is still the other repository's; and an earlier hand-in's of another is not listed for this one.
+    const behind = spread(made({ deliveries: [{ ...delivery, artifactRef: "https://github.com/other/thing/pull/12/checks" }] }), waiting);
+    behind.resources![`resource:taskPullRequests:${taskId}`] = pulls([linked(12, "https://github.com/this/repo/pull/12", "merged")]);
+    const third = await open(t, dist, behind);
+    await toTask(third.page);
+    await open_(third.page);
+    await beside(third.page, "成果").getByRole("button", { name: /PR 12/ }).click();
+    assert.equal(await beside(third.page, "成果").getByText("已合并").count(), 0);
+    assert.deepEqual((await third.sent("external.open")).map(input => input.url), ["https://github.com/other/thing/pull/12"]);
+
+    const earlier = spread(made({ deliveries: [{ ...delivery, id: uuid(309), createdAt: at(2), artifactRef: "https://github.com/other/thing/pull/12" }, delivery] }), waiting);
+    earlier.resources![`resource:taskPullRequests:${taskId}`] = pulls([linked(12, "https://github.com/this/repo/pull/12", "merged")]);
+    const fourth = await open(t, dist, earlier);
+    await toTask(fourth.page);
+    await open_(fourth.page);
+    await beside(fourth.page, "成果").getByRole("button", { name: /docs\/export\.md/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await beside(fourth.page, "成果").getByText(/PR 12/).count(), 0);
   });
 
   await t.test("no identifier is written beside it", async t => {

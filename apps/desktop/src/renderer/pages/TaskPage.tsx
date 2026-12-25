@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
-import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
+import { acceptanceConditions, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
 import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
@@ -23,7 +23,7 @@ import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full } from "./task/Full";
-import { knownName, named, peopleOf, whoseTurn } from "./task/side";
+import { addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
@@ -113,9 +113,9 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const handed = deliveryOf(detail);
   // The pull request of this hand-in is the one its delivery names; a linked one that it does not name is the Task's, not what was handed in.
   // Its address: as the delivery wrote it, which may be in another repository than the number alone would find; else as the service read it.
-  const written = handed ? pullRequestUrl(handed.artifactRef) : null;
+  const written = handed ? addressIn(handed.artifactRef) : null;
   const number = handed ? pullRequestNumberOf(handed.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
-  const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
+  const linked = linkedOf(pulls?.items ?? [], detail.deliveries ?? []);
   const handedPull = number === null ? null : { number, url: written && pullRequestNumberOf(written) === number ? written : linked.find(item => item.number === number)?.url ?? null };
   // With nothing handed in of the Task as it stands there is only the Task's own, and the head opens that.
   const headPull = handedPull ?? (delivery ? null : linked.at(-1) ?? null);
@@ -149,6 +149,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
 
   // The Session the Task was given to, as a row of the team when a resident agent holds it.
   const sessionId = conversationSessionOf(assignment, task.state);
+  const waitingForMe = useResource("decisions").data;
   const worker: TeamMember | null = sessionId ? members.find(member => member.sessionId === sessionId)
     ?? { id: `task:${taskId}`, name: task.owner ? name(task.owner) : "智能体", roleId: task.owner, chat: { sessionKey: `owned:${sessionId}` }, sessionId, state: null, sessionIds: [sessionId] } : null;
 
@@ -341,7 +342,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
-        turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title, asks.state === "asked")}
+        turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
+          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
         people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
     </TaskImages>
   );

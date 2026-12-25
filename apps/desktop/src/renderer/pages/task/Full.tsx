@@ -9,7 +9,7 @@ import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource } from "../../data/hooks";
 import { ink, mark, placeOf } from "../goals/look";
-import type { Turn } from "./side";
+import { repository, type Turn } from "./side";
 import { referenceOf } from "./Handed";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
@@ -25,7 +25,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
   /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
   pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
   complaint: ReactNode;
-  /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records") => void;
+  /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records" | "chat") => void;
   onOpenTask: (taskId: string) => void;
 }) {
   return (
@@ -49,7 +49,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
         <Part name="走到哪" className="@max-[860px]:hidden"><Track steps={steps} now={now} day={day} down /></Part>
         {turn && <Part name="轮到谁">
           {turn.mine || turn.taskId
-            ? <button type="button" onClick={() => turn.taskId ? onOpenTask(turn.taskId) : onTwo()} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-selected">
+            ? <button type="button" onClick={() => turn.taskId ? onOpenTask(turn.taskId) : onTwo(turn.side)} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-selected">
               <span className="min-w-0 flex-1"><b className="font-semibold">{turn.who}</b>{turn.what && `，${turn.what}`}</span>
               <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
             </button>
@@ -85,7 +85,6 @@ function Part({ name, className = "", children }: { name: string; className?: st
 }
 
 const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
-const repository = (address: string) => address.replace(/^https?:\/\//, "").split("/").slice(0, 3).join("/").toLowerCase();
 
 /**
  * A pull request, and how it stands where that was read of this very one: the service reads by number in this Project's repository, and the
