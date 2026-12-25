@@ -1,7 +1,8 @@
 // Where each Task stands (docs/architecture/goal-map.md). Pure over what was read: the phase and the responsible party are the task list's.
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
-import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
+import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
 
@@ -14,18 +15,25 @@ const personKinds = new Set(["user", "consumer", "leader", "publisher"]);
 /** Why the declared consumer is not asked to use the current delivery yet, or any more. */
 const notDueReasons = new Set(["waiting-on-task", "handled", "not-passed", "old-revision"]);
 
-/** The delivery is not up for acceptance: its declared precondition is unmarked, or `judgeMyDelivery` holds it back from its own consumer. */
-function notDue(task: GoalMapTaskFacts["task"]): boolean {
+/** The delivery is not up for acceptance: its declared precondition is unmarked, nobody may sign for it as it is written, or `judgeMyDelivery` holds it
+ * back from its own consumer. */
+function notDue(task: GoalMapTaskFacts["task"], person: (id: string) => boolean): boolean {
   // The mark is asked for whoever accepts; `judgeMyDelivery` only hears of it where a person does.
   if (task.acceptanceConvention?.readiness === "waiting_precondition") return true;
+  // Its own consumer, a person where an agent signs: whoever reads it is told it waits for the owner, who can put it right.
+  if (nobodyCanSign(task, person)) return true;
   const judged = judgeMyDelivery(task, task.delivery?.consumer ?? "");
   return judged.kind === "none" && notDueReasons.has(judged.reason);
 }
 
 export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, lookup: {
   name: (id: string) => string; role: (id: string) => string | null; session: (id: string) => string | null; title: (id: string) => string | null;
+  /** Whether this member is a person. */
+  person: (id: string) => boolean;
 }, asOf: string): GoalMapTask {
   const task = facts.task, { phase, responsible } = task;
+  // The reader says it of itself, also where the identity file does not hold it (a Hub account).
+  const isPerson = (id: string) => lookup.person(id) || reader.human && id === reader.actorId;
   const closed = task.taskState === "done" || phase === "closed";
   const personal = task.personalHandoff !== undefined && (task.personalHandoff.reviewBy !== undefined ||
     ["assigned", "accepted"].includes(task.personalHandoff.state) && ["awaiting_assignment", "ready"].includes(phase));
@@ -33,12 +41,13 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
 
   // Whether what the Task waits for is this reader.
   const named = personKinds.has(responsible.kind) && responsible.id === reader.actorId;
-  const held = phase === "awaiting_acceptance" && notDue(task);
+  const held = phase === "awaiting_acceptance" && notDue(task, isPerson);
   let mine = named;
   if (phase === "awaiting_acceptance") {
-    const judged = judgeMyDelivery(task, reader.actorId), spoken = facts.myResult === "used" || facts.myResult === "failed";
+    const judged = judgeMyDelivery(task, reader.actorId, reader.human), spoken = facts.myResult === "used" || facts.myResult === "failed";
     const settled = judged.kind === "used" || judged.kind === "failed" || judged.kind === "check-own" && spoken;
-    const mayAnswer = reader.canAccept && (task.acceptanceConvention?.acceptanceTarget !== "human" || reader.human);
+    const mayAnswer = reader.canAccept && (task.acceptanceConvention?.acceptanceTarget !== "human" || reader.human) &&
+      canSignAcceptance(task.delivery?.acceptanceMode, task.delivery?.consumer, reader);
     // A signature the service asks for again (`work acceptance mine` lists it too).
     const resign = task.delivery?.resignConsumer === reader.actorId;
     mine = !held && mayAnswer && (resign || !settled && (judged.kind !== "none" || named));
@@ -80,11 +89,12 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     : task.timing.current.startedAt;
 
   const open = place !== "cancelled" && !closed;
+  const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
+  const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
     place, since, waitingOn, waitingTaskId, owner: task.owner ?? null,
-    forYou: place === "waiting_you" ||
-      place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf),
+    forYou: place === "waiting_you" || toUse, forYouTo: toUse ? "use" : toAccept ? "accept" : null,
     closed: task.taskState === "done" || task.taskState === "cancelled" || closed,
     useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,
     sessionId: !open ? null : task.sessionLine?.sessionId ??
@@ -94,7 +104,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   };
 }
 
-export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: string, timeZone: string): GoalMap {
+export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: string, timeZone: string, person: (id: string) => boolean): GoalMap {
   const titles = new Map(facts.tasks.map(item => [item.task.taskId, item.task.title]));
   const role = (id: string) => facts.roleTitles.get(id) ?? null;
   const lookup = {
@@ -102,6 +112,7 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
     role,
     session: (id: string) => role(facts.sessionRoles.get(id) ?? ""),
     title: (id: string) => titles.get(id) ?? null,
+    person,
   };
 
   const stageTasks: StageProjectionTask[] = facts.tasks.map(({ task, usedForReal }) => ({

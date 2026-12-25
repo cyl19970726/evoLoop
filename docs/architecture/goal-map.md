@@ -21,7 +21,10 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 
 - `waiting_you` 当且仅当在等人且 `forYou`。决定请求按收件身份判，和“今天”页同一条。
 - “在等的就是我”：没答的请求或提问指给我；待验收按工作台和 CLI 共用的 `judgeMyDelivery`，再加 `work acceptance mine` 的两条读者要求（有任务权限；指明要人验收的，读者得是人）；其余看列表接口的负责方是不是我。
+- 能不能签，和签收时用同一个函数 `canSignAcceptance`：由智能体验的，真人不能签；要真人本人验的，只有点名的那个人能签；没写由谁验的照旧。
 - 交付还轮不到用时不算等我，`waiting_other`，`waitingOn` 写任务负责职责（没有就 null）：声明的验收前置还没标记（不分谁验收），或 `judgeMyDelivery` 对声明的验收人答“等别的事 / 已另行跟进 / 没过技术检查 / 旧版本”。标记一满足就回到 `waiting_you`。
+- 旧任务里 `consumer` 写了真人、却由智能体验的，谁也签不了：谁来读都是 `waiting_other`，`waitingOn` 写任务负责职责。任务列表的 `nextAction` 写明先重开、再照抄哪两行；要真人验、没写请他做什么的也一样。新任务登记时就会被拒（`ACCEPTANCE_UNSIGNABLE`）。谁是真人看本机身份文件；文件里没有的真人（Hub 账号），只有他自己来读时认得出，别人来读仍写在等他。身份文件读不出来时谁都不认作真人，页面照常打开。
+- `forYouTo` 说等我做什么：`accept` 是验收，`use` 是约了我真用且到了日子。等我回答、给意见、关闭或接交接时 `forYou` 为真，这一格是 null。
 - 点名提问要收件人回复或记为采纳、解决才算答了；一直没人记的提问会让任务一直停在等待。
 - `handed_over` 里约了我真用且到了日子，`forYou` 为真，`place` 不变。
 - 停在等待上的会话提问（一轮执行中途问人）第一版不算进来。
@@ -52,7 +55,7 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 ## 谁看得到
 
 任务没有单独的可见范围：有项目读取权就看到全部任务，没有就整个请求被拒。执行身份（worker）和其他读取接口一样按它的授权拦。
-两个身份读同一份数据，只有 `forYou`、`waiting_you`/`waiting_other`、阶段的 `reviewForYou` 可能不同。
+两个身份读同一份数据，只有 `forYou`、`forYouTo`、`waiting_you`/`waiting_other`、阶段的 `reviewForYou` 可能不同。
 
 ## 读取量
 

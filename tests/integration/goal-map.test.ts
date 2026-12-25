@@ -16,6 +16,7 @@ import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgLeaderWorkWriter, readLeaderWorkTasks } from "../../packages/adapter-postgres/src/work-index.ts";
 import { seedSealingWorkerSubmission } from "../../packages/adapter-postgres/test/signed-worker-fixture.js";
 import { readGoalMap, registerGoalMapRoutes } from "../../apps/coordinator/src/goal-map/routes.ts";
+import { createLeaderWorkIndexReader } from "../../apps/coordinator/src/work-management/work-index.ts";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.ts";
 import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 
@@ -51,7 +52,8 @@ app.setErrorHandler((error, _request, reply) => {
   if (error instanceof DomainError) return reply.code(error.code === "FORBIDDEN" ? 403 : 409).send({ code: error.code, message: error.message });
   return reply.code(400).send({ code: "INVALID_INPUT", message: (error as Error).message });
 });
-registerGoalMapRoutes(app, workflow, pool);
+const personsOf = async () => (id: string) => id === person.actorId;
+registerGoalMapRoutes(app, workflow, pool, personsOf);
 
 async function apply(data: Record<string, unknown>, principal: Principal = lead) {
   const result = await workflow.execute(principal, { operationId: randomUUID(), ...data, projectId } as Command) as CommandResult;
@@ -166,7 +168,8 @@ before(async () => {
     await redo(taskId);
     await observe(taskId, await deliver(taskId), checker, "failed");
   }
-  for (let i = 0; i < share; i++) await deliver(await create("accept_person", "waiting_you", "waiting_other", { consumer: person.actorId }));
+  for (let i = 0; i < share; i++) await deliver(await create("accept_person", "waiting_you", "waiting_other",
+    { consumer: person.actorId, acceptanceTarget: "human", acceptancePurpose: "acceptance" }));
   for (let i = 0; i < share; i++) await deliver(await create("accept_lead", "waiting_other", "waiting_you", { consumer: lead.actorId }));
   for (let i = 0; i < share; i++) {
     const taskId = await create("handed", "handed_over", "handed_over", { liveUsePlan: { by: person.actorId,
@@ -299,7 +302,7 @@ test("every Task is in one place, the one it was built for, and the task list's 
     assert.equal(task.stageId, listedTask.stage?.stageId ?? null);
     assert.equal(task.goalId, listedTask.goal?.goalId ?? null);
     // Two identities read the same data: only whom it is for differs.
-    const { place: a, forYou: b, ...same } = task, { place: c, forYou: d, ...alsoSame } = other;
+    const { place: a, forYou: b, forYouTo: _mine, ...same } = task, { place: c, forYou: d, forYouTo: _theirs, ...alsoSame } = other;
     assert.deepEqual(same, alsoSame, want.kind);
     assert.ok(b === false || a === "waiting_you" || a === "handed_over");
     counts.set(a, (counts.get(a) ?? 0) + 1);
@@ -317,6 +320,7 @@ test("who is waited for, since when, and the stages of each goal", async () => {
   assert.equal(of("handed")[0]!.closed, false);
   assert.ok(of("handed")[0]!.useDueAt);
   assert.equal(of("handed")[0]!.forYou, false, "not due yet");
+  assert.deepEqual([of("accept_person")[0]!.forYouTo, of("accept_lead")[0]!.forYouTo, of("handed")[0]!.forYouTo], ["accept", null, null]);
   assert.equal(of("closed")[0]!.closed, true);
   assert.equal(of("closed")[0]!.waitingOn, null);
   assert.equal(of("closed")[0]!.useDueAt, null);
@@ -386,6 +390,40 @@ test("an unmarked precondition keeps a delivery out of 等你 until it is marked
     evidence: "Released", satisfiedAt: new Date().toISOString() });
   assert.deepEqual((await seen("person")).map(task => task.place), ["waiting_you", "waiting_other"]);
   assert.deepEqual((await seen("lead")).map(task => task.place), ["waiting_other", "waiting_you"]);
+  await sameAsTheOtherLists();
+});
+
+test("Tasks written before the rule that nobody could sign for wait for their owner, and the task list says what to copy", async () => {
+  // This service is not told who is a person, so it registers them as the old ones were.
+  const old = [] as string[];
+  for (const extra of [{ consumer: person.actorId }, { consumer: person.actorId, acceptanceTarget: "human" }]) {
+    old.push(await create("unsignable", "waiting_other", "waiting_other", extra));
+    await deliver(old.at(-1)!);
+  }
+  const reader = createLeaderWorkIndexReader(pool, personsOf);
+  for (const taskId of old) {
+    for (const as of ["person", "lead"] as const) {
+      const seen = (await read(as)).tasks.find(task => task.id === taskId)!;
+      assert.deepEqual([seen.place, seen.forYou, seen.forYouTo, seen.waitingOn], ["waiting_other", false, null, "开发"], as);
+    }
+    const listed = await reader.task(lead, projectId, taskId) as LeaderWorkTask;
+    assert.match(listed.nextAction, /task\.reopen[\s\S]*"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"/);
+    assert.deepEqual([listed.responsible.kind, listed.responsible.id], ["role", roleId]);
+  }
+  // Where the identity file does not hold the person (a Hub account), they are known for one as they read it themselves, by nobody else.
+  const elsewhere = createLeaderWorkIndexReader(pool, async () => () => false), kind = async (principal: Principal) => (await elsewhere.task(principal, projectId, old[0]!) as LeaderWorkTask).responsible.kind;
+  assert.deepEqual([await kind(person), await kind(lead)], ["role", "consumer"]);
+  await sameAsTheOtherLists();
+  // Following it to the letter puts the Task back in front of the person, once it is delivered again.
+  for (const taskId of old) {
+    await apply({ type: "task.reopen", taskId, expectedVersion: await version(taskId), reason: "Mend who accepts" });
+    const { task } = await workflow.getTask(lead, projectId, taskId);
+    await apply({ type: "task.update", taskId, expectedVersion: task.version, title: task.title, content: "做一件事。", acceptanceItems: items, notPass: "打不开",
+      owner: roleId, reason: "Mend who accepts", acceptanceTarget: "human", acceptancePurpose: "acceptance" });
+    await deliver(taskId);
+    const seen = (await read("person")).tasks.find(item => item.id === taskId)!;
+    assert.deepEqual([seen.place, seen.forYouTo], ["waiting_you", "accept"]);
+  }
   await sameAsTheOtherLists();
 });
 
