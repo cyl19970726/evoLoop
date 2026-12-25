@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { balanceForecast, cyclesAt, formatReading, listRollouts, loadConfig, parseBalances, readDeltas, reading, sumWindow, tokenDeltas } from "./quota-reading.mjs";
 
 const T = text => Date.parse(text);
@@ -138,6 +138,7 @@ test("Q7. the config: an absolute path outside the repository, an absolute sessi
 
 test("Q8. native records: only recent ones are listed, the thread comes from the file name, one unreadable file is named and the rest still count", async () => {
   const root = mkdtempSync(join(tmpdir(), "quota-")), day = join(root, "2026", "11", "14"); mkdirSync(day, { recursive: true });
+  after(() => rmSync(root, { recursive: true, force: true }));
   const name = (thread, rest) => `rollout-2026-11-14T10-00-00-${thread}-${rest}.jsonl`;
   const good = join(day, name("01a1c691", "e8b4-7c11-9d2e-5f0a1b2c3d4e")), old = join(day, name("01a1c692", "e8b4-7c11-9d2e-5f0a1b2c3d4e")), dangling = join(day, name("01a1c693", "e8b4-7c11-9d2e-5f0a1b2c3d4e"));
   writeFileSync(good, `${countLine("2026-11-14T10:00:00Z", 100, 90, 4)}\n${countLine("2026-11-14T11:00:00Z", 300, 270, 10)}\n`);
@@ -168,6 +169,7 @@ test("Q9. the printout: the one-line conclusion first, the usage since the relea
 
 test("Q10. the command: no balance file, an unreadable file, one reading and a full series; the exit code, the old way of calling, nothing written", () => {
   const dir = mkdtempSync(join(tmpdir(), "quota-cli-")), sessions = join(dir, "codex"), day = join(sessions, "2026", "11", "14"); mkdirSync(day, { recursive: true });
+  after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(day, "rollout-2026-11-14T10-00-00-01a1c691-e8b4-7c11-9d2e-5f0a1b2c3d4e.jsonl"), `${countLine("2026-11-14T13:00:00Z", 5_000_000, 4_500_000, 5000)}\n${countLine("2026-11-14T14:00:00Z", 6_000_000, 5_400_000, 6000)}\n`);
   const config = join(dir, "quota.json"), balances = join(dir, "balances.txt");
   // the old-style config: its old keys are ignored, and no balance file is named anywhere
