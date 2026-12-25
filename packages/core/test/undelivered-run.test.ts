@@ -23,7 +23,7 @@ test("an ordinary completed Run without a Delivery points to its recipient's del
 });
 
 test("a stopped Run that still completed is not pointed to delivery.record, which would be refused: it says how to redo", async () => {
-  const message = await refusal({ ...baseRun, stopRequestedAt: "2026-12-22T00:00:00.000Z", stopReason: "stop", stopRequestedBy: "lead" });
+  const message = await refusal({ ...baseRun, stopRequestedAt: "2030-01-01T00:00:00.000Z", stopReason: "stop", stopRequestedBy: "lead" });
   assert.match(message, /按请求停下的.*RUN_STOPPED.*不能补记/);
   assert.match(message, /task\.reopen 再 task\.start.*ordinary\.submit/);
   assert.doesNotMatch(message, /由原承担者/);

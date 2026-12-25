@@ -578,7 +578,7 @@ test("a completed Run with no signed submission is recorded by its fixed recipie
     assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", JSON.stringify(changed));
   }
   f.uow.runDeliveryFacts = facts;
-  f.uow.runtimeRun = { ...run, stopRequestedAt: "2026-12-22T00:00:00.000Z" };
+  f.uow.runtimeRun = { ...run, stopRequestedAt: "2030-01-01T00:00:00.000Z" };
   assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", "a stopped Run takes no Delivery this way");
   f.uow.runtimeRun = { ...run, evaluationBinding: { evaluationId: "e", revisionId: "r", caseId: "c", conditionId: "k",
     sourceTaskRevisionId: run.taskRevisionId, actualTaskRevisionId: run.taskRevisionId, attemptId: "a" } };
