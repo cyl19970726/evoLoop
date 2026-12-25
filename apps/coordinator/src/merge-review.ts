@@ -3,9 +3,10 @@ import type { Pool } from "pg";
 
 const reviewerRole = "b14ec6d9-348a-4737-96c1-42047d023bd8";
 const marker = /^架构审核 (\S+) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f]{40}) (通过|要改|要使用者定|不通过)$/;
-/** What a review says of the checks themselves, in a line of its own beside the verdict: 没有, 有，…, or 说不准，…. The gate judges the words. */
-const relaxed = (...texts: Array<string | null>) => texts.flatMap(text => text?.split(/\r?\n/) ?? []).flatMap(line => {
-  const said = /^放松检查[：:](.*)$/.exec(line.trim());
+const linesOf = (text: string | null) => text?.split(/\r\n|\r|\n/) ?? [];
+/** What a review says of the checks themselves, in a line of its own under the verdict: 没有, 有，…, or 说不准，…. The gate judges the words. */
+const relaxed = (lines: string[]) => lines.flatMap(line => {
+  const said = /^(?:[-*+>\s]|\d{1,3}[.、)])*放松检查\s*[：:]?(.*)$/.exec(line.replace(/\*\*|`/g, ""));
   return said ? [said[1]!.trim().slice(0, 600)] : [];
 });
 
@@ -52,13 +53,15 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   `, [projectId, reviewerRole, "架构审核 " + ref + " "]);
   const reviews = [];
   for (const row of signed.rows) {
-    for (const line of row.evidence.split(/\r?\n/)) {
-      const match = marker.exec(line);
+    // One report can review several pull requests: what stands under a verdict, down to the next one, is said of that verdict's.
+    const lines = linesOf(row.evidence);
+    for (const [at, line] of lines.entries()) {
+      const match = marker.exec(line), next = lines.findIndex((other, n) => n > at && marker.test(other));
       if (match?.[1] !== ref) continue;
       reviews.push({
         taskId:match[2]!, head:match[3]!, verdict:match[4]!, passed:match[4] === "通过" && row.result === "passed",
         deliveryId:row.delivery_id, reviewer:row.submitted_by, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
-        relaxed:relaxed(row.evidence),
+        relaxed:relaxed(lines.slice(at + 1, next < 0 ? undefined : next)),
       });
     }
   }
@@ -104,7 +107,7 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   for (const row of recorded.rows) reviews.push({
     taskId:row.task_id, head:row.head, verdict:words[row.verdict]!, passed:row.verdict === "pass",
     deliveryId:row.delivery_id, reviewer:row.reviewer, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
-    relaxed:relaxed(row.evidence, row.reason),
+    relaxed:relaxed([...linesOf(row.evidence), ...linesOf(row.reason)]),
   });
   // A Task registered after its pull request was opened is named nowhere in the description: which Tasks handed it in is known here.
   const path = "/" + repository.toLowerCase() + "/pull/" + pr;

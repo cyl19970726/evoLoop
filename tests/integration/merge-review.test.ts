@@ -63,9 +63,10 @@ test("what a review says of the checks comes with its verdict, and the Tasks tha
   const deliver = (id: string | undefined, ref: string, evidence = "", more: {run?: string} = {}) => { const delivery = randomUUID();
     return pool.query(`INSERT INTO delivery(project_id,run_id,delivery_id,task_id,actor_id,submitted_by_actor_id,technical_result,technical_evidence,artifact_ref,artifact_revision)
       VALUES($1,$2,$3,$4,'reviewer','reviewer','passed',$5,$6,$7)`, [project,more.run ?? null,delivery,id,evidence,ref,head]).then(() => delivery); };
-  // Signed: two lines on the checks in one record are both given; what only talks about it in passing is none.
+  // Signed: one record reviews three PRs, and what stands under a verdict is said of that one alone, in whatever marks a list has. What only talks about it in passing is none.
   await pool.query(`INSERT INTO runtime_run(project_id,run_id,session_id,task_id,task_revision_id) VALUES($1,$2,$3,$4,$5)`,[project,run,session,task,taskRevision]);
-  const signed = await deliver(task, "report", `架构审核 team/repo#2 ${task} ${head} 通过\n放松检查：没有\n 放松检查: 说不准，少跑了一组 \n这里说到放松检查：不算`, {run});
+  const signed = await deliver(task, "report", [`架构审核 team/repo#1 ${task} ${head} 通过`, "放松检查：有，第一个的", `架构审核 team/repo#2 ${task} ${head} 通过`, "- **放松检查**：没有", " 放松检查: 说不准，少跑了一组 ", "放松检查没写冒号", "这里说到放松检查：不算",
+    `架构审核 team/repo#3 ${task} ${head} 通过`, "放松检查：有，第三个的"].join("\n"), {run});
   await pool.query(`INSERT INTO ordinary_run_submission(project_id,run_id,session_id,task_id,task_revision_id,delivery_id,submission_id,submitted_by,state,created_at_utc)
     VALUES($1,$2,$3,$4,$5,$6,$7,'reviewer','sealed','2026-01-05Z')`,[project,run,session,task,taskRevision,signed,randomUUID()]);
   // Recorded on the Delivery itself, in either of its two texts.
@@ -74,7 +75,12 @@ test("what a review says of the checks comes with its verdict, and the Tasks tha
   await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,review_verdict,evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,'reviewer','agent','used','pass','看了','放松检查：有，门槛低了','reviewer','2026-01-06Z')`,[project,randomUUID(),third,plain]);
   const facts = await mergeReviewFacts(pool,project,"team/repo",2,"leader");
-  assert.deepEqual(facts.reviews.map(r => [r.taskId,r.relaxed]), [[third,["有，门槛低了"]],[task,["没有","说不准，少跑了一组"]]]);
+  assert.deepEqual(facts.reviews.map(r => [r.taskId,r.relaxed]), [[third,["有，门槛低了"]],[task,["没有","说不准，少跑了一组","没写冒号"]]]);
+  // Reviewed beside others and without a line of its own: none is taken from them.
+  const beside = await deliver(task, "report", [`架构审核 team/repo#7 ${task} ${head} 通过`, "放松检查：没有", `架构审核 team/repo#8 ${task} ${head} 通过`].join("\n"), {run});
+  await pool.query(`INSERT INTO ordinary_run_submission(project_id,run_id,session_id,task_id,task_revision_id,delivery_id,submission_id,submitted_by,state,created_at_utc)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'reviewer','sealed','2026-01-05Z')`,[project,run,session,task,taskRevision,beside,randomUUID()]);
+  assert.deepEqual((await mergeReviewFacts(pool,project,"team/repo",8,"leader")).reviews.map(r => [r.passed,r.relaxed]), [[true,[]]]);
   assert.deepEqual(facts.deliveredBy, [other,third].sort()); assert.ok(reviewed);
 });
 

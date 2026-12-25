@@ -24,17 +24,20 @@ function world(over = {}) {
   const task = { task: { id: TASK, title: "导出带日期", state: "in_progress", currentRevisionId: "rev" }, deliveries: [delivery], observations: [observation],
     proposal: { consumer: "tester", completionBoundary: "used", acceptanceMode: "independent_agent", acceptanceItems: [{ how: "点导出", expect: "有日期" }], parts: [{ kind: "pull_request", name: "PR", fromMethod: true }] } };
   const pr = { number: 12, title: "导出带日期", state: "OPEN", isDraft: false, baseRefName: "main", baseRefOid: MAIN, headRefName: "own/x", headRefOid: HEAD, url, body: `改了导出。\n${clear}`, statusCheckRollup: checks, mergeStateStatus: "CLEAN" };
-  const state = { pr, files: ["apps/workbench/src/export.ts"], deleted: [], tasks: new Map([[TASK, task]]), open: [12], log: [], requests: new Map(),
+  const state = { pr, files: ["apps/workbench/src/export.ts"], deleted: [], tasks: new Map([[TASK, task]]), open: [12], log: [], requests: new Map(), operations: new Map(),
     facts: { reviews: [], nominatedTasks: [], leaderActorId: "leader", deliveredBy: [TASK] }, options: { acceptors: ["tester"], owner: "owner" }, ...over };
-  const read = id => { const found = state.requests.get(id); if (!found) throw Object.assign(Error("404"), { status: 1, stderr: JSON.stringify({ error: { status: 404, code: "NOT_FOUND" } }) }); return found; };
+  const read = (id, from = state.requests) => { const found = from.get(id); if (!found) throw Object.assign(Error("404"), { status: 1, stderr: JSON.stringify({ error: { status: 404, code: "NOT_FOUND" } }) }); return found; };
   /** The service's own answer to a command: what the owner and the Leader would then be shown. */
   const cli = (action, target, file) => {
-    if (action === "get") return read(target.split("/").at(-1));
-    const command = JSON.parse(readFileSync(file, "utf8"));
+    if (action === "get") return read(target.split("/").at(-1), target.includes("/operations/") ? state.operations : undefined);
+    const command = JSON.parse(readFileSync(file, "utf8")), known = state.operations.get(command.operationId);
+    if (known) return known.result;
+    if (state.refuse) { const result = { status: "rejected", operationId: command.operationId, code: state.refuse }; state.operations.set(command.operationId, { id: command.operationId, projectId: "project", result }); return result; }
     state.log.push([command.type, command.requestedFrom ?? null]);
     if (command.type === "decision.request.create") state.requests.set(command.requestId, { ...command, id: command.requestId, state: "open", version: 1 });
     else Object.assign(state.requests.get(command.requestId), { state: "withdrawn", version: 2 });
-    return { status: "applied", operationId: command.operationId, entityId: command.requestId };
+    const result = { status: "applied", operationId: command.operationId, entityId: command.requestId };
+    state.operations.set(command.operationId, { id: command.operationId, projectId: "project", result }); return result;
   };
   const adapter = {
     repository: () => "cyl19970726/evoLoop", prView: number => ({ ...state.pr, number }), prFiles: () => state.files, prDeleted: () => state.deleted,
@@ -42,15 +45,16 @@ function world(over = {}) {
     task: id => state.tasks.get(id) ?? (() => { throw Error("unreadable"); })(), openNumbers: () => state.open,
     commit: id => ({ [UPDATED]: { sha: UPDATED, parents: [HEAD, MAIN], tree: "t2" }, [HEAD]: { sha: HEAD, parents: [sha("9")], tree: "t1" }, [PUSHED]: { sha: PUSHED, parents: [HEAD], tree: "t3" } })[id],
     onMain: id => id === MAIN, cleanMergeTree: (first, second) => first === HEAD && second === MAIN ? "t2" : null,
-    notifyReview: () => { state.log.push(["review asked for"]); }, updateBranch: () => { state.log.push(["update"]); }, merge: (number, head) => { state.log.push(["merge", number, head]); Object.assign(state.pr, { state: "MERGED", mergeCommit: { oid: MAIN }, mergedAt: "2026-12-14T12:00:00Z" }); },
-    ownerAnswer: ask => readAnswer(read, { ...ask, project: "project" }), askOwner: (asked, ask) => sendQuestion(cli, { ...ask, project: "project", title: asked.title }),
+    notifyReview: (_pr, _task, _leader, unsaid) => { state.log.push([unsaid ? "one line asked for" : "review asked for"]); }, updateBranch: () => { state.log.push(["update"]); }, merge: (number, head) => { state.log.push(["merge", number, head]); Object.assign(state.pr, { state: "MERGED", mergeCommit: { oid: MAIN }, mergedAt: "2026-12-14T12:00:00Z" }); },
+    ownerAnswer: ask => readAnswer(id => read(id), { ...ask, project: "project" }), askOwner: (asked, ask) => sendQuestion(cli, { ...ask, project: "project", title: asked.title }),
   };
   const lines = [], check = async (options = {}) => (await checkPr({ adapter, number: 12, options: { ...state.options, ...options } })).result;
   const merge = (options = {}) => mergePr({ adapter, number: 12, execute: true, options: { ...state.options, ...options }, log: line => lines.push(line) });
   const reports = [], journal = { intent: null, remember(value) { this.intent = value; }, publish: (...args) => reports.push(args), refresh() {} };
   const say = (more = {}) => sweep({ adapter, journal, checkPr, mergePr, baseBranch: "main", ...state.options, ...more });
   const answer = text => { const [last] = [...state.requests.values()].filter(value => value.requestedFrom === "owner").slice(-1); Object.assign(last, { state: "answered", answer: text, answeredBy: "owner" }); };
-  return { state, task, delivery, observation, adapter, check, merge, say, reports, journal, lines, answer };
+  const asked = () => [...state.requests.values()].filter(value => value.requestedFrom === "owner");
+  return { state, task, delivery, observation, adapter, check, merge, say, reports, journal, lines, answer, asked };
 }
 const why = result => result.reasons.join("\n");
 
@@ -114,6 +118,15 @@ test("another Task named by hand does not get round the one that goes by itself,
   // Two Tasks handed the same PR in: one that holds does not carry the other.
   const two = world(), second = structuredClone(two.task); second.task.id = OTHER; second.observations = []; two.state.tasks.set(OTHER, second); two.state.facts.deliveredBy.push(OTHER);
   assert.match(why(await two.check()), /bcce4633.*还没有验收观察/);
+  // Both hold: what the tester of either wrote is read.
+  second.observations = [{ ...structuredClone(two.observation), deliveryId: "d1", evidence: "都对\n碰钱：有，扣了一次" }]; assert.match(why(await two.check()), /要先问所有者[^]*试的人写的碰钱：有，扣了一次/);
+  // One of the older kind that the description names is held to its own rules as well, with a person's name where it asks for one.
+  const older = world(), signed = structuredClone(older.task); signed.task.id = OTHER; Object.assign(signed.proposal, { completionBoundary: "merged", parts: undefined }); older.state.tasks.set(OTHER, signed);
+  older.state.pr.body += `\nTask ${OTHER}`; assert.equal((await older.check()).verdict, "allow");
+  for (const [change, reason] of [[() => { signed.observations[0].result = "failed"; }, /说明里写的 Task bcce4633：.*最新观察是 failed/], [() => { signed.observations[0].result = "used"; signed.proposal.acceptanceMode = "human_required"; }, /使用者本人的签名/],
+    [() => { signed.deliveries[0].artifactRevision = PUSHED; }, /不在最新交付验收头/], [() => { signed.deliveries[0].artifactRef = url.replace("12", "13"); }, /须指向本仓库的这个 PR/]]) {
+    change(); assert.match(why(await older.check()), reason); assert.equal((await older.merge()).merged, false);
+  }
   // Only mentioned in a description: it is not this PR's Task, and its Delivery's words do not make it so.
   const three = world(); three.state.facts.deliveredBy = []; three.delivery.artifactRef = "https://github.com/cyl19970726/evoLoop/pull/99"; three.delivery.technicalEvidence = `#12 ${HEAD.slice(0, 8)}`;
   three.state.pr.body += `\nTask ${TASK}`; const result = await three.check();
@@ -142,16 +155,24 @@ test("money, no way back, the gate itself, a method page, a loosened check: aske
     [{ body: "碰钱：没有\n退得回去：不能，因为发出去了" }, /退得回去：不能/, "irreversible"],
     [{ body: "改了导出。" }, /没写“碰钱”那一行/, "spend"], [{ body: "碰钱：没有" }, /没写“退得回去”那一行/, "irreversible"],
     [{ body: `<!--\n${clear}\n-->` }, /没写“碰钱”/, "spend"], [{ body: "```\n" + clear + "\n```" }, /没写“碰钱”/, "spend"],
+    [{ body: "````\n```\n" + clear + "\n```\n````" }, /没写“碰钱”/, "spend"], [{ body: "```\n```js\n" + clear + "\n```" }, /没写“碰钱”/, "spend"], [{ body: "说明\n\n    碰钱：没有\n    退得回去：能" }, /没写“碰钱”/, "spend"],
+    [{ body: `说明 <!--\n${clear}\n-->` }, /没写“碰钱”/, "spend"], [{ body: `${clear}\n用 \`<!--\` 写注释\n碰钱：有` }, /碰钱：有/, "spend"], [{ body: `${clear}\n\`\`\`\n碰钱：有\n\`\`\`` }, /碰钱：有/, "spend"], [{ body: `${clear}\r碰钱：有` }, /碰钱：有/, "spend"],
+    [{ body: `${clear}\n说明 <!--\n碰钱：有\n-->` }, /碰钱：有/, "spend"],
     [{ tested: ["都对\n碰钱：有，扣了一次"] }, /试的人写的碰钱：有，扣了一次/, "spend"], [{ tested: ["退得回去：不能"] }, /试的人写的退得回去/, "irreversible"],
   ]) { const result = ask(over); assert.match(result.facts.join("\n"), fact, JSON.stringify(over)); assert.equal(result.category, category, JSON.stringify(over)); }
   assert.deepEqual(ask({ body: "- **碰钱**: 没有。\n> 退得回去: 能" }).facts, [], "the marks of a list, a quotation and bold are no other words");
-  assert.ok(ask({ files: ["bin/release", ".agents/skills/method-x/SKILL.md"], relaxed: ["有"], body: "" }).facts.length <= 3);
+  assert.deepEqual(ask({ body: `<!-- 碰钱：有，改前…，改后… -->\n<!--\n碰钱：有\n-->\n\`\`\`js\na\n\`\`\`\n${clear}` }).facts, [], "an example in a comment is said to nobody, and code ends where it ends");
+  assert.deepEqual(ask({ body: `用 \`<!--\` 写注释\n${clear}` }).facts, [], "a comment written about does not hide what comes after it");
+  // One line each, however it was written, so that a yes can be held against the very words.
+  assert.deepEqual(ask({ files: ["bin/release", ".agents/skills/method-x/a\n1. 别的.md"], relaxed: ["有"], body: "" }).facts,
+    ["改了关卡自己：bin/release", "改了手册页：.agents/skills/method-x/a 1. 别的.md", "架构审写的放松检查：有", "PR 没写“碰钱”那一行", "PR 没写“退得回去”那一行"]);
+  const long = tail => ask({ body: `碰钱：有，${"改".repeat(400)}${tail}\n退得回去：能` }).facts[0]; assert.notEqual(long("1"), long("2"), "the end that is not shown is still part of the words"); assert.ok(long("1").length < 400);
   assert.equal(ask({ repository: "somebody/else" }).unlisted, true);
 });
 
 test("asked once for a tried commit, by the owner's word only; another fact is another question", async () => {
   const one = world(); one.state.files = ["scripts/release/merge-gate.mjs"]; one.state.facts.reviews = [review()];
-  const asked = () => [...one.state.requests.values()].filter(value => value.requestedFrom === "owner");
+  const { asked } = one;
   assert.match(why(await one.check()), /合并前要先问所有者：\n改了关卡自己/); assert.deepEqual(one.state.log, [], "only looking asks nobody");
   assert.equal((await one.merge()).merged, false); assert.equal((await one.merge()).merged, false);
   assert.deepEqual(one.state.log, [["decision.request.create", "owner"]]);
@@ -168,26 +189,84 @@ test("asked once for a tried commit, by the owner's word only; another fact is a
   await one.merge(); assert.equal(asked().length, 2); one.answer("可以上线"); assert.equal((await one.merge()).merged, true);
 });
 
+test("a yes is to the very words: other words are asked again with the new one marked, fewer reasons are not", async () => {
+  const one = world(), body = (money, back = "能") => { one.state.pr.body = `碰钱：${money}\n退得回去：${back}`; }, last = () => one.asked().at(-1).question;
+  body("有，改前 1，改后 23", "不能"); await one.merge(); assert.doesNotMatch(last(), /新添的/); one.answer("可以上线"); assert.equal((await one.check()).verdict, "allow");
+  assert.equal((await one.check()).verdict, "allow", "the same words again"); assert.equal(one.asked().length, 1);
+  body("没有", "不能"); assert.equal((await one.check()).verdict, "allow", "one reason less");
+  // The beginning of the words he saw is not what he saw.
+  body("有，改前 1，改后 2", "不能"); assert.match(why(await one.check()), /合并前要先问所有者/); await one.merge();
+  assert.equal(one.asked().length, 2); assert.match(last(), /\n1\. 新添的，PR 写的碰钱：有，改前 1，改后 2\n2\. PR 写的退得回去：不能$/);
+  assert.equal(one.asked()[0].state, "answered", "what was answered stays"); assert.deepEqual(one.state.log.map(([type]) => type), ["decision.request.create", "decision.request.create"]);
+  one.answer("可以上线"); assert.equal((await one.check()).verdict, "allow"); body("有，改前 1，改后 23", "不能"); assert.equal((await one.check()).verdict, "allow", "what he said yes to earlier still stands");
+});
+
+test("先不改 holds for the commit, whatever the description says afterwards; a question still open is waited for", async () => {
+  for (const later of [clear, "碰钱：有，扣两次\n退得回去：能", "碰钱：有，扣一次\n退得回去：不能"]) {
+    const one = world(); one.state.pr.body = "碰钱：有，扣一次\n退得回去：能"; await one.merge(); one.answer("先不改"); one.state.pr.body = later;
+    for (const options of [{}, { manual: { taskId: TASK, deliveryId: "d1" } }]) assert.equal((await one.merge(options)).merged, false, later);
+    assert.match(why(await one.check()), /所有者说先不改，这个提交停在这里[^]*碰钱：有，扣一次/); assert.equal(one.asked().length, 1, "not asked again");
+    assert.deepEqual(one.state.log.filter(([, to]) => to === "leader").length, 1, "and the Leader is told once");
+    one.delivery.artifactRevision = one.state.pr.headRefOid = PUSHED; one.state.pr.body = clear; assert.equal((await one.check()).verdict, "allow", "another commit starts anew");
+  }
+  // A yes given first is no way round a later 先不改.
+  const two = world(); two.state.files = ["bin/release"]; await two.merge(); two.answer("可以上线"); two.state.pr.body = "碰钱：有\n退得回去：能"; await two.merge(); two.answer("先不改");
+  two.state.pr.body = clear; assert.match(why(await two.check()), /先不改/); assert.equal((await two.merge()).merged, false);
+  // Nor is the reason taken out before he answered, or an answer in other words.
+  const open = world(); open.state.pr.body = "碰钱：有\n退得回去：能"; await open.merge(); open.state.pr.body = clear; assert.match(why(await open.check()), /等答复|先问所有者/); assert.equal((await open.merge()).merged, false); assert.equal(open.asked().length, 1);
+  open.answer("别合"); assert.match(why(await open.check()), /答复认不准：别合/); assert.equal((await open.merge()).merged, false);
+  // What was asked cannot be read: not merged, though nothing is to be asked now.
+  const dark = world(); dark.adapter.ownerAnswer = () => { throw Error("offline"); }; assert.match(why(await dark.check()), /读不到问过没有：offline/);
+});
+
+test("a question the service refused is asked again once what was wrong is put right", async () => {
+  const one = world(); one.state.files = ["bin/release"]; one.state.refuse = "INVALID_DECIDER";
+  for (const _ of [1, 2]) assert.match(why((await one.merge()).result), /问题没有发成：INVALID_DECIDER/); assert.equal(one.asked().length, 0);
+  one.state.refuse = null; await one.merge(); assert.equal(one.asked().length, 1);
+  await one.merge(); assert.equal(one.asked().length, 1); one.answer("可以上线"); assert.equal((await one.merge()).merged, true);
+});
+
+test("the description is read once more at the very end: changed since, it is judged from the beginning", async () => {
+  const one = world(); let reads = 0; const view = one.adapter.prView;
+  one.adapter.prView = number => ({ ...view(number), ...++reads === 4 && { body: "碰钱：有\n退得回去：能" } });
+  const outcome = await one.merge(); assert.equal(reads, 4, "the last thing before the merge"); assert.equal(outcome.merged, false); assert.match(why(outcome.result), /刚刚变了/); assert.deepEqual(one.state.log, []);
+  const dark = world(); reads = 0; const seen = dark.adapter.prView; dark.adapter.prView = number => { if (++reads === 4) throw Error("offline"); return seen(number); };
+  assert.equal((await dark.merge()).merged, false); assert.deepEqual(dark.state.log, []);
+});
+
+test("an older service that names no Delivery and no line about the checks: judged as before", async () => {
+  const one = world(); one.state.facts = { reviews: [], nominatedTasks: [], leaderActorId: "leader" };
+  // Such a service knows no pieces either.
+  delete one.task.proposal.parts; Object.assign(one.task.proposal, { completionBoundary: "delivered" }); one.delivery.technicalEvidence = `#12 ${HEAD.slice(0, 8)}`;
+  assert.match(why(await one.check()), /没有关联到项目里的 Task/); one.state.pr.body = `Task ${TASK}`;
+  const result = await one.check(); assert.deepEqual([result.verdict, result.goesByItself, result.unknownTask], ["allow", undefined, undefined]);
+  one.state.files = ["package.json"]; const { relaxed: _none, ...plain } = review(); one.state.facts.reviews = [plain]; assert.equal((await one.check()).verdict, "allow", "the line is asked for only where the Task goes by itself");
+  assert.equal((await one.merge()).merged, true); assert.deepEqual(one.asked(), []);
+});
+
 test("an open question is taken back when there is more to ask; 先不改 keeps it unmerged and tells the Leader once", async () => {
   const one = world(); one.state.files = ["bin/release"]; await one.merge(); one.state.pr.body = "退得回去：能"; await one.merge();
   assert.deepEqual(one.state.log, [["decision.request.create", "owner"], ["decision.request.withdraw", null], ["decision.request.create", "owner"]]);
   one.answer("先不改"); assert.match(why(await one.check()), /所有者说先不改/); const before = one.state.log.length;
   assert.equal((await one.merge()).merged, false); assert.deepEqual(one.state.log.slice(before), [["decision.request.create", "leader"]]);
-  const [told] = [...one.state.requests.values()].slice(-1); assert.match(told.subject, /使用者说先不改/);
+  const [told] = [...one.state.requests.values()].slice(-1); assert.match(told.subject, /使用者说先不改/); assert.match(told.question, /当时问的是：\n1\. 改了关卡自己：bin\/release\n2\. [^\n]*碰钱/);
 });
 
 test("a question taken back is asked anew; one that cannot be read, or is not this one, is no answer; one that cannot be sent is said", async () => {
   const one = world(); one.state.files = ["bin/release"]; await one.merge(); const [first] = one.state.requests.values();
   for (const state of ["withdrawn", "expired"]) { Object.assign(first, { state, answer: "可以上线", answeredBy: "owner" }); assert.equal((await one.check()).ask.state, "unasked", state); }
   await one.merge(); assert.equal(one.state.requests.size, 2);
-  const ask = { project: "project", repository: "cyl19970726/evoloop", number: 12, head: HEAD, facts: [], owner: "owner" }, found = over => id => ({ ...first, id, state: "open", ...over });
+  const ask = { project: "project", repository: "cyl19970726/evoloop", number: 12, head: HEAD, facts: [], owner: "owner" }, gone = { status: 1, stderr: JSON.stringify({ error: { status: 404 } }) };
+  const found = over => { let read = 0; return id => { if (read++) throw Object.assign(Error("404"), gone); return { ...first, id, state: "open", ...over }; }; };
   assert.equal(readAnswer(found({}), ask).state, "open");
   for (const over of [{ id: OTHER }, { projectId: "another" }, { requestedFrom: "leader" }]) assert.throws(() => readAnswer(found(over), ask), /不是问所有者的这一条/, JSON.stringify(over));
   for (const error of [{ status: 1, stderr: JSON.stringify({ error: { status: 500 } }) }, { status: 1, stderr: "" }, { status: 7, stderr: JSON.stringify({ error: { status: 404 } }) }])
     assert.throws(() => readAnswer(() => { throw Object.assign(Error("unreadable"), error); }, ask), /unreadable/, JSON.stringify(error));
   const lost = { reasons: [], ask: { state: "unasked" } }; await askTheOwner({ askOwner: () => { throw Error("offline"); } }, {}, lost); assert.deepEqual(lost.reasons, ["问题没有发成：offline"]);
   // What the service refuses was not asked.
-  assert.throws(() => sendQuestion(() => ({ status: "rejected", code: "FORBIDDEN" }), { ...ask, title: "", taskId: TASK, category: "spend", state: "unasked", requestId: TASK, before: null }));
+  assert.throws(() => sendQuestion(action => { if (action === "get") throw Object.assign(Error("404"), gone); return { status: "rejected", code: "FORBIDDEN" }; }, { ...ask, title: "", taskId: TASK, category: "spend", state: "unasked", requestId: TASK, before: null }));
+  // Whether it was tried before cannot be read: nothing is sent.
+  const sent = []; assert.throws(() => sendQuestion((...said) => { sent.push(said[0]); throw Object.assign(Error("unreadable"), { status: 1, stderr: "" }); }, { ...ask, title: "", taskId: TASK, category: "spend", state: "unasked", requestId: TASK, before: null }), /unreadable/); assert.deepEqual(sent, ["get"]);
 });
 
 test("the owner is asked last: not while anything else is missing, nor when it cannot be read or nobody is named", async () => {
@@ -203,6 +282,10 @@ test("the owner is asked last: not while anything else is missing, nor when it c
 test("the architecture review says whether a check is loosened: without that line it is not done, and the owner is not asked", async () => {
   const one = world(); one.state.files = ["package.json"]; one.state.facts.reviews = [review({ relaxed: [] })];
   let result = await one.check(); assert.match(why(result), /缺架构审核通过（检查怎么跑[^]*没写“放松检查”那一行/); assert.deepEqual(result.awaitingReview.tasks, [TASK]);
+  // Whoever reviewed it is asked for that line; the request to review was answered already.
+  await one.merge(); one.state.facts.reviews = []; await one.merge(); assert.deepEqual(one.state.log, [["one line asked for"], ["review asked for"]]);
+  // Before it was tried nobody is asked to review.
+  const early = world(); early.state.files = ["package.json"]; early.task.observations.length = 0; await early.merge(); await early.say({ press: true }); assert.deepEqual(early.state.log, []);
   one.state.facts.reviews = [review()]; assert.equal((await one.check()).verdict, "allow");
   one.state.facts.reviews = [review({ relaxed: ["有，少跑了一组"] })]; result = await one.check(); assert.match(why(result), /要先问所有者[^]*有，少跑了一组/); assert.equal(result.awaitingReview, undefined);
   // An older review that said 没有 does not stand for the newest one.
@@ -229,13 +312,17 @@ test("a tick only says what it would do unless the deployment lets it press: not
     [w => { w.state.files = ["bin/release"]; }, "会问你", /改了关卡自己/], [w => { w.state.files = ["bin/release"]; w.state.pr.mergeStateStatus = "BEHIND"; }, "会问你", /改了关卡自己/],
     [w => { w.task.observations.length = 0; w.state.files = ["bin/release"]; }, "不会合", /还没有验收观察[^]*这些齐了还会问你/],
     [w => { w.state.files = ["scripts/release/merge-gate.mjs"]; }, "不会合", /缺架构审核通过/],
+    [w => { w.state.files = ["bin/release"]; w.state.options.owner = undefined; }, "不会合", /没写所有者是谁/], [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => { throw Error("offline"); }; }, "不会合", /读不到问过没有/],
+    [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => ({ state: "no", asked: ["改了关卡自己：bin/release"] }); }, "不会合", /先不改/], [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => ({ state: "open" }); }, "会问你", /改了关卡自己/],
+    [w => { w.state.pr.mergeStateStatus = "UNKNOWN"; }, "再看一次", /GitHub 还没算好/], [w => { w.state.pr.mergeStateStatus = "UNKNOWN"; w.task.observations.length = 0; }, "不会合", /还没有验收观察/],
   ]) {
     const { one, outcome, row } = await seen(change);
     assert.deepEqual([outcome.merged, row.pr, row.verdict, one.state.log], [false, 12, verdict, []]); if (words) assert.match(row.why, words);
-    assert.equal(one.reports.length, 1); assert.deepEqual(one.reports[0].slice(0, 2), [12, TASK]); assert.match(one.reports[0][2], new RegExp(`${verdict}[^]*现在只说，不按`));
+    assert.equal(one.reports.length, 1); assert.deepEqual(one.reports[0].slice(0, 2), [12, TASK]); assert.match(one.reports[0][2], new RegExp(`这个${verdict}[^]*现在只说，不按`));
   }
   // An intent left by a merge by hand is that command's to finish.
   const held = world(); held.journal.intent = { kind: "merge", number: 7, head: HEAD }; assert.equal((await held.say()).said.length, 1); assert.equal(held.journal.intent.number, 7);
+  held.reports.length = 0; held.journal.intent.number = 12; assert.deepEqual([(await held.say()).said[0].verdict, held.reports], ["等对账", []], "what waits for GitHub is not written over");
   const asks = await seen(w => { w.state.files = ["bin/release"]; }, { press: true }); assert.deepEqual([asks.outcome.merged, asks.one.state.log], [false, [["decision.request.create", "owner"]]]);
   const { one, outcome } = await seen(() => {}, { press: true }); assert.deepEqual([outcome.merged, one.state.log[0][0]], [true, "merge"]);
 });
@@ -246,6 +333,11 @@ test("a tick writes nothing on any other PR, and says which it could not read; w
   const dark = world(); dark.adapter.prView = () => { throw Error("offline"); }; outcome = await dark.say(); assert.deepEqual([outcome.said, outcome.unread.length, dark.reports], [[], 1, []]);
   const broken = world(); outcome = await broken.say({ checkPr: () => { throw Error("unexpected\nmore"); } }); assert.deepEqual([outcome.said, outcome.unread], [[], [{ pr: 12, why: "unexpected" }]]);
   const unknown = world(); unknown.adapter.reviewFacts = () => { throw Error("offline"); }; outcome = await unknown.say(); assert.deepEqual([outcome.said, outcome.unread.length, unknown.reports], [[], 1, []]);
+  const lost = world(); lost.state.tasks.clear(); outcome = await lost.say(); assert.deepEqual([outcome.said, outcome.unread], [[], [{ pr: 12, why: "交付过这个 PR 的任务读不到：1a886c5b" }]]);
+  // Between the look and the merge the Task stopped going by itself: the looser rules a person is held to are not the timer's.
+  const slack = world(); slack.state.pr.statusCheckRollup = []; slack.delivery.technicalEvidence = `#12 ${HEAD.slice(0, 8)}`; slack.state.pr.body += `\nTask ${TASK}`;
+  outcome = await slack.say({ press: true, checkPr: async () => { slack.state.pr.statusCheckRollup = checks; const seen = await checkPr({ adapter: slack.adapter, number: 12, options: slack.state.options }); slack.task.proposal.parts = undefined; return seen; } });
+  assert.deepEqual([outcome.merged, slack.state.log], [false, []]);
   const file = "packages/adapter-postgres/migrations/216_x.mjs", moved = world(); moved.state.files = [file]; moved.state.facts.reviews = [review()];
   outcome = await moved.say(); assert.deepEqual([outcome.said[0].verdict, outcome.said[0].migrations], ["会合", [file]]); assert.match(moved.reports[0][2], /带数据库改动：.*216_x\.mjs/);
 });

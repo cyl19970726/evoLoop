@@ -243,8 +243,18 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
       const at = chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head);
       if (at < 0) { taskNotes.push(`${where}：试过的是 ${short(fixed.head)}，现在的提交不是只把 ${baseBranch} 并进来的，要重新交付、重新试${stopped}`); continue; }
       const outcome = acceptance(id, data, fixed.delivery, at);
-      if (outcome.accepted) accepted ??= { ...outcome.accepted, byItself: true, tested: testedWords(data, fixed.delivery) };
-      else taskNotes.push(outcome.note);
+      if (!outcome.accepted) { taskNotes.push(outcome.note); continue; }
+      accepted ??= { ...outcome.accepted, byItself: true, tested: [] };
+      // Whoever tried any of them may have seen money move.
+      accepted.tested.push(...testedWords(data, fixed.delivery));
+    }
+    // A Task of the older kind that the description names is held to its own rules, with a person's name where it asks for one.
+    for (const id of linked) {
+      const data = tasks.get(id);
+      if (data?.proposal?.completionBoundary !== "merged") continue;
+      const fixed = deliveryForMergedTask(data, pr), at = fixed.head ? chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head) : -1;
+      const note = fixed.problem ?? (at < 0 ? `当前头不在最新交付验收头的纯主干更新链上${stopped}` : acceptance(id, data, fixed.delivery, at).note);
+      if (note) taskNotes.push(`说明里写的 Task ${id.slice(0, 8)}：${note}`);
     }
     // Every one of them has to have held: one PR can carry more than one Task.
     if (taskNotes.length) return { verdict: "refuse", via: "task", reasons: reasons.concat(taskNotes), warnings, goesByItself: (going[0] ?? byItself[0]) };
@@ -389,7 +399,7 @@ export function makeAdapters(config, exec = execFileSync) {
           !Array.isArray(facts.nominatedTasks) || !Array.isArray(facts.reviews) || !Array.isArray(facts.deliveredBy ?? [])) throw Error("开发实例返回的架构审核记录与项目或 PR 不符");
       return facts;
     },
-    notifyReview: (pr, taskId, leader) => requestReview(writeNotice, config.project, repo().toLowerCase(), leader, pr, taskId),
+    notifyReview: (pr, taskId, leader, unsaid) => requestReview(writeNotice, config.project, repo().toLowerCase(), leader, pr, taskId, unsaid),
     write: command => cliWrite(writeProgress, command),
     openNumbers: () => gh("api", "--paginate",
       `repos/${repo()}/pulls?state=open&base=${encodeURIComponent(config.baseBranch)}&per_page=100`,
@@ -461,7 +471,9 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   const refuse = (...reasons) => { result.verdict = "refuse"; result.reasons.push(...reasons); };
   // Which rules hold for the PR depends on the Tasks that handed it in: one that cannot be read may be one that goes by itself.
   const unread = deliveredBy.filter(id => !tasks.has(id));
-  if (unread.length) refuse(`交付过这个 PR 的任务读不到：${unread.map(id => id.slice(0, 8)).join("、")}`);
+  if (unread.length) refuse(result.unknownTask = `交付过这个 PR 的任务读不到：${unread.map(id => id.slice(0, 8)).join("、")}`);
+  // What the timer took up as going by itself is never merged by the looser rules a person is held to.
+  if (options.automatic && !result.goesByItself) refuse("不是自动走的任务，定时那一趟不合");
   const migrations = files.filter(file => /^(?:packages\/adapter-postgres|apps\/hub)\/migrations\//.test(file));
   if (migrations.length) result.migrations = migrations;
   const linked = resolveTasks(taskReferences(pr.body), ids);
@@ -469,7 +481,7 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   if (reviewReadError) {
     result.verdict = "refuse";
     result.reasons.push(reviewReadError);
-    if (!result.goesByItself) result.unknownTask = true;
+    if (!result.goesByItself) result.unknownTask = reviewReadError;
     if (previousReviewNotice?.head === pr.headRefOid) result.awaitingReview = previousReviewNotice;
     return {pr, files, result};
   }
@@ -483,7 +495,8 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
     result.verdict = "refuse";
     result.reasons.push(`缺架构审核通过（${review.reasons.join("、")}）：PR #${number} ${short(pr.headRefOid)}，${review.noTask ? "请关联业务 Task" : "Task " + review.missing.join(", ")}`);
     result.reasons.push(...review.blockingVerdicts);
-    result.awaitingReview = { tasks:review.noTask ? [null] : review.missing, leader:facts.leaderActorId };
+    // Tried first, then reviewed: what goes back to be changed would have to be reviewed again.
+    if (!result.goesByItself || result.accepted) result.awaitingReview = { tasks:review.noTask ? [null] : review.missing, leader:facts.leaderActorId, ...review.unsaid.length && { unsaid: review.unsaid } };
   }
   // Another OPEN PR with the same migration number cannot both land: refuse before the merge, naming both (the CI check sees this only when it last ran).
   if (typeof adapter.openMigrationState === "function" && files.some(file => /^packages\/adapter-postgres\/(?:migrations|schema)\/\d{3}_/.test(file))) {
@@ -512,24 +525,26 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
 }
 
 /**
- * Money, no way back, a loosened check or a file on the list: the owner's word, about this tried commit. It is read, and asked for, only
- * when nothing else is missing, so that nobody says yes to something that then goes back to be changed.
+ * Money, no way back, a loosened check or a file on the list: the owner's word, about this tried commit. It is asked for only when nothing
+ * else is missing, so that nobody says yes to something that then goes back to be changed. What was asked before is read even when there
+ * is no reason left: 先不改 is not undone by another description.
  */
 async function ownerFirst({ adapter, pr, files, result, review, options, leader }) {
   const repository = adapter.repository().toLowerCase();
   const question = ownerQuestion({ repository, files, body: pr.body ?? "", tested: result.accepted?.tested ?? [], relaxed: review.relaxed ?? [] });
   const stop = reason => { result.verdict = "refuse"; result.reasons.push(reason); return reason; };
   if (question.unlisted) return void stop(`没有写 ${repository} 改到哪些文件要先问，不自己合`);
-  if (!question.facts.length) return;
-  const ask = result.ask = { ...question, repository, number: pr.number, head: result.accepted?.headSha ?? null, taskId: result.goesByItself, owner: options.owner ?? null, leader };
-  const waiting = result.reasons.some(reason => !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于")));
-  const why = `合并前要先问所有者：\n${question.facts.join("\n")}`;
-  if (waiting) return void (ask.reason = stop(why));
-  if (!options.owner) return void (ask.reason = stop(`${why}\n关卡配置里没写所有者是谁，问不了`));
+  const waiting = result.reasons.some(reason => !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于"))), { facts } = question;
+  if (!facts.length && (waiting || !options.owner)) return;
+  const ask = { ...question, repository, number: pr.number, head: result.accepted?.headSha ?? null, taskId: result.goesByItself, owner: options.owner ?? null, leader };
+  const why = `合并前要先问所有者：\n${facts.join("\n")}`, stay = reason => { ask.reason = stop(reason); result.ask = ask; };
+  if (waiting) return stay(why);
+  if (!options.owner) return stay(`${why}\n关卡配置里没写所有者是谁，问不了`);
   try { Object.assign(ask, await adapter.ownerAnswer(ask)); }
-  catch (error) { return void (ask.reason = stop(`${why}\n读不到问过没有：${String(error.message).split("\n")[0]}`)); }
-  if (ask.state === "yes") result.warnings.push(`所有者已经点头：${question.facts.join("；")}`);
-  else ask.reason = stop({ unasked: why, open: `${why}\n问过了，等答复`, no: `所有者说先不改：\n${question.facts.join("\n")}`, unclear: `${why}\n答复认不准：${ask.answer}` }[ask.state]);
+  catch (error) { return stay(`${facts.length ? why + "\n" : ""}读不到问过没有：${String(error.message).split("\n")[0]}`); }
+  if (ask.state === "yes" && facts.length) result.warnings.push(`所有者已经点头：${facts.join("；")}`);
+  if (ask.state === "yes" || ask.state === "none") return;
+  stay({ unasked: why, open: `${why}\n问过了，等答复`, no: `所有者说先不改，这个提交停在这里，换了提交再来：\n${(ask.asked ?? []).join("\n")}`, unclear: `问过所有者，答复认不准：${ask.answer}` }[ask.state]);
 }
 
 const hours = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`; };
@@ -730,6 +745,16 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
     return {merged:false, result:{...final.result, verdict:"refuse"}, branchUpdated, headMoved};
   }
   result = final.result;
+  if (result.goesByItself) {
+    // What decided it is written in the description, which can change without a new commit.
+    let last = null;
+    try { last = adapter.prView(number); } catch { /* unread counts as changed */ }
+    if (last?.headRefOid !== final.pr.headRefOid || (last.body ?? "") !== (final.pr.body ?? "")) {
+      const reason = "PR 说明刚刚变了或读不到，下一趟从头判。";
+      log(`拒绝合并 PR #${number}：${reason}`);
+      return {merged: false, result: {...result, verdict: "refuse", reasons: [reason]}, branchUpdated};
+    }
+  }
   beforeMerge?.({kind: "merge", number, head: pr.headRefOid, taskId: result.accepted?.taskId ?? null});
   const response = submitGitHubWrite(() => adapter.merge(number, pr.headRefOid));
   writeSubmitted?.(response);

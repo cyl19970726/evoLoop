@@ -17,9 +17,11 @@ export function requiredCheckProblems(pr) {
   }
   return issues;
 }
+const notWorkedOut = "GitHub 还没算好能不能合";
 export function automationProblems(pr) {
   const issues = requiredCheckProblems(pr);
-  if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
+  if (pr.mergeStateStatus === "UNKNOWN") issues.push(notWorkedOut);
+  else if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
   return issues;
 }
 
@@ -172,8 +174,11 @@ function verdictWords(result) {
   if (result.verdict === "allow") return ["会合", ""];
   // Behind main is not something missing: it is updated and tried again before the merge.
   const missing = result.reasons.filter(reason => reason !== result.ask?.reason && !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于")));
+  if (missing.length && missing.every(reason => reason === notWorkedOut)) return ["再看一次", missing[0]];
   if (missing.length) return ["不会合", [...missing, ...result.ask ? [`这些齐了还会问你：${result.ask.facts.join("；")}`] : []].join("\n")];
-  return result.ask?.reason ? ["会问你", result.ask.facts.join("\n")] : ["会合", "先把主线并进来，等检查再跑完"];
+  if (!result.ask) return ["会合", "先把主线并进来，等检查再跑完"];
+  // Only what is still to be answered is a question; a 先不改, or an answer that cannot be read, is a no with its reason.
+  return ["unasked", "open"].includes(result.ask.state) ? ["会问你", result.ask.facts.join("\n")] : ["不会合", result.ask.reason];
 }
 
 /**
@@ -200,17 +205,19 @@ export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr, ac
     }
     const { pr, result } = checked;
     // Whose it is cannot be told of one that could not be read, so nothing is written on it either.
-    if (result.unreadable || result.unknownTask) unread.push({ pr: number, why: result.reasons[0] });
+    if (result.unreadable || result.unknownTask) unread.push({ pr: number, why: result.unknownTask ?? result.reasons[0] });
     if (!result.goesByItself) continue;
     if (press) {
       await notifyAwaitingReview(adapter, pr, result);
       await askTheOwner(adapter, pr, result);
     }
     const taskId = result.accepted?.taskId ?? result.goesByItself;
-    const [verdict, why] = verdictWords(result);
+    // What was sent to GitHub and is not settled is said by whoever settles it, and not written over.
+    const held = !press && journal.intent?.number === number;
+    const [verdict, why] = held ? ["等对账", "上一次的请求还没对完，等 GitHub 确认"] : verdictWords(result);
     const migrations = result.migrations?.length ? `带数据库改动：${result.migrations.join("、")}。合并还能撤，装上以后只能靠备份退。` : "";
-    journal.publish(number, taskId, [`PR #${number} · ${pr.headRefOid}`, press ? result.reasons.join("\n") || "条件已齐，等待串行合并。"
-      : `${verdict}${why && `：\n${why}`}\n\n现在只说，不按。`, migrations].filter(Boolean).join("\n\n"));
+    if (!held) journal.publish(number, taskId, [`PR #${number} · ${pr.headRefOid}`, press ? result.reasons.join("\n") || "条件已齐，等待串行合并。"
+      : `这个${verdict}${why && `：\n${why}`}\n\n现在只说，不按。`, migrations].filter(Boolean).join("\n\n"));
     said.push({ pr: number, head: pr.headRefOid, title: pr.title ?? "", taskId, verdict, why, ...(migrations && { migrations: result.migrations }) });
     if (press && (result.verdict === "allow" || result.canUpdate)) ready.push({args: {...args, previousReviewNotice: result.reviewNotice}, taskId});
   }

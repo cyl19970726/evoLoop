@@ -766,8 +766,12 @@ test("review notices reuse the decision request for a blocked head", async () =>
   requestReview(cli,T1,"org/repo","named-leader",pr(),T2);
   assert.deepEqual(commands[0],commands[1]);
   assert.deepEqual([commands[0].type,commands[0].taskId,commands[0].requestedFrom],["decision.request.create",T2,"named-leader"]);
+  // Reviewed without the line on the checks: another request, which says what is missing.
+  requestReview(cli,T1,"org/repo","named-leader",pr(),T2,true); requestReview(cli,T1,"org/repo","named-leader",pr(),T2,true);
+  const [asked, , more, again] = commands; assert.deepEqual(more, again); assert.notEqual(more.requestId, asked.requestId); assert.notEqual(more.operationId, asked.operationId);
+  assert.doesNotMatch(asked.question, /放松检查/); assert.match(more.question, /差“放松检查”那一行[^]*放松检查：没有/);
   requestReview(cli,T1,"org/repo","named-leader",pr({headRefOid:H2}),T2);
-  assert.notEqual(commands[0].operationId,commands[2].operationId);
+  assert.notEqual(commands[0].operationId,commands[4].operationId);
 });
 
 test("only matching qualification refusals advance a notice; an uncertain successor keeps its operation", async () => {
@@ -865,7 +869,7 @@ function timerFixture({ checks = allGreen, observations = [trialBy()], behind = 
   const record = byItself(taskData(T2, [signedDelivery(339)], observations, "dev-check"));
   const second = byItself(taskData(T1, [signedDelivery(340, {id: "d2"})], [trialBy({ deliveryId: "d2" })], "dev-check"));
   const { adapter, log } = world({ checks, behind, tasks: new Map([[T2, record], [T1, second]]) });
-  adapter.repository = () => "cyl19970726/evoLoop";
+  adapter.repository = () => "cyl19970726/evoLoop"; adapter.ownerAnswer = () => ({ state: "none" });
   const view = adapter.prView;
   const closed = new Map();
   adapter.prView = n => ({ ...view(), number: n, url: prUrl(n), body: `Task ${(n === 340 ? T1 : T2).slice(0, 8)}\n${bothLines}`, ...closed.get(n) });
