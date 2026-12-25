@@ -1,0 +1,488 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "全局：从想要的效果一层层倒推到底座",
+    "locale": "zh-CN",
+    "output": "docs/assets/core-model-map.html",
+    "quality_profile": "standard",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "智能体"
+        },
+        "cloud": {
+          "label": "系统"
+        },
+        "database": {
+          "label": "记录"
+        },
+        "security": {
+          "label": "检查"
+        },
+        "external": {
+          "label": "人和外面"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "e1",
+      "type": "external",
+      "label": "说一句就有人接",
+      "pos": [
+        41.0,
+        50
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "不用催，也不用传话"
+    },
+    {
+      "id": "e2",
+      "type": "external",
+      "label": "真用过才算办完",
+      "pos": [
+        335.0,
+        50
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "“做好了”不算完成"
+    },
+    {
+      "id": "e3",
+      "type": "external",
+      "label": "同样的错只犯一次",
+      "pos": [
+        629.0,
+        50
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "改了见没见效看得到"
+    },
+    {
+      "id": "e4",
+      "type": "external",
+      "label": "换个业务很快开工",
+      "pos": [
+        923.0,
+        50
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "整支班子搬过去"
+    },
+    {
+      "id": "s0",
+      "type": "external",
+      "label": "改软件",
+      "pos": [
+        40.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "走到一半"
+    },
+    {
+      "id": "s1",
+      "type": "external",
+      "label": "管对外的群",
+      "pos": [
+        164.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "天天在跑"
+    },
+    {
+      "id": "s2",
+      "type": "external",
+      "label": "办退款",
+      "pos": [
+        288.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "走到一半"
+    },
+    {
+      "id": "s3",
+      "type": "external",
+      "label": "看懂全局",
+      "pos": [
+        412.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "走到一半"
+    },
+    {
+      "id": "s4",
+      "type": "external",
+      "label": "做报告和图",
+      "pos": [
+        536.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "走到一半"
+    },
+    {
+      "id": "s5",
+      "type": "external",
+      "label": "操作电脑",
+      "pos": [
+        660.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "还不行"
+    },
+    {
+      "id": "s6",
+      "type": "external",
+      "label": "出错自动修",
+      "pos": [
+        784.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "走到一半"
+    },
+    {
+      "id": "s7",
+      "type": "external",
+      "label": "接待用户",
+      "pos": [
+        908.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "还不行"
+    },
+    {
+      "id": "s8",
+      "type": "external",
+      "label": "开新班子",
+      "pos": [
+        1032.0,
+        184
+      ],
+      "size": [
+        112,
+        64
+      ],
+      "sublabel": "还不行"
+    },
+    {
+      "id": "t1",
+      "type": "backend",
+      "label": "统筹、复盘、分工、体验",
+      "pos": [
+        41.0,
+        318
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "每支班子都有"
+    },
+    {
+      "id": "t2",
+      "type": "backend",
+      "label": "干活的智能体",
+      "pos": [
+        335.0,
+        318
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "按业务配"
+    },
+    {
+      "id": "t3",
+      "type": "database",
+      "label": "常做的活",
+      "pos": [
+        629.0,
+        318
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "每步要会什么、谁做谁验"
+    },
+    {
+      "id": "t4",
+      "type": "database",
+      "label": "怎么配合",
+      "pos": [
+        923.0,
+        318
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "谁能找谁、通知给谁"
+    },
+    {
+      "id": "a1",
+      "type": "backend",
+      "label": "干活的本事 12 项",
+      "pos": [
+        84.0,
+        452
+      ],
+      "size": [
+        280,
+        64
+      ],
+      "sublabel": "真用过 6 · 没用过 3 · 没有 3"
+    },
+    {
+      "id": "a2",
+      "type": "cloud",
+      "label": "协作的规矩 11 项",
+      "pos": [
+        452.0,
+        452
+      ],
+      "size": [
+        280,
+        64
+      ],
+      "sublabel": "真用过 7 · 没用过 4 · 没有 0"
+    },
+    {
+      "id": "a3",
+      "type": "database",
+      "label": "变好的本事 8 项",
+      "pos": [
+        820.0,
+        452
+      ],
+      "size": [
+        280,
+        64
+      ],
+      "sublabel": "真用过 3 · 没用过 2 · 没有 3"
+    },
+    {
+      "id": "b1",
+      "type": "database",
+      "label": "任务和资料",
+      "pos": [
+        41.0,
+        586
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "一份事实，大家读同一份"
+    },
+    {
+      "id": "b2",
+      "type": "cloud",
+      "label": "几家模型的订阅",
+      "pos": [
+        335.0,
+        586
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "一家没额度，另一家接上"
+    },
+    {
+      "id": "b3",
+      "type": "cloud",
+      "label": "一台电脑",
+      "pos": [
+        629.0,
+        586
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "文件、终端、浏览器、软件"
+    },
+    {
+      "id": "b4",
+      "type": "external",
+      "label": "外面的平台",
+      "pos": [
+        923.0,
+        586
+      ],
+      "size": [
+        220,
+        64
+      ],
+      "sublabel": "消息、GitHub、业务系统"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "1 想要的效果：最后要变成什么样",
+      "wraps": [
+        "e1",
+        "e2",
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "2 场景：在哪些事上看得到",
+      "wraps": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+        "s8"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "3 班子：谁来做，怎么配合",
+      "wraps": [
+        "t1",
+        "t2",
+        "t3",
+        "t4"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "4 能力：每个人、整支队要会什么",
+      "wraps": [
+        "a1",
+        "a2",
+        "a3"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "5 底座：放在什么上面跑",
+      "wraps": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "labelDx": 58,
+      "labelDy": -4,
+      "id": "d1",
+      "from": "e2",
+      "to": "s2",
+      "label": "要在真事里看得到",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "labelDx": 58,
+      "labelDy": 0,
+      "id": "d2",
+      "from": "s4",
+      "to": "t2",
+      "label": "每件事要一支班子",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "labelDx": 58,
+      "labelDy": 0,
+      "id": "d3",
+      "from": "t2",
+      "to": "a1",
+      "label": "班子里的人要会",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "labelDx": 58,
+      "labelDy": 0,
+      "id": "d4",
+      "from": "a2",
+      "to": "b2",
+      "label": "能力要有地方跑",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "back",
+      "from": "b4",
+      "to": "s8",
+      "label": "哪层卡，改哪层",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "right",
+      "via": [
+        [
+          1210,
+          618
+        ],
+        [
+          1210,
+          216
+        ]
+      ]
+    }
+  ]
+}

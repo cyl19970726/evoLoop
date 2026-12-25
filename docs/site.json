@@ -19,6 +19,12 @@
       "section": "入口"
     },
     {
+      "path": "docs/product/core-model.md",
+      "title": "核心模型",
+      "group": "产品与阶段",
+      "section": "入口"
+    },
+    {
       "path": "docs/product/core-scenarios.md",
       "title": "核心场景",
       "group": "产品与阶段",
