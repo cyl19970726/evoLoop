@@ -1,6 +1,7 @@
 import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { openProviderHoldAlert, openSchedulingStallAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert, resolveProviderHoldAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { endedSessionQuotaAlerts, listQuotaBlockedSessions, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+  resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import { sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
@@ -28,8 +29,8 @@ const RUNNING = "state='running'";
 const iso = (value: unknown): string | null => value ? new Date(value as string | Date).toISOString() : null;
 
 /**
- * Tells someone outside the workbench when the whole organisation may be standing still (Task 5da8b6d9): a provider pause opened or lifted, and a stall
- * (no new Run for a while while work waits). It only READS the state of the system and writes its own `ops_alert` rows; nothing it does, or fails to do,
+ * Tells someone outside the workbench when the whole organisation may be standing still (Task 5da8b6d9): a provider pause opened or lifted, a Session
+ * that a spent model quota keeps blocked after (or without) a pause, and a stall (no new Run for a while while work waits). It only READS the state of the system and writes its own `ops_alert` rows; nothing it does, or fails to do,
  * changes a pause, a release, a Run or a Task. An unreachable outlet costs retries and a recorded error, nothing else.
  */
 export class OpsAlertPump {
@@ -63,7 +64,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }
@@ -131,6 +132,29 @@ export class OpsAlertPump {
       if (hold && hold.state === "held") continue;
       const details = { ...alert.details, ...(hold?.released_by ? { releasedBy: hold.released_by } : {}), ...(hold?.release_reason ? { releaseReason: hold.release_reason } : {}) };
       await resolveProviderHoldAlert(pool, { projectId, alertKey: alert.alert_key, resolvedAt: iso(hold?.released_at) ?? this.now().toISOString(), details });
+    }
+  }
+
+  /**
+   * A Session that a spent model quota stopped and that no open provider pause explains (most often: the pause was released, but this Session
+   * could not be resumed with it, so it stays blocked). One alert per blocked span (key `quota-block:<session>:<failed Turn>`), opened when the
+   * pump sees it and resolved when the gate no longer waits on that Turn. It goes only to the configured outlet, the operations on-call: nothing
+   * here writes to a Session, opens a decision request, or asks the owner.
+   */
+  private async reconcileQuotaBlocks(projectId: string): Promise<void> {
+    const { pool } = this.deps;
+    // Ended spans first: a Session whose old span is over and whose gate closed again can then have its new alert in the same round.
+    for (const ended of await endedSessionQuotaAlerts(pool, projectId, this.now().toISOString())) {
+      const details = { ...ended.details, ...(ended.gatePhase ? { gatePhase: ended.gatePhase } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
+      await resolveSessionQuotaAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: ended.endedAt, details });
+    }
+    for (const blocked of await listQuotaBlockedSessions(pool, projectId)) {
+      const details: AlertDetails = { sessionId: blocked.sessionId, role: blocked.role, provider: blocked.provider, model: blocked.model, category: blocked.failureCategory,
+        ...(blocked.failure ? { reason: blocked.failure } : {}), causeKind: blocked.causeKind, causeId: blocked.causeId, blockedSince: blocked.blockedSince,
+        queuedMessages: blocked.queuedMessages, ...(blocked.release ? { releasedHoldId: blocked.release.holdId, releasedAt: blocked.release.releasedAt,
+          ...(blocked.release.skippedCode ? { resumeRefused: blocked.release.skippedCode } : {}) } : {}) };
+      await openSessionQuotaAlert(pool, { projectId, sessionId: blocked.sessionId, causeId: blocked.causeId, blockedSince: blocked.blockedSince, openedAt: this.now().toISOString(), details });
     }
   }
 
@@ -205,7 +229,10 @@ export class OpsAlertPump {
   private async deliver(projectId: string, settings: AlertSettings): Promise<void> {
     const { pool } = this.deps;
     const send = this.deps.send ?? ((outlet, message) => sendAlert(outlet, message));
-    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL OR (state='resolved' AND resolved_delivered_at IS NULL)) ORDER BY opened_at,alert_key LIMIT 20`, [projectId])).rows;
+    // A message given up on (all its tries used) is not picked again, so it never keeps newer alerts out of the batch.
+    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL AND open_attempts<$2
+        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2) ORDER BY opened_at,alert_key LIMIT 20`,
+      [projectId, MAX_DELIVERY_ATTEMPTS])).rows;
     for (const row of rows) {
       if (!this.deps.canWrite()) return;
       for (const event of ["opened", "resolved"] as const) {
