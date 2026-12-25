@@ -5,6 +5,7 @@ import { utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type { SceneChanges } from "@evoloop/contracts/scene";
+import { changedBetween, workingState } from "../src/own-sessions/git.js";
 import { git, GitError } from "../src/scene/git.js";
 import { diffFiles } from "../src/scene/read.js";
 import { lines, sceneWorld } from "./scene-fixture.js";
@@ -38,6 +39,17 @@ test("lines are counted, and a file under another name is found, from what was k
   assert.deepEqual(await w.shadow.renames(before.tree, after.tree), [{ from: "old.txt", to: "new.txt" }]);
   const { files } = await diffFiles(w.shadow, before.tree, after.tree);
   assert.deepEqual(files.map(file => [file.path, file.change, file.added, file.removed]), [["a.txt", "update", 1, 0], ["new.txt", "rename", 1, 0]]);
+});
+
+test("an own Session's changes are counted from what was kept, also when a submodule moved", async t => {
+  const w = sceneWorld(t, { "a.txt": lines(30) }), write = writer(w), sub = join(w.root, "sub");
+  const inSub = (...args: string[]) => w.git("-C", sub, ...args);
+  w.git("init", "-q", "-b", "main", sub); writeFileSync(join(sub, "s"), "1\n"); inSub("add", "s"); inSub("commit", "-qm", "1");
+  w.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub"); w.git("commit", "-qm", "sub"); const before = (await workingState(w.wt)).tree;
+  writeFileSync(join(w.wt, "sub", "s"), "2\n"); w.git("-C", join(w.wt, "sub"), "commit", "-qam", "2");
+  write("a.txt", `${lines(30)}one\n`); w.git("add", "a.txt", "sub"); write("a.txt", "\n".repeat(`${lines(30)}one\n`.length));
+  const { changes, tree } = await workingState(w.wt);
+  assert.deepEqual([changes.files, changes.added, changes.removed], [2, 2, 1]); assert.deepEqual(await changedBetween(w.wt, before, tree), ["a.txt", "sub"]);
 });
 
 test("a git that was ended by a signal says which, and which command it was", async t => {
