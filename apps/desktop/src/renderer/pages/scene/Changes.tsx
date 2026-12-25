@@ -12,7 +12,7 @@ import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
-import { SayBox } from "./SayBox";
+import { SayBox, useBoxed } from "./SayBox";
 import { useSteadyRead } from "./steady";
 
 type Row =
@@ -58,7 +58,9 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
   const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
-  const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
+  const under = saying && !props.away ? pick.range : null;
+  useBoxed(props, !!under && !shut.has(under.group));
+  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under), [data, lines, shut, under]);
   const { isCut, show, whole } = useWhole<string>();
   const width = useMemo(() => {
     let widest = 0;

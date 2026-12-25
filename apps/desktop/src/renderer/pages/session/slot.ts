@@ -18,6 +18,10 @@ export interface SceneProps {
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;
+  /** The person went to write in the chat's box with the small one empty: there is none for this pick. */
+  away: boolean;
+  /** A tab says when a small box comes to stand on it, and when it goes. */
+  boxed(stands: boolean): void;
   /** Says `words` about `pointed`. Null: sent; else the sentence to show. */
   say(words: string): Promise<string | null>;
   /** Why nothing can be said now; null when it can. */

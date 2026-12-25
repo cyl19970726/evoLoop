@@ -11,7 +11,7 @@ import { coverPreview, isCovered, registerView, useFloating } from "./cover";
 import { useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
-import { SayBox } from "./SayBox";
+import { SayBox, useBoxed } from "./SayBox";
 import { useEvery, useSteadyRead } from "./steady";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
@@ -123,6 +123,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     await away();
   };
   const saying = !!picked && samePointed(picked.pointed, props.pointed);
+  const box = saying && !props.away;
+  useBoxed(props, box);
   const takeBack = useRef<() => void>(null);
   // Sent, or let go: the live page comes back.
   useEffect(() => { if (picked && !saying) leave(); }, [picked, saying, leave]);
@@ -263,14 +265,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           </div>
           {/* Room for the box: the picture moves left of centre before the box would have to lie over it. */}
           <div ref={aside} className="relative flex-1" style={{ minWidth: width === null ? 0 : `min(260px, max(0px, 100% - ${width + 2}px))` }}>
-            {saying && picked && beside && (
+            {box && picked && beside && (
               <div className="absolute left-3 right-0 z-10" style={{ top: Math.min(Math.max(0, picked.element.rect.y * scale - 20), Math.max(0, (aside.current?.clientHeight ?? 0) - 130)) }}>
                 <SayBox props={props} focus takeBack={takeBack} style={{ width: "min(292px, 100%)" }} />
               </div>
             )}
           </div>
         </>)}
-        {saying && picked && !beside && (
+        {box && picked && !beside && (
           <div className="absolute z-10" style={{ right: 16, top: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? 16 : undefined, bottom: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? undefined : 16 }}>
             <SayBox props={props} focus takeBack={takeBack} />
           </div>

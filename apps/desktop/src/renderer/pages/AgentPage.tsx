@@ -10,6 +10,7 @@ import { Header } from "./agent/Header";
 import { OpenLocal } from "./agent/Markdown";
 import { Scene } from "./scene/Scene";
 import { useLeft } from "./session/left";
+import { useSmallBox } from "./session/smallbox";
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. `panel`: the page is the
  * agent's own, and has a right half; where the chat stands on another page it has none. */
@@ -21,6 +22,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const session = panel && member.chat ? member.sessionId : null;
   const open = !!session && right.open;
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
+  const { boxed, away, small, leave } = useSmallBox(member.sessionId ?? "", right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
   const offline = link.state === "offline" || link.state === "stopped";
@@ -43,14 +45,14 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       <div className={`flex min-h-0 min-w-0 flex-col ${!open ? "flex-1" : right.wide ? "w-[320px] flex-none" : "w-2/5 min-w-[320px] flex-none"}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
-            taskHere={taskHere} above={above} {...session && read ? { composer: { attach: { pointed: right.pointed, point } } } : {}} />
+            taskHere={taskHere} above={above} {...session && read ? { composer: { attach: { pointed: right.pointed, point, small, leave } } } : {}} />
         </OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
       </div>
       {open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}
         <Scene key={session} sessionId={session} own={null} tab={right.tab ?? "changes"} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => change({ open: false })} pointed={right.pointed} point={point} say={say} sayBlocked={blocked} covered={false}
+          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} />
       </div>}
     </div>
