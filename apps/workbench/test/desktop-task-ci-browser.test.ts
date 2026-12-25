@@ -1516,7 +1516,7 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
   await t.test("in a narrow window the records asked for are brought into view", async t => {
     const { page } = await open(t, dist, waiting(task(rounds(4))));
     await toTask(page);
-    await page.setViewportSize({ width: 1000, height: 600 });
+    await page.setViewportSize({ width: 1000, height: 420 });
     const found = await table(page);
     await found.getByRole("button", { name: "前面还有 3 次" }).click();
     await page.waitForFunction("(() => { const tab = [...document.querySelectorAll('[role=tab]')].find(one => one.textContent.startsWith('记录')); const at = tab.getBoundingClientRect(); return tab.getAttribute('aria-selected') === 'true' && at.top >= 0 && at.bottom <= innerHeight; })()", undefined, { timeout: 5_000 });

@@ -6,7 +6,7 @@ import { Check, X } from "lucide-react";
 import { acceptanceConditions, acceptanceLayout } from "@evoloop/contracts";
 import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import { itemsOf, type Facts } from "./model";
-import { resultsOf, type Mark, type Results } from "./results";
+import { resultsOf, type Mark, type Results, type Seen } from "./results";
 
 export function Story({ detail, big = false }: { detail: Facts; /** A short first paragraph is set larger, where it stands. */ big?: boolean }) {
   // The table the service writes into the body is drawn by `Acceptance`, once.
@@ -70,7 +70,15 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
         </div>
         {items.map((item, number) => {
           const found = rows[number], at = columns.findIndex(column => column.deliveryId === picked[number]);
-          const seen = (at >= first ? found?.said[at] : null) ?? found?.seen;
+          const kept = at >= first ? found?.said[at] : null, latest = found?.seen;
+          // A narrow window shows the last column only: what was picked in another does not stay under the row there.
+          const away = !!kept && at !== columns.length - 1;
+          const under = (seen: Seen, shownAs: string) => (
+            <div role="cell" className={`col-span-full ${shownAs} gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
+              <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "untried")}</span>
+              <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}：{seen.words}</span>
+            </div>
+          );
           // Nothing in any of them, not even a circle: every record there is kept other words here, so the condition is new.
           const anew = !!found && found.cells.every(cell => cell === null);
           return (
@@ -86,12 +94,8 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
                     : anew && index === shown.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
                 </span>;
               })}
-              {seen && (
-                <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
-                  <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "untried")}</span>
-                  <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}：{seen.words}</span>
-                </div>
-              )}
+              {kept && under(kept, away ? "flex @max-[860px]:hidden" : "flex")}
+              {latest && (!kept || away) && under(latest, away ? "hidden @max-[860px]:flex" : "flex")}
             </div>
           );
         })}

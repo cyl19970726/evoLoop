@@ -3,6 +3,7 @@
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
 import type { TaskDetail } from "@evoloop/contracts";
+import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import type { OperationStanding } from "../../../shared/bridge";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { refusalWords } from "../agent/words";
@@ -37,7 +38,7 @@ export function isOver(key: string, said: string[], detail: TaskDetail, me: stri
   const back = what === "opinion" ? newSince(observed(), said[1]) : what === "check" ? newSince(observed(), said[2]) : what === "use" ? newSince(used(), said[2])
     : what === "close" ? detail.task.state === "done" : what === "handoff" ? (detail.personalHandoff?.version ?? 0) > Number(said[2]) : false;
   if (back || !current) return back;
-  if (of !== detail.revision.id && of !== currentDelivery(detail)?.id) return true;
+  if (of !== detail.revision.id && of !== currentDelivery(detail)?.id && of !== wordingKey(detail.revision)) return true;
   // A closed Task offers none of these boxes again, but for the one that says how it served.
   return what !== "use" && (detail.task.state === "done" || detail.task.state === "cancelled");
 }
@@ -76,6 +77,16 @@ const told = new Set<string>();
 export const sayAnew = (key: string) => told.delete(key);
 /** Words the client has not answered for yet. */
 export const going = new Set<string>();
+
+/**
+ * A Task's words, in one short id: its body without the table the service writes, and what counts as done. What was said about setting work
+ * going stands for these, not for a revision: the lead naming who tries it writes a new revision with the same words.
+ */
+export function wordingKey(revision: { content: string; acceptance: string }): string {
+  let hash = 5381;
+  for (const char of `${stripAcceptanceBlock(revision.content)}\u0000${revision.acceptance}`) hash = (Math.imul(hash, 33) ^ char.codePointAt(0)!) >>> 0;
+  return `w${hash.toString(36)}`;
+}
 
 /** What is said of which Task, as it was written then: written anew, the same button says it anew. */
 export const sayKey = (taskId: string, revisionId: string, what: string) => `task-say:${taskId}:${revisionId}:${what}`;

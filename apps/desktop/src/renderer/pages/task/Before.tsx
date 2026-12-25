@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useSettles } from "../agent/settle";
 import type { AsksState } from "./Asks";
-import { sayKey } from "./kept";
+import { sayKey, wordingKey } from "./kept";
 import { queuedWords, unwritten, type Facts } from "./model";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { useSay } from "./send";
@@ -102,7 +102,7 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
             : (asks === "clear" || asks === "checking") && queue.trust === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还不知道能不能开工</p>
             : asks === "clear" || asks === "checking" ? <p className={`flex-1 ${nobody ? "text-warning" : "text-text-secondary"}`}>{nobody ? leader ? `${nobody}还没定，开工前由${leader.to}定` : `${nobody}还没定` : "可以开工了"}</p>
               : <p role="status" className="flex-1 text-text-secondary">{notClear[asks]}</p>}
-        {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={start} when={going} situation={situation}>让{leader.to}开工</Told>}
+        {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, wordingKey(detail.revision), "start")} tell={leader} words={start} when={going} situation={situation}>让{leader.to}开工</Told>}
       </div>
     </div>
   );

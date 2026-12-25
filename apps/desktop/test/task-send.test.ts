@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { handInOf } from "../src/renderer/pages/task/judge";
-import { toldTogether } from "../src/renderer/pages/task/kept";
+import { isOver, toldTogether, wordingKey } from "../src/renderer/pages/task/kept";
 import { fateOfWords, finished, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
 import type { Place } from "../src/renderer/pages/task/model";
 import type { OperationStanding } from "../src/shared/bridge";
@@ -170,4 +170,13 @@ test("what is told of one box is one note: later takes the place of earlier, pla
   assert.equal(toldTogether(first, "二", [[2, "另写的"]]).words, "第 1 处：甲处\n第 2 处：乙处\n第 2 处：另写的");
   assert.deepEqual(readLost(JSON.stringify(grown)), grown);
   assert.equal(toldTogether(null, "一", [[0, "没有处的框"]]).words, "没有处的框");
+});
+
+test("what was said about setting work going stands while the words stand, whatever the revision is called", () => {
+  const words = { content: "## 出了什么事\n导出对不上", acceptance: "1. 重放一遍" };
+  const read = (id: string, more: Partial<typeof words> = {}) =>
+    ({ task: { state: "todo" }, revision: { id, ...words, ...more } }) as unknown as Parameters<typeof isOver>[2];
+  const key = `task-done:t1:${wordingKey(words)}:say:start`;
+  assert.equal(isOver(key, [], read("rev2"), "me", true), false);
+  assert.equal(isOver(key, [], read("rev3", { acceptance: "1. 换过的一条" }), "me", true), true);
 });
