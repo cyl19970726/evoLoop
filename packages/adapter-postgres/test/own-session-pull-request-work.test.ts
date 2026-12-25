@@ -34,7 +34,7 @@ const projectId = randomUUID();
 const permissions = ["task", "document", "session", "management"] as const;
 const person = (actorId: string, human = false, held: readonly string[] = permissions) => ({ token: actorId.padEnd(40, "x"), actorId, projectIds: [projectId],
   permissions: [...held], identityKind: human ? "human" : "agent", decisions: true });
-const identities = [person("owner", true), person("receiver"), person("lead"), person("notices"), person("tester"), person("reader", false, []), person("colleague", true)] as unknown as AuthConfig;
+const identities = [person("owner", true), person("receiver"), person("lead"), person("notices"), person("tester"), person("reader", false, []), person("colleague", true), person("visitor", true, ["session"])] as unknown as AuthConfig;
 const principalOf = (actorId: string): Principal | null => (identities as unknown as Principal[]).find(value => value.actorId === actorId) ?? null;
 const owner = { ...principalOf("owner")!, decisions: [{ projectId, permissions: [...permissions] }] } as unknown as Principal;
 
@@ -59,13 +59,13 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const, parts: ["pull_request" as const] } : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver" };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices" };
 const told: Array<{ about: string; words: string }> = [], said: string[] = [], ran: string[] = [];
 const onlyMain = new Set<string>();
-const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner,
+const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner, speaker: async () => state.speaker,
   execute: (principal, command) => { ran.push(command.type); return workflow.execute(principal, command as unknown as Command); },
   mirrors: async (_, asked) => { assert.equal(asked, "example.invalid/o/r"); return state.mirrors; }, unreachable: async () => state.unreachable,
-  say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf("notices"), project, sessionId, words, messageId, operationId);
+  say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf(state.speaker), project, sessionId, words, messageId, operationId);
     if (answer.ok) said.push(words); return answer; },
   // As onceToLeader does.
   tellLeader: async (_, about, words) => { if (state.hears && !told.some(value => value.about === about)) told.push({ about, words }); return state.hears; },
@@ -315,6 +315,19 @@ test("what the description lacks is asked for once; without an answer it is regi
   await look(unsaid, { body: body() }); assert.equal((await task(unsaid.taskId)).task!.state, "in_progress");
 });
 
+// The last one may not write Tasks, and is a person all the same.
+for (const [who, speaker] of [["another person", "colleague"], ["the owner", "owner"], ["a person who may only speak", "visitor"]] as const)
+  test(`what the service says would be said by ${who}: nothing is registered and not a word is said in the Session`, async () => {
+    const all = async () => (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2", [projectId, one.sessionId])).rowCount;
+    // Its description lacks lines: asking for them comes first.
+    const one = await opened({ body: "改了导出。" }), before = await all(); state.speaker = speaker;
+    try {
+      const at = await look(one, {}, 3); assert.equal(at.step, "not_registered"); assert.match(at.why!, /配置里的发话身份是真人或者项目所有者[^]*请配成一个智能体/);
+      assert.deepEqual([(await task(one.taskId)).task, await all(), ran, said, told], [null, before, [], [], []]);
+    } finally { state.speaker = "notices"; }
+    await look(one); assert.match((await queued(one))[0].content, /还缺/);
+  });
+
 test("what cannot be registered yet says why to the owner, does nothing, and is registered once that is gone", async () => {
   const one = await opened();
   const refusals: Array<[RegExp, Partial<PullRequestDetails>, Partial<typeof state>]> = [
@@ -334,11 +347,11 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
   assert.deepEqual([(await task(one.taskId)).task, ran, said, told], [null, [], [], []]);
   // Its checks were seen passed often enough meanwhile.
   assert.equal((await look(one, good)).step, "trying"); assert.equal((await task(one.taskId)).task!.state, "in_progress");
-  // Registered already, and then the one who hands in is made a person or the owner: nothing is handed in under that name.
-  for (const turned of [{ receiver: "colleague" }, { owner: "receiver" }]) {
+  // Registered already, and then the one who hands in, or speaks, is made a person or the owner: nothing is done under that name.
+  for (const turned of [{ receiver: "colleague" }, { owner: "receiver" }, { speaker: "colleague" }]) {
     const later = await opened({ checks: [check("unit", "pending")] }); assert.equal((await look(later)).step, "checks_running");
     Object.assign(state, turned);
-    try { const at = await look(later, { checks: green }, 3); assert.equal(at.step, "leader"); assert.match(at.why!, /收话身份是真人或者项目所有者/); assert.equal((await deliveries(later)).length, 0); }
+    try { const at = await look(later, { checks: green }, 3); assert.equal(at.step, "leader"); assert.match(at.why!, "speaker" in turned ? /发话身份是真人或者项目所有者/ : /收话身份是真人或者项目所有者/); assert.equal((await deliveries(later)).length, 0); }
     finally { Object.assign(state, usual); }
     assert.equal((await look(later)).step, "trying");
   }
