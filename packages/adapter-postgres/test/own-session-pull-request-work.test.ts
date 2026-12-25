@@ -325,7 +325,8 @@ test("told twice and nothing pushed: then it is the Leader's, and still goes on 
   const { task: it } = await task(one.taskId), before = await written(one);
   await apply("lead", { type: "task.attention.followUp.set", taskId: one.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: before.version,
     waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "我先看一眼 PR 上的评论", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
-  await look(one); restart(); await look(one, {}, 2); assert.equal((await written(one)).actionTaken, "我先看一眼 PR 上的评论");
+  // Two Turns are seen over again, one look each, before it comes to the work list.
+  await look(one); restart(); await look(one, {}, 4); assert.equal((await written(one)).actionTaken, "我先看一眼 PR 上的评论");
   said2 = await heard(one); assert.equal(said2.length, 2);
   at = await look(one, { headRefOid: sha() }, 2);
   assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 2, 1]);
@@ -464,6 +465,10 @@ test("ended after it had heard: what it pushed is tried, another goes on where n
   await answer(pushed, "failed"); const anew = await opened(); await look(anew, {}, 3); await answer(anew, "failed");
   await apply("lead", { type: "task.reopen", taskId: anew.taskId, expectedVersion: (await task(anew.taskId)).task!.version, reason: "用现成的函数" });
   await look(anew); await turnsOver(anew); await ended(anew); await look(anew, { headRefOid: sha() }, 3); assert.deepEqual([(await deliveries(anew)).length, (await sessionsOf(anew)).length, told], [2, 1, []]);
+  // Ended before it heard of that: whoever pushed something did not know of it either, and another Session hears it first.
+  const early = await opened(); await look(early, {}, 3); await answer(early, "failed");
+  await apply("lead", { type: "task.reopen", taskId: early.taskId, expectedVersion: (await task(early.taskId)).task!.version, reason: "用现成的函数" });
+  await ended(early); await look(early, { headRefOid: sha() }, 3); assert.deepEqual([(await deliveries(early)).length, (await sessionsOf(early)).length, told], [1, 2, []]);
 
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one); await turnsOver(one); await ended(one); await look(one, {}, 2);
   const next = (await sessionsOf(one)).find(value => value.id !== one.id)!, two = await ready(one, next.id, next.sessionId); await look(two); assert.equal((await heard(two)).length, 1);
