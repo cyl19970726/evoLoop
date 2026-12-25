@@ -520,7 +520,8 @@ const sha = (data: string | Buffer) => createHash("sha256").update(data).digest(
 const flagValues = (argv: string[], name: string) => argv.flatMap((arg, index) => arg === `--${name}` ? [argv[index + 1] ?? ""] :
   arg.startsWith(`--${name}=`) ? [arg.slice(name.length + 3)] : []);
 const initRequests = async (log: string) => (await readFile(`${log}.init`, "utf8").catch(() => "")).split("\n").filter(Boolean)
-  .map(line => JSON.parse(line) as { skills: string[] | null; appendSystemPrompt: string | null; systemPromptSnapshot: boolean | null });
+  .map(line => JSON.parse(line) as { skills: string[] | null; appendSystemPrompt: string | null; systemPromptSnapshot: boolean | null;
+    systemPrompt: string | string[] | null });
 
 async function writePlan(root: string, options: { off?: string[]; builtin?: boolean } = {}): Promise<RuntimeSkillPlan> {
   const source = join(root, "skill-source", "demo");
@@ -623,6 +624,48 @@ test("explicit mode reads no project settings and passes the cwd's AGENTS.md, el
     assert.equal(first.observedCapabilities?.contextMode, "explicit");
     assert.equal(first.observedCapabilities?.allowedSkills, null);
     assert.equal(first.observedCapabilities?.planHash, null);
+  } finally { await h.cleanup(); }
+});
+
+test("a Session's own instructions reach the model with every Turn as system prompt, never inside what was said", async () => {
+  const rule = "SESSION-RULE: look only";
+  for (const contextMode of ["project", "explicit"] as const) {
+    const told: string[] = [];
+    const h = await setup("ok", { contextMode, sessionInstructions: binding => { told.push(binding.sessionId); return rule; } });
+    try {
+      await writeFile(join(h.cwd, "AGENTS.md"), "# Agents\nAGENTS-MARKER\n");
+      const binding = await h.adapter.create(h.spec);
+      for (const text of ["first words", "later words"]) {
+        const operationId = randomUUID();
+        const started = await h.adapter.startTurn(binding, `${marker(operationId)}\n${text}`, operationId);
+        assert.equal((await settled(h.adapter, binding, started.id)).status, "completed");
+        const said = JSON.stringify((await h.adapter.listItems(binding, started.id)).data[0]);
+        assert.match(said, new RegExp(text));
+        assert.doesNotMatch(said, /SESSION-RULE/, `${contextMode}: the rule is not part of what was said`);
+      }
+      assert.deepEqual(told, [h.spec.sessionId, h.spec.sessionId], `${contextMode}: asked before each Turn`);
+      const inits = await initRequests(join(h.root, "fake.log"));
+      assert.equal(inits.length, 2);
+      for (const init of inits) {
+        assert.equal(init.systemPromptSnapshot, false, `${contextMode}: never recorded once for the conversation`);
+        if (contextMode === "explicit") {
+          assert.match(init.appendSystemPrompt ?? "", /AGENTS-MARKER[\s\S]*SESSION-RULE: look only$/, "after the project instructions");
+        } else {
+          // Project mode keeps the SDK's own (empty) custom prompt; only the rule is in it.
+          assert.deepEqual(init.systemPrompt, [rule]);
+          assert.equal(init.appendSystemPrompt, null);
+        }
+      }
+    } finally { await h.cleanup(); }
+  }
+  // Without instructions nothing changes.
+  const h = await setup("ok", { sessionInstructions: () => null });
+  try {
+    const binding = await h.adapter.create(h.spec);
+    const operationId = randomUUID();
+    await settled(h.adapter, binding, (await h.adapter.startTurn(binding, `${marker(operationId)}\nTask`, operationId)).id);
+    const [init] = await initRequests(join(h.root, "fake.log"));
+    assert.deepEqual([init!.systemPrompt, init!.appendSystemPrompt, init!.systemPromptSnapshot], [[""], null, null]);
   } finally { await h.cleanup(); }
 });
 
