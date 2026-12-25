@@ -40,12 +40,12 @@ import { situationOf } from "./task/held";
 
 type Back = { name: string; go: () => void };
 
-export function TaskPage({ taskId, back, onOpenAgent }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void }) {
+export function TaskPage({ taskId, back, onOpenAgent, onOpenTask }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
   const read = useResource("task", taskId);
   useEsc(back.go);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
-      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} age={<Age read={read} />} />
+      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} />
         : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
     </div>
   );
@@ -74,7 +74,7 @@ function useNow(): number {
   return now;
 }
 
-function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void }) {
+function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const { task, proposal } = detail, taskId = task.id;
   const members = useResource("team").data?.members ?? [];
@@ -195,7 +195,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
     ...worker ? [["chat", "对话"] as [string, string]] : [],
     ["records", "记录"],
   ];
-  const steps = stepsOf(detail, me, name, waitingFor, standing, revisions);
+  const steps = stepsOf(detail, me, name, waitingFor, standing, revisions, zone);
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? `等${standing.waitingOn ?? "负责的人"}写明要你验收还是给意见`
@@ -224,7 +224,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead key={taskId} back={back} title={task.title} long
         actions={<>
-          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse ? "，等你真用" : ""}
+          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你真用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
           {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
@@ -254,7 +254,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
               <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
-                asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} current={current} name={name} day={day} onUse={liveUse} />
+                asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
@@ -276,7 +276,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
-          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} />}</TabsContent>
+          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>

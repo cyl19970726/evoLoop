@@ -492,6 +492,29 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
   const chips = (page: any) => page.getByRole("list", { name: "还在等的" }).getByRole("button");
   const focused = (page: any) => page.evaluate(() => { const at = document.activeElement!; return `${at.getAttribute("aria-label") ?? at.tagName} ${(at as HTMLElement).innerText ?? ""}`; });
 
+  await t.test("today: four Tasks whose day of real use has come are still told apart by name", async t => {
+    const titles = ["结算页右上角的订单金额靠右对齐", "按钮按下去以后没有任何反应要补上", "导出按钮旁边的那句说明改短一些", "地址栏太长换行以后盖住了下面的字"];
+    const mine = titles.map((title, n) => ({ id: uuid(500 + n), title, goalId: null, stageId: null, place: "handed_over", since: at(0), waitingOn: null, waitingTaskId: null, owner: null,
+      forYou: true, closed: false, useDueAt: at(1), sessionId: null, pullRequest: null }));
+    const details = Object.fromEntries(mine.map(task => [`resource:task:${task.id}`, read({ task: { id: task.id, title: task.title, state: "in_progress", owner: "worker" }, revision: { id: "r", createdAt: at(0) },
+      proposal: { consumer: "owner" }, deliveries: [], observations: [], closures: [],
+      completion: { boundary: "used", handedOver: { handedOverAt: at(0) }, liveUse: { plan: { by: "owner", dueAt: at(1), where: "结算页右上角的订单金额那一栏" }, records: [] } } })]));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: at(8), resources: { ...quiet, ...details,
+      "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: mine, truncated: false }) } });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await toToday(page);
+    const row = page.getByRole("list", { name: "还在等的" });
+    await row.getByText("去用一次").nth(3).waitFor({ timeout: 5_000 });
+    for (const width of [1440, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      await stood(page);
+      for (const title of titles) {
+        const name = (await row.getByText(title, { exact: true }).boundingBox())!;
+        assert.ok(name.width >= 100, `${width}: the name has ${Math.round(name.width)}px`);
+      }
+    }
+  });
+
   await t.test("today: the keyboard goes with the card it brought up", async t => {
     const { page } = await three(t, 1280);
     await chips(page).first().focus();

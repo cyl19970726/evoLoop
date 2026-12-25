@@ -7,7 +7,7 @@ import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/sce
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
 import { refused, useIO } from "./io";
-import { useAskedForPr } from "./asked";
+import { offersPr, prButton, useAskedForPr } from "./asked";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
@@ -173,9 +173,10 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // it was, the second of two quick ones, must not count as a yes to the new one.
   const [unseen, setUnseen] = useState<string | null>(null);
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
-  const [sent, askedForPr] = useAskedForPr(props.sessionId, props.own?.activity === "working");
+  const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own?.activity === "working");
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
-  const canCommit = !!own && !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && !!own.changes?.files;
+  const pr = own ? prButton(own, sent, pressed) : null;
+  const canCommit = !!own && offersPr(own, sent || pressed !== undefined, !!pr?.again);
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
@@ -264,7 +265,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         <span className="flex-1" />
         {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
           : (undo || withheld) && <Button variant="secondary" size="compact" disabled={busy || !undo} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
-        {canCommit && <Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(); })}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button>}
+        {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
       </div>
     </div>
   );
