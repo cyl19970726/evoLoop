@@ -1296,3 +1296,58 @@ test('selfNames, staffNames and noReplyLog are validated', t => {
   assert.throws(() => configFrom({ ...f.c, noReplyLog: 'relative/no-reply.jsonl' }), /noReplyLog/);
   assert.deepEqual(configFrom({ ...f.c, selfNames: ['Helper 1'] }).selfNames, ['Helper 1']);
 });
+
+// The copy deployed before this change polls without a group roster, so its
+// checkpoint has no health, no repliedBefore, no lastOutgoingAt and no noReply.
+function deployedCheckpoint(unanswered) {
+  return {
+    scope: ['jun', projectId, sessionId, 'test-conversation', 'live'], seen: 5, needsWake: null, sending: null,
+    lastWake: { cursor: 5, id: stableId('doorbell-jun-5'), previousReplyCursor: 3 }, unanswered, alerts: [], lastOutgoing: 4,
+  };
+}
+
+test('a checkpoint from the deployed copy keeps its pending wait, then retries and reports it', t => {
+  const f = fixture(t, 'live', undefined, { autoTick: false, at: 2000 });
+  f.add('incoming', 'outgoing', 'incoming', 'outgoing', 'incoming');
+  writeCheckpoint(f, deployedCheckpoint({ cursor: 5, seenAt: 1000, retriedAt: null }));
+  f.inputStates.set(stableId('doorbell-jun-5'), 'replied');
+  f.tick();
+  assert.deepEqual(storage(f.c).state.unanswered, { cursor: 5, seenAt: 1000, retriedAt: null });
+  const { unanswered, unansweredSince } = storage(f.c).state.health;
+  assert.deepEqual({ unanswered, unansweredSince }, { unanswered: 1, unansweredSince: new Date(1000).toISOString() });
+  f.time = 11_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-5-retry')]);
+  f.time = 21_000; f.tick();
+  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-5-unanswered')]);
+});
+
+test('a checkpoint from the deployed copy that already retried reports without another retry, and a later mark withdraws it', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'doorbell-marks-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const noReplyLog = join(dir, 'no-reply.jsonl');
+  const f = fixture(t, 'live', undefined, { autoTick: false, at: 12_000, noReplyLog });
+  f.add('incoming', 'outgoing', 'incoming', 'outgoing', 'incoming');
+  writeCheckpoint(f, deployedCheckpoint({ cursor: 5, seenAt: 1000, retriedAt: 11_000 }));
+  f.state = 'replied';
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 5);
+  f.time = 21_000; f.tick();
+  assert.deepEqual(f.wakes, []);
+  assert.deepEqual(f.decisions.map(d => d.type), ['decision.request.create']);
+  writeFileSync(noReplyLog, JSON.stringify({ through: 5 }) + '\n');
+  f.time = 22_000; f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(storage(f.c).state.health.unanswered, 0);
+  assert.deepEqual(f.decisions.map(d => [d.type, d.reason]).at(-1), ['decision.request.withdraw', '群助手已读，判断无需回复']);
+});
+
+test('a checkpoint from the deployed copy is settled by a later outgoing reply', t => {
+  const f = fixture(t, 'live', undefined, { autoTick: false, at: 2000 });
+  f.add('incoming', 'outgoing', 'incoming', 'outgoing', 'incoming');
+  writeCheckpoint(f, deployedCheckpoint({ cursor: 5, seenAt: 1000, retriedAt: null }));
+  f.inputStates.set(stableId('doorbell-jun-5'), 'replied');
+  f.add('outgoing');
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(storage(f.c).state.health.unanswered, 0);
+});
