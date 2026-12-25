@@ -46,8 +46,8 @@ test("what is read always fits a Task: 600 characters a side, 19 items and the l
   const many = Array.from({ length: 40 }, (_, n) => `怎么试：第${n}件；应该看到：好`).join("\n"), long = `怎么试：${"长".repeat(900)}；应该看到：${"长".repeat(900)}`;
   assert.equal(readPullRequestWords(many).items.length, 19);
   const [item] = readPullRequestWords(long).items;
-  assert.equal(item!.how.length, 600); assert.equal(item!.expect.length, 600);
-  const total = readPullRequestWords(Array(10).fill(long).join("\n")).items.reduce((sum, value) => sum + value.how.length + value.expect.length, 0);
+  assert.equal(item!.how!.length, 600); assert.equal(item!.expect!.length, 600);
+  const total = readPullRequestWords(Array(10).fill(long).join("\n")).items.reduce((sum, value) => sum + value.how!.length + value.expect!.length, 0);
   assert.ok(total <= 4000, String(total));
   for (const body of [many, long, full]) assert.equal(acceptanceItemsSchema.safeParse([...readPullRequestWords(body).items, EVERYTHING_SAID]).success, true);
 });
