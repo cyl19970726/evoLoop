@@ -935,7 +935,12 @@ export class OrchestrationService {
         await this.deps.checkDeliveryReport?.(command.projectId, command.deliveryIntent.contentHash);
         await this.deps.checkDeliveryParts?.(command.projectId, dispatch.taskId, command.deliveryIntent);
       }
-      catch (error) { if (error instanceof DomainError) return fail(error.code, error.message); throw error; }
+      catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        // What the refusal tells an ordinary Run to do, a managed worker cannot: its submission has no `parts`.
+        return fail(error.code, error.code !== "DELIVERY_PARTS_MISSING" ? error.message :
+          `${error.message.split("。", 1)[0]}。worker.submit 只交得了一个主件，带不了 parts：缺的正好是主件，就换成它；要几样的，请 Leader 改用普通 Run。这一次没做成，照实写 technicalResult: failed。`);
+      }
       let artifact: ReturnType<typeof parseArtifactReference>;
       try { artifact = parseArtifactReference(command.deliveryIntent.artifactRef,
         command.deliveryIntent.artifactRevision,command.projectId,false); }

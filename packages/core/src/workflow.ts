@@ -543,7 +543,7 @@ export async function applyWorkflow({
       // A delivery that repeats an artifact the consumer already sent back, against an unchanged Task, is refused (Task 399fdac2).
       await assertTaskPullRequest(tx, task.id, c);
       await assertDeliveryParts(tx, task, c);
-      await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash, parts: c.parts });
+      await assertNotRejectedResubmission(tx, task.id, c);
       const proposal = await tx.getTaskProposal(task.id);
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;

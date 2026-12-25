@@ -45,6 +45,13 @@ function parsed(part: DeliveryPart, projectId: string) {
     throw error;
   }
 }
+/** Where a piece is and in which version, to tell two apart; one that cannot be read is compared as written. */
+function address(piece: Piece, projectId: string): string {
+  let ref = piece.artifactRef;
+  try { ref = parseArtifactReference(ref, piece.artifactRevision, projectId).artifactRef; } catch { /* as written */ }
+  return `${ref}\n${piece.artifactRevision.toLowerCase()}`;
+}
+const sameAddress = (a: Piece, b: Piece, projectId: string): boolean => address(a, projectId) === address(b, projectId);
 /** The same address in one form, before anything is signed or stored. Afterwards it is kept and compared as it is. */
 export const fixedParts = (parts: DeliveryPart[], projectId: string): DeliveryPart[] =>
   parts.map(part => ({ ...part, artifactRef: parsed(part, projectId).artifactRef }));
@@ -65,11 +72,13 @@ export async function assertPartDocuments(parts: DeliveryPart[], projectId: stri
   }
 }
 
+/** Any address of a pull request, its checks tab and its diff too. Wider than `pullRequestUrl`, which says which pull request a merge is looked up for. */
+const ofPullRequest = (ref: string): boolean => !!pullRequestUrl(ref) || /\/pulls?\/+[1-9]\d*(?![\w-])/i.test(ref.split(/[?#]/, 1)[0]!);
 const fits = (kind: PartKind, piece: Piece, projectId: string): boolean => {
   if (kind === "pull_request") return !!pullRequestUrl(piece.artifactRef) && /^[a-f0-9]{40}$/i.test(piece.artifactRevision);
   let ref: string;
   try { ref = parseArtifactReference(piece.artifactRef, piece.artifactRevision, projectId).kind; } catch { return false; }
-  return kind === "link" ? ref === "web" && !pullRequestUrl(piece.artifactRef) : ref === "document";
+  return kind === "link" ? ref === "web" && !ofPullRequest(piece.artifactRef) : ref === "document";
 };
 /** Which wanted piece the main one is, and which are missing. The main piece takes the first of its kind that no name in `parts` claims. */
 export function matchParts(wanted: TaskPart[], delivery: Piece & { parts?: DeliveryPart[] | undefined }, projectId: string): { main: TaskPart | null; missing: TaskPart[] } {
@@ -87,15 +96,20 @@ export async function assertDeliveryParts(reader: Reader, task: Task, delivery: 
   const given = delivery.parts ?? [];
   if (given.length && proposal?.flowName)
     throw new DomainError("TASK_PARTS_UNSUPPORTED", `这件任务在流转 ${proposal.flowName} 里，流转只看提交号，交付不带 parts。别的东西写进 PR 或 technicalEvidence。`);
+  if ((given.length || proposal?.parts) && ofPullRequest(delivery.artifactRef) && !pullRequestUrl(delivery.artifactRef))
+    invalid(`主件是 PR 里的一页（${delivery.artifactRef.slice(0, 200)}），这样查不到它合没合。artifactRef 写 PR 自己的网址，artifactRevision 写 40 位完整提交。`);
   given.forEach((part, index) => {
     if (given.findIndex(other => other.name === part.name) !== index) invalid(`parts 里有两样都叫「${part.name}」。各写一个名字。`);
-    if (part.kind === "pull_request" || pullRequestUrl(part.artifactRef))
+    if (part.kind === "pull_request" || ofPullRequest(part.artifactRef))
       invalid(`parts 里的「${part.name}」是一个 PR。PR 只能当主件：写在 artifactRef，artifactRevision 写 40 位完整提交；别的东西才放进 parts。`);
     if (!fits(part.kind, part, task.projectId)) {
       parsed(part, task.projectId); // Its own words first, when the address itself is wrong.
       invalid(`parts 里的${partTitle(part)}写得不对：要${partWords[part.kind].handIn}。`);
     }
     if (part.kind !== "link" && !part.contentHash) invalid(`parts 里的${partTitle(part)}要写 contentHash（那一版文档的 SHA-256）。`);
+    // One thing cannot stand for two: whoever tries it would be sent to the same place for both.
+    const same = [delivery, ...given.slice(0, index)].findIndex(other => sameAddress(other, part, task.projectId));
+    if (same >= 0) invalid(`parts 里的「${part.name}」和${same ? `「${given[same - 1]!.name}」` : "主件"}是同一份，算不了两样。每一样交它自己的那一份。`);
   });
   if (delivery.technicalResult !== "passed" || !proposal?.parts) return;
   const revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
@@ -111,19 +125,19 @@ export async function assertDeliveryParts(reader: Reader, task: Task, delivery: 
     missing.map(part => part.kind === "pull_request" ? `PR ${partWords.pull_request.handIn}。`
       : `${partTitle(part)}放进 parts：${JSON.stringify({ kind: part.kind, name: part.name, ...(part.kind === "link" ? { artifactRef: "网址", artifactRevision: "版本或日期" }
         : { artifactRef: "document:文档号@版本号", artifactRevision: "版本号", contentHash: "那一版的 SHA-256" }) })}。`).join("") +
-    (main ? `主件算作${partTitle(main)}${missing.some(part => part.kind === main.kind) ? "；不是的话，把它也写进 parts，名字写对" : ""}。` : "") +
+    (main ? `主件算作${partTitle(main)}${missing.some(part => fits(part.kind, delivery, task.projectId)) ? `；不是的话，主件换成${main.name === partWords[main.kind].title ? main.name : `「${main.name}」`}，这一份挪进 parts，名字写对` : ""}。` : "") +
     (unmatched.length ? `parts 里的${unmatched.map(part => `「${part.name}」`).join("、")}不在任务要的名字里，名字要照抄。` : "") +
     "这一次还没做成，就照实写 technicalResult: failed。");
 }
 
-/** Whether two Deliveries bring the same extra pieces, in whatever order and under whatever name. */
-export function samePieces(a: DeliveryPart[] | undefined, b: DeliveryPart[] | undefined, projectId: string): boolean {
-  const keys = (parts: DeliveryPart[] | undefined) => (parts ?? []).map(part => {
-    let ref = part.artifactRef;
-    try { ref = parseArtifactReference(ref, part.artifactRevision, projectId).artifactRef; } catch { /* compared as written */ }
-    return [ref, part.artifactRevision.toLowerCase(), part.contentHash?.toLowerCase() ?? ""].join("\n");
-  }).sort();
-  return JSON.stringify(keys(a)) === JSON.stringify(keys(b));
+type Fingerprint = Piece & { contentHash: string; parts?: DeliveryPart[] | undefined };
+/** Whether two Deliveries bring the same pieces, in whatever order, under whatever name, and whichever of them is the main one. */
+export function samePieces(a: Fingerprint, b: Fingerprint, projectId: string): boolean {
+  const keys = (pieces: Array<Piece & { contentHash?: string | undefined }>) => JSON.stringify(pieces
+    .map(piece => [address(piece, projectId), piece.contentHash?.toLowerCase() ?? ""].join("\n")).sort());
+  // The main piece is known by its fingerprint: the same commit under another address of the pull request is the same commit.
+  const sameMain = a.artifactRevision.toLowerCase() === b.artifactRevision.toLowerCase() && a.contentHash.toLowerCase() === b.contentHash.toLowerCase();
+  return sameMain && keys(a.parts ?? []) === keys(b.parts ?? []) || keys([a, ...a.parts ?? []]) === keys([b, ...b.parts ?? []]);
 }
 
 /** Every piece of one Delivery, the main one first, with who looks at each. Null when it is a single thing and nobody asked for more. */

@@ -22,7 +22,7 @@ const firstSentence = (text: string): string => {
  * is refused. A changed artifact, a changed Task, a last observation of `used`, or another Task is never refused. Reads only: nothing is written.
  * Both entries use it: the signed submission (`ordinary.submit`) and `delivery.record`.
  */
-export async function assertNotRejectedResubmission(reader: Reader, taskId: string, artifact: { artifactRevision: string; contentHash: string; parts?: DeliveryPart[] | undefined }): Promise<void> {
+export async function assertNotRejectedResubmission(reader: Reader, taskId: string, artifact: { artifactRef: string; artifactRevision: string; contentHash: string; parts?: DeliveryPart[] | undefined }): Promise<void> {
   const task = await reader.getTask(taskId);
   if (!task) return;
   const observations = await reader.listObservations(taskId);
@@ -41,8 +41,7 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
   // Only a `used` Task is judged by its uses; the others never read those tables, which a database migrated only part way does not have.
   const uses = proposal?.completionBoundary === "used" ? await reader.liveUse?.listLiveUses(taskId) ?? [] : [];
   const badUses = uses.filter(use => use.result === "bad");
-  const same = (delivery: (typeof deliveries)[number]) => delivery.artifactRevision.toLowerCase() === artifact.artifactRevision.toLowerCase() &&
-    delivery.contentHash.toLowerCase() === artifact.contentHash.toLowerCase() && samePieces(delivery.parts, artifact.parts, task.projectId);
+  const same = (delivery: (typeof deliveries)[number]) => samePieces(delivery, artifact, task.projectId);
   for (const use of badUses) {
     const delivery = deliveries.find(item => item.id === use.deliveryId);
     if (!delivery || !same(delivery)) continue;

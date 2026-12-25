@@ -24,7 +24,7 @@ const uow = new PostgresUnitOfWork(pool);
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const projectId = randomUUID(), roleId = randomUUID(), sessionId = randomUUID();
 const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
-  sessionLineBusinessActor: async () => "worker", requireCompletionBoundary: true,
+  sessionLineBusinessActor: async () => "worker", requireCompletionBoundary: true, taskTimingAuthority: async () => true,
   canReceiveHandoff: async () => true,
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
@@ -174,10 +174,22 @@ test("two documents and only the main piece: the refusal names the one that is m
   const install = await write("装法"), back = await write("退回");
   const message = await refused("DELIVERY_PARTS_MISSING", await record(taskId, install), worker);
   assert.match(message, /还缺 1 样：文档「退回」/);
-  assert.match(message, /主件算作文档「装法」；不是的话，把它也写进 parts/);
+  // What it says to do next does not lead to one document standing for both.
+  assert.match(message, /主件算作文档「装法」；不是的话，主件换成「装法」，这一份挪进 parts/);
+  for (const parts of [[{ kind: "document", name: "退回", ...back }], [{ kind: "document", name: "退回", ...back, artifactRef: route(back.artifactRef) }]])
+    assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, back, parts), worker), /「退回」和主件是同一份.*算不了两样/, "the same address in another form is the same document");
+  assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, install, [{ kind: "document", name: "退回", ...back }, { kind: "document", name: "附录", ...back }]), worker), /「附录」和「退回」是同一份/);
   // The other way round: the main piece is 退回, said by naming 装法.
   await apply(await record(taskId, back, [{ kind: "document", name: "装法", ...install }]), worker);
   await finish(taskId);
+});
+
+test("a document does not pass for the drawing as well, and what is missing says so", async () => {
+  const taskId = await create({ parts: [{ kind: "prototype" }, { kind: "document", name: "装法" }] });
+  const guide = await write("装法"), drawing = await write("画稿");
+  assert.match(await refused("DELIVERY_PARTS_MISSING", await record(taskId, guide), worker), /主件算作画稿；不是的话，主件换成画稿，这一份挪进 parts/);
+  await refused("DELIVERY_PARTS_INVALID", await record(taskId, guide, [{ kind: "document", name: "装法", ...guide }]), worker);
+  await apply(await record(taskId, drawing, [{ kind: "document", name: "装法", ...guide }]), worker);
 });
 
 test("sent back for its document: the same PR with a new document may come again, the very same pieces may not", async () => {
@@ -187,6 +199,8 @@ test("sent back for its document: the same PR with a new document may come again
   await apply(observe(taskId, (await lastDelivery(taskId)).id, "failed"), checker);
   await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, pr(), [wrong, back]), worker);
   await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, pr(), [back, wrong]), worker);
+  // The same commit under another address of the pull request is the same commit.
+  await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, { ...pr(), artifactRef: `${pr().artifactRef}/files` }, [wrong, back]), worker);
   const right = { kind: "document", name: "装法", ...await write("装法") };
   await apply(await record(taskId, pr(), [right, back]), worker);
 
@@ -199,14 +213,34 @@ test("sent back for its document: the same PR with a new document may come again
   await apply(await record(taskId, pr(), [{ kind: "document", name: "装法", ...await write("装法") }, back]), worker);
 });
 
+test("sent back: which of the two documents is called the main one changes nothing", async () => {
+  const taskId = await create({ parts: [{ kind: "document", name: "装法" }, { kind: "document", name: "退回" }] });
+  const install = await write("装法"), back = await write("退回");
+  await apply(await record(taskId, install, [{ kind: "document", name: "退回", ...back }]), worker);
+  await apply(observe(taskId, (await lastDelivery(taskId)).id, "failed"), checker);
+  await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, back, [{ kind: "document", name: "装法", ...install }]), worker);
+  await apply(await record(taskId, back, [{ kind: "document", name: "装法", ...await write("装法") }]), worker);
+});
+
+test("a pull request nobody asked for is still one that has to be merged, and what comes next says so", async () => {
+  const taskId = await create({ parts: [{ kind: "document" }] });
+  await apply(await record(taskId, pr(), [{ kind: "document", name: "文档", ...await write("装法") }]), worker);
+  await apply(observe(taskId, (await lastDelivery(taskId)).id, "used"), checker);
+  assert.match(JSON.stringify(await readLeaderWorkTask(pool, projectId, taskId)), /有 PR 的先合并进主干/);
+});
+
 test("a PR is only ever the main piece, and an extra piece has to be what it is called", async () => {
   const taskId = await create({ parts: [{ kind: "link", name: "帖子" }] });
   const post = { artifactRef: "https://example.test/post", artifactRevision: "2026-12-26", contentHash: "c".repeat(64) };
   const { contentHash: _, ...address } = post, guide = await write("装法");
   assert.match(await refused("DELIVERY_PARTS_MISSING", await record(taskId, pr()), worker), /还缺 1 样：链接「帖子」/, "a PR does not pass as a link");
   for (const part of [{ kind: "link", name: "改动", ...pr() }, { kind: "document", name: "改动", ...pr() }, { kind: "pull_request", name: "PR", ...pr() },
-    { kind: "link", name: "帖子", artifactRef: `${pr().artifactRef}/files`, artifactRevision: "2026-12-26" }])
-    assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, post, [part]), worker), /PR 只能当主件/);
+    ...["https://github.com/owner/repo/pull/7/files", "https://github.com/owner/repo/pull/7/checks", "https://github.com/owner/repo/pull/7/checks?check_run_id=1", "https://github.com/owner/repo/pull/7.diff",
+      "https://api.github.com/repos/owner/repo/pulls/7"].map(artifactRef => ({ kind: "link", name: "改动", artifactRef, artifactRevision: "2026-12-26" }))])
+    assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, post, [part]), worker), /PR 只能当主件/, part.artifactRef);
+  // Nor as the main piece: what is no address of a pull request itself is never asked whether it was merged.
+  for (const parts of [undefined, [{ kind: "link", name: "帖子", ...address }]])
+    assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, { ...post, artifactRef: `${pr().artifactRef}/checks` }, parts), worker), /查不到它合没合/);
   assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, post, [{ kind: "document", name: "装法", ...address }]), worker), /要系统里的一份文档/);
   assert.match(await refused("DELIVERY_PARTS_INVALID", await record(taskId, post, [{ kind: "document", name: "装法", artifactRef: guide.artifactRef, artifactRevision: guide.artifactRevision }]), worker), /要写 contentHash/);
   await refused("DELIVERY_PARTS_INVALID", await record(taskId, post, [{ kind: "document", name: "装法", ...guide }, { kind: "link", name: "装法", ...address }]), worker);
@@ -306,6 +340,23 @@ test("a daily copy asks for the same pieces", async () => {
   finally { again.release(); }
   const renamed = await read(copy.taskId);
   assert.deepEqual([renamed.task.title, renamed.proposal?.parts], ["写当天的日报", wanted]);
+});
+
+test("a daily Task that is given pieces later: the copies to come have them only when they are meant too", async () => {
+  const taskId = await create({}, false), client = await pool.connect();
+  const days = ["2027-02-01", "2027-02-02", "2027-02-03", "2027-02-04"].map(day => `${day}T00:00:00.000Z`);
+  try { await client.query("BEGIN"); await new PgTaskTimingQueries(client, projectId).create(taskId, { executeAtUtc: days[0]!, timezone: "Asia/Taipei", repeat: "daily" }, "lead", new Date().toISOString()); await client.query("COMMIT"); }
+  finally { client.release(); }
+  const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, "lead", roleId, taskTimingScopeId(taskId));
+  await tick(days[0]!);
+  const second = (await tick(days[1]!))[0]!.taskId, parts = [{ kind: "document", name: "日报" }];
+  await apply(await change(second, { parts }));
+  const third = (await tick(days[2]!))[0]!.taskId;
+  assert.deepEqual([(await read(second)).proposal?.parts, (await read(third)).proposal?.parts], [parts, undefined], "changed on that one alone");
+  const expectedTimingVersion = (await uow.transaction(projectId, tx => tx.taskTiming!.get(third)))!.version;
+  await apply(await change(third, { parts, repeatScope: "this_and_future", expectedTimingVersion }));
+  const fourth = (await tick(days[3]!))[0]!.taskId;
+  assert.deepEqual([(await read(third)).proposal?.parts, (await read(fourth)).proposal?.parts], [parts, parts]);
 });
 
 /** A Task whose Run is really going on, with its fixed recipient, as an ordinary Session has it. */

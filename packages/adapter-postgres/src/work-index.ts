@@ -6,7 +6,7 @@ import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskInputChanged } from "@evoloop/core/task-input";
-import { taskOpinionHandoff, taskOpinionPrompt, type Task, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
+import { pullRequestUrl, taskOpinionHandoff, taskOpinionPrompt, type Task, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -187,7 +187,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
       effective_delivery.run_id AS delivery_run_id,effective_delivery.source_run_version AS delivery_run_version,
-      effective_delivery.submitted_by_actor_id AS delivery_submitter,
+      effective_delivery.submitted_by_actor_id AS delivery_submitter,effective_delivery.artifact_ref AS delivery_artifact_ref,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
@@ -282,7 +282,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id
+    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id,d.artifact_ref
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
         ((closure.delivery_id IS NOT NULL AND d.delivery_id=closure.delivery_id) OR
@@ -502,8 +502,8 @@ function closeAction(row: QueryResultRow, base: string): string {
   if (!row.completion_boundary) return base;
   if (row.completion_boundary === "used") return row.live_use_handed_at
     ? "已交了并记了好的真用；由负责关闭的责任者按验收结论关闭"
-    // A Task that says what it hands in, and no PR among it, is told nothing about merging.
-    : row.without_pull_request ? "验收人已经验收通过；这件要真用过才算完成：系统记下交了以后等人用，现在不能关闭"
+    // A Task that says what it hands in, and no PR among it, is told nothing about merging, unless a PR was handed in all the same.
+    : row.without_pull_request && !pullRequestUrl(String(row.delivery_artifact_ref ?? "")) ? "验收人已经验收通过；这件要真用过才算完成：系统记下交了以后等人用，现在不能关闭"
     : "验收人已经验收通过；这件要真用过才算完成：系统核到交了（有 PR 的先合并进主干）以后等人用，现在不能关闭。一直没显示“交了”，打开任务看卡在哪（没合并、仓库读不到都写在那里）";
   return row.completion_boundary === "merged"
     ? "验收人已经验收通过；这件要合并才算完成：PR 合并进主干后由负责关闭的人关闭，不等发布，发布后的正式核验另建任务"
