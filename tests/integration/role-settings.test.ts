@@ -2,7 +2,7 @@
 // Role; the runtime they name binds the Role's Sessions, and the coordinator composes them over the private file.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,6 +36,7 @@ test("role.settings.configure keeps its own versions, binds the runtime and repl
   const roles = (await readRoleCompositions(p.pool)).filter(r => r.projectId === p.projectId);
   assert.deepEqual(roles.map(r => r.settings.skills), [["evoloop-workflow", "session-forensics"]]);
   const dir = await mkdtemp(join(tmpdir(), "role-settings-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "integrations.json");
   await writeFile(file, JSON.stringify({ runtime: { enabled: true,
     grants: [{ projectId: p.projectId, actorId: "dev-impl", roleId: p.roleId, authorizationScope: "project", cwd: "/tmp", model: "old" }],

@@ -1,7 +1,7 @@
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +40,7 @@ async function fixture(t: TestContext, options: { thumbnail?: boolean; provider?
   await mkdir(cwd); await mkdir(shots);
   t.after(async () => {
     await pool.end();
+    await rm(root, { recursive: true, force: true });
     const admin = new pg.Pool({ connectionString: databaseUrl });
     try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); }
   });
