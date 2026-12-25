@@ -56,21 +56,28 @@ export async function start({ root, name, worktree, branch, binDir, exec = execF
 
 /**
  * The process id of the server that runs on this data directory, or null. The number in postmaster.pid alone does not say so: one that was
- * killed leaves it behind, and by now it may be another program's, or another server's. pg_ctl signals whoever has it.
+ * killed leaves it behind, and by now it may be another program's, or another server's. pg_ctl signals whoever has it. The second line is
+ * the path the server was started with, which may lead here through a link.
  */
 export function serverOn(data, exec = execFileSync) {
-  let pid = 0, command = "";
-  try { pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]); } catch { return null; }
+  let lines = [], command = "";
+  try { lines = readFileSync(join(data, "postmaster.pid"), "utf8").split("\n"); } catch { return null; }
+  const pid = Number(lines[0]), here = path => { try { return realpathSync.native(path) === realpathSync.native(data); } catch { return false; } };
   if (!Number.isSafeInteger(pid) || pid <= 1) return null;
-  try { command = String(exec("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })).trim(); }
+  // Without a UTF-8 locale ps writes a path that is not ASCII as escapes, and it would compare equal to nothing.
+  const env = { ...process.env, LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
+  try { command = String(exec("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env })).trim(); }
   // ps says 1 when there is no such process. Anything else says nothing about the server, whose directory is about to be removed.
   catch (error) { if (error.status === 1) return null; throw error; }
-  return /(?:^|\/)postgres /.test(command) && `${command} `.includes(` -D ${data} `) ? pid : null;
+  return /(?:^|\/)postgres /.test(command) && [data, lines[1]].some(path => path && here(path) && `${command} `.includes(` -D ${path} `)) ? pid : null;
 }
 
+/** Stops the server and removes its directory; one that does not stop keeps it. */
 export function stop({ root, name, binDir, exec = execFileSync }) {
   const dir = instancePath(root, name), data = join(dir, "data");
-  if (serverOn(data, exec)) try { exec(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* it ended meanwhile */ }
+  if (serverOn(data, exec)) try { exec(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
+  const still = serverOn(data, exec);
+  if (still) throw new Error(`process ${still} still runs on ${data}, which is kept; is EVOLOOP_PG_BIN_DIR right?`);
   rmSync(dir, { recursive: true, force: true });
   return dir;
 }

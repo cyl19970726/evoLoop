@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -47,7 +48,7 @@ test("only the server that runs on this directory is stopped: the number left th
     [data => `tail -f ${data}/log`, false], [data => `/Applications/My Tools/postgres -D ${data} -p 5555`, true], [() => { throw Object.assign(new Error("no such process"), { status: 1 }); }, false]]) {
     const dir = join(root, "wt-a"), data = join(dir, "data"), calls = [];
     mkdirSync(data, { recursive: true }); writeFileSync(join(data, "postmaster.pid"), `4321\n${data}\n`);
-    const exec = (file, args) => { calls.push(`${file.split("/").pop()} ${args.join(" ")}`); return file === "ps" ? `${command(data)}\n` : ""; };
+    const exec = (file, args) => { calls.push(`${file.split("/").pop()} ${args.join(" ")}`); if (file === "ps") return `${command(data)}\n`; rmSync(join(data, "postmaster.pid")); return ""; };
     assert.equal(serverOn(data, exec), ours ? 4321 : null); assert.deepEqual(calls.splice(0), ["ps -ww -o command= -p 4321"]);
     assert.equal(stop({ root, name: "wt-a", binDir: "/pg/bin", exec }), dir); assert.equal(calls.some(call => call.startsWith("pg_ctl")), ours); assert.ok(!existsSync(dir));
   }
@@ -55,6 +56,39 @@ test("only the server that runs on this directory is stopped: the number left th
   const data = join(root, "wt-b", "data"); mkdirSync(data, { recursive: true }); writeFileSync(join(data, "postmaster.pid"), "4321\n");
   assert.throws(() => stop({ root, name: "wt-b", binDir: "/pg/bin", exec: () => { throw new Error("spawn ps EPERM"); } }), /EPERM/); assert.ok(existsSync(data));
   assert.equal(serverOn(join(root, "never-started"), () => assert.fail("nobody to ask about")), null);
+});
+
+/** A program that ps shows the way it shows a server started on `data`, and the number it left there. */
+function server(data, as = data) {
+  mkdirSync(data, { recursive: true });
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "-D", as, "-p", "1"], { argv0: "/pg/bin/postgres", stdio: "ignore" });
+  after(() => child.kill("SIGKILL"));
+  writeFileSync(join(data, "postmaster.pid"), `${child.pid}\n${as}\n`); return child;
+}
+
+test("the server is known by the real ps: a path that is not ASCII with no locale set, and a path through a link when it was started", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-"))), before = { ...process.env };
+  after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "试 场")); symlinkSync(join(root, "试 场"), join(root, "link"));
+  try {
+    for (const locale of [undefined, "C"]) for (const by of ["试 场", "link"]) {
+      for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) delete process.env[name]; if (locale) process.env.LC_ALL = locale;
+      const dir = join(root, "试 场", "wt-a"), child = server(join(dir, "data"), join(root, by, "wt-a", "data")), stopped = [];
+      const exec = (file, args, options) => { if (file === "ps") return execFileSync(file, args, options); stopped.push(args.slice(0, 3)); child.kill("SIGKILL"); rmSync(join(dir, "data", "postmaster.pid")); return ""; };
+      assert.equal(serverOn(join(dir, "data"), exec), child.pid, `${locale} ${by}`);
+      stop({ root: join(root, "试 场"), name: "wt-a", binDir: "/pg/bin", exec }); assert.deepEqual(stopped, [["-D", join(dir, "data"), "stop"]]); assert.ok(!existsSync(dir));
+    }
+  } finally { for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }
+});
+
+test("a directory is not removed under a server that did not stop, and a copy of another's directory does not make its server ours", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const data = join(root, "wt-a", "data"), child = server(data), exec = (file, args, options) => { if (file === "ps") return execFileSync(file, args, options); throw new Error("spawn pg_ctl ENOENT"); };
+  assert.throws(() => stop({ root, name: "wt-a", binDir: "/wrong", exec }), new RegExp(`${child.pid}.*still runs`)); assert.ok(existsSync(data));
+  mkdirSync(join(root, "wt-b", "data"), { recursive: true }); writeFileSync(join(root, "wt-b", "data", "postmaster.pid"), readFileSync(join(data, "postmaster.pid")));
+  assert.equal(serverOn(join(root, "wt-b", "data")), null); stop({ root, name: "wt-b", binDir: "/wrong", exec }); assert.ok(!existsSync(join(root, "wt-b")));
+  assert.equal(serverOn(data), child.pid);
 });
 
 test("the owner marker records the branch of the worktree, or an explicit one, so a scoped reclaim can find the instance after the worktree is gone", async () => {

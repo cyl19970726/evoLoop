@@ -370,6 +370,11 @@ test("a send command that ended when it was told to is not killed afterwards: it
   const since = Date.now(), run = await runGroupSendCommand("sleep 30 & wait", { conversationId: "c", groupId: "g" }, "x", 200, 3_000);
   assert.equal(run.timedOut, true); assert.ok(Date.now() - since < 2_000, "nobody is left to wait for"); await new Promise(done => setTimeout(done, 3_200));
   assert.deepEqual(sent.map(([, signal]) => signal), ["SIGTERM"]);
+  // Everybody in it ended long before the deadline; one that went off on its own still holds the output, so the end is not told.
+  sent.length = 0;
+  const away = `require("node:child_process").spawn("sleep", ["2"], { detached: true, stdio: "inherit" }).unref()`;
+  assert.equal((await runGroupSendCommand(`"${process.execPath}" -e '${away}'`, { conversationId: "c", groupId: "g" }, "x", 1_200, 200)).timedOut, true);
+  assert.deepEqual(sent, []);
 });
 
 test("at the deadline the whole send command stops, not only /bin/sh: a program it started is stopped too, and one that ignores SIGTERM is killed", async () => {

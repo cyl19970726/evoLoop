@@ -33,8 +33,13 @@ export function runGroupSendCommand(command: string, target: { conversationId: s
     const child = spawn("/bin/sh", ["-c", command, "evoloop-group-send", target.conversationId], {
       stdio: ["pipe", "pipe", "pipe"], detached: true, env: { ...process.env, EVOLOOP_GROUP_CONVERSATION_ID: target.conversationId, EVOLOOP_GROUP_ID: target.groupId },
     });
-    const stopGroup = (signal: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, signal); } catch { /* the group has ended */ } };
-    let out = "", err = "", settled = false, stopping = false;
+    let out = "", err = "", settled = false, stopping = false, gone = false;
+    // The number of a group is not given out while anybody is left in it. Once nobody is, it may be another program's, and is not signalled again.
+    const left = () => { if (!gone) try { process.kill(-child.pid!, 0); } catch { gone = true; } return !gone; };
+    const stopGroup = (signal: NodeJS.Signals) => { if (left()) try { process.kill(-child.pid!, signal); } catch { gone = true; } };
+    // After sh ended, what it left may end at any time; its output may stay open long after that, held by one that went off on its own.
+    const watch = () => { if (!settled && left()) setTimeout(watch, 50).unref(); };
+    child.on("exit", watch);
     const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
     const onSignal = (signal: NodeJS.Signals) => stop({ exitCode: null, detail: `本命令收到 ${signal}，发送程序已一并停止；群里是否已发出要人工核对`, timedOut: true, interrupted: signal });
     const finish = (result: GroupSendRun) => {
@@ -42,8 +47,6 @@ export function runGroupSendCommand(command: string, target: { conversationId: s
       for (const signal of signals) process.off(signal, onSignal);
       resolve(result);
     };
-    // The number of a group is not given out while anybody is left in it. Once nobody is, it may be another program's, and is not signalled again.
-    const left = () => { try { process.kill(-child.pid!, 0); return true; } catch { return false; } };
     // Stop the whole group: SIGTERM now, SIGKILL after the grace period; resolve only once nobody is left or the SIGKILL is sent.
     const stop = (result: GroupSendRun) => {
       if (settled || stopping) return;
