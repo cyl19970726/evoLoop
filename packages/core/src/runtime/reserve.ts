@@ -194,8 +194,8 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
           principal, sessionId: session.id, input: command.input,
         });
         throw new DomainError("ASSIGNMENT_STALE",
-          "分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。请重新 task.assignment.set。" +
-          "顺序：task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 接手确认 → runtime.run.reserve。");
+          "分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。" +
+          "要按 Run 做，用 line.append 把任务排进会话队伍：系统会请对方确认，再开 Run。直接 task.assignment.set 会通知对方在那一轮里自己做，不开 Run。");
       }
       : undefined);
   try { await tx.queue?.assertQueueVacant(task.id,session.id,queueClaim?.claimId,queueClaim?.runId,queueClaim?.operationId); }

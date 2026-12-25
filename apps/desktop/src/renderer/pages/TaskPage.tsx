@@ -128,7 +128,9 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const byRole = (pattern: RegExp) => members.find(member => pattern.test(member.name));
 
   // The Session the Task was given to, as a row of the team when a resident agent holds it.
-  const sessionId = assignment && assignment.state !== "released" && assignment.target.kind === "owned" ? assignment.target.sessionId : null;
+  // Ending a Task releases an assignment nobody confirmed; the conversation it had is still the one to show.
+  const ended = task.state === "done" || task.state === "cancelled";
+  const sessionId = assignment && (ended || assignment.state !== "released") && assignment.target.kind === "owned" ? assignment.target.sessionId : null;
   const worker: TeamMember | null = sessionId ? members.find(member => member.sessionId === sessionId)
     ?? { id: `task:${taskId}`, name: task.owner ? name(task.owner) : "智能体", roleId: task.owner, chat: { sessionKey: `owned:${sessionId}` }, sessionId, state: null, sessionIds: [sessionId] } : null;
 

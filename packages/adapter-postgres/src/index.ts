@@ -18,6 +18,7 @@ import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
 import { PgFlows } from "./flow.js";
 import { PgRoleSettings } from "./role-settings.js";
+import { cancelAssignmentNotices, NOTICE_WITHDRAWN_TASK } from "./assignment-notices.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
@@ -964,8 +965,10 @@ class PgTransaction extends PgReader implements Transaction {
       o.conditionReview ? JSON.stringify(o.conditionReview) : null, ...(o.reviewVerdict ? [o.reviewVerdict] : [])]);
   }
   async insertTaskClosure(c:TaskClosure):Promise<void> {this.assertScope(c.projectId);await this.client.query("INSERT INTO task_closure(project_id,closure_id,task_id,task_revision_id,delivery_id,decision_id,source_inbox_id,source_event_id,source_task_id,waiting_inbox_id,handoff_dispatch_id,handoff_task_id,acceptance_result,acceptance_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",[c.projectId,c.id,c.taskId,c.taskRevisionId,c.deliveryId,c.decisionId,c.sourceInboxId,c.sourceEventId,c.sourceTaskId,c.waitingInboxId,c.handoffDispatchId,c.handoffTaskId,c.acceptanceResult,c.acceptanceEvidence,c.reason,c.actorId,c.createdAt]);}
+  withdrawnAssignmentNotices(): number { return this.sessionAssignments.withdrawnNotices; }
   async savepoint<T>(action: () => Promise<T>): Promise<T> {
     const name = `effect_${++this.savepointNumber}`;
+    const withdrawn = this.sessionAssignments.withdrawnNotices;
     await this.client.query(`SAVEPOINT ${name}`);
     try {
       const result = await action();
@@ -974,6 +977,8 @@ class PgTransaction extends PgReader implements Transaction {
     } catch (error) {
       await this.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
       await this.client.query(`RELEASE SAVEPOINT ${name}`);
+      // What the rolled-back writes withdrew is back in the queue.
+      this.sessionAssignments.withdrawnNotices = withdrawn;
       // SQLSTATE classes 22 and 23 are statement/data or integrity rejections. Their savepoint
       // rollback succeeded, so the write is known not to have committed and the cause is safe to
       // expose in the command journal. Connection and transaction-state failures stay unknown.
@@ -1025,6 +1030,11 @@ class PgTransaction extends PgReader implements Transaction {
       owner,state,kind,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,
       domain_id${withEvidence ? ",visual_evidence" : ""}${r.method ? ",method" : ""})
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16${withEvidence ? ",$17::jsonb" : ""}${methodAt})`, values);
+    // Every reachable Task change and ending writes its revision here. A queued assignment notice asks to confirm the old
+    // content, which is refused, so it goes, retry_at or not: a retry only says a Turn was begun, not that it was read, and a
+    // Run opened meanwhile wakes the Session by itself.
+    this.sessionAssignments.withdrawnNotices += await cancelAssignmentNotices(this.client, this.projectId, r.taskId,
+      NOTICE_WITHDRAWN_TASK, r.createdAt);
   }
   async insertSealedBasisSet(b: BasisSet): Promise<void> {
     this.assertScope(b.projectId);

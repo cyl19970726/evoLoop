@@ -39,6 +39,7 @@ import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
+import { NOTICE_WITHDRAWAL_TOLD, noticeWithdrawnLine, notifyAssignment } from "./session-assignments/notice.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
@@ -356,6 +357,12 @@ export class WorkflowService {
           createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow));
         result = outcome.result;
         effects = outcome.effects;
+        // Read after the savepoint held and before the journal: the journalled receipt is what a replay returns.
+        if (NOTICE_WITHDRAWAL_TOLD.has(command.type) && result.status === "applied" && "taskId" in command &&
+            (tx.withdrawnAssignmentNotices?.() ?? 0) > 0) {
+          const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(command.taskId);
+          result = { ...result, notices: [...result.notices ?? [], noticeWithdrawnLine(assignment?.version ?? 0)] };
+        }
       } catch (error) {
         // An ability not seen or seen to be missing (trying again may change it), a provider hold, or a queue release or claim that cannot happen yet, is a temporary state, not a decision about this
         // command: nothing is journalled, so the same operation ID is evaluated afresh later instead of replaying the refusal forever.
@@ -475,7 +482,13 @@ export class WorkflowService {
       return applyNativeInputReply(tx, principal, command, now);
     if (command.type === "session.profile.set" || command.type === "session.identity.set" || command.type.startsWith("task.assignment.")) {
       const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now });
-      return { result, effects: [{ kind: command.type, entityId: result.entityId, version: result.version! }] };
+      const effects = [{ kind: command.type, entityId: result.entityId, version: result.version! }];
+      if (command.type !== "task.assignment.set") return { result, effects };
+      // Today's assignment is told to its Session in the same transaction; what cannot be told is said in the receipt.
+      const told = await notifyAssignment(tx, principal, command, now,
+        { nextId: () => this.deps.ids.next(), communicationCheck: this.deps.communicationCheck });
+      return { result: { ...result, ...(told.notices.length && { notices: [...result.notices ?? [], ...told.notices] }) },
+        effects: [...effects, ...told.effects] };
     }
     const base = { status: "applied" as const, operationId: command.operationId };
     const actorId = principal.actorId;

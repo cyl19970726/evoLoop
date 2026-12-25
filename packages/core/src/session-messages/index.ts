@@ -9,6 +9,8 @@ import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-revie
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
 import { releaseForWordsSaidWhileStopping } from "../session-recovery.js";
+import { assertOwnedMessageRecipient } from "./recipient.js";
+import { ASSIGNMENT_NOTICE_STALE, isStaleAssignmentNotice, STALE_NOTICE_REASON } from "../session-assignments/notice.js";
 import { cancelQueuedRequest, ENTRY_WITHDRAWN } from "../session-line/request.js";
 import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
@@ -112,11 +114,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
   if(command.type==='session.message.post'){
     if(await store.getSessionMessage(command.messageId))throw new DomainError('ALREADY_EXISTS','message ID already exists');
     if(command.target.kind==='owned'){
-      const session=required(await tx.getRuntimeSession(command.target.sessionId),'Session');
-      if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-        throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'owned recipient must be a ready bound Session');
-      if(!mayAccessSession(principal,command.projectId,session.id))
-        throw new DomainError('FORBIDDEN','This identity is not granted access to that Session');
+      await assertOwnedMessageRecipient(tx,principal,command.projectId,command.target.sessionId);
     }else{
       const link=required(await tx.getHostLink(command.target.linkId),'host link');
       if(link.host.kind!=='external'||link.state==='revoked')throw new DomainError('MANUAL_TARGET_ONLY','external recipient must be a current manual link');
@@ -271,6 +269,9 @@ export class SessionMessageService {
     // Before every waiting reason: a request nobody waits for any more must not stay queued behind a hold or a missing grant.
     if(!retry&&await isWithdrawnLineRequest(reader,item))
       throw new DomainError('LINE_ENTRY_WITHDRAWN','its Session line entry was withdrawn before this confirmation request was delivered');
+    // Likewise an assignment notice for an assignment or Task that changed after the notice was queued.
+    if(!retry&&await isStaleAssignmentNotice(reader,item))
+      throw new DomainError(ASSIGNMENT_NOTICE_STALE,'the assignment or Task this notice asks about changed before it was delivered');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
@@ -321,6 +322,16 @@ export class SessionMessageService {
       const item=await tx.sessionMessages?.getSessionMessage(messageId);
       if(item?.target.kind!=='owned'||!await isWithdrawnLineRequest(tx,item))return false;
       return !!await cancelQueuedRequest(tx,item.id,item.target.sessionId,ENTRY_WITHDRAWN,this.deps.clock.now());
+    });
+  }
+  /** Cancel an assignment notice that went stale while queued; both facts are read again in the project's transaction. */
+  async cancelStaleAssignmentNotice(projectId:string,messageId:string):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const item=await tx.sessionMessages?.getSessionMessage(messageId);
+      if(item?.state!=='queued'||item.target.kind!=='owned'||!await isStaleAssignmentNotice(tx,item))return false;
+      await tx.sessionMessages!.updateSessionMessage({...item,state:'cancelled',blockedReason:STALE_NOTICE_REASON,
+        version:item.version+1,updatedAt:this.deps.clock.now()},item.version);
+      return true;
     });
   }
   async get(projectId:string,id:string){return this.deps.uow.read(projectId,async r=>required(await r.sessionMessages?.getSessionMessage(id)??null,'message'));}

@@ -95,6 +95,8 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
     await tx.sessionLines?.assertNotQueuedInLine(task.id, command.operationId);
   if (command.type === "task.assignment.set") {
     if (!hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Assignment requires Task decision authority");
+    // Ending releases an unconfirmed assignment; assigning the ended Task again would leave it unconfirmed, and told, once more.
+    if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "已结束的任务不能再派；要再做，先 task.reopen。");
     const roleId = await targetRole(tx, command.projectId, command.target);
     if (task.owner !== roleId) fail("ROLE_MISMATCH", "Task owner must match the target Session role");
     const role = requireRecord(await tx.getRole(roleId), "Role");

@@ -6,6 +6,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
 import { taskAttentionNoticeCurrent } from "./task-attention.js";
+import { isAssignmentNoticeSql } from "./assignment-notices.js";
 
 const iso = (v: Date | string): string => v instanceof Date ? v.toISOString() : v;
 const nativeEpoch = (value: unknown): number | null => {
@@ -211,7 +212,11 @@ export class PgSessionMessages implements SessionMessageTransaction {
           -- reason) and is looked at again each pass. Three reasons: its sender's grant is missing; its acceptance arrangement waits for the publication
           -- it names (PUBLICATION_PENDING:); its acceptance arrangement is blocked (ACCEPTANCE_RELAY_BLOCKED:, defect 0fd4a99b).
           AND (older.blocked_reason IS NULL OR (older.blocked_reason NOT LIKE 'MESSAGE_GRANT_MISSING:%'
-            AND older.blocked_reason NOT LIKE 'PUBLICATION_PENDING:%' AND older.blocked_reason NOT LIKE 'ACCEPTANCE_RELAY_BLOCKED:%'))
+            AND older.blocked_reason NOT LIKE 'PUBLICATION_PENDING:%' AND older.blocked_reason NOT LIKE 'ACCEPTANCE_RELAY_BLOCKED:%'
+            -- An assignment notice is sent by the system for the assigner: when the assigner's execution grant or message budget
+            -- stops it, it must not hold back what the customer says after it.
+            AND NOT ((older.blocked_reason LIKE 'EXECUTION_PROFILE_NOT_ALLOWED:%' OR older.blocked_reason LIKE 'MESSAGE_BUDGET_EXHAUSTED:%')
+              AND ${isAssignmentNoticeSql("older")})))
           AND (older.superseded_at IS NULL OR older.superseded_confirmed_at IS NOT NULL)
           AND ${hasSessionLinePriority("older")}
           AND (older.created_at,older.message_id)<(m.created_at,m.message_id))))

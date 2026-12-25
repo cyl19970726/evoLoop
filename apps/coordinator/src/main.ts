@@ -1654,7 +1654,8 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   taskOrigins: projectId => new PgTaskOrigins(pool, projectId),
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
-    if (command.type === "session.message.post") void messagePump?.nudge();
+    // An assignment writes its notice as a Session message in the same transaction.
+    if (command.type === "session.message.post" || command.type === "task.assignment.set") void messagePump?.nudge();
     // A team.yml apply may have moved seats: send what was waiting for the new Session.
     if (command.type === "team.configure") void seatPump.nudge();
   },
