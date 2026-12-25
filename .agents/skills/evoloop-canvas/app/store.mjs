@@ -99,8 +99,6 @@ export function commit(label, change, how = {}) {
     for (const step of steps) { const had = last.steps.find(item => item.key === step.key); if (had) had.after = step.after; else last.steps.push(step); }
     last.at = now;
   } else done.push({ label, steps, merge: how.merge, at: now, sel: was() });
-  // Written here since: that is newer than what gave way before it and is still on offer.
-  for (const { key, before, after } of steps) { const old = key.startsWith("file:") ? gaveWay.get(key.slice(5)) : undefined; if (old && typeof before === "string" && typeof after === "string") old.want = merge(before, after, old.want, true) ?? old.want; }
   if (done.length > 300) done = done.slice(-300);
   undone = [];
   const texts = wasIn(steps);
@@ -172,6 +170,7 @@ export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 // To the folder and back
 
 let timer = 0, tries = 0, seq = 0;
+/** After which save each text was read that stands here as the folder's. @type {Map<string, number>} */ const readAt = new Map();
 /** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
@@ -204,7 +203,7 @@ async function once() {
   if (!paths.length && !keys.length) return true;
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
   for (const key of keys) { sendingIndex.add(key); dirtyIndex.delete(key); }
-  const index = copy(S.index), sent = new Map(sendingFiles);
+  const index = copy(S.index), sent = new Map(sendingFiles), bases = new Map(paths.map(path => [path, S.files.get(path)?.base ?? ""]));
   let late = false;
   try {
     const said = await net.save({
@@ -220,9 +219,13 @@ async function once() {
       const file = S.files.get(path), text = sent.get(path);
       if (hash === null) { gone.delete(path); if (file) { file.hash = null; file.base = ""; } continue; }
       if (!file) { gone.set(path, /** @type {string} */ (hash)); continue; }
+      // Read since from the folder, with this in it: the answer is the older word.
+      if ((readAt.get(path) ?? 0) >= (said.seq ?? 0)) continue;
       const real = said.texts?.[path], had = file.text;
+      // What the service put in with it may have been read here meanwhile, and stand here already.
+      const both = typeof real === "string" && merge(bases.get(path) ?? "", /** @type {string} */ (text), file.base) === real;
       file.hash = /** @type {string} */ (hash); file.base = real ?? /** @type {string} */ (text);
-      if (typeof real === "string") { file.text = had === text ? real : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const texts = new Map([[path, had]]), lost = follow(texts); emit("texts", { files: [path], drawn: false, was: texts }); if (lost) emit("select"); } }
+      if (typeof real === "string") { file.text = had === text ? real : both ? had : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const texts = new Map([[path, had]]), lost = follow(texts); emit("texts", { files: [path], drawn: false, was: texts }); if (lost) emit("select"); } }
     }
     if (keys.length && !clash.has("canvas.json")) { S.indexHash = said.indexHash; S.indexBase = index; } else for (const key of keys) dirtyIndex.add(key);
     if (said.ok) { tries = 0; clearToast("save"); } else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
@@ -258,7 +261,7 @@ function offerMine() {
 export async function refresh() {
   const now = await net.state();
   // Another run of the service counts from the start.
-  if (now.moved) seq = now.seq;
+  if (now.moved) { seq = now.seq; readAt.clear(); }
   take({ ...now, files: { ...now.files, ...Object.fromEntries([...S.files].filter(([path, file]) => !now.files[path] && file.hash).map(([path]) => [path, null])) } });
   return now;
 }
@@ -312,6 +315,7 @@ export function take(news) {
     }
     if (mine?.hash === theirs.hash) continue;
     if (!mine) { if (gone.has(path)) { if (gone.get(path) !== theirs.hash) rewritten(path, theirs.text); gone.set(path, theirs.hash); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
+    readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
     // What was on its way from here is in it already: they wrote after that, and it is from there that the two go apart.
     const sent = sendingFiles.get(path), base = typeof sent === "string" && merge(mine.base, sent, theirs.text) === theirs.text ? sent : mine.base;

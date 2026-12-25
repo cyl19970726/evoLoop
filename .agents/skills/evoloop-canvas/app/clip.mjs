@@ -64,7 +64,7 @@ export function swap() {
     // Free things inside what was copied still go by it.
   } else if (free(one(copied, "position"))) Object.assign(to, { position: "relative" }, Object.fromEntries(SPOT.map(prop => [prop, null])));
   for (const prop of ["translate", "grid-area", "grid-column", "grid-row", "order"]) if (one(stood, prop) !== one(copied, prop)) to[prop] = one(stood, prop);
-  if (Object.keys(to).length && /^\s*\{\{/.test(said(next))) return askInstead();
+  if (Object.keys(to).length && [html, next].some(text => /^\s*\{\{/.test(said(text)))) return askInstead();
   commit("换成复制的", { files: { [file]: setStyle(next, id, to) } });
   select({ board, els });
 }

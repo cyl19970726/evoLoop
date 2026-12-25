@@ -252,8 +252,9 @@ function code() {
     typed = null;
     // What is written next starts from here, in this same field: were it another, the keys would go to the wall.
     const start = id ? parse(html).byId.get(id)?.start ?? -1 : 0, own = id ? parse(mine).byId.get(id) : null, to = own && own.start >= start && own.start < start + area.value.length ? refind(mine, made, own.id) : null;
-    html = made; if (id && to === null) { id = null; all[0].textContent = file; if (board) select({ boards: [board] }); }
-    else id = to;
+    // Emptied, or no longer a thing of its own: nothing is chosen then, and no key does anything to the board.
+    if (id && to === null) { select({}); drawPanel(); return; }
+    html = made; id = to;
     said = id ? outer(html, id) : html;
     if (area.isConnected) area.focus({ preventScroll: true });
     if (area.value === said) return;

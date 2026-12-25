@@ -333,21 +333,53 @@ export function search(html, needle, { exact = false } = {}) {
 export function merge(base, mine, theirs, first = false) {
   if (mine === base || mine === theirs) return theirs;
   if (theirs === base) return mine;
-  const from = tokens(base), a = hunks(from, tokens(mine)), b = hunks(from, tokens(theirs)), out = /** @type {string[]} */ ([]);
+  const from = tokens(base), a = settled(from, hunks(from, tokens(mine))), b = settled(from, hunks(from, tokens(theirs))), out = /** @type {string[]} */ ([]), joined = /** @type {Array<[number, string]>} */ ([]);
   let at = 0, i = 0, j = 0;
   while (i < a.length || j < b.length) {
     const one = a[i], two = b[j];
     if (one && two && one.start === two.start && one.end === two.end && one.text === two.text) { i++; j++; out.push(...from.slice(at, one.start), one.text); at = one.end; continue; }
     if (one && two && touch(one, two)) {
       const both = one.start === two.start && one.end === two.end && one.end - one.start === 1 && inOne(from[one.start], one.text, two.text);
-      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) { if (!first) return null; j++; continue; }
-      out.push(...from.slice(at, one.start), both); at = one.end; i++; j++; continue;
+      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) { if (!first || !b.every(cut => alone(from, cut))) return null; j++; continue; }
+      out.push(...from.slice(at, one.start), both); joined.push([out.length - 1, one.text]); at = one.end; i++; j++; continue;
     }
     const next = !two || one && one.start < two.start || one && one.start === two.start && one.end < two.end ? (i++, one) : (j++, two);
     out.push(...from.slice(at, next.start), next.text); at = next.end;
   }
-  const made = out.join("") + from.slice(at).join("");
-  return loose(made) > Math.max(loose(mine), loose(theirs)) || !evens(from, tokens(mine), tokens(theirs), tokens(made)) ? null : made;
+  const rest = from.slice(at).join(""), made = out.join("") + rest;
+  // Counted with mine where the two were put into one: what came of it stands in neither.
+  for (const [place, text] of joined) out[place] = text;
+  return loose(made) > Math.max(loose(mine), loose(theirs)) || !evens(from, tokens(mine), tokens(theirs), tokens(out.join("") + rest)) ? null : made;
+}
+/** Whole things only, one after another or in one another. @param {string[]} list */
+function nested(list) {
+  let depth = 0;
+  for (const one of list) { if (one.startsWith("</")) depth--; else if (tagOf(one) && !one.endsWith("/>") && !VOID.has(tagOf(one))) depth++; if (depth < 0) return false; }
+  return !depth;
+}
+/**
+ * What was put in or taken out, read as whole things. With the same tags all round, `新</p><p>` put in before `二` is the same as `<p>新</p>` before its
+ * paragraph; read the second way it does not touch those words, and two who put in the same are seen to have. @param {string[]} from @param {Hunk[]} cuts
+ */
+function settled(from, cuts) {
+  return cuts.map((cut, i) => {
+    const list = cut.start === cut.end ? tokens(cut.text) : from.slice(cut.start, cut.end), low = cuts[i - 1]?.end ?? 0, high = cuts[i + 1]?.start ?? from.length;
+    if (cut.start !== cut.end && cut.text) return cut;
+    let best = nested(list) ? { list, by: 0 } : null;
+    for (let by = -1, now = list; by >= -60 && cut.start + by >= low && now[now.length - 1] === from[cut.start + by]; by--) { now = [now[now.length - 1], ...now.slice(0, -1)]; if (nested(now)) best = { list: now, by }; }
+    if (!best) for (let by = 1, now = list; by <= 60 && cut.end + by <= high && now[0] === from[cut.end + by - 1]; by++) { now = [...now.slice(1), now[0]]; if (nested(now)) { best = { list: now, by }; break; } }
+    return best ? { start: cut.start + best.by, end: cut.end + best.by, text: cut.text && best.list.join("") } : cut;
+  });
+}
+/**
+ * A change that holds without the others made with it: whole things put in or taken out, or the same tags with something else in them, and no words that
+ * stood elsewhere before, for then something was moved. @param {string[]} from @param {Hunk} cut
+ */
+function alone(from, cut) {
+  const was = from.slice(cut.start, cut.end), now = tokens(cut.text);
+  if (now.some(one => !one.startsWith("<") && one.trim() && !was.includes(one) && from.includes(one))) return false;
+  if (was.length === now.length && was.every((one, i) => tagOf(one) === tagOf(now[i]) && one.startsWith("</") === now[i].startsWith("</"))) return now.every((one, i) => one === was[i] || !from.includes(one));
+  return nested(was) && nested(now);
 }
 /**
  * Every tag and every text is there as often as the two changes together leave it, or, where theirs was not taken, as mine alone does. A thing moved is
@@ -410,6 +442,8 @@ const touch = (/** @type {Hunk} */ a, /** @type {Hunk} */ b) => a.start < b.end 
 function inOne(base, mine, theirs) {
   const a = changed(base, mine), b = changed(base, theirs), [first, last] = a.start <= b.start ? [a, b] : [b, a], between = base.slice(first.end, last.start);
   if (last.start <= first.end || /^[\w.#%-]*$/.test(between)) return null;
+  // Most of it written anew is another text, not this one with a change in it.
+  if (Math.max(a.end - a.start, b.end - b.start) > base.length / 2) return null;
   return base.slice(0, first.start) + first.text + between + last.text + base.slice(last.end);
 }
 /** @param {string} from @param {string} to */

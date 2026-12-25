@@ -3,8 +3,8 @@ import { blankBoard, bounds, onPage } from "/lib/format.mjs";
 import { S, commit, emit, on, select, shownBoards, shownNotes } from "./store.mjs";
 import { fit, fitBoard, moveTo, pan, stageBox, toStage, toWorld, zoomAt } from "./camera.mjs";
 import { boxOf, docOf, elOf, hit, isGround, markOf, owner } from "./frames.mjs";
-import { PLACE, addBoard, addNote, addToBoard, askInstead, chosenLoose, duplicate, free, putInto, reach, shift, shiftEls, style, textOf, workedOut } from "./edit.mjs";
-import { parse, refind } from "/lib/source.mjs";
+import { PLACE, addBoard, addNote, addToBoard, askInstead, chosenLoose, duplicate, free, putInto, reach, setWords, shift, shiftEls, style, textOf, workedOut } from "./edit.mjs";
+import { escapeText, outer, parse, refind } from "/lib/source.mjs";
 import { INKS, anew, areaOf, kindOf } from "./notes.mjs";
 import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
 import { holder, stopWriting, writeEl, writeNote } from "./typing.mjs";
@@ -413,7 +413,9 @@ function draw(/** @type {PointerEvent} */ event) {
 /** Typing begins once the new words stand there: a board that has to run is drawn a moment later. What is typed until then is kept for them; a press anywhere ends the wait. */
 function writeNew(/** @type {string} */ file) {
   let said = "", left = 60;
-  const end = () => { clearInterval(timer); removeEventListener("keydown", keys, true); removeEventListener("pointerdown", end, true); };
+  const stop = () => { clearInterval(timer); removeEventListener("keydown", keys, true); removeEventListener("pointerdown", end, true); };
+  // Never drawn in time, or left before that: what was typed goes in all the same.
+  const end = () => { stop(); if (said && S.sel.board === file && S.sel.els.length === 1 && outer(textOf(file), S.sel.els[0]).endsWith(">写在这里</div>")) setWords(file, S.sel.els[0], escapeText(said), false); };
   const keys = (/** @type {KeyboardEvent} */ event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Escape" || writing(document.activeElement)) return end();
     if (event.key.length === 1) said += event.key; else if (event.key === "Backspace") said = said.slice(0, -1); else return;
@@ -423,7 +425,7 @@ function writeNew(/** @type {string} */ file) {
     if (S.writing || S.sel.board !== file || S.sel.els.length !== 1 || writing(document.activeElement) || !left--) return end();
     const mark = S.sel.els[0], el = elOf(file, mark);
     if (el?.textContent !== "写在这里") return;
-    end(); writeEl(file, mark);
+    stop(); writeEl(file, mark);
     if (said) el.ownerDocument.execCommand("insertText", false, said);
   }, 60);
   addEventListener("keydown", keys, true); addEventListener("pointerdown", end, true);

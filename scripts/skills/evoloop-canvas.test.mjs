@@ -47,15 +47,44 @@ test("two edits in different places are put together, in the same place they are
   assert.equal(source.merge(base, base, theirs), theirs);
 });
 
-test("a thing moved while another edits is there once afterwards, and so is everything nobody touched", () => {
-  const cards = ["收单", "打款", "通知", "归档"], html = list => `<div>${list.map(name => `<section><h3>${name}</h3><p>${name}的说明</p></section>`).join("")}</div>`, base = html(cards);
-  for (const from of [0, 1, 2, 3]) for (const to of [0, 1, 2, 3]) for (const edited of cards) for (const first of [false, true]) {
-    const order = [...cards]; order.splice(to, 0, ...order.splice(from, 1));
-    const both = source.merge(base, base.replace(`<h3>${edited}<`, `<h3>${edited}（人）<`), html(order).replace("<h3>收单<", "<h3>收单（机）<"), first);
-    if (both === null) continue;
-    for (const name of cards) assert.equal(both.split(`<p>${name}的说明</p>`).length, 2, `${name}: ${from}→${to}, ${edited}`);
-    assert.match(both, new RegExp(`<h3>${edited}（人）[^<]*</h3><p>${edited}的说明`), "the words are over the text they were written over");
+test("whatever two do to one list at the same time, no card is lost, doubled or given another's words", () => {
+  let seed = 777;
+  const any = n => (seed = seed * 48271 % 2147483647) % n;
+  const html = cards => `<div>${cards.map(card => `<section style="${card.look}"><h3>${card.name}</h3><p>${card.text}</p></section>`).join("\n")}</div>`;
+  const fresh = n => Array.from({ length: n }, (_, k) => ({ k, name: `标${k} 前，中间，后`, text: `文${k}`, look: `color: c${k}; top: 1px; left: 2px` }));
+  let whole = 0;
+  for (let round = 0; round < 4000; round++) {
+    const cards = fresh(3 + any(4)), gone = new Set(), said = new Set();
+    const work = (who, times) => {
+      const list = cards.map(card => ({ ...card }));
+      while (times--) {
+        const at = any(list.length || 1), card = list[at], what = any(7);
+        if (!card) continue;
+        if (what === 0) card.text += who; else if (what === 1) card.look = who === "人" ? card.look.replace("1px", "9px") : card.look.replace("2px", "8px");
+        else if (what < 4) { card.name = who === "人" ? card.name.replace("前", "前人") : card.name.replace("，后", "，机后"); if (who === "人" && card.k !== undefined) said.add(card.k); }
+        else if (what === 4) list.splice(any(list.length), 0, ...list.splice(at, 1)); else if (what === 5) { list.splice(at, 1); if (card.k !== undefined) gone.add(card.k); }
+        else list.splice(at, 0, { name: `新标${who}${times}`, text: `新文${who}${times}`, look: "color: n" });
+      }
+      return html(list);
+    };
+    const base = html(cards), mine = work("人", 1 + any(2)), theirs = work("机", 1 + any(3));
+    for (const first of [false, true]) {
+      const both = source.merge(base, mine, theirs, first), about = `round ${round}, ${first}\n${base}\n${mine}\n${theirs}\n${both}`;
+      if (both === null) continue;
+      whole++;
+      const found = [...both.matchAll(/<section style="color: c(\d)[^"]*"><h3>([^<]*)<\/h3><p>([^<]*)<\/p><\/section>/g)];
+      for (const { k } of cards) if (!gone.has(k)) {
+        const own = found.filter(one => Number(one[1]) === k);
+        assert.equal(own.length, 1, about); assert.ok(own[0][2].startsWith(`标${k} `) && own[0][3].startsWith(`文${k}`), about);
+        if (said.has(k)) assert.ok(own[0][2].includes("前人"), about);
+      }
+    }
   }
+  assert.ok(whole > 4000, "most of it is put together");
+  // Different words of one text, different sides of one style: both stay.
+  const base = html(fresh(3));
+  assert.equal(source.merge(base, base.replace("标1 前", "标1 人前"), base.replace("标1 前，中间，后", "标1 前，中间，机后")), base.replace("标1 前，中间，后", "标1 人前，中间，机后"));
+  assert.equal(source.merge(base, base.replace("c1; top: 1px", "c1; top: 9px"), base.replace("c1; top: 1px; left: 2px", "c1; top: 1px; left: 8px")), base.replace("c1; top: 1px; left: 2px", "c1; top: 9px; left: 8px"));
 });
 
 test("a piece is found again after someone wrote around it, and is not mistaken for another when it is gone", () => {
