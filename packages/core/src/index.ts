@@ -358,9 +358,9 @@ export class WorkflowService {
         result = outcome.result;
         effects = outcome.effects;
         // Read after the savepoint held and before the journal: the journalled receipt is what a replay returns.
-        if (NOTICE_WITHDRAWAL_TOLD.has(command.type) && result.status === "applied" && "taskId" in command &&
-            (tx.withdrawnAssignmentNotices?.() ?? 0) > 0) {
-          const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(command.taskId);
+        const changedTask = NOTICE_WITHDRAWAL_TOLD.has(command.type) && "taskId" in command ? command.taskId : undefined;
+        if (changedTask && result.status === "applied" && (tx.withdrawnAssignmentNotices?.() ?? 0) > 0) {
+          const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(changedTask);
           result = { ...result, notices: [...result.notices ?? [], noticeWithdrawnLine(assignment?.version ?? 0)] };
         }
       } catch (error) {

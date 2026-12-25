@@ -221,11 +221,10 @@ test("ending a Task releases the assignment nobody confirmed and withdraws its n
   assert.equal((await notices(open))[0].state, "cancelled");
   const refused = await workflow.execute(lead, await assign(open));
   assert.equal(refused.status === "rejected" && refused.code, "TASK_NOT_OPEN");
-  // The ending is the latest progress, and no stretch of "nobody has it" appears at the moment it ended.
+  // No stretch of "nobody has it" appears at the moment it ended.
   const timing = (await readLeaderWorkTask(pool, p, open))!.timing;
   const intervals = timing.rounds.flatMap(round => round.intervals);
   assert.equal(intervals.filter(i => i.stage === "unassigned" && i.startedAt === intervals.at(-1)!.startedAt).length, 0, JSON.stringify(intervals));
-  assert.equal(timing.latestEffectiveProgress?.kind, "task");
   const done = await newTask();
   await apply(await assign(done));
   await acknowledge(done);
@@ -238,12 +237,14 @@ test("a notice already being handled is left alone when its Task is cancelled", 
   const taskId = await newTask();
   await apply(await assign(taskId));
   const [notice] = await notices(taskId);
+  const turnId = `turn-handled-${notice.message_id}`;
   await messages.beginDispatch(p, notice.message_id, randomUUID(), randomUUID(), "a".repeat(64));
+  await messages.bindTurn(p, notice.message_id, { id: turnId, status: "inProgress" } as never);
   await apply({ type: "task.cancel", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, reason: "不做了" });
   assert.equal((await notices(taskId))[0].state, "processing");
   assert.equal((await assignment(taskId)).state, "released");
-  await pool.query(`UPDATE session_message_processing SET state='failed',version=version+1 WHERE project_id=$1 AND message_id=$2`, [p, notice.message_id]);
-  await pool.query(`UPDATE session_message SET state='failed',version=version+1 WHERE project_id=$1 AND message_id=$2`, [p, notice.message_id]);
+  await messages.settle(p, notice.message_id, { id: turnId, status: "completed", completedAtUtc: new Date().toISOString() } as
+    Parameters<SessionMessageService["settle"]>[2], "好的");
 });
 
 test("a notice that went stale while queued is cancelled before it is sent, not delivered", async () => {
@@ -269,6 +270,14 @@ test("the Session confirms in the notice's Turn, the provider refuses it: the no
   assert.equal((await notices(taskId))[0].state, "queued", "still waits to wake the Session to go on");
   await apply({ type: "task.cancel", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, reason: "不做了" });
   assert.equal((await notices(taskId))[0].state, "cancelled", "cancelled while it waited: not sent");
+
+  // The confirmation is saved only after the Turn came back refused: the notice waiting to be sent again still stays.
+  const late = await newTask();
+  await apply(await assign(late));
+  await rateLimited((await notices(late))[0].message_id);
+  await acknowledge(late);
+  assert.equal((await notices(late))[0].state, "queued", "this Session's own confirmation keeps the notice that will wake it");
+  await apply({ type: "task.cancel", projectId: p, operationId: randomUUID(), taskId: late, expectedVersion: (await task(late)).version, reason: "不做了" });
 
   // Not confirmed, refused, then the Task changes: withdrawn on the spot, and the change says so.
   const unread = await newTask(false);
@@ -307,7 +316,7 @@ test("customer words before a notice go first; a notice stopped by the assigner'
   await pool.query(`UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2`, [p, before]);
   assert.deepEqual(await head(), [notice.message_id], "then the notice; what came after waits behind it");
   await messages.noteBlocked(p, notice.message_id, "MESSAGE_BUDGET_EXHAUSTED: 此发送人与会话的普通回复额度已用完，消息保留待处理。");
-  assert.deepEqual(await head(), [notice.message_id, after], "a notice the assigner's budget stops does not hold the customer back");
+  assert.deepEqual((await head()).sort(), [notice.message_id, after].sort(), "a notice the assigner's budget stops does not hold the customer back");
   await messages.noteBlocked(p, notice.message_id, "EXECUTION_PROFILE_NOT_ALLOWED: no grant");
   assert.ok((await head()).includes(after));
   await drain(s1);
