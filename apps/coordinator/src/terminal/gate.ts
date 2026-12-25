@@ -7,8 +7,9 @@
 //   4 the project has own Sessions configured, and for a terminal, terminals turned on;
 //   5 the project owner;
 //   6 a terminal: a Session the owner opened, open now. A preview tunnel: that, or a team seat's current main Session, not closed (the owner
-//     may watch what a seat's agent serves, never type into its directory). Either way the working directory is the service's record, never
-//     one the client gives; which ports of it are passed through is the tunnel's to say (tunnel.ts).
+//     may watch what a seat's agent serves, never type into its directory). Either way the service says which directory it is, never the
+//     client: an own Session's from its record, a seat's as the scene tells where it is at work (scene/where.ts), the same its ports are
+//     listed from. Which ports of it are passed through is the tunnel's to say (tunnel.ts).
 // No Host check: 1 and 2 already keep every web page out, and the service is also reached through its HTTPS entry under other names.
 // The same 4–6 are asked again every 30 seconds for every terminal, connected or not, and 2 again for every connection. A preview tunnel is
 // also let go when the Session is no longer that seat's main Session (replaced, or moved to another seat).
@@ -18,7 +19,7 @@ import { authenticate, type AuthConfig } from "../auth.js";
 
 export type TerminalUse = "terminal" | "tunnel";
 export interface OwnSessionFacts { state: string; ownerActorId: string; cwd: string }
-/** A team seat whose current main Session this is: the seat, the Session's runtime state, its working directory. */
+/** A team seat whose current main Session this is: the seat, the Session's runtime state, the directory it is at work in now. */
 export interface SeatSessionFacts { seatId: string; state: string; cwd: string }
 export interface GateDeps {
   /** The identity file as it is now (read again each time). */
