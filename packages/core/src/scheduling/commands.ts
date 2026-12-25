@@ -2,6 +2,7 @@ import { hasPermission, type AppliedResult, type Principal } from "@evoloop/cont
 import type { ScheduleCommand, ScheduleDefinition, ScheduleRevision, SchedulingTransaction } from "@evoloop/contracts/scheduling";
 import { DomainError } from "@evoloop/contracts/ports";
 import { validateScheduleRevision } from "./due.js";
+import { personWhoCannotAccept, type ActorIsHuman } from "../acceptance-signable.js";
 
 function sameRule(a: ScheduleRevision["rule"], b: ScheduleRevision["rule"]): boolean {
   if (a.kind !== b.kind) return false;
@@ -18,7 +19,8 @@ const sameTemplate = (a: ScheduleRevision["template"], b: ScheduleRevision["temp
   a.managedTarget?.loopId === b.managedTarget?.loopId && a.managedTarget?.stageId === b.managedTarget?.stageId;
 
 /** Called by the shared command journal inside the project transaction. */
-export async function applySchedule(tx: SchedulingTransaction, principal: Principal, command: ScheduleCommand, now: string) {
+export async function applySchedule(tx: SchedulingTransaction, principal: Principal, command: ScheduleCommand, now: string,
+  isHumanActor?: ActorIsHuman) {
   if (!hasPermission(principal, command.projectId, "management")) throw new DomainError("FORBIDDEN", "Schedule authorization requires project management permission");
   if (command.authorization.authorizedBy !== principal.actorId) throw new DomainError("FORBIDDEN", "Schedule authorization must identify the authenticated reviewer");
   if (!command.template.managedTarget && command.template.acceptanceMode === "human_required" && !command.template.consumer)
@@ -56,6 +58,13 @@ export async function applySchedule(tx: SchedulingTransaction, principal: Princi
     }
   }
   if (command.type === "schedule.create" && (Date.parse(command.watermarkUtc) > Date.parse(now) || Date.parse(command.watermarkUtc) < Date.parse(now) - 370 * 86400000)) throw new DomainError("INVALID_WATERMARK", "Initial watermark must be within the bounded past window");
+  // Only one that will make Tasks: a schedule written before the rule can still be paused and stopped.
+  if (isHumanActor && command.state === "active") {
+    const { consumer, acceptanceMode } = command.template;
+    if (await personWhoCannotAccept(command.projectId, consumer, acceptanceMode ?? "independent_agent", isHumanActor))
+      throw new DomainError("ACCEPTANCE_UNSIGNABLE", `日程模板的 consumer 写的 ${consumer} 是真人，验收方式却是由智能体验：到时候 ${consumer} 签不了，别人也签不了。` +
+        `要 ${consumer} 本人验，在 template 里照抄这一行：\n"acceptanceMode": "human_required"\n要智能体验，consumer 换成那个智能体的业务身份，或者不写 consumer。`);
+  }
   const version = current ? current.version + 1 : 1;
   const revision: ScheduleRevision = { projectId: command.projectId, scheduleId: command.scheduleId, id: command.revisionId,
     version, timezone: command.timezone, rule: command.rule, misfire: command.misfire, overlap: command.overlap,

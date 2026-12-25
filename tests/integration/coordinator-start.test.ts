@@ -42,7 +42,7 @@ test("the coordinator starts with every route main.ts registers and answers /hea
   const projectId = randomUUID(), token = `${randomUUID()}${randomUUID()}`, port = await freePort();
   const authFile = join(directory, "auth.json");
   await writeFile(authFile, JSON.stringify([{ token, actorId: "local-agent", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true,
-    identityKind: "agent" }]), { mode: 0o600 });
+    identityKind: "agent" }, { token: `${randomUUID()}${randomUUID()}`, actorId: "local-person", projectIds: [projectId], permissions: ["task"], identityKind: "human" }]), { mode: 0o600 });
   const databaseUrl = `${url}${url!.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
   // A home of its own: no Hub, machine directory or other private file of this machine is found; no integrations file: no runtime, no connector.
   const home = join(directory, "home");
@@ -66,4 +66,12 @@ test("the coordinator starts with every route main.ts registers and answers /hea
     const body = await (await read(path)).text();
     assert.doesNotMatch(body, /Route (GET|PUT):\S+ not found/, `${path} is registered: ${body.slice(0, 200)}`);
   }
+  // The identity file is what tells a person from an agent: a Task only an agent may accept is refused when it names the person, not when it names the agent.
+  const command = async (value: Record<string, unknown>) => await (await fetch(`${base}/api/commands`, { method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ projectId, operationId: randomUUID(), ...value }) })).json() as { status: string; message?: string };
+  assert.equal((await command({ type: "project.create", title: "Start" })).status, "applied");
+  const named = (consumer: string) => command({ type: "task.create", taskId: randomUUID(), title: "Check", content: "# Check", acceptance: "Used", owner: randomUUID(), consumer });
+  const person = await named("local-person"), agent = await named("local-agent");
+  assert.match(JSON.stringify(person), /ACCEPTANCE_UNSIGNABLE/, "main.ts hands the service who is a person");
+  assert.doesNotMatch(JSON.stringify(agent), /ACCEPTANCE_UNSIGNABLE/);
 });
