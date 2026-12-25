@@ -71,7 +71,8 @@ const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) 
   say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf(state.speaker), project, sessionId, words, messageId, operationId);
     if (answer.ok) said.push(words); return answer; },
   askAcceptor: async (project, actorId, words, messageId, operationId) => { assert.equal(actorId, "tester"); if (state.testerAway) return { ok: false, reason: "NO_ROUTE" };
-    const answer = await postAttentionMessage(workflow, principalOf("notices"), project, state.testerSession, words, messageId, operationId); if (answer.ok) asks.push({ words }); return answer; },
+    const answer = await postAttentionMessage(workflow, principalOf("notices"), project, state.testerSession, words, messageId, operationId);
+    if (answer.ok) asks.push({ words }); return answer; },
   // As onceToLeader does.
   tellLeader: async (_, about, words) => { if (state.hears && !told.some(value => value.about === about)) told.push({ about, words }); return state.hears; },
   onlyMainAdded: async (path, branch, number, from, to, merged) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}${merged ? `@${merged}` : ""}`); } };
@@ -388,9 +389,11 @@ test("part of it could not be looked at: the tester is asked once more, and then
   let at = await look(one, { headRefOid: sha() }, 3);
   assert.deepEqual([at.step, at.failures, asks.length, told, (await heard(one)).length], ["trying", 0, 1, [], 0]); assert.match(at.why!, /再看一次/);
   assert.match(asks[0]!.words, new RegExp(`${one.taskId}[^]*${(await deliveries(one))[0]!.id}[^]*没看成：打不开[^]*同一份交付再看一次`));
-  restart(); await look(one); assert.equal(asks.length, 1);
+  // A service that starts again may ask with the same number; the tester's Session has the words once.
+  const asked = async () => (await queued({ ...one, sessionId: state.testerSession })).filter(row => row.content.includes(one.taskId)).length;
+  restart(); await look(one); assert.equal(await asked(), 1);
   await answer(one, "unseen"); at = await look(one, {}, 2);
-  assert.deepEqual([at.step, asks.length, told.length, (await deliveries(one)).length], ["leader", 1, 1, 1]); assert.match(at.why!, /看了两次/); assert.match(told[0]!.words, /打不开/);
+  assert.deepEqual([at.step, await asked(), told.length, (await deliveries(one)).length], ["leader", 1, 1, 1]); assert.match(at.why!, /看了两次/); assert.match(told[0]!.words, /打不开/);
 
   // Seen the second time.
   const seen = await opened(); await look(seen, {}, 3); await answer(seen, "unseen"); await look(seen); await answer(seen, "used");
@@ -500,10 +503,14 @@ test("a failed check and a conflict are said to the Session, once for each commi
   await pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, busy.sessionId]);
   await service.kick(projectId, busy.id); assert.equal((await service.get(owner, projectId, busy.id)).state, "ended");
 
+  // Ended while its worktree still has the branch: nobody can go on there, and the Leader is told. With the branch free, another goes on.
   const over = await opened(); await look(over);
   await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, over.id]);
-  at = await look(over, { checks: failing }, 2);
-  assert.equal(at.step, "checks_failed"); assert.match(at.why!, /会话没开着，没法告诉它/); assert.equal((await queued(over)).length, 0);
+  at = await look(over, { checks: failing }, 2, 60 * MINUTE);
+  assert.equal(at.step, "leader"); assert.match(at.why!, /没有人接着改/); assert.deepEqual([told.length, (await queued(over)).length], [1, 0]);
+  git(repository, "worktree", "remove", "--force", (await liveOwnSessions(pool)).find(item => item.id === over.id)!.cwd);
+  at = await look(over, {}, 1, 60 * MINUTE); assert.equal(at.step, "checks_failed");
+  assert.equal((await service.list(owner, projectId)).filter(value => value.pullRequest?.number === over.number).length, 2);
 });
 
 test("closed without being merged: the Task is cancelled before that is written, and reopened with the pull request", async () => {
