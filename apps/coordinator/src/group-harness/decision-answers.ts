@@ -48,11 +48,11 @@ export const clarificationCommand = (projectId: string, claim: DecisionGroupAnsw
 
 /** What the recorder is told when the service settled its submission after the submission returned. */
 /**
- * The one reply sent to the group when a message was not a clear answer (NOT_AN_ANSWER): once per message, through the send gate with the
- * submission as its operation, so pointing at the same message again sends nothing new.
+ * The one hint sent to the group when a reply answered nothing (the service wrote it on the refusal: how to answer those requests, with the
+ * short id and an option letter where they have options). Once per message, through the send gate with the submission as its operation; none
+ * for a question, none when no request there may be answered in the group, at most one a day per person and request.
  */
-export const GROUP_ANSWER_HINT = "这条没法记成答复：请直接回“可以”或“不行”，有几条待答时带上短号；也可以在 evoLoop 里答。";
-const hintFor = (claim: DecisionGroupAnswer): string | null => claim.state === "refused" && claim.refusal?.code === "NOT_AN_ANSWER" ? GROUP_ANSWER_HINT : null;
+const hintFor = (claim: DecisionGroupAnswer): string | null => claim.state === "refused" && claim.question ? claim.question : null;
 
 export function groupAnswerNotice(projectId: string, claim: DecisionGroupAnswer): string {
   const where = claim.evidence.kind === "incoming" ? `来信游标 ${claim.evidence.cursor}` : `发送闸记录 ${claim.evidence.outboundId}`;
@@ -67,7 +67,7 @@ export function groupAnswerNotice(projectId: string, claim: DecisionGroupAnswer)
   if (claim.state === "clarify")
     return `${head}还是对不上唯一一条；“是指哪一条”已经问过（${claim.askedIn}），不要再问，等对方回短号，再把那条回复报上来。`;
   if (hintFor(claim))
-    return [`${head}不是明确的答复，没有记成任何请求的答复（${claim.refusal!.code}）。请把下面这句原样发到群里，只发一次：`, GROUP_ANSWER_HINT,
+    return [`${head}不是明确的答复，没有记成任何请求的答复（${claim.refusal!.code}）。请把下面这句原样发到群里，只发一次：`, hintFor(claim)!,
       `发送命令（标准输入就是上面那句）：${clarificationCommand(projectId, claim)}`].join("\n");
   return `${head}没有记成任何请求的答复：${claim.refusal?.code ?? claim.state}，${claim.refusal?.message ?? ""}`.trim();
 }

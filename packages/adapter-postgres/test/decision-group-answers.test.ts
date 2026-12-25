@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = Array.from({ length: 18 }, () => randomUUID());
+const groups = Array.from({ length: 20 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -157,7 +157,7 @@ test("a request raised after the question is never added to it: the old question
   const first = await settled(g, "20", "owner4");
   assert.equal(first.state, "clarify");
   const c = await request("owner4", [], 5);
-  await said(g, "21", sender("owner4"), "不用了", { sentAt: minutesAgo(2) });
+  await said(g, "21", sender("owner4"), "不用", { sentAt: minutesAgo(2) });
   const second = await settled(g, "21", "owner4");
   assert.equal(second.state, "clarify");
   assert.equal(second.askedIn, second.claimId, "it asks its own question");
@@ -176,7 +176,8 @@ test("a sender who is not registered, or only shares the owner's display name, a
   await said(g, "22", sender("owner5"), "A");
   assert.equal((await settled(g, "22", "owner5")).refusal?.code, "LETTER_WITHOUT_OPTIONS");
   await said(g, "23", sender("owner5"), "可以吗？");
-  assert.equal((await settled(g, "23", "owner5")).refusal?.code, "NOT_AN_ANSWER");
+  const asked = await settled(g, "23", "owner5");
+  assert.deepEqual([asked.refusal?.code, asked.question], ["QUESTION_NOT_ANSWER", null], "a question gets no hint");
   assert.equal((await row(id)).state, "open");
 });
 
@@ -240,10 +241,10 @@ test("a message not yet stored waits, settles when it is, is told once, and the 
   assert.deepEqual([early.claim.state, early.changed], ["waiting", false]);
   assert.deepEqual(await answers.waiting(g), [claim.claimId]);
   assert.ok((await answers.waitingAll()).some(w => w.claimId === claim.claimId && w.groupId === g));
-  await said(g, "30", sender("owner9"), "不用了");
+  await said(g, "30", sender("owner9"), "不用");
   const later = await answers.settle(claim.claimId, ctx("owner9"), { later: true });
   assert.equal(later.claim.state, "answered");
-  assert.equal((await row(id)).answer, "不用了");
+  assert.equal((await row(id)).answer, "不用");
   assert.ok((await answers.unnoticed()).some(c => c.claimId === claim.claimId));
   // The recorder points at it again and gets the result: the notice is not sent as well.
   assert.equal(await answers.returnedToCaller(claim.claimId, 2), false, "another attempt's repeat changes nothing");
@@ -337,7 +338,7 @@ test("a verified message never changes: a later read with other words, plain or 
   const id = await request("owner13", [], 60);
   await notified(g, id);
   await said(g, "91", sender("owner13"), "可以吗");
-  assert.equal((await settled(g, "91", "owner13")).refusal?.code, "NOT_AN_ANSWER");
+  assert.equal((await settled(g, "91", "owner13")).refusal?.code, "QUESTION_NOT_ANSWER");
   const again = await submit(g, "91");
   assert.deepEqual([again.retried, again.claim.state], [undefined, "refused"]);
 });
@@ -368,12 +369,34 @@ test("an unclear reply closes nothing and is answered at most once: pointing at 
   await said(g, "120", sender("owner17"), "我看看");
   const first = await settled(g, "120", "owner17");
   assert.equal(first.refusal?.code, "NOT_AN_ANSWER");
+  assert.match(first.question!, /“可以”或“不行”/, "the hint for the group");
   assert.equal((await row(id)).state, "open");
   const again = await submit(g, "120");
   assert.deepEqual([again.created, again.retried, again.claim.state, again.claim.claimId], [false, undefined, "refused", first.claimId], "the same submission: one hint, one operation");
-  // A whole reply of clear words after a form of address closes it; one with a 但是 does not.
+  // Another unclear reply about the same request the same day: refused, and no second hint.
   await said(g, "121", sender("owner17"), "可以，但是先等一下");
-  assert.equal((await settled(g, "121", "owner17")).refusal?.code, "NOT_AN_ANSWER");
+  const second = await settled(g, "121", "owner17");
+  assert.deepEqual([second.refusal?.code, second.question], ["NOT_AN_ANSWER", null]);
+  // Anything before the words, even a form of address, is not a piece: no answer.
   await said(g, "122", sender("owner17"), "Leader：可以");
-  assert.equal((await settled(g, "122", "owner17")).state, "answered");
+  assert.equal((await settled(g, "122", "owner17")).refusal?.code, "NOT_AN_ANSWER");
+  await said(g, "123", sender("owner17"), "可以");
+  assert.equal((await settled(g, "123", "owner17")).state, "answered");
 });
+
+test("a hint for requests with options asks for the short id and a letter; none when no open request may be answered in the group", async () => {
+  const g = groups[18]!;
+  const id = await request("owner18", ["同意", "退回"], 60);
+  await notified(g, id);
+  await said(g, "130", sender("owner18"), "可以");
+  const refused = await settled(g, "130", "owner18");
+  assert.equal(refused.refusal?.code, "ANSWER_NOT_AN_OPTION");
+  assert.equal(refused.question, `这条没法记成答复：请回短号加选项字母，例如“${id.replace(/-/g, "").slice(0, 8)} A”；也可以在 evoLoop 里答。`);
+  const h = groups[19]!;
+  const unmarked = await request("owner19", [], 60, { category: null });
+  await notified(h, unmarked);
+  await said(h, "140", sender("owner19"), "我看看");
+  const blocked = await settled(h, "140", "owner19");
+  assert.deepEqual([blocked.refusal?.code, blocked.question], ["NOT_ANSWERABLE_IN_GROUP", null], "no 可以/不行 hint for a request that cannot be answered here");
+});
+

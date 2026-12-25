@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DecisionGroupAnswer } from "@evoloop/contracts/decision-requests";
 import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
-import { GROUP_ANSWER_HINT, groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
+import { groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
 import { decisionMessageText } from "../src/decision-delivery/pump.ts";
 import { isPlainReadCommand, isSinglePage, readConversation, readTarget, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
 
@@ -71,7 +71,8 @@ test("every read the broad default sees is a read and stores its messages; only 
   assert.deepEqual(facts("cd ~/work && python3 wechat.py read --id g").map(e => [e.cursor, e.verified]), [["7", false]], "a read after cd is still a read, not verified");
   assert.deepEqual(facts("/bin/zsh -lc 'cd ~/work && python3 wechat.py read --id g > page.json; cat page.json'").map(e => [e.cursor, e.verified]), [["7", false]],
     "saved to a file and chained: still a read, its messages stored, not verified");
-  assert.deepEqual(facts(`echo '${page}' # wechat.py read`).map(e => e.verified), [false], "a comment naming the read: never verified");
+  assert.deepEqual(facts(`echo '${page}' # wechat.py read`), [], "a comment naming the read names no conversation: nothing kept for this group");
+  assert.deepEqual(facts(`echo '${page}' # wechat.py read`, page, null).map(e => e.verified), [false], "without the group's conversation everything is kept, nothing verified");
   assert.deepEqual(facts("python3 wechat.py read --id g; cat fake.json").map(e => e.verified), [false], "a second command after the read");
   assert.deepEqual(facts("python3 wechat.py read --id g | tee out.json").map(e => e.verified), [false], "a pipe");
   assert.deepEqual(facts("python3 wechat.py read --id g > out.json && cat out.json").map(e => e.verified), [false], "a redirection and a list");
@@ -104,9 +105,9 @@ test("the real read form Codex records is verified: python3 -B, stderr to /dev/n
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 7000 --limit 50 2>/dev/null'"), [true]);
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '"'"'内部 群@chatroom'"'"' --after 7000'`, "内部 群@chatroom"), [true], "shlex's '\"'\"' escape");
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '\\''内部 群@chatroom'\\'' --after 7000'`, "内部 群@chatroom"), [true], "the '\\'' escape");
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 7000'`), [false], "a read that names no conversation id is not verified");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 7000'`), [], "--chat alone is another conversation for this group: nothing kept");
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat "$(cat name)"'`), [false], "a substitution inside double quotes");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom --after "$(cat c)"'`), [false], "a substitution inside double quotes");
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom; echo done'"), [false]);
   assert.equal(unwrapShell(`/bin/zsh -lc 'python3 wechat.py read --chat '"'"'内部 群'"'"''`), "python3 wechat.py read --chat '内部 群'");
 });
@@ -163,22 +164,26 @@ test("a read of another conversation in this group's Turn is not this group's: n
   assert.equal(readConversation("/bin/zsh -lc 'python3 -B w/wechat.py read --id=group-1@chatroom'"), "group-1@chatroom");
 });
 
-test("a read naming its conversation more than once, abbreviated or mixed with --chat is kept but never verified", () => {
+test("a read naming its conversation more than once, abbreviated or mixed with --chat, or --chat alone, is not this group's read: nothing kept", () => {
   const page = JSON.stringify({ events: [{ cursor: 9, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
   const wechat = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat;
   const verified = (command: string) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [], wechat, "group-1@chatroom").incoming.map(e => e.verified);
   assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --after 7000"), [true]);
-  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --id group-2@chatroom"), [false], "two --id");
-  assert.deepEqual(verified("python3 -B w/wechat.py read --id=group-1@chatroom --id group-1@chatroom"), [false], "the same id twice");
-  assert.deepEqual(verified("python3 -B w/wechat.py read --i group-1@chatroom"), [false], "an abbreviation argparse would take");
-  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --chat 内部群"), [false], "mixed with --chat");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --id group-2@chatroom"), [], "two --id");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id=group-1@chatroom --id group-1@chatroom"), [], "the same id twice");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --i group-1@chatroom"), [], "an abbreviation argparse would take");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --chat 内部群"), [], "mixed with --chat");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --chat group-2"), [], "--chat alone");
   assert.deepEqual(readTarget("python3 -B w/wechat.py read --id group-1@chatroom --id group-2@chatroom"), { id: null, clear: false });
 });
 
 test("an unclear reply gets one hint for the group, sent through the gate with the submission as its operation", async () => {
-  const refused = claim({ state: "refused", requestId: null, answer: null, refusal: { code: "NOT_AN_ANSWER", message: "x" } });
+  const hint = "这条没法记成答复：请回短号加选项字母，例如“a1b2c3d4 A”；也可以在 evoLoop 里答。";
+  const refused = claim({ state: "refused", requestId: null, answer: null, question: hint, refusal: { code: "ANSWER_NOT_AN_OPTION", message: "x" } });
   const notice = groupAnswerNotice(projectId, refused);
-  assert.ok(notice.includes(GROUP_ANSWER_HINT) && notice.includes(`--operation ${refused.claimId}`));
+  assert.ok(notice.includes(hint) && notice.includes(`--operation ${refused.claimId}`));
+  assert.doesNotMatch(groupAnswerNotice(projectId, { ...refused, question: null, refusal: { code: "QUESTION_NOT_ANSWER", message: "这是一句问话" } }), /原样发到群里/,
+    "a refusal with no hint asks nothing to be sent");
   const Fastify = (await import("fastify")).default;
   const { registerDecisionAnswerRoutes } = await import("../src/group-harness/decision-answers.ts");
   const store = { submit: async () => ({ claim: refused, created: false }), returnedToCaller: async () => false, settle: async () => { throw new Error("unused"); },
@@ -190,5 +195,5 @@ test("an unclear reply gets one hint for the group, sent through the gate with t
   registerDecisionAnswerRoutes(app, { getProject: async () => ({}) as never }, pool as never, { store: () => store as never, speakers: async () => [], subjectsFor: () => [], now: () => "n" });
   const reply = await app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/decision-answers`, payload: { groupId, cursor: "7001" } });
   assert.equal(reply.statusCode, 200, reply.body);
-  assert.deepEqual(reply.json().send, { text: GROUP_ANSWER_HINT, operation: refused.claimId, command: `evoloop group send --project ${projectId} --group ${groupId} --operation ${refused.claimId} --stdin` });
+  assert.deepEqual(reply.json().send, { text: hint, operation: refused.claimId, command: `evoloop group send --project ${projectId} --group ${groupId} --operation ${refused.claimId} --stdin` });
 });

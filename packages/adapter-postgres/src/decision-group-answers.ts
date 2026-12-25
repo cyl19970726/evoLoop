@@ -2,7 +2,7 @@
 // group's own records in one transaction. The recorder gives only the message; the sender, the words and the request come from here.
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { DecisionAnswerRelay, DecisionGroupAnswer, GroupAnswerEvidence } from "@evoloop/contracts/decision-requests";
-import { idTokens, matchGroupAnswer, type GroupAnswerCandidate, type PendingClarification } from "@evoloop/core/group-answer";
+import { matchGroupAnswer, type GroupAnswerCandidate, type PendingClarification } from "@evoloop/core/group-answer";
 import { stableUuid } from "./group-harness.js";
 
 /** A sender the group's registration binds to an evoLoop identity: the exact sender id the group's records keep, never a display name. */
@@ -58,6 +58,7 @@ export const GROUP_SHOWN_DAYS = 14;
  * (its approval request) likewise.
  */
 export const GROUP_ANSWERABLE_CATEGORIES = ["routine"] as const;
+const answerableInGroup = (request: QueryResultRow): boolean => !request.group_add && (GROUP_ANSWERABLE_CATEGORIES as readonly string[]).includes(request.category);
 
 export class PgDecisionGroupAnswers {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
@@ -174,14 +175,21 @@ export class PgDecisionGroupAnswers {
       [this.projectId, message.speaker, context.now, message.at])).rows
         .filter(r => Array.isArray(r.recipient_subjects) && r.recipient_subjects.some((subject: string) => subjects.includes(subject)));
       const candidates: GroupAnswerCandidate[] = open.map(r => ({ id: r.request_id, subject: r.subject, options: r.options ?? [], createdAt: iso(r.created_at)! }));
-      // Any other request of the project a token names, whatever its state or recipient: such a token is never plain text.
-      const tokens = idTokens(message.text);
-      const others = tokens.length ? (await client.query(`SELECT request_id FROM decision_request WHERE project_id=$1 AND replace(request_id::text,'-','') LIKE ANY($2::text[])`,
-        [this.projectId, tokens.map(token => `${token}%`)])).rows.map(r => r.request_id as string).filter(id => !candidates.some(c => c.id === id)) : [];
       const shown = await this.shown(client, row.group_id, candidates, message.at ?? context.now);
       let pending = await this.pending(client, row.group_id, message.speaker, candidates, context.now);
-      const match = matchGroupAnswer({ text: message.text, candidates, pending, requestRef: row.request_ref, others, shown, timeKnown: message.at !== null });
-      if (match.kind === "refuse") return refuse(match.code, match.message, who);
+      const match = matchGroupAnswer({ text: message.text, candidates, pending, requestRef: row.request_ref, shown, timeKnown: message.at !== null });
+      if (match.kind === "refuse") {
+        if (!match.hint) return refuse(match.code, match.message, who);
+        // No hint about answering in the group when none of these requests may be answered there: only the answer-in-evoLoop refusal.
+        if (!open.some(answerableInGroup))
+          return refuse("NOT_ANSWERABLE_IN_GROUP", "这个人现在待答的请求都不能在群里答（没标 routine，或是加群的批准请求）：请本人在 evoLoop（工作台或命令行）答复。", who);
+        // At most one hint a day to one person about the same request: a second unclear reply is refused without another.
+        const ids = candidates.map(candidate => candidate.id);
+        const hinted = (await client.query(`SELECT 1 FROM decision_group_answer WHERE project_id=$1 AND speaker_actor_id=$2 AND state='refused' AND question IS NOT NULL
+            AND claim_id<>$3 AND settled_at > $4::timestamptz - interval '1 day' AND candidates && $5::uuid[] LIMIT 1`,
+        [this.projectId, message.speaker, claimId, context.now, ids])).rowCount;
+        return refuse(match.code, match.message, { ...who, candidates: ids, ...(hinted ? {} : { question: match.hint }) });
+      }
       if (match.kind === "clarify") {
         // One question per group and speaker: while one waits, a second unclear answer joins it, unless it fits a request the question did not
         // list (raised since): then that question lapses and a new one lists them all, so no request is ever added to a question it was not in.
@@ -191,7 +199,7 @@ export class PgDecisionGroupAnswers {
           question: pending ? null : match.question, asked_in: askedIn, ...who });
       }
       const target = open.find(r => r.request_id === match.requestId)!;
-      if (target.group_add || !(GROUP_ANSWERABLE_CATEGORIES as readonly string[]).includes(target.category))
+      if (!answerableInGroup(target))
         return refuse("NOT_ANSWERABLE_IN_GROUP", target.group_add
           ? "这条是加群的批准请求，只认本人在 evoLoop（工作台或命令行）的答复。"
           : target.category === null

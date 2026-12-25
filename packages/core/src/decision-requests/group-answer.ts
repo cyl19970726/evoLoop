@@ -1,6 +1,13 @@
 // 群里作答 (docs/product/decisions-and-authority.md): which open decision request a group message answers, and with what. A pure rule: the
-// caller has already read the message from the group's own records and knows who wrote it; here nothing is guessed. A message that cannot be
-// matched to exactly one request gets one 是指哪一条 question, never a pick; a bare letter is an option only of a request that offers options.
+// caller has already read the message from the group's own records and knows who wrote it; here nothing is guessed.
+//
+// The whole message is split into recognised pieces and nothing else. Nothing is taken off first (no forms of address, no brackets, no emoji,
+// no particles, no quotes): one character that is not a piece means it is not an answer. The pieces:
+//   1. at most one short id, at the start or at the end;
+//   2. for a request without options, one word from a fixed list: a yes word, two yes words, or one no word;
+//   3. for a request with options, its option letter or the option's text exactly;
+//   4. between pieces and at the end, only whitespace and ， , 。 . ！ ! ～ ~.
+// A message that fits several requests gets one 是指哪一条 question, never a pick.
 
 /** An open request of the speaker, created before the message was written. */
 export interface GroupAnswerCandidate { id: string; subject: string; options: readonly string[]; createdAt: string }
@@ -9,41 +16,58 @@ export interface GroupAnswerCandidate { id: string; subject: string; options: re
  * answers waiting on it. A reply that is only a short id takes the waiting answer only when there is exactly one.
  */
 export interface PendingClarification { claimId: string; candidateIds: readonly string[]; answerTexts: readonly string[] }
-export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH" | "INVALID_REQUEST_REF" | "NO_ANSWER_TEXT"
-  | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS" | "PENDING_ANSWERS_DIFFER" | "MESSAGE_TIME_UNKNOWN";
+export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "QUESTION_NOT_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH"
+  | "INVALID_REQUEST_REF" | "NO_ANSWER_TEXT" | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS" | "PENDING_ANSWERS_DIFFER" | "MESSAGE_TIME_UNKNOWN";
+export type GroupAnswerMatch =
+  | { kind: "answer"; requestId: string; answer: string; resolves: PendingClarification | null }
+  | { kind: "clarify"; candidateIds: string[]; answerText: string; question: string }
+  /** `hint`: the one line the group may be sent about it (how to answer), when there is one; a question gets none. */
+  | { kind: "refuse"; code: GroupAnswerRefusal; message: string; hint?: string };
 
-/** Trailing punctuation, tildes, closing brackets, spaces, emoji (and their variation selector) and WeChat's [表情] tokens. */
-const TRAILING = /(?:\s|[。.，,、!！~～…·)）\]】」』》]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D}|\[[^[\]\s]{1,8}\])+$/u;
-/**
- * X不X with X a real character (not 不 itself, 没, a space or punctuation), not after 不 (“不用不用” is a repeated no) and not followed by 都
- * (“要不要都行” answers).
- */
-const A_NOT_A = /(?<!不)([^\s不没\p{P}\p{S}])不\1(?!都)/u;
-/** 有没有, not inside 没有没有 (a firm no). */
-const HAS_OR_NOT = /(?<!没)有没有/u;
-/** Question words that ask without a question mark; 什么 not after 没 (“没什么” answers). */
-const QUESTION_WORD = /啥|(?<!没)什么|怎么|为什么|哪/u;
-/** Putting it off is not an answer either. */
-const STALLING = /想想|等等|等一下|等会|再说|考虑一下/u;
-/**
- * Whether a message asks back (or puts it off) instead of answering, judged strictly (stricter than the send gate's question rule, which is
- * about our own messages and stays as it is): a question mark anywhere; a line ending in 吗 or 么, or in 呢 not after 的 or 好 (“好的呢” answers),
- * once trailing punctuation, brackets, emoji and [表情] are gone (“可以吗。”“可以吗～”“可以吗[疑问]”“可以吗😂”“那B呢”); an A-not-A form
- * (行不行, 能不能, 要不要, 是不是, but not “不不不” or “要不要都行”); 有没有 (not “没有没有”); a question word (啥, 什么, 怎么, 为什么, 哪; not
- * “没什么”); stalling (想想, 等等, 再说). 吧 is an answer (“那就A吧”). Refusing is the safe side: a question never closes a request.
- */
-export function asksBack(text: string): boolean {
-  if (/[?？]/u.test(text)) return true;
-  if (A_NOT_A.test(text) || HAS_OR_NOT.test(text) || QUESTION_WORD.test(text) || STALLING.test(text)) return true;
-  return text.split(/\r?\n/u).some(line => {
-    const bare = line.replace(TRAILING, "");
-    return (/(吗|么)$/u.test(bare) && !/没什么$/u.test(bare)) || (/呢$/u.test(bare) && !/(的|好)呢$/u.test(bare));
-  });
+/** The words a request without options takes, exactly as written. */
+export const YES_WORDS = ["可以", "可以的", "同意", "确认", "好", "好的", "行", "没问题", "就这样", "照办"] as const;
+export const NO_WORDS = ["不行", "不可以", "不同意", "不用", "不要", "先别", "算了"] as const;
+/** The only characters allowed between pieces and at the end. */
+const SEPARATOR = "[\\s，,。.！!～~]";
+/** A short id: 8 to 32 hex digits, or a whole id with its dashes. */
+const SHORT_ID = "[0-9A-Fa-f](?:-?[0-9A-Fa-f]){7,31}";
+/** The whole message: an optional short id at the start, the answer, an optional short id at the end, separators between and after. */
+const SHAPE = new RegExp(`^(?:(${SHORT_ID})${SEPARATOR}+)?(.*?)(?:${SEPARATOR}+(${SHORT_ID}))?${SEPARATOR}*$`, "su");
+const ONLY_ID = new RegExp(`^(${SHORT_ID})${SEPARATOR}*$`, "u");
+const TWO_YES = new RegExp(`^(${YES_WORDS.join("|")})${SEPARATOR}+(${YES_WORDS.join("|")})$`, "u");
+const LETTER = /^[A-Za-z]$/u;
+
+const compact = (id: string): string => id.toLowerCase().replace(/-/g, "");
+
+/** The pieces of a message: its one short id (or null) and the rest between the pieces. Null: two short ids. */
+export function messagePieces(text: string): { id: string | null; body: string } | null {
+  const only = ONLY_ID.exec(text);
+  if (only) return { id: compact(only[1]!), body: "" };
+  const shape = SHAPE.exec(text);
+  if (!shape) return null;
+  const [, first, body, last] = shape;
+  if (first && last) return null;
+  return { id: first ? compact(first) : last ? compact(last) : null, body: body! };
 }
+
+/** What a body says to a request without options: yes, no, or nothing (not exactly a listed word, or two yes words). */
+export function yesOrNo(body: string): "yes" | "no" | null {
+  if ((YES_WORDS as readonly string[]).includes(body) || TWO_YES.test(body)) return "yes";
+  if ((NO_WORDS as readonly string[]).includes(body)) return "no";
+  return null;
+}
+
+/**
+ * Whether a refused message looks like a question. It decides nothing about answering (exact pieces already refuse every question); it only
+ * keeps the group from being sent a hint in reply to someone asking back.
+ */
+export const looksLikeQuestion = (text: string): boolean => /[?？]/u.test(text) || /[吗么呢][^\p{L}\p{N}]*$/u.test(text);
+
 /**
  * An amount of money written in the text: a currency next to a number (PHP 1,234, USD 77, ¥44, 66元, 55 美元). A bare number is not money:
  * on the ops instance most request texts with digits carried only cursors, order ids, counts and dates, and those with a currency next to a
- * number were all real amounts.
+ * number were all real amounts. A few texts are still refused wrongly; the direction is safe (it only decides whether a request may be marked
+ * routine, which is what lets it be answered in a group).
  */
 const NUMBER = String.raw`\d[\d,]*(?:\.\d+)?`;
 const CHINESE_NUMBER = "[一二两三四五六七八九十百千万]+";
@@ -62,12 +86,6 @@ const MONEY = new RegExp([
 ].join("|"), "iu");
 export const mentionsMoney = (text: string): boolean => MONEY.test(text);
 
-export type GroupAnswerMatch =
-  | { kind: "answer"; requestId: string; answer: string; resolves: PendingClarification | null }
-  | { kind: "clarify"; candidateIds: string[]; answerText: string; question: string }
-  | { kind: "refuse"; code: GroupAnswerRefusal; message: string };
-
-const compact = (id: string): string => id.toLowerCase().replace(/-/g, "");
 /**
  * The short id of each request: the first 8 hex digits of its id (as group notices already show them), longer only where two of the given
  * requests share those 8.
@@ -81,51 +99,6 @@ export function shortIds(ids: readonly string[]): Map<string, string> {
     out.set(id, own.slice(0, length));
   }
   return out;
-}
-
-/** Runs of hex digits (a UUID with its dashes is one) of at least 8, standing alone. */
-export function idTokens(text: string): string[] {
-  return [...text.matchAll(new RegExp(TOKEN.source, TOKEN.flags))].map(match => compact(match[0]));
-}
-const TOKEN = /(?<![0-9a-z])[0-9a-f](?:-?[0-9a-f]){7,31}(?![0-9a-z])/giu;
-/**
- * Which of the candidates the text names by id (a prefix of 8 hex digits or more, or the whole id), what is left once those are taken out, and
- * whether it names an id that is none of them. `others` are the ids of the project's other requests (any state) that a token of the text is a
- * prefix of: a token naming one of those is never plain text, digits only or not. A run of digits that names no request at all is left in the
- * text: it is an order number or an amount.
- */
-export function namedRequests(text: string, candidates: readonly Pick<GroupAnswerCandidate, "id">[], others: readonly string[] = []): { named: string[]; rest: string; unknown: boolean } {
-  const named = new Set<string>();
-  let unknown = false;
-  const rest = text.replace(TOKEN, token => {
-    const hex = compact(token);
-    const hits = candidates.filter(candidate => compact(candidate.id).startsWith(hex));
-    if (hits.length) { for (const hit of hits) named.add(hit.id); return " "; }
-    if (!/^\d+$/.test(hex) || others.some(id => compact(id).startsWith(hex))) unknown = true;
-    return token;
-  });
-  return { named: [...named], rest, unknown };
-}
-
-// Square brackets stay: they belong to WeChat's [表情] tokens, which clearAnswer takes off whole.
-const EDGE = /^[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】-]+|[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】-]+$/gu;
-/** The answer part of a message: without the ids it named, the punctuation around it, and a leading 选 / 选择 / 答. */
-export function answerPart(rest: string): string {
-  let part = rest.replace(/\s+/gu, " ").replace(EDGE, "");
-  part = part.replace(/^(?:选择|选|答)\s*/u, "").replace(EDGE, "");
-  return part;
-}
-const FULL_WIDTH = /[Ａ-Ｚａ-ｚ]/gu;
-const letterIndex = (part: string): number | null => {
-  const half = part.replace(FULL_WIDTH, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-  return /^[A-Za-z]$/u.test(half) ? half.toUpperCase().charCodeAt(0) - 65 : null;
-};
-/** The option a short reply names: its letter (A for the first) or its whole text. Null: it names none of them. */
-export function optionOf(part: string, options: readonly string[]): string | null {
-  const index = letterIndex(part);
-  if (index !== null) return options[index] ?? null;
-  const same = (value: string) => value.replace(/\s+/gu, "").toLowerCase();
-  return options.find(option => same(option) === same(part)) ?? null;
 }
 
 const QUESTION_ITEMS = 4;
@@ -142,83 +115,74 @@ export function clarificationQuestion(candidates: readonly GroupAnswerCandidate[
     ...ordered.slice(0, QUESTION_ITEMS).map(candidate => `${short.get(candidate.id)} ${cut(candidate.subject, 24)}`)].join("\n");
 }
 
-/** The clear answers a request without options takes; any other words answer nothing (不许猜). */
-export const YES_WORDS = ["可以", "同意", "确认", "好", "好的", "行", "没问题", "就这样", "照办"] as const;
-export const NO_WORDS = ["不行", "不同意", "不可以", "不用", "不要", "先别", "算了"] as const;
-const repeated = (words: readonly string[]) => new RegExp(`^(${[...words].sort((a, b) => b.length - a.length).join("|")})\\1*$`, "u");
-const YES = repeated(YES_WORDS), NO = repeated(NO_WORDS);
-/** A leading form of address: “Leader：可以”, “老板，好的” is not (only a colon marks it). */
-const ADDRESS = /^[^\s：:，,。!！?？]{1,12}[：:]\s*/u;
-const PARTICLE = /[的了吧啊哈呢呀]$/u;
-const SEPARATORS = /[\s，,。.、!！~～…·;；]+/u;
 /**
- * Whether a whole reply is one clear yes or no: after a leading form of address, each part between punctuation, with trailing emoji, brackets
- * and particles (的 了 吧 啊 哈 呢 呀) taken off, is a whitelist word, possibly repeated (“好好好”“不用不用”), and all of them say the same thing
- * (“好的，可以” is yes; “好的，不用” and “可以，但是……” are nothing). Null: not a clear answer.
+ * The one line the group is sent when a reply answered nothing: how to answer these requests. With options among them, the short id and an
+ * option letter (a 可以 would be refused again); otherwise 可以 or 不行.
  */
-export function clearAnswer(text: string): "yes" | "no" | null {
-  const parts = text.replace(ADDRESS, "").split(SEPARATORS).map(piece => piece.replace(TRAILING, "")).filter(Boolean);
-  if (!parts.length) return null;
-  const said = parts.map(piece => {
-    for (let word = piece; word; word = word.slice(0, -1)) {
-      if (YES.test(word)) return "yes" as const;
-      if (NO.test(word)) return "no" as const;
-      if (!PARTICLE.test(word)) break;
-    }
-    return null;
-  });
-  return said.every(value => value === said[0]) ? said[0]! : null;
+export function answerHint(candidates: readonly GroupAnswerCandidate[]): string {
+  const withOptions = candidates.find(candidate => candidate.options.length);
+  if (withOptions) return `这条没法记成答复：请回短号加选项字母，例如“${shortIds(candidates.map(candidate => candidate.id)).get(withOptions.id)} A”；也可以在 evoLoop 里答。`;
+  return "这条没法记成答复：请直接回“可以”或“不行”，有几条待答时带上短号；也可以在 evoLoop 里答。";
 }
-const NOT_CLEAR = "没有选项的请求只收明确的答复：请直接回“可以”或“不行”（有几条待答时带上短号），或在 evoLoop 里答。";
 
-function settle(target: GroupAnswerCandidate, part: string): GroupAnswerMatch | { answer: string } {
+const NOT_CLEAR = "没有选项的请求只收整句就是“可以”“同意”“不行”这类词的答复，前后不能多一个字：请对方直接回“可以”或“不行”，或在 evoLoop 里答。";
+
+/** What a body answers to one request: its option, its yes or no word as written, or why not. */
+function settle(target: GroupAnswerCandidate, body: string): GroupAnswerMatch | { answer: string } {
+  if (!body) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
   if (target.options.length) {
-    const option = optionOf(part, target.options);
-    if (option !== null) return { answer: option };
-    // Yes or no maps only onto a request whose two options are themselves a clear yes and a clear no.
-    const sides = target.options.length === 2 ? target.options.map(clearAnswer) : [];
-    const said = part ? clearAnswer(part) : null;
-    if (said && sides.includes("yes") && sides.includes("no")) return { answer: target.options[sides.indexOf(said)]! };
-    return { kind: "refuse", code: part ? "ANSWER_NOT_AN_OPTION" : "NO_ANSWER_TEXT",
-      message: part ? `「${cut(part, 20)}」不是这条请求的选项：要回选项的字母（A 是第一个）或选项原文。` : "这条消息没有答案，只有短号。" };
+    if (LETTER.test(body)) {
+      const option = target.options[body.toUpperCase().charCodeAt(0) - 65];
+      if (option !== undefined) return { answer: option };
+    } else if (target.options.includes(body)) return { answer: body };
+    return { kind: "refuse", code: "ANSWER_NOT_AN_OPTION", message: `「${cut(body, 20)}」不是这条请求的选项：要回选项的字母（A 是第一个）或选项原文，一字不差。` };
   }
-  if (!part) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
-  if (letterIndex(part) !== null)
-    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${part}」这样的单个字母不算答复（Y、N 也一样）：请对方直接回“可以”或“不行”。` };
-  if (!clearAnswer(part)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
-  return { answer: Array.from(part).slice(0, 4000).join("") };
+  if (LETTER.test(body))
+    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${body}」这样的单个字母不算答复（Y、N 也一样）：请对方直接回“可以”或“不行”。` };
+  if (!yesOrNo(body)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
+  return { answer: body };
 }
 
 /**
  * What one group message answers. `candidates` are the speaker's open requests (created before the message, when its time is known);
  * `pending` is the 是指哪一条 still waiting in this group for this speaker; `requestRef` is what the recorder said it answers, checked, never used
- * to break a tie; `others` are the project's other request ids a token of the text names; `shown` are the candidates whose short id this group
- * was sent by the service's own records before the message; `timeKnown` is false when the message carries no time of its own.
+ * to break a tie; `shown` are the candidates whose short id this group was sent by the service's own records before the message; `timeKnown`
+ * is false when the message carries no time of its own. A refusal of a message that tried to answer carries the hint for the group; a question
+ * carries none and is refused as QUESTION_NOT_ANSWER.
  */
 export function matchGroupAnswer(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null;
-  others?: readonly string[]; shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
+  shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
+  const match = matchPieces(input);
+  if (match.kind !== "refuse" || !["NOT_AN_ANSWER", "ANSWER_NOT_AN_OPTION", "LETTER_WITHOUT_OPTIONS"].includes(match.code)) return match;
+  if (looksLikeQuestion(input.text)) return { kind: "refuse", code: "QUESTION_NOT_ANSWER", message: "这是一句问话，不是答复：等对方答了再报。" };
+  return input.candidates.length ? { ...match, hint: answerHint(input.candidates) } : match;
+}
+
+function matchPieces(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null;
+  shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
   const { candidates, pending } = input;
-  if (asksBack(input.text)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: "这是一句问话，不是答复：请按问题回答，再报这条。" };
   const ref = input.requestRef === undefined || input.requestRef === null ? null : compact(input.requestRef.trim());
   if (ref !== null && !/^[0-9a-f]{8,32}$/u.test(ref)) return { kind: "refuse", code: "INVALID_REQUEST_REF", message: "--request 要写短号（8 位以上十六进制）或完整的请求编号。" };
-  const { named, rest, unknown } = namedRequests(input.text, candidates, input.others ?? []);
-  const part = answerPart(rest);
-  if (unknown)
-    return { kind: "refuse", code: "NAMED_REQUEST_NOT_OPEN", message: "消息里的短号不是这个人现在待答的请求（已答、已撤回、过期，或问的是别人）。" };
+  const pieces = messagePieces(input.text);
+  if (!pieces) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
+  const { id, body } = pieces;
   const clarify = (among: readonly GroupAnswerCandidate[]): GroupAnswerMatch => {
-    if (!part) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
+    if (!body) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
     // Words that answer none of them are refused at once: nobody is asked which one an unclear reply meant.
-    if (!among.some(candidate => !("kind" in settle(candidate, part)))) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
-    return { kind: "clarify", candidateIds: among.map(candidate => candidate.id), answerText: part, question: clarificationQuestion(among) };
+    const answering = among.map(candidate => settle(candidate, body));
+    if (!answering.some(result => !("kind" in result))) return answering.find(result => "kind" in result) as GroupAnswerMatch;
+    return { kind: "clarify", candidateIds: among.map(candidate => candidate.id), answerText: body, question: clarificationQuestion(among) };
   };
-  let target: GroupAnswerCandidate | null = null, resolves: PendingClarification | null = null, answerText = part;
-  if (named.length > 1) return clarify(candidates.filter(candidate => named.includes(candidate.id)));
-  if (named.length === 1) {
-    target = candidates.find(candidate => candidate.id === named[0])!;
+  let target: GroupAnswerCandidate | null = null, resolves: PendingClarification | null = null, answerText = body;
+  if (id !== null) {
+    const named = candidates.filter(candidate => compact(candidate.id).startsWith(id));
+    if (!named.length) return { kind: "refuse", code: "NAMED_REQUEST_NOT_OPEN", message: "消息里的短号不是这个人现在待答的请求（已答、已撤回、过期，或问的是别人）。" };
+    if (named.length > 1) return clarify(named);
+    target = named[0]!;
     // A reply to the question: the short id alone takes the answer that was waiting, only when one answer waits; with its own answer, that counts.
     if (pending && pending.candidateIds.includes(target.id)) {
       resolves = pending;
-      if (!part) {
+      if (!body) {
         if (pending.answerTexts.length !== 1)
           return { kind: "refuse", code: "PENDING_ANSWERS_DIFFER", message: "这个人等着的答复不止一种：请回“短号 + 答案”，例如“" + shortIds(candidates.map(c => c.id)).get(target.id) + " A”。" };
         answerText = pending.answerTexts[0]!;

@@ -262,9 +262,9 @@ export function isSinglePage(output: string): boolean {
 
 /** Everything the observer needs from one Turn's items. */
 /**
- * `conversationId` is the group's own conversation (message_group.conversation_id): a read that names another conversation with `--id` is not
- * this group's, so its messages are left out (wx-cli cursors count per conversation, so its cursor 80 is not this group's 80); a message is
- * verified only when read by a plain read of exactly this conversation. Without it nothing is verified.
+ * `conversationId` is the group's own conversation (message_group.conversation_id): only a read naming it with `--id`, once, is this group's;
+ * any other read's messages are left out (wx-cli cursors count per conversation, so another conversation's cursor 80 is not this group's 80).
+ * A message is verified only when read by a plain read of exactly this conversation. Without it everything is kept and nothing is verified.
  */
 export function recognizeTurn(items: readonly unknown[], recognizers: readonly PlatformRecognizer[], wechat?: WechatCommands, conversationId?: string | null): TurnFacts {
   const commands = items.map(commandOf).filter((record): record is CommandRecord => record !== null);
@@ -278,9 +278,10 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
     // The first read that showed a message is when it was read.
     // Any read the configured pattern sees counts as a read; only a plain one whose whole output is one page is verified.
     const target = read && (read.test(record.command) || read.test(unwrapShell(record.command))) ? readTarget(record.command) : undefined;
-    // A read that names another conversation, clearly, is not this group's: its messages are left out. One that names it unclearly is kept,
-    // but never verified.
-    if (target !== undefined && !(conversationId && target.clear && target.id !== null && target.id !== conversationId)) {
+    // With the group's conversation known, only a read of `--id <this conversation>`, named once and plainly, is this group's read: any other
+    // (another --id, --chat alone, no option, a repeated or abbreviated one) stores nothing under this group. Without it (an older Turn record),
+    // every read is kept and none is verified.
+    if (target !== undefined && (!conversationId || (target.clear && target.id === conversationId))) {
       const verified = !!conversationId && target.clear && target.id === conversationId && isPlainReadCommand(record.command) && isSinglePage(record.output);
       for (const event of incomingEvents(record.output)) {
         const seen = incoming.get(event.cursor);

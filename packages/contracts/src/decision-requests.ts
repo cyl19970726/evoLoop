@@ -192,7 +192,8 @@ export type GroupAnswerEvidence = { kind: "incoming"; cursor: string } | { kind:
 /**
  * One submission of 群里作答: a group message pointed at as an answer, and what the service made of it. `waiting`: the message is not in the
  * group's records yet; `answered`: it closed `requestId`; `clarify`: it fits several requests (`candidates`) and waits for the reply to one
- * 是指哪一条 question (`question` is that question when this submission asked it; `askedIn` names the submission that did); `resolved`: a reply
+ * 是指哪一条 question (`question` is that question when this submission asked it; `askedIn` names the submission that did; on a refusal,
+ * `question` is the one hint for the group, when one is due); `resolved`: a reply
  * settled it; `lapsed`: the question went unanswered for a day, or every request it listed closed; `refused`: it answers nothing (`refusal`).
  */
 export interface DecisionGroupAnswer {

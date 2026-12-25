@@ -56,6 +56,7 @@ CREATE TABLE decision_group_answer (
   answer text CHECK (answer IS NULL OR length(answer) <= 4000),
   candidates uuid[] NOT NULL DEFAULT '{}',
   answer_text text CHECK (answer_text IS NULL OR length(answer_text) <= 4000),
+  -- The one line to send to the group: the 是指哪一条 question of a clarify that asked it, or the hint of a refusal (at most one a day per person and request).
   question text CHECK (question IS NULL OR length(question) <= 2000),
   asked_in uuid,
   resolved_by uuid,
