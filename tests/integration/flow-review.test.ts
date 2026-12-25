@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
 import { communicationRule } from "@evoloop/core";
 import { flowProject } from "./flow-fixture.js";
 
@@ -15,9 +16,9 @@ const reviewOnNomination = (text: string) => text
   .replace("to: [check, check-2]", "to: [check]")
   .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict");
 
-async function reviewProject(t: Parameters<typeof flowProject>[0]) {
+async function reviewProject(t: Parameters<typeof flowProject>[0], patchFlow = reviewOnNomination) {
   const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
-    patchFlow: reviewOnNomination });
+    patchFlow });
   /** What the Leader's `要求架构审核` message does: one nomination row, which also posts the message to architecture. */
   const nominate = async (taskId: string, pr = 7) => {
     const task = await p.task(taskId);
@@ -199,10 +200,22 @@ test("the same commit delivered again after 要改 is not reviewed again: it goe
     [p.projectId, taskId])).rows.map(r => r.rework_delivery_id);
   assert.deepEqual(reworks.sort(), [first.deliveryId, again.deliveryId].sort(), "the 要改 goes back to the author for the new Delivery too");
   await p.observe("check", taskId, again.deliveryId, "used");
+  // Its author confirmed the rework before this Delivery; that it came back again waits in the line.
+  assert.deepEqual((await readLeaderWorkTask(p.pool, p.projectId, taskId))?.assignment?.notice, { state: "none", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
   assert.match(((await p.close(taskId, again.deliveryId)) as { message: string }).message, /review \(要改/);
   // A new commit is reviewed again.
   const fixed = await p.reworkDelivery(taskId, "impl");
   assert.deepEqual(await p.checks(fixed.deliveryId), ["check", "review"]);
+
+  // What the assignment says of it: the check step's use does not undo what the review step said.
+  const notice = async () => (await readLeaderWorkTask(p.pool, p.projectId, taskId))?.assignment?.notice;
+  assert.equal((await notice())?.state, "confirmed", "delivered anew");
+  await p.verdict(taskId, fixed.deliveryId, "changes");
+  await p.observe("check", taskId, fixed.deliveryId, "used");
+  assert.deepEqual(await notice(), { state: "none", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
+  const entry = (await p.uow.read(p.projectId, reader => reader.sessionLines!.getLiveSessionLineEntryForTask(taskId)))!;
+  await p.apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Not now" }, p.lineDispatcher);
+  assert.deepEqual(await notice(), { state: "none", by: null, messageId: null, reason: "交付被退回了，没有自动通知的记录，可能有人手工说过" });
 });
 
 test("the same commit delivered again while it waits for 要使用者定 tells the Leader again", async t => {
