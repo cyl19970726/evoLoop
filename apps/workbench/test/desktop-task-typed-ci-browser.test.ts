@@ -1,5 +1,5 @@
 // Words typed on a Task's page and not sent, whatever takes their box away; and what else was found trying that page. See desktop-pages-harness.ts.
-// Run as part of desktop-task-ci-browser.test.ts, which imports it: the desktop client keeps one long file to each group of CI.
+// A file of its own beside desktop-task-ci-browser.test.ts: together they ran past the time one file is given in CI.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { taskOpinionReason } from "@evoloop/contracts";
@@ -389,7 +389,8 @@ test("there is a box for how it served only where the service would take it", { 
     const { page } = await open(t, dist, scene(task, {}, revisions));
     await toTask(page);
     const main = page.locator("main");
-    if (records) await main.getByRole("list", { name: "用过的记录" }).getByText("对得上").waitFor({ timeout: 5_000 });
+    // Said to serve, the page says so in one line; the card is among the records.
+    if (records) await main.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
     assert.equal(await main.getByRole("textbox", { name: "用的时候看到了什么" }).count(), there);
     assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), there);
   });

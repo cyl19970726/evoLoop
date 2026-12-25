@@ -556,7 +556,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
   });
 
   await t.test("today: more than three answered today are folded, and do not push the work down", async t => {
-    const said = Array.from({ length: 5 }, (_, n) => ({ id: uuid(600 + n), title: `定过的第 ${n + 1} 件`, answer: "要", at: new Date().toISOString(), state: "answered", sessionId }));
+    // One time for all: they are listed newest first, and a millisecond between two of them would change which three are shown.
+    const when = new Date().toISOString(), said = Array.from({ length: 5 }, (_, n) => ({ id: uuid(600 + n), title: `定过的第 ${n + 1} 件`, answer: "要", at: when, state: "answered", sessionId }));
     const { page } = await open(t, dist, { chat: chatOf([], []), resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: said, recentlyExpired: [] }) } });
     await toToday(page);
     const block = page.getByRole("region", { name: "今天定过的" });
@@ -1136,6 +1137,29 @@ test("an agent's page opens its right half: what it changed and what it serves",
     await page.getByText("改好了").waitFor({ timeout: 5_000 });
     assert.equal(await named("src/money.js").count(), 0);
     assert.equal(await named("money.js:12").count(), 0);
+  });
+
+  await t.test("a name that can be pressed looks it; a step of one file opens the changes from the name and unfolds from anywhere else", async t => {
+    const edit = { ...step(1), name: "Edit", summary: "Changed", preview: "1 个文件 · money.js", detailAvailable: false, changeTotals: { files: 1, added: 1, removed: 0 },
+      files: [{ path: "src/money.js", kind: "update", added: 1, removed: 0 }] };
+    const answer = { ...said, id: "b", nativeItemId: "b", body: "改好了 `src/money.js`，`nothing.js` 没动。" };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), edit, answer], [turn()]), resources, sceneReads });
+    const main = page.locator("main"), inAnswer = main.getByRole("button", { name: "src/money.js", exact: true });
+    await inAnswer.waitFor({ timeout: 5_000 });
+    const color = (name: string) => main.locator("code").filter({ hasText: name }).evaluate((element: Element) => getComputedStyle(element).color);
+    assert.notEqual(await color("src/money.js"), await color("nothing.js"));
+    assert.equal(await inAnswer.locator("svg").count(), 1);
+
+    await page.getByRole("button", { name: /改了 1 个文件/ }).click();
+    const row = main.getByRole("button", { name: "完成：改 1 个文件" }), name = main.getByRole("button", { name: "money.js", exact: true });
+    await name.click();
+    await side(page).getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await row.getAttribute("aria-expanded"), "false");
+    await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await row.click();
+    assert.equal(await row.getAttribute("aria-expanded"), "true");
+    await main.getByRole("listitem").getByRole("button", { name: /src\/money\.js/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await side(page).count(), 0);
   });
 
   await t.test("another agent and back: the right half is as it was left, and each has its own", async t => {

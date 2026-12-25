@@ -2,7 +2,7 @@
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
 import { useContext, useEffect, useState, type ReactNode, useMemo } from "react";
-import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
+import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
@@ -12,7 +12,7 @@ import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
-import { Markdown } from "./Markdown";
+import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
@@ -112,7 +112,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
-  if (entry.body === ownSessionPullRequestText) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
+  if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})} below={below}>
       <Said text={entry.body} />
@@ -189,23 +189,41 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
     if (!row.open && step.kind === "tool" && !files?.length && !row.detail) readDetail(row.sessionKey, step);
     toggle(row.id);
   };
-  const line = (
+  const trail = (
     <>
-      <span aria-hidden="true" className="flex w-4 flex-none justify-center">{state.node}</span>
-      <span className="sr-only">{state.word}：</span>
-      <span className="flex-none text-muted-foreground">{stepVerbs[kind]}</span>
-      <span className={`min-w-0 flex-1 truncate ${thought ? "text-text-secondary" : "font-mono text-foreground"}`}>{stepTarget(step)}</span>
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
       {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
       {openable ? <ChevronRight size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-3 flex-none" />}
     </>
   );
+  const line = (
+    <>
+      <span aria-hidden="true" className="flex w-4 flex-none justify-center">{state.node}</span>
+      <span className="sr-only">{state.word}：</span>
+      <span className="flex-none text-muted-foreground">{stepVerbs[kind]}</span>
+      <span className={`min-w-0 flex-1 truncate ${thought ? "text-text-secondary" : "font-mono text-foreground"}`}>{stepTarget(step)}</span>
+      {trail}
+    </>
+  );
+  // A step of one file, where it can be opened: its name is pressed for itself, and anywhere else on the line unfolds the step.
+  const only = openFile && files?.length === 1 && files[0]!.path ? files[0]! : null, path = only && (only.movedTo ?? only.path!);
   return (
     <div className={`ml-[7px] border-l border-border pl-3 ${row.last ? "mb-1.5" : ""}`}>
-      {openable
-        ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
-        : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
+      {path
+        // Side by side, never a button in a button: the one that unfolds lies under the line, and only the name is above it.
+        ? <div className="relative flex h-8 items-center gap-2.5 rounded-md px-2 text-label hover:bg-selected">
+          <button type="button" aria-expanded={row.open} aria-label={`${state.word}：${stepVerbs[kind]} 1 个文件`} onClick={onToggle} className="absolute inset-0 rounded-md" />
+          <span aria-hidden="true" className="pointer-events-none relative flex w-4 flex-none justify-center">{state.node}</span>
+          <span aria-hidden="true" className="pointer-events-none relative flex-none text-muted-foreground">{stepVerbs[kind]}</span>
+          <span className="pointer-events-none relative min-w-0 flex-1 truncate">
+            <FileButton onClick={() => openFile!(path)} className="pointer-events-auto font-mono">{path.slice(path.lastIndexOf("/") + 1)}</FileButton>
+          </span>
+          <span className="pointer-events-none relative flex flex-none items-center gap-2.5">{trail}</span>
+        </div>
+        : openable
+          ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
+          : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
       {row.open && <div className="appear pb-2 pl-[30px] pr-2">
         {thought ? <div className="text-label leading-[1.7] text-text-secondary"><Markdown source={step.body} /></div>
           : files?.length ? <ul className="overflow-hidden rounded-lg border border-border">
