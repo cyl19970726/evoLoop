@@ -1,6 +1,6 @@
 // The command is run for real against a small repository of the test's own: real git, npm and processes; `gh`, the build and the stand are made up.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -142,6 +142,26 @@ test("with its desktop client: in this version's shell, with data of its own, en
   await assert.rejects(broken.up({ desktop: true }), /“打包客户端”没做成/); await nothingLeft(broken);
   const shut = fixture(); shut.mode("client", "fail"); await assert.rejects(shut.up({ desktop: true }), /“起客户端”没做成（退出码 3）/); await nothingLeft(shut);
   assert.match(readFileSync(shut.at("w/try-pr-last.log"), "utf8"), /no window/);
+});
+
+test("in the shell nobody agrees to anything or is disturbed, and a client whose data is not this trial's own is ended", () => {
+  const dir = mkdtempSync("/tmp/tp-"), at = name => join(dir, name), shell = fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell/main.cjs", import.meta.url));
+  try {
+    writeFileSync(at("electron.cjs"), `const paths = {}, app = { setActivationPolicy() {}, dock: {}, focus() { throw new Error("focus"); }, setPath: (name, to) => { paths[name] = to; }, getPath: name => paths[name] };
+      const outside = () => { throw new Error("left the window"); }; class Notification { constructor(said) { Object.assign(this, said); } show() { outside(); } } class BrowserWindow { static getAllWindows() { return []; } focus() { outside(); } }
+      const electron = { app, BrowserWindow, Notification, shell: { openExternal: outside }, dialog: { showMessageBox: outside, showMessageBoxSync: outside, showErrorBox: outside, showOpenDialog: outside, showSaveDialog: outside } };
+      const module_ = require("node:module"), load = module_._load; module_._load = (name, ...rest) => name === "electron" ? electron : load(name, ...rest);`);
+    const run = (name, code) => { writeFileSync(at(name), code); return spawnSync(process.execPath, ["-r", at("electron.cjs"), shell], { env: { PATH: process.env.PATH, EVOLOOP_SHELL_APP: at(name), EVOLOOP_SHELL_DIR: dir }, encoding: "utf8" }); };
+    const asked = run("asks.cjs", `const { app, BrowserWindow, dialog, Notification, shell } = require("electron"); (async () => {
+      const window = new BrowserWindow(); app.focus(); window.focus(); new Notification({ title: "Done", body: "it is" }).show(); await shell.openExternal("https://example.com/"); dialog.showErrorBox("Broken", "badly");
+      console.log(JSON.stringify([await dialog.showMessageBox(window, { message: "Delete?", buttons: ["Delete", "Keep"], cancelId: 1 }), await dialog.showMessageBox({ message: "Delete?", buttons: ["Delete"] }),
+        dialog.showMessageBoxSync({ message: "Quit?", cancelId: 2 }), await dialog.showOpenDialog({}), await dialog.showSaveDialog(window, {})])); })();`);
+    assert.equal(asked.status, 0, asked.stderr);
+    assert.deepEqual(JSON.parse(asked.stdout), [{ response: 1, checkboxChecked: false }, { response: -1, checkboxChecked: false }, 2, { canceled: true, filePaths: [] }, { canceled: true, filePath: "" }]);
+    const said = readFileSync(at("outside.log"), "utf8"); for (const one of ["notification Done: it is", "open outside https://example.com/", "error box Broken: badly", "Delete?", "Quit?"]) assert.ok(said.includes(one), said);
+    const theirs = run("theirs.cjs", `require("electron").app.setPath("userData", "/tmp/somebody-elses"); setTimeout(() => console.log("went on"), 20);`);
+    assert.equal(theirs.status, 1); assert.equal(theirs.stdout, ""); assert.match(theirs.stderr, /not this trial's/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a step that fails clears up first: the code, the dependencies, the build, the database, the service, an address that does not answer", async () => {

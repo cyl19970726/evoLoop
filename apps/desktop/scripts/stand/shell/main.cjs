@@ -5,8 +5,8 @@
 // In EVOLOOP_SHELL_DIR: `outside.log` says what would have left the window; `views.json` where each layer lies and whether it shows, five times a
 // second (a page put on top is not on a screenshot of the page below); "1200 800" written into `size` resizes the window.
 const { app, BrowserWindow, dialog, Notification, shell } = require("electron");
-const { appendFileSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { appendFileSync, readFileSync, realpathSync, renameSync, writeFileSync } = require("node:fs");
+const { join, sep } = require("node:path");
 
 const at = name => join(process.env.EVOLOOP_SHELL_DIR, name), log = (what, detail = "") => appendFileSync(at("outside.log"), `${new Date().toISOString()} ${what} ${detail}\n`);
 
@@ -42,4 +42,9 @@ setInterval(() => {
   writeFileSync(at("views.json.new"), JSON.stringify({ size: window.getContentSize(), views }, null, 1)); renameSync(at("views.json.new"), at("views.json"));
 }, 200).unref();
 
+// The client of whoever sits here may be open. It names itself as it is loaded and touches its data only once ready: in between, this one leaves
+// unless its data is its own.
+const own = realpathSync(process.env.EVOLOOP_SHELL_DIR) + sep;
+app.setPath("userData", join(own, "data"));
 require(process.env.EVOLOOP_SHELL_APP);
+if (!app.getPath("userData").startsWith(own)) { console.error(`the client would use ${app.getPath("userData")}, which is not this trial's`); process.exit(1); }
