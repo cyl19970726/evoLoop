@@ -1248,6 +1248,8 @@ test("the Task page: while it waits for the person, what they read changes only 
   const redelivered = (more: Record<string, unknown> = {}) => read(made({ deliveries: [delivery, again], ...more }));
   const anew = (page: any) => page.getByRole("button", { name: "看现在的" });
   const head = (page: any, words: string) => page.getByRole("status").filter({ hasText: words });
+  /** What the head says of what is there now, beside the button. */
+  const offered = (page: any, words: string) => head(page, words).filter({ has: anew(page) });
   const right = (page: any) => page.getByRole("tabpanel", { name: "说明" });
   const hand = (page: any) => page.getByRole("button", { name: "看完了，没问题" });
   /** The name of what was handed in, on the right side; the tab is put back. */
@@ -1276,7 +1278,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await down(page);
     await push(page, resource, redelivered());
     await anew(page).waitFor({ timeout: 5_000 });
-    await head(page, "又交了一版").waitFor({ timeout: 5_000 });
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
     assert.equal(await scrolled(page), 200, "what is being read does not move");
     assert.equal(await page.getByRole("button", { name: "重看第 1 处" }).count(), 1, "what was marked stays");
     assert.equal(await hand(page).isDisabled(), true);
@@ -1297,7 +1299,8 @@ test("the Task page: while it waits for the person, what they read changes only 
     assert.equal(await scrolled(page), 0, "read from the top");
     assert.equal(await handedName(page), "repo:docs/export-again.md");
     assert.equal((await commands(sent)).length, 0);
-    // Handed in of the new one: what was void is over.
+    // Handed in of the new one: what was void is over. A panel that has just come up takes no press for a moment.
+    await stood(page);
     await see(page);
     await hand(page).click();
     await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
@@ -1322,10 +1325,10 @@ test("the Task page: while it waits for the person, what they read changes only 
     await page.mouse.move(2, 2);
     const sentBack = [saw("failed", "someone", 5)];
     await push(page, resource, read(made({ observations: sentBack })));
-    await head(page, "这件任务往下走了").waitFor({ timeout: 5_000 });
+    await offered(page, "这件任务往下走了").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("region", { name: "请你看" }).count(), 1);
     await push(page, resource, redelivered({ observations: sentBack }));
-    await head(page, "又交了一版").waitFor({ timeout: 5_000 });
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
     assert.equal(await handedName(page), "repo:docs/export.md");
     await anew(page).click();
     await anew(page).waitFor({ state: "detached", timeout: 5_000 });
@@ -1360,7 +1363,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await see(page);
     await push(page, resource, read(made({ task: { ...state, currentRevisionId: "rev2", version: 5, content: "改过的话。" },
       revision: { ...revision, id: "rev2", content: "改过的话。", createdAt: at(8) } })));
-    await head(page, "任务改过了").waitFor({ timeout: 5_000 });
+    await offered(page, "任务改过了").waitFor({ timeout: 5_000 });
     assert.equal(await hand(page).isDisabled(), true);
     await page.getByRole("region", { name: "请你看" }).getByText("任务改过了，先看现在的").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByText("改过的话。").count(), 0);
@@ -1385,7 +1388,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await toTask(page);
     await page.getByRole("region", { name: "真用下来" }).waitFor({ timeout: 5_000 });
     await push(page, resource, redelivered({ observations: [saw("used", "owner", 4)] }));
-    await head(page, "又交了一版").waitFor({ timeout: 5_000 });
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "好用", exact: true }).isDisabled(), true);
     await page.getByRole("region", { name: "真用下来" }).getByText("又交了一版，先看现在的").waitFor({ timeout: 5_000 });
     await anew(page).click();
@@ -1402,7 +1405,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await box.fill("放右上角");
     await stood(page);
     await push(page, resource, read(asking({ deliveries: [delivery, again] })));
-    await head(page, "又交了一版").waitFor({ timeout: 5_000 });
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
     await box.fill("放右上角，别挡住表头");
     assert.equal(await page.getByRole("button", { name: "发给它" }).isDisabled(), true);
     await anew(page).click();
