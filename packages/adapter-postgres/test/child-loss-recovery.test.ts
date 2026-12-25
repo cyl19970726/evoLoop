@@ -559,6 +559,40 @@ test("a message sent again after a service without room is a new attempt: a late
   assert.deepEqual(page.posts, []);
 });
 
+test("an alert of a loss whose message is later sent again ends as closed for another reason, promising no alert the view will not open", async () => {
+  await settleOthers();
+  const s = await newSession();
+  const original = await queueMessage(s, `original work ${randomUUID()}`);
+  await messagePump.tick();
+  const first = (await messageService.detail(p, original)).processing!;
+  const loss = childLoss("protocol_error");
+  await loss.seen(); await loss.exited();
+  const ops = alerts({ childLossMinAgeMs: 0 });
+  await ops.tick();
+  const inFlight = `child-loss:${s}:${original}:in-flight`;
+  assert.ok((await opsAlert(inFlight))?.open_delivered_at, "told while the first attempt was in flight");
+  await messageService.settle(p, original, { id: first.nativeTurnId!, status: "failed", completedAtUtc: clock.now(),
+    error: turnFailure({ message: "You’ve hit your usage limit. Codex is at capacity, please try again later.", codexErrorInfo: "usageLimitExceeded" }, new Date()) }, null);
+  const firstTurn = turns.get(first.nativeTurnId!)!;
+  firstTurn.status = "failed"; firstTurn.completedAtUtc = clock.now();
+  const waiting = await messageService.get(p, original);
+  const later = new SessionMessagePump({ service: messageService, runtime: () => fakeRuntime as never, projects: async () => [p], canStart: async () => true, canWrite: () => true,
+    pollIntervalMs: 1000, now: () => Date.parse(waiting.retryAt!) + 1, onError: error => pumpErrors.push(error) });
+  await later.tick();
+  const second = (await messageService.detail(p, original)).processing!;
+  const turn = turns.get(second.nativeTurnId!)!;
+  turn.status = "interrupted"; turn.completedAtUtc = clock.now();
+  await messageService.settle(p, original, { id: turn.id, status: "interrupted", completedAtUtc: turn.completedAtUtc }, null);
+  assert.equal((await gate(s)).phase, "blocked");
+  await ops.tick();
+  assert.equal((await opsAlert(inFlight))?.state, "resolved");
+  const ended = ops.sent.find(m => m.key === inFlight && m.event === "resolved")?.text ?? "";
+  assert.match(ended, /别的原因/);
+  assert.doesNotMatch(ended, /另发一条告警/);
+  assert.equal((await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND kind='child_loss_block' AND subject=$2", [p, s])).rows.length, 1,
+    "no alert for the later attempt");
+});
+
 test("with an outlet, a gate the system would have opened but now cannot waits for the on-call alert instead of going to the old channel at once", async () => {
   const { s } = await interruptedByLoss("stdout_closed");
   // While the system's own resume is due the gate is in the view; then the model settings become unconfirmed and it drops out.

@@ -173,7 +173,11 @@ export async function resolveChildLossBlockAlert(db: Queryable, value: { project
 export async function endedChildLossBlockAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; details: Record<string, unknown>;
   actorId: string | null; reason: string | null; endedBy: "closed" | "reclosed" | "other_cause" | "released"; gateClosedAt: string | null }>> {
   const rows = (await db.query(`SELECT o.alert_key,o.details,s.state AS session_state,d.actor_id,d.reason,CASE WHEN g.phase='blocked' THEN g.blocked_since END AS gate_closed_at,
-      (g.phase='blocked' AND g.cause_id::text=o.details->>'originalId') AS reclosed,(g.phase='blocked' AND g.cause_id::text IS DISTINCT FROM o.details->>'originalId') AS other_cause
+      (g.phase='blocked' AND g.cause_id::text=o.details->>'originalId' AND NOT EXISTS (SELECT 1 FROM session_message_processing n
+        WHERE n.project_id=o.project_id AND n.message_id::text=o.details->>'originalId' AND n.started_at > a.created_at)) AS reclosed,
+      -- Closed by something else, or by a later attempt of the same message (sent again after a service without room), which is not this loss.
+      (g.phase='blocked' AND (g.cause_id::text IS DISTINCT FROM o.details->>'originalId' OR EXISTS (SELECT 1 FROM session_message_processing n
+        WHERE n.project_id=o.project_id AND n.message_id::text=o.details->>'originalId' AND n.started_at > a.created_at))) AS other_cause
     FROM ops_alert o
     LEFT JOIN runtime_session s ON s.project_id=o.project_id AND s.session_id::text=o.subject
     LEFT JOIN session_recovery_gate g ON g.project_id=o.project_id AND g.session_id::text=o.subject
