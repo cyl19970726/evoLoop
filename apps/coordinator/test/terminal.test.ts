@@ -10,7 +10,7 @@ import type { TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import { checkUpgrade, type GateDeps } from "../src/terminal/gate.ts";
 import { TerminalManager, REPLAY_BYTES, type Attachment, type ManagerDeps } from "../src/terminal/manager.ts";
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess } from "../src/terminal/pty.ts";
-import { inside, terminalProcesses, type ProcessFact } from "../src/terminal/processes.ts";
+import { endProcesses, inside, KILL_WAIT_MS, terminalProcesses, type ProcessFact } from "../src/terminal/processes.ts";
 import { checkPort, type PortDeps } from "../src/terminal/tunnel.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000001", sessionId = "20000000-0000-4000-8000-000000000001", token = "o".repeat(32);
@@ -110,6 +110,31 @@ test("Linux's ps may show a start up to 2 s early: the shell inside is still fou
     { pid: 16, ppid: 1, startedAt: "2026-12-24T09:59:58.000Z", tty: "pts/3" },    // a job whose shell has exited: only its device still says whose it is
   ];
   assert.deepEqual(terminalProcesses(all, { pid: 10, startedAt: "2026-12-24T09:59:58.000Z" }, "pts/3", "2026-12-24T10:00:00.000Z").map(p => p.pid).sort(), [10, 11, 12, 16]);
+});
+
+// A stand-in process list for endProcesses: a program that ignores SIGHUP and is still listed for `checksAfterKill` checks after SIGKILL.
+function stubborn(checksAfterKill: number) {
+  const me = { pid: 4242, ppid: 1, startedAt: "2026-12-24T10:00:00.000Z", tty: null }, signals: string[] = [];
+  let killed = false, afterKill = 0;
+  const list = async (): Promise<ProcessFact[]> => { if (!killed) return [me]; afterKill++; return afterKill <= checksAfterKill ? [me] : []; };
+  const signal = (pid: number, name: NodeJS.Signals) => { assert.equal(pid, me.pid); signals.push(name); if (name === "SIGKILL") killed = true; };
+  return { me, signals, list, signal, checks: () => afterKill };
+}
+
+test("ending: after SIGKILL, done only once the process is no longer listed (gone at the second check here)", async () => {
+  const s = stubborn(1);
+  assert.equal(await endProcesses([s.me], 150, s.list, s.signal), 1, "the count is how many were asked for");
+  assert.deepEqual(s.signals, ["SIGHUP", "SIGKILL"]);
+  assert.equal(s.checks(), 2, "checked again after SIGKILL until it was gone");
+});
+
+test("ending: a process still listed 2 s after SIGKILL is not taken for ended; the call fails and names it", async () => {
+  const s = stubborn(Infinity), at = Date.now();
+  let killedAt = 0;
+  const signal = (pid: number, name: NodeJS.Signals) => { s.signal(pid, name); if (name === "SIGKILL") killedAt = Date.now(); };
+  await assert.rejects(endProcesses([s.me], 150, s.list, signal), (error: Error) => error.message.includes(`${s.me.pid}@${s.me.startedAt}`));
+  const waited = Date.now() - killedAt;
+  assert.ok(waited >= KILL_WAIT_MS && waited < KILL_WAIT_MS + 1000, `waited ${waited} ms after SIGKILL, ${Date.now() - at} ms in all`);
 });
 
 // A stand-in pseudo-terminal and store.

@@ -166,18 +166,28 @@ export function leftByExitedShell(all: ProcessFact[], shell: { pid: number; star
   return all.filter(p => Date.parse(p.startedAt) >= since && Date.parse(p.startedAt) <= until && linked(p));
 }
 
+/** How long to wait, after SIGKILL, for the processes to be gone (the signal is only sent; the system takes them down after). */
+export const KILL_WAIT_MS = 2000;
 /**
  * End processes: SIGHUP to each (a shell passes it to its jobs), then, after `graceMs`, SIGKILL to those still there, each checked again by
- * its start time first, so a pid reused meanwhile is never killed.
+ * its start time first, so a pid reused meanwhile is never killed. Returns only once none is there any more (checked the same way), so what
+ * comes next (the working directory touched, "done" told) is after them; any still there `KILL_WAIT_MS` after SIGKILL is not taken for
+ * ended: the call fails, naming them. The count is how many were asked for.
  */
-export async function endProcesses(targets: Array<{ pid: number; startedAt: string }>, graceMs = 3000, list: () => Promise<ProcessFact[]> = () => listProcesses()): Promise<number> {
-  const send = (pid: number, signal: NodeJS.Signals) => { try { process.kill(pid, signal); return true; } catch { return false; } };
+export async function endProcesses(targets: Array<{ pid: number; startedAt: string }>, graceMs = 3000, list: () => Promise<ProcessFact[]> = () => listProcesses(),
+  signal: (pid: number, signal: NodeJS.Signals) => void = (pid, signal) => { process.kill(pid, signal); }): Promise<number> {
+  const send = (pid: number, name: NodeJS.Signals) => { try { signal(pid, name); return true; } catch { return false; } };
   const alive = async () => { const now = await list(); return targets.filter(t => now.some(p => p.pid === t.pid && sameStart(p.startedAt, t.startedAt))); };
+  const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
   let left = await alive();
   for (const t of left) send(t.pid, "SIGHUP");
   const until = Date.now() + graceMs;
-  while (left.length && Date.now() < until) { await new Promise(r => setTimeout(r, 100)); left = await alive(); }
+  while (left.length && Date.now() < until) { await pause(100); left = await alive(); }
+  if (!left.length) return targets.length;
   for (const t of left) send(t.pid, "SIGKILL");
+  const gone = Date.now() + KILL_WAIT_MS;
+  do { await pause(20); left = await alive(); } while (left.length && Date.now() < gone);
+  if (left.length) throw new Error(`still there ${KILL_WAIT_MS} ms after SIGKILL: ${left.map(t => `${t.pid}@${t.startedAt}`).join(", ")}`);
   return targets.length;
 }
 
