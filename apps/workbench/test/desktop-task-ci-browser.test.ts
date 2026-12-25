@@ -143,7 +143,8 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("handed in and nothing to try, that side does not stand empty: what was written is there", async t => {
-    const accepted = detail({ task: { ...detail().task, state: "done" },
+    const accepted = detail({ task: { ...detail().task, state: "done", currentRevisionId: "rev2" }, revision: { ...detail().revision, id: "rev2" },
+      closures: [{ id: uuid(800), deliveryId: uuid(302), actorId: "owner", createdAt: at(6), acceptanceEvidence: "看到了" }],
       deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
       observations: [{ id: uuid(600), deliveryId: uuid(302), observer: "owner", observerKind: "human", actorId: "owner", result: "used", reason: "三处都对得上", evidence: "逐处看的", createdAt: at(5) }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "someone", dueAt: at(50), where: "下一次对账" }, records: [] } } });
@@ -467,7 +468,8 @@ test("the Task page: a press held over a reading is done only if nothing it goes
   await t.test("not sent: the Task was closed, and its box goes with it; the words are told", async () => {
     const { page, sent, main, box, good } = await use();
     await overAReading(page, accepted, () => good.click());
-    await push(page, resource, read({ ...(accepted as object), task: { ...was.task, state: "done" } }));
+    await push(page, resource, read({ ...(accepted as object), task: { ...was.task, state: "done", currentRevisionId: "rev2" }, revision: { ...detail().revision, id: "rev2" },
+      closures: [{ id: uuid(800), deliveryId: delivery.id, actorId: "owner", createdAt: at(8), acceptanceEvidence: "看到了" }] }));
     await page.getByRole("alert").filter({ hasText: "任务已经关了" }).filter({ hasText: "对得上" }).waitFor({ timeout: 5_000 });
     await notSent(page, sent);
     assert.equal(await box.count(), 0);
@@ -641,7 +643,8 @@ test("the Task page: what only the person can do is said there, only on what is 
     await push(page, `resource:task:${other}`, { data: null, readAt: null, freshness: "failed", error: { code: "NOT_FOUND", message: "Task was not found" } });
     await until([current, started, served]);
     // Closed: nothing will offer these again, but for saying how it served.
-    await push(page, resource, read(detail({ deliveries: [delivery], task: { ...detail().task, state: "done" } })));
+    await push(page, resource, read(detail({ deliveries: [delivery], task: { ...detail().task, state: "done", currentRevisionId: "rev2" }, revision: { ...detail().revision, id: "rev2" },
+      closures: [{ id: uuid(800), deliveryId: delivery.id, actorId: "owner", createdAt: at(8), acceptanceEvidence: "看到了" }] })));
     await until([served]);
   });
 
@@ -1101,7 +1104,40 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     const { page } = await open(t, dist, waiting(closed, "handed_over", { closed: true }));
     await toTask(page);
     await tab(page, "验收 过了").waitFor({ timeout: 5_000 });
-    await page.getByRole("tab", { name: "交来的" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: "交来的" }).click();
+    await page.getByText("docs/export.md", { exact: false }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("reopened and not delivered again: none passed now, what was tried stays", async t => {
+    const again = task({ task: { ...state, currentRevisionId: "rev2" }, revision: { ...revision, id: "rev2" }, deliveries: [delivery],
+      observations: [tried(605, delivery.id, 4, "used", ["passed", "passed", "passed"])] });
+    const { page } = await open(t, dist, waiting(again));
+    await toTask(page);
+    await tab(page, "验收 0/3").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await (await table(page)).getByRole("columnheader").allInnerTexts(), ["要做到", "第 1 次"]);
+  });
+
+  await t.test("the check failed and nobody answered: the map's rework is not said as sent back", async t => {
+    const { page } = await open(t, dist, waiting(task({ deliveries: [{ ...delivery, technicalResult: "failed" }] }), "rework"));
+    await toTask(page);
+    await tab(page, "验收 0/3").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("written as entries: both sides, and what does not count said once", async t => {
+    const items = [{ how: "重放一遍", expect: "新版接住" }, { how: "连发 3 条", expect: "只叫一次" }];
+    const whole = items.map(item => `怎么试：${item.how}；应该看到：${item.expect}`);
+    // As the service writes the entries into the acceptance.
+    const text = `${whole.map((words, index) => `${index + 1}. ${words}`).join("\n")}\n\n什么不算过：只跑新版`;
+    const made = task({ revision: { ...revision, acceptance: text }, proposal: { ...proposal, acceptanceItems: items, notPass: "只跑新版" }, deliveries: [delivery],
+      observations: [tried(606, delivery.id, 4, "failed", [{ result: "passed", condition: whole[0] }, { result: "failed", condition: whole[1] }])] });
+    const { page } = await open(t, dist, waiting(made, "rework"));
+    await toTask(page);
+    const found = await table(page);
+    assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["怎么试", "应该看到", "结果"]);
+    assert.deepEqual(await marks(found), [["passed"], ["failed"]]);
+    const region = page.getByRole("region", { name: "说明和验收" });
+    await region.getByText("这些不算过").waitFor({ timeout: 5_000 });
+    assert.equal(await region.getByText("只跑新版").count(), 1);
   });
 
   await t.test("a Task that asks for an opinion is not ticked", async t => {
@@ -1109,6 +1145,7 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     await toTask(page);
     await tab(page, "验收 3").waitFor({ timeout: 5_000 });
     await page.getByRole("region", { name: "说明和验收" }).getByRole("tab", { name: "验收 3" }).click();
+    await page.getByText("由没参与改的人来试。").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("table", { name: "验收" }).count(), 0);
   });
 

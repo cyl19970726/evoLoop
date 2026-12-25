@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deliveryOf } from "../src/renderer/pages/task/model";
+import { deliveryOf, sentBackNow } from "../src/renderer/pages/task/model";
 import { resultsOf } from "../src/renderer/pages/task/results";
 
 const at = (hour: number) => `2026-01-01T${String(hour).padStart(2, "0")}:00:00.000Z`;
@@ -76,4 +76,19 @@ test("a closed Task still finds the delivery it was closed on", () => {
   // Not closed: as before, the delivery of the Task as it is written now.
   assert.equal(deliveryOf(facts({ revision: { id: "r2" }, closures: [{ id: "c1", deliveryId: "d1", createdAt: at(2) }] })), null);
   assert.equal(deliveryOf(facts())?.id, "d1");
+});
+
+test("recorded, but not condition by condition: no column says it was never tried", () => {
+  const plain = { deliveryId: "d1", observer: "me", createdAt: at(2), result: "used" };
+  assert.deepEqual(resultsOf(facts({ observations: [plain] }), conditions).columns, []);
+});
+
+test("sent back only when somebody answered so of this delivery", () => {
+  const used = (of: string, result: string, hour: number) => ({ deliveryId: of, result, createdAt: at(hour) });
+  // A check that failed, or a run that broke off, is nobody's answer.
+  assert.equal(sentBackNow(facts({ deliveries: [delivery("d1", 1, { technicalResult: "failed" })] })), false);
+  assert.equal(sentBackNow(facts({ observations: [tried("d1", 2, ["failed", "passed", "passed"])] })), true);
+  assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d1", "bad", 3)] } } })), true);
+  assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d1", "bad", 3), used("d1", "good", 4)] } } })), false);
+  assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d0", "bad", 3)] } } })), false);
 });
