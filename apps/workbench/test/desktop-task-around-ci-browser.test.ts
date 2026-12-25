@@ -1,7 +1,7 @@
 // What comes before and after a Task, beside it when spread over the window; what is gone to from there, and whose a question is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, sessionId, taskId, at, read, words, type Scene, open, pages, push, now } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, taskId, at, read, type Scene, open, pages, push } from "./desktop-pages-harness";
 import { taskKit, waitingMap } from "./desktop-task-kit";
 
 test("the Task page spread over the window: what comes before and after", { skip, timeout: 120_000 }, async t => {
