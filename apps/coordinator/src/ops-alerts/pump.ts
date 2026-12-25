@@ -82,7 +82,8 @@ export class OpsAlertPump {
   private async pending(projectId: string, excludePaused = false): Promise<PendingWork> {
     // With a provider pause open, work that only a paused Session can do is explained by the pause and left out; everything else still counts.
     // A ready Task is explained when its owner Role has Sessions and every one of them is on a held provider; a queued item when its own Session is;
-    // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are. No held provider: nothing is left out.
+    // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are: the consumer agreed on up to the delivery's own revision, which
+    // the start and the Delivery wrote anew without repeating it. No held provider: nothing is left out.
     const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
     const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
     const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
@@ -90,7 +91,9 @@ export class OpsAlertPump {
     const readyFilter = excludePaused ? `AND NOT ${everySessionPaused("s.role_id=t.owner")}` : "";
     const lineFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=l.project_id AND s.session_id=l.session_id AND s.runtime_provider IN ${held})` : "";
     const residentFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=e.project_id AND s.session_id=e.session_id AND s.runtime_provider IN ${held})` : "";
-    const awaitingFilter = excludePaused ? `AND NOT ${everySessionPaused("s.actor_id=(SELECT p.consumer FROM task_proposal p WHERE p.project_id=d.project_id AND p.task_id=d.task_id AND p.task_revision_id=d.task_revision_id)")}` : "";
+    const awaitingFilter = excludePaused ? `AND NOT ${everySessionPaused(`s.actor_id=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
+        JOIN task_revision dr ON dr.project_id=d.project_id AND dr.task_id=d.task_id AND dr.revision_id=d.task_revision_id
+      WHERE p.project_id=d.project_id AND p.task_id=d.task_id AND r.version<=dr.version ORDER BY r.version DESC LIMIT 1)`)}` : "";
     const r = (await this.deps.pool.query(`SELECT
       (SELECT count(*)::int FROM task t WHERE t.project_id=$1 AND t.state='todo' ${readyFilter}
         AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))

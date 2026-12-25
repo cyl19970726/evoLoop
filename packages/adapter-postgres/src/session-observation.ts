@@ -275,7 +275,9 @@ export class PgSessionObservation implements SessionObservationReader {
             AND a.collaboration_payload->>'replyToEventId'=q.event_id::text)) AS questions,
       (SELECT count(*)::int FROM session_message WHERE project_id=$1 AND state IN ('queued','processing','unknown','manual_pending')
         AND ${teamSessionSql("session_message.project_id", "session_message.session_id")}) AS messages,
-      (SELECT count(*)::int FROM task t JOIN task_proposal p ON p.project_id=t.project_id AND p.task_id=t.task_id AND p.task_revision_id=t.current_revision_id
+      -- The agreement of a started Task is on an earlier revision than its current one (as getTaskProposal reads it).
+      (SELECT count(*)::int FROM task t JOIN LATERAL(SELECT a.use_required,a.consumer FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
+          WHERE a.project_id=t.project_id AND a.task_id=t.task_id ORDER BY ar.version DESC LIMIT 1) p ON true
         JOIN LATERAL(SELECT * FROM delivery d WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY created_at DESC,delivery_id DESC LIMIT 1) d ON true
         WHERE t.project_id=$1 AND t.state='in_progress' AND d.technical_result='passed' AND p.use_required AND NOT EXISTS(
           SELECT 1 FROM consumer_observation o WHERE o.project_id=t.project_id AND o.delivery_id=d.delivery_id AND o.observer=p.consumer AND o.result='used')) AS acceptance`, [this.projectId]);

@@ -3,7 +3,10 @@
 // notice, raised in the observation's transaction; the work itself still goes straight back to the author.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
 import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
+import { sendsBack } from "@evoloop/core";
 import { flowProject } from "./flow-fixture.js";
 
 test("a second return on the same condition and the Nth round trip each tell the Leader once, without relaying the work", async t => {
@@ -63,9 +66,16 @@ test("a Task pinned to a Flow keeps the Flow's rule: a check step answered notUs
       { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }],
     leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
   });
-  const taskId = await p.createTask(), first = await p.firstDelivery(taskId, "impl");
+  const groupId = randomUUID(), sessionId = p.sessions["leader"]!, acting = new Date().toISOString(), origins = new PgTaskOrigins(p.pool, p.projectId);
+  await p.apply({ type: "message.group.register", groupId, provider: "wechat", connectionId: "wx", conversationId: "group-1@chatroom", label: "群 1", audience: "agency", ownerActorId: "owner", sessionId, wake: "doorbell" });
+  const taskId = await p.createTask();
+  await origins.recordOrigin({ taskId, sessionId, groupId, source: "caller", actorId: "owner", at: acting });
+  const first = await p.firstDelivery(taskId, "impl");
   await p.tickChecks();
   await p.observe("check", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "notChecked" }]);
+  // The group it came from hears of it too, though the Task was started since it was given to the Flow.
+  const told = await origins.collect(acting, change => change.kind, new Date().toISOString(), sendsBack as never);
+  assert.deepEqual(told.map(notice => [notice.taskId, notice.kind]), [[taskId, "returned"]]);
   // What the work index shows and what the engine does are the same: rework is shown, and rework is queued.
   const shown = await readLeaderWorkTask(p.pool, p.projectId, taskId, new Date().toISOString());
   assert.equal(shown?.phase, "rework");
