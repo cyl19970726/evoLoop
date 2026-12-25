@@ -26,7 +26,7 @@ import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
-import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
+import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, parseAuthConfig } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
@@ -346,6 +346,7 @@ const service = new WorkflowService({
   taskMethods: { describe: name => methodSource.describe(name),
     resultReviewer: projectId => integrations.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
   mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
+  isHumanActor: async (projectId, actorId) => isProjectPerson(await currentIdentity(), projectId, actorId),
   taskTimingAuthority: async (projectId, actorId, roleId, scopeId) => {
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).scheduling;
     return hasTaskTimingGrant(current, projectId, actorId, roleId, scopeId) &&

@@ -182,8 +182,12 @@ export class PgSchedulingStore implements ScheduleStore {
           VALUES($1,$2,1,$3,$4,$5,$6,'todo',NULL,$7,$8)`, [definition.projectId, taskId, revisionId, template.title, template.acceptance, template.owner, documentId, documentRevisionId]);
         await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,state,kind,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at)
           VALUES($1,$2,$3,1,$4,$5,$6,'todo',NULL,$7,$8,NULL,$9,$10,$11)`, [definition.projectId, taskId, revisionId, template.title, template.acceptance, template.owner, documentId, documentRevisionId, actorId, `schedule ${definition.id} at ${plannedAtUtc}`, observedAtUtc]);
-        await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,stage_id,consumer,use_required,acceptance_mode,evidence,stop_condition,created_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'',$9)`, [definition.projectId, taskId, revisionId, target?.stageId ?? null,
+        // A template has no place to say what a person is asked for, and a Task that does not say never waits for them: a schedule asks for acceptance.
+        // Only such a Task names the column: a database older than it (migration 121) still makes the others.
+        const personAccepts = !target && template.acceptanceMode === "human_required";
+        await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,stage_id,consumer,use_required,acceptance_mode,evidence,stop_condition,created_at${
+          personAccepts ? ",acceptance_purpose" : ""})
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'',$9${personAccepts ? ",'acceptance'" : ""})`, [definition.projectId, taskId, revisionId, target?.stageId ?? null,
           target ? template.owner : template.consumer ?? "", !target,
           target ? null : template.acceptanceMode ?? "independent_agent",
           `schedule ${definition.id} revision ${definition.currentRevisionId}`, observedAtUtc]);
