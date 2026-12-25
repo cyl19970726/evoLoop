@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { ownerQuestion, readAnswer, sendQuestion } from "./ask-first.mjs";
+import { askTheOwner, ownerQuestion, readAnswer, sendQuestion } from "./ask-first.mjs";
 import { riskReasons } from "./architecture-review.mjs";
 import { checkPr, goesByItself, loadConfig, mergePr } from "./merge-gate.mjs";
 import { sweep } from "./merge-worker.mjs";
@@ -79,6 +79,8 @@ test("what is missing stops it, whichever command is run", async () => {
     [w => { w.delivery.submittedByActorId = "tester"; }, /不是独立验收/],
     [w => { w.delivery.submittedByActorId = null; }, /缺少可核实的提交者/],
     [w => { w.observation.observer = w.observation.actorId = "friend"; }, /约定验收者是 tester/],
+    [w => { w.observation.actorId = "friend"; }, /tester 本人的独立验收签名/],
+    [w => { w.observation.observerKind = "human"; }, /tester 本人的独立验收签名/],
     [w => { w.state.options.acceptors = undefined; }, /关卡配置里点名的是 dev-check/],
     [w => { w.task.task.state = "cancelled"; }, /任务不在进行中\(cancelled\)/],
     [w => { w.task.task.state = "todo"; }, /任务不在进行中\(todo\)/],
@@ -87,6 +89,7 @@ test("what is missing stops it, whichever command is run", async () => {
     [w => { w.task.deliveries.push({ ...w.delivery, id: "d2", artifactRef: url.replace("12", "13") }); }, /最新的交付不是这个 PR/],
     [w => { w.state.pr.headRefOid = PUSHED; }, /要重新交付、重新试/],
     [w => { w.state.pr.mergeStateStatus = "BLOCKED"; }, /GitHub 尚未允许合并/],
+    [w => { w.state.pr.mergeStateStatus = "DIRTY"; }, /有冲突,需要作者解决/],
     [w => { w.state.pr.statusCheckRollup = checks.slice(1); }, /等待必需检查通过：app/],
     [w => { w.state.tasks.clear(); }, /交付过这个 PR 的任务读不到/],
   ]) {
@@ -105,6 +108,9 @@ test("another Task named by hand does not get round the one that goes by itself,
   hand.task.id = OTHER; hand.deliveries[0].id = "d9"; hand.observations[0].deliveryId = "d9"; one.state.tasks.set(OTHER, hand);
   one.observation.result = "failed";
   assert.match(why(await one.check({ manual: { taskId: OTHER, deliveryId: "d9" } })), /有自动走的任务，要按它核对/);
+  // Named by hand with the Delivery before the newest one, which was tried and right.
+  const old = world(); old.task.deliveries.unshift({ ...old.delivery, id: "d0" }); old.task.observations.unshift({ ...old.observation, id: "o0", deliveryId: "d0" });
+  assert.match(why(await old.check({ manual: { taskId: TASK, deliveryId: "d0" } })), /指定的交付已不是最新的/); assert.equal((await old.check()).verdict, "allow");
   // Two Tasks handed the same PR in: one that holds does not carry the other.
   const two = world(), second = structuredClone(two.task); second.task.id = OTHER; second.observations = []; two.state.tasks.set(OTHER, second); two.state.facts.deliveredBy.push(OTHER);
   assert.match(why(await two.check()), /bcce4633.*还没有验收观察/);
@@ -170,6 +176,20 @@ test("an open question is taken back when there is more to ask; 先不改 keeps 
   const [told] = [...one.state.requests.values()].slice(-1); assert.match(told.subject, /使用者说先不改/);
 });
 
+test("a question taken back is asked anew; one that cannot be read, or is not this one, is no answer; one that cannot be sent is said", async () => {
+  const one = world(); one.state.files = ["bin/release"]; await one.merge(); const [first] = one.state.requests.values();
+  for (const state of ["withdrawn", "expired"]) { Object.assign(first, { state, answer: "可以上线", answeredBy: "owner" }); assert.equal((await one.check()).ask.state, "unasked", state); }
+  await one.merge(); assert.equal(one.state.requests.size, 2);
+  const ask = { project: "project", repository: "cyl19970726/evoloop", number: 12, head: HEAD, facts: [], owner: "owner" }, found = over => id => ({ ...first, id, state: "open", ...over });
+  assert.equal(readAnswer(found({}), ask).state, "open");
+  for (const over of [{ id: OTHER }, { projectId: "another" }, { requestedFrom: "leader" }]) assert.throws(() => readAnswer(found(over), ask), /不是问所有者的这一条/, JSON.stringify(over));
+  for (const error of [{ status: 1, stderr: JSON.stringify({ error: { status: 500 } }) }, { status: 1, stderr: "" }, { status: 7, stderr: JSON.stringify({ error: { status: 404 } }) }])
+    assert.throws(() => readAnswer(() => { throw Object.assign(Error("unreadable"), error); }, ask), /unreadable/, JSON.stringify(error));
+  const lost = { reasons: [], ask: { state: "unasked" } }; await askTheOwner({ askOwner: () => { throw Error("offline"); } }, {}, lost); assert.deepEqual(lost.reasons, ["问题没有发成：offline"]);
+  // What the service refuses was not asked.
+  assert.throws(() => sendQuestion(() => ({ status: "rejected", code: "FORBIDDEN" }), { ...ask, title: "", taskId: TASK, category: "spend", state: "unasked", requestId: TASK, before: null }));
+});
+
 test("the owner is asked last: not while anything else is missing, nor when it cannot be read or nobody is named", async () => {
   const early = world(); early.state.files = ["scripts/release/merge-gate.mjs"]; await early.merge();
   assert.deepEqual(early.state.log, [["review asked for"]]);
@@ -187,6 +207,9 @@ test("the architecture review says whether a check is loosened: without that lin
   one.state.facts.reviews = [review({ relaxed: ["有，少跑了一组"] })]; result = await one.check(); assert.match(why(result), /要先问所有者[^]*有，少跑了一组/); assert.equal(result.awaitingReview, undefined);
   // An older review that said 没有 does not stand for the newest one.
   one.state.facts.reviews = [review({ at: "2026-12-14", relaxed: ["说不准，要看"] }), review()]; assert.match(why(await one.check()), /说不准/);
+  // Nor does what an older one said of a check loosened then, or its line when the newest has none.
+  one.state.facts.reviews = [review({ at: "2026-12-14" }), review({ relaxed: ["有，少跑了一组"] })]; assert.equal((await one.check()).verdict, "allow");
+  one.state.facts.reviews = [review({ at: "2026-12-14", relaxed: [] }), review()]; assert.match(why(await one.check()), /没写“放松检查”那一行/);
 });
 
 test("how the checks run needs an architecture review, and so does a whole test taken away", () => {
@@ -213,6 +236,7 @@ test("a tick only says what it would do unless the deployment lets it press: not
   }
   // An intent left by a merge by hand is that command's to finish.
   const held = world(); held.journal.intent = { kind: "merge", number: 7, head: HEAD }; assert.equal((await held.say()).said.length, 1); assert.equal(held.journal.intent.number, 7);
+  const asks = await seen(w => { w.state.files = ["bin/release"]; }, { press: true }); assert.deepEqual([asks.outcome.merged, asks.one.state.log], [false, [["decision.request.create", "owner"]]]);
   const { one, outcome } = await seen(() => {}, { press: true }); assert.deepEqual([outcome.merged, one.state.log[0][0]], [true, "merge"]);
 });
 
@@ -220,6 +244,7 @@ test("a tick writes nothing on any other PR, and says which it could not read; w
   const other = world(); other.task.proposal.parts = undefined; other.state.pr.body += `\nTask ${TASK}`; let outcome = await other.say({ press: true });
   assert.deepEqual([outcome.merged, other.reports, other.state.log], [false, [], []]);
   const dark = world(); dark.adapter.prView = () => { throw Error("offline"); }; outcome = await dark.say(); assert.deepEqual([outcome.said, outcome.unread.length, dark.reports], [[], 1, []]);
+  const broken = world(); outcome = await broken.say({ checkPr: () => { throw Error("unexpected\nmore"); } }); assert.deepEqual([outcome.said, outcome.unread], [[], [{ pr: 12, why: "unexpected" }]]);
   const unknown = world(); unknown.adapter.reviewFacts = () => { throw Error("offline"); }; outcome = await unknown.say(); assert.deepEqual([outcome.said, outcome.unread.length, unknown.reports], [[], 1, []]);
   const file = "packages/adapter-postgres/migrations/216_x.mjs", moved = world(); moved.state.files = [file]; moved.state.facts.reviews = [review()];
   outcome = await moved.say(); assert.deepEqual([outcome.said[0].verdict, outcome.said[0].migrations], ["会合", [file]]); assert.match(moved.reports[0][2], /带数据库改动：.*216_x\.mjs/);

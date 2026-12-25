@@ -1122,6 +1122,16 @@ esac
   return {dir, adapter, candidate, save, stub, invoke};
 }
 
+test("the installed timer presses only where the deployment wrote so, and prints what it would do", t => {
+  const {dir, invoke} = cliFixture(t), config = JSON.parse(readFileSync(join(dir, "config"), "utf8"));
+  for (const press of [undefined, false]) {
+    writeFileSync(join(dir, "config"), JSON.stringify({...config, automation:{...config.automation, press}}));
+    const said = invoke("timer"); assert.equal(said.status, 0, said.stderr); assert.match(said.stdout, /#339 会合 · /);
+    assert.equal(existsSync(join(dir, "requests")), false); assert.match(readFileSync(join(dir, "reports"), "utf8"), /现在只说，不按/);
+  }
+  writeFileSync(join(dir, "config"), JSON.stringify(config)); invoke("timer"); assert.match(readFileSync(join(dir, "requests"), "utf8"), /pr merge 339/);
+});
+
 test("two normal merge commands queue, show the active and waiting PRs, and merge in order", async t => {
   const {dir, stub, save, candidate} = cliFixture(t);
   const nextBase = sha("9867abcd"), secondHead = sha("f005ed12"), updatedHead = sha("ce123abc");

@@ -213,8 +213,7 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     if (consumer && latest.observer !== consumer) return { note: `${where}的 used 由 ${latest.observer} 签,约定验收者是 ${consumer}` };
     const own = goesByItself(data);
     if (own && !acceptors.includes(consumer)) return { note: `${where}约定的验收者是 ${consumer ?? "未指定"}，关卡配置里点名的是 ${acceptors.join("、")}` };
-    if (own && (latest.observer !== consumer ||
-        latest.actorId !== consumer || latest.observerKind !== "agent" || !delivery.submittedByActorId?.trim()))
+    if (own && (latest.actorId !== consumer || latest.observerKind !== "agent" || !delivery.submittedByActorId?.trim()))
       return { note: `${where}缺少可核实的提交者或 ${consumer} 本人的独立验收签名` };
     if (data.proposal?.acceptanceMode === "human_required" && (latest.observerKind !== "human" || latest.actorId !== consumer))
       return { note: `${where}缺少具名使用者本人的签名` };

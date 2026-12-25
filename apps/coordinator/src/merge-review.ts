@@ -4,7 +4,7 @@ import type { Pool } from "pg";
 const reviewerRole = "b14ec6d9-348a-4737-96c1-42047d023bd8";
 const marker = /^架构审核 (\S+) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f]{40}) (通过|要改|要使用者定|不通过)$/;
 /** What a review says of the checks themselves, in a line of its own beside the verdict: 没有, 有，…, or 说不准，…. The gate judges the words. */
-const relaxed = (...texts: string[]) => texts.flatMap(text => text.split(/\r?\n/)).flatMap(line => {
+const relaxed = (...texts: Array<string | null>) => texts.flatMap(text => text?.split(/\r?\n/) ?? []).flatMap(line => {
   const said = /^放松检查[：:](.*)$/.exec(line.trim());
   return said ? [said[1]!.trim().slice(0, 600)] : [];
 });
@@ -69,7 +69,7 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   // of a role not merged or retired by then.
   const recorded = await pool.query<{
     task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
-    evidence:string; reason:string;
+    evidence:string | null; reason:string | null;
   }>(`
     SELECT DISTINCT ON (o.observation_id) o.task_id, d.artifact_revision AS head, o.review_verdict AS verdict, o.delivery_id,
            o.actor_id AS reviewer, o.evidence, o.reason, b.session_id, effective.revision_id AS role_revision_id,
