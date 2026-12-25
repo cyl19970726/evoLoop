@@ -1,0 +1,45 @@
+// The built client as it is, in a window nobody sees: whoever sits at this machine keeps their focus, their Dock and their browser. The client's own
+// code is not changed; the few ways out of its window are taken over here, before it is loaded. Data directory, keychain and debugging port are
+// switches of the command that starts it (scripts/ops/try-pr.mjs):
+//   EVOLOOP_SHELL_APP=<worktree>/apps/desktop/dist/main.cjs EVOLOOP_SHELL_DIR=<directory> electron <here> --user-data-dir=<directory> --use-mock-keychain --remote-debugging-port=0
+// In EVOLOOP_SHELL_DIR: `outside.log` says what would have left the window; `views.json` where each layer lies and whether it shows, five times a
+// second (a page put on top is not on a screenshot of the page below); "1200 800" written into `size` resizes the window.
+const { app, BrowserWindow, dialog, Notification, shell } = require("electron");
+const { appendFileSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const at = name => join(process.env.EVOLOOP_SHELL_DIR, name), log = (what, detail = "") => appendFileSync(at("outside.log"), `${new Date().toISOString()} ${what} ${detail}\n`);
+
+if (process.platform === "darwin") { app.setActivationPolicy("accessory"); app.dock.show = async () => {}; app.dock.bounce = () => -1; }
+app.focus = () => {};
+shell.openExternal = async url => log("open outside", url);
+// Nobody sees the question, so nobody has agreed to anything.
+const unanswered = args => { log("dialog", JSON.stringify(args.at(-1))); return args.at(-1)?.cancelId ?? -1; };
+dialog.showMessageBox = async (...args) => ({ response: unanswered(args), checkboxChecked: false });
+dialog.showMessageBoxSync = (...args) => unanswered(args);
+dialog.showErrorBox = (...args) => log("error box", args.join(": "));
+dialog.showOpenDialog = async (...args) => { unanswered(args); return { canceled: true, filePaths: [] }; };
+dialog.showOpenDialogSync = (...args) => { unanswered(args); return undefined; };
+dialog.showSaveDialog = async (...args) => { unanswered(args); return { canceled: true, filePath: "" }; };
+dialog.showSaveDialogSync = (...args) => { unanswered(args); return ""; };
+Notification.prototype.show = function () { log("notification", `${this.title}: ${this.body}`); };
+app.setBadgeCount = count => { log("badge", String(count)); return true; };
+
+// Shown, as far as the client can tell: a hidden window's page is not drawn.
+BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive(); };
+BrowserWindow.prototype.focus = function () {};
+BrowserWindow.prototype.moveTop = function () {};
+
+let size = "";
+setInterval(() => {
+  const [window] = BrowserWindow.getAllWindows();
+  if (!window) return;
+  try {
+    const asked = readFileSync(at("size"), "utf8").trim(), [width, height] = asked.split(/\s+/).map(Number);
+    if (asked !== size && width > 0 && height > 0) { size = asked; window.setContentSize(width, height); }
+  } catch { /* no size asked for */ }
+  const views = window.contentView.children.map(view => ({ bounds: view.getBounds(), visible: view.getVisible(), address: view.webContents?.getURL().slice(0, 200) ?? null }));
+  writeFileSync(at("views.json.new"), JSON.stringify({ size: window.getContentSize(), views }, null, 1)); renameSync(at("views.json.new"), at("views.json"));
+}, 200).unref();
+
+require(process.env.EVOLOOP_SHELL_APP);
