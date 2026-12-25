@@ -4,6 +4,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { acceptanceSent, cancelStaleAcceptance, automaticAcceptanceSource, deferAcceptance, noteAcceptanceRouteProblem, hasPendingAcceptance, nextAcceptance, type AcceptanceJob, type AcceptanceRoute } from "@evoloop/adapter-postgres/acceptance-queue";
 import type { AcceptanceRelayService } from "./service.js";
+import { lateRecordAcceptanceNote } from "@evoloop/contracts/acceptance-relay";
 
 export interface AutomaticAcceptanceDeps {
   pool: Pool; workflow: WorkflowService; relay: AcceptanceRelayService;
@@ -12,8 +13,10 @@ export interface AutomaticAcceptanceDeps {
 }
 
 /** The dispatch message of a declared consumer's item; a Flow check item brings its own (187 `flow_dispatch_content`). */
-export function acceptanceDispatchContent(job: Pick<AcceptanceJob, "taskId"|"deliveryId"|"recipient"|"content">) {
-  return job.content ?? `请独立验收任务 ${job.taskId} 的固定交付 ${job.deliveryId}。从任务的交付记录打开该成果，按固定修订的验收条件核对，再以 ${job.recipient} 在该交付上登记使用观察。`;
+// A Flow check item's text is compared with the database's own (187), so the late-record note is added to the declared text only.
+export function acceptanceDispatchContent(job: Pick<AcceptanceJob, "taskId"|"deliveryId"|"recipient"|"content"> & { recordedAfterRun?: boolean }) {
+  return job.content ?? `请独立验收任务 ${job.taskId} 的固定交付 ${job.deliveryId}。从任务的交付记录打开该成果，按固定修订的验收条件核对，再以 ${job.recipient} 在该交付上登记使用观察。` +
+    (job.recordedAfterRun ? `\n${lateRecordAcceptanceNote}` : "");
 }
 
 export async function dispatchAcceptance(job: AcceptanceJob, sender: Principal, deps: Pick<AutomaticAcceptanceDeps, "workflow"|"relay">) {

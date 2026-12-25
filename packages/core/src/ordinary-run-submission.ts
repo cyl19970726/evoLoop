@@ -5,6 +5,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import type { ContentHasher } from "@evoloop/contracts/ports";
 import { canonicalJson } from "./index.js";
+import { RUN_COMPLETED_UNDELIVERED, undeliveredRunGuidance } from "./undelivered-run.js";
 
 /** The caller supplies one project transaction for every read and the first insert. */
 export interface OrdinaryRunSubmissionStore {
@@ -15,6 +16,8 @@ export interface OrdinaryRunSubmissionStore {
   getFixedRecipient(runId: string): Promise<string | null>;
   getDocumentRevisionHash(documentId: string, revisionId: string): Promise<string | null>;
   hasManagedDispatch(runId: string): Promise<boolean>;
+  /** The Run's Task is in progress, and neither its current revision nor any Delivery from this Run is recorded. */
+  awaitsDelivery(run: RuntimeRunRecord): Promise<boolean>;
   insert(record: OrdinaryRunSubmissionRecord): Promise<void>;
 }
 
@@ -58,6 +61,18 @@ export async function submitOrdinaryRun(
     throw new DomainError("RUN_MISMATCH", "Submission does not match the fixed Run input");
   if (run.stopRequestedAt)
     throw new DomainError("RUN_STOPPED", `The Run was stopped on request (${run.stopReason ?? "no reason recorded"}); it cannot take a submission`);
+  // Too late to sign, but not lost: the recipient records the Delivery directly (see delivery.record in workflow.ts).
+  if (run.state === "completed" && await store.awaitsDelivery(run)) {
+    const managed = await store.hasManagedDispatch(run.id);
+    const fixedRecipient = managed ? null : await store.getFixedRecipient(run.id).catch(error => {
+      if (error instanceof DomainError) return null;
+      throw error;
+    });
+    // The recipient is named only to that recipient; anyone else is told the way without the name.
+    const named = managed || fixedRecipient === null || fixedRecipient === principal.actorId;
+    throw new DomainError(RUN_COMPLETED_UNDELIVERED, `ordinary.submit 只在 Run 进行中保存。${
+      undeliveredRunGuidance(run, named ? { fixedRecipient, submissionState: null, managed, deliveryId: null, endedAt: null } : null)}`);
+  }
   if (!(["requested", "dispatching", "running"] as string[]).includes(run.state))
     throw new DomainError("RUN_NOT_ACTIVE", "First submission must be saved before terminal or unknown Run state");
   if (await store.hasManagedDispatch(run.id))

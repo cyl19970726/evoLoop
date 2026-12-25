@@ -3,6 +3,9 @@ import type { LeaderWorkPage, LeaderWorkTask } from "./work-index.js";
 
 const id = z.uuid();
 const text = z.string().trim().min(1).max(4000);
+/** Said to the acceptor of a Delivery its Run's recipient recorded after the Run (Delivery.recordedAfterRun). */
+export const lateRecordAcceptanceNote = "这份交付是 Run 结束后由接收者补记的，产物不是 Run 里签名声明的，请按 Run 之外的产物核对。";
+
 export const acceptanceArrangeSchema = z.strictObject({
   projectId:id,operationId:id,relayId:id,taskId:id,expectedTaskVersion:z.number().int().positive(),
   deliveryId:id,stage:z.enum(["candidate","formal"]),scopeKey:z.string().trim().min(1).max(120),

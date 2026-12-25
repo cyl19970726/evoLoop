@@ -2,7 +2,8 @@
 // the workspace and project-list chunks register it when they load (registerErrorCodes). Before that, a failure is
 // said by its HTTP status. Codes whose every message the service already writes in Chinese are left out (the message
 // is shown as it is): KNOWLEDGE_NOT_CONFIGURED, WORK_INDEX_CHANGED, RUNTIME_UNAVAILABLE, RUNTIME_READ_UNAVAILABLE,
-// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED.
+// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED, RUN_COMPLETED_UNDELIVERED, DELIVERY_RUN_ALREADY_RECORDED,
+// DELIVERY_ARTIFACT_AFTER_RUN, DELIVERY_EVALUATION_RUN_UNSIGNED.
 import type { ErrorCodeTable } from "./errorPresentation";
 
 const known: Record<string, string> = {
