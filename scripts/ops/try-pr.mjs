@@ -250,6 +250,8 @@ export async function up({ config, number, head, desktop = false, limits = LIMIT
       if (run.stopped) throw new Error(run.stopped);
       if (!answers) throw new Error("没看成：试场说起好了，网页地址没有回应");
       if (desktop) record.client = await startClient(run);
+      // Its last question may have been answered after all.
+      if (run.stopped) throw new Error(run.stopped);
       Object.assign(record, { state: "open", step: null, origin, logins: writeLogins(record), openedAt: new Date().toISOString() });
       // It looks at the disk and the clock from here on. Without it nothing may stay open.
       const watching = watcher(record.id);
@@ -407,7 +409,7 @@ export function status({ config, say = console.log, free = availableDiskBytes })
   else if (record.state === "open") {
     say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`);
     if (record.client && !record.processes.some(one => one.why === CLIENT && same(one))) say("客户端已经退了，网页还开着。要再看客户端，down 以后重新开");
-    else if (record.client) say(`客户端 seat-browser attach ${record.client.port}（窗口看不见；本来会弹出窗口外面的都记在 ${join(record.client.dir, "outside.log")}）`);
+    else if (record.client) say(`客户端 seat-browser attach ${record.client.port}（窗口看不见；现在会弹到窗口外面的那几样都记在 ${join(record.client.dir, "outside.log")}）`);
     say(`试场目录 ${record.stand}`);
     for (const { who, file } of record.logins ?? []) say(`用${who}登录：--token-file ${file}`);
     if (!watched(record)) say("没人盯着磁盘和时间了，看完马上 down");

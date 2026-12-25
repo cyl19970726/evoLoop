@@ -46,7 +46,7 @@ const CLIENT = `import { appendFileSync, existsSync, readFileSync, writeFileSync
 const control = readFileSync("control", "utf8"), mode = existsSync(control + "/client") ? readFileSync(control + "/client", "utf8") : "";
 appendFileSync(control + "/pids", process.pid + "\\n"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
 if (mode === "fail") { console.error("no window"); process.exit(3); }
-const server = createServer((request, response) => mode === "mute" || response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }]))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
+const server = createServer((request, response) => mode === "mute" || (writeFileSync(control + "/asked", ""), setTimeout(() => response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }])), mode === "late" ? 700 : 0))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
 
 /** A repository with PR 1, its clone, a seed with dependencies, a workspace and a lock nobody holds. */
 function fixture() {
@@ -163,6 +163,9 @@ test("with its desktop client: in this version's shell, with data of its own, en
   const mute = fixture(); mute.mode("client", "mute"); let began = Date.now(); await assert.rejects(mute.up({ desktop: true, limits: { ...LIMITS, clientForMs: 1000 } }), /没看成：客户端.*没有打开窗口/); assert.ok(Date.now() - began < 20_000); await nothingLeft(mute);
   const late = fixture(), run = {}; late.mode("client", "mute"); const opening = late.up({ desktop: true, run }); void until("the client is up", () => existsSync(late.at("control/client.json"))).then(() => { run.stopped = "没看成：开到一半被叫停"; began = Date.now(); });
   await assert.rejects(opening, /被叫停/); assert.ok(Date.now() - began < 15_000); await nothingLeft(late);
+  // Asked to stop while it answers after all: it is not left open.
+  const last = fixture(), stopping = {}; last.mode("client", "late"); void until("the client is asked", () => existsSync(last.at("control/asked"))).then(() => { stopping.stopped = "没看成：开到一半被叫停"; });
+  await assert.rejects(last.up({ desktop: true, run: stopping }), /被叫停/); await nothingLeft(last);
   // It went by itself while the rest is open.
   const gone = fixture(); await gone.up({ desktop: true }); assert.doesNotMatch(gone.status(), /退了/); const own = gone.record().processes.find(one => one.why === "客户端").pid; process.kill(own, "SIGKILL"); await until("the client is gone", () => !alive(own));
   assert.match(gone.status(), /客户端已经退了/); assert.doesNotMatch(gone.status(), /attach/); await gone.down(); await nothingLeft(gone);

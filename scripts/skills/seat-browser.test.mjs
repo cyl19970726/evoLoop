@@ -189,12 +189,13 @@ test("attach takes only a port of this machine, and only a desktop app behind it
 test("attached to an app that is open: the same commands act on it, and close leaves it running", { skip: chrome ? false : "no Chrome on this machine", timeout: 180_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), "seat-app-")), env = { ...process.env, SEAT_BROWSER_HOME: join(home, "seat"), ...(process.platform === "linux" ? { SEAT_BROWSER_NO_SANDBOX: "1" } : {}) };
   const seat = async (...args) => (await run(process.execPath, [cli, ...args], { env, timeout: 60_000 })).stdout;
-  await writeFile(join(home, "app.html"), `<!doctype html><title>The app</title><form onsubmit="event.preventDefault(); this.remove(); document.getElementById('out').textContent = 'in at ' + this.a.value + ' with ' + this.t.value.length">
-    <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>console.error("said by the app")</script>`);
-  await writeFile(join(home, "token"), "a-token\n");
-  const server = createServer((request, response) => { response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
+  // An app that falls over as soon as somebody signs in.
+  const server = createServer((request, response) => { if (request.url === "/quit") apps.at(-1).kill("SIGKILL"); response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
   await new Promise(ok => server.listen(0, "127.0.0.1", ok));
   const inside = `http://127.0.0.1:${server.address().port}/`;
+  await writeFile(join(home, "app.html"), `<!doctype html><title>The app</title><form onsubmit="event.preventDefault(); if (this.t.value === 'quit') { new Image().src = INSIDE + 'quit'; return; } this.remove(); document.getElementById('out').textContent = 'in at ' + this.a.value + ' with ' + this.t.value.length">
+    <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>const INSIDE = "INSIDE"; console.error("said by the app")</script>`.replace('"INSIDE"', JSON.stringify(inside)));
+  await writeFile(join(home, "token"), "a-token\n"); await writeFile(join(home, "quit"), "quit\n");
   // A Chrome that says it is an Electron app stands in for one. Each start has another id on its port.
   const apps = [], open = async (port, dir) => {
     const app = spawn(chrome, [...chromeArgs({ profile: join(home, dir) }, { width: 900, height: 700 }, env).filter(arg => arg !== "--remote-debugging-port=0" && arg !== "about:blank"), `--remote-debugging-port=${port}`, "--user-agent=Test Electron/45.0", inside], { stdio: "ignore" });
@@ -230,7 +231,10 @@ test("attached to an app that is open: the same commands act on it, and close le
     await assert.rejects(seat("shot"), /is gone; `close` goes back/);
     const other = await open(port, "two");
     await assert.rejects(seat("shot"), /another one answers there now/);
-    await seat("reset"); assert.ok(await appOn(other.port), "reset ends its own browser only"); assert.match(await seat("status"), /not running/);
+    await seat("close"); await seat("attach", String(other.port));
+    const before = Date.now(); await assert.rejects(seat("login", inside, "--token-file", join(home, "quit")), /cannot tell whether it is signed in[^]*closed/); await ended(other.app); assert.ok(Date.now() - before < 30_000, "waited for one that is gone");
+    const third = await open(0, "three");
+    await seat("reset"); assert.ok(await appOn(third.port), "reset ends its own browser only"); assert.match(await seat("status"), /not running/);
   } finally {
     await seat("close").catch(() => undefined); await seat("close").catch(() => undefined);
     for (const app of apps) { app.kill("SIGKILL"); await ended(app); }

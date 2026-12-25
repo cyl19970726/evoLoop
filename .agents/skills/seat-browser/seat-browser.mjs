@@ -199,6 +199,8 @@ class Cdp {
   send(method, params = {}, sessionId, timeout = COMMAND_TIMEOUT_MS) {
     const id = this.nextId++;
     return new Promise((ok, fail) => {
+      // Sent into a closed connection it would be waited for, and nothing would ever answer.
+      if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error("the browser closed the connection"));
       const timer = setTimeout(() => { this.pending.delete(id); fail(new Error(`${method} timed out after ${timeout} ms`)); }, timeout);
       this.pending.set(id, { ok, fail, timer, method });
       this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -390,7 +392,7 @@ async function closeBrowser(paths) {
 // A page session: one attach per command, with console and network observation
 
 /** An app's own page has a scheme of its own; these it only shows inside. */
-const SHOWN_INSIDE = /^(https?|about|devtools|data):/;
+const SHOWN_INSIDE = /^(https?|about|devtools|data):|^$/;
 
 class PageSession {
   static async open(paths, { createIfMissing = true } = {}) {
@@ -887,14 +889,18 @@ async function cmdLogin(paths, { words, flags }) {
     token = null;
     await pressKey(session, parseKey("Enter"));
     const until = Date.now() + 15_000;
-    let gone = false;
+    const there = () => session.evaluate(`(${pageResolve})(${JSON.stringify(field)})`, { timeout: 5000 });
     while (Date.now() < until) {
-      const check = await session.call(pageResolve, field).catch(() => ({ error: "gone" }));
-      if (check.error) { gone = true; break; }
+      const check = await there().catch(() => ({ error: "gone" }));
+      if (check.error) break;
       await sleep(200);
     }
     await session.settle();
-    if (!gone) {
+    // Asked again now that it is quiet: a page that says nothing has not signed anybody in, it or all of the app may be gone.
+    let left = null, silent = "";
+    for (let tries = 0; !left && tries < 3; tries += 1) left = await there().catch(async error => { silent = error.message; await sleep(300); return null; });
+    if (!left) throw new Error(`cannot tell whether it is signed in: the page does not answer any more (${silent})`);
+    if (!left.error) {
       const alert = await session.evaluate("[...document.querySelectorAll('[role=alert]')].map(el => el.innerText).join(' / ')");
       throw new Error(`still on the sign-in page${alert ? `: ${alert}` : ""}`);
     }
@@ -1006,7 +1012,8 @@ or a CSS selector. A target must match exactly one visible element.
 
 ## Rules
 
-- Only local addresses open. An outside address is refused, and requests a page makes to the outside fail.
+- Only local addresses open. An outside address is refused, and requests a page makes to the outside fail
+  (not those of an app you attached to: it is not started here).
   Do not try to get around this; if a task needs an outside site, say so in your report.
 - One tab is current; commands act on it. The browser stops after ${IDLE_MINUTES} idle minutes; the next command starts it again
   (a fresh tab: sign in again).
