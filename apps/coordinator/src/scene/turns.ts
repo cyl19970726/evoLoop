@@ -61,6 +61,8 @@ export class TurnMarks {
   /** The Turn under way, as this process saw it start. */
   private current: TurnRecord | null = null;
   readonly doings: Doings;
+  /** When this process began: a Turn on record without an end, from before then, ran while nobody was there to see its steps. */
+  private readonly since = Date.now() - process.uptime() * 1_000;
   constructor(readonly shadow: Shadow, private readonly deps: { now: () => string; note: (words: string) => void; keep?: { turns: number; bytes: number } }) { this.doings = new Doings(shadow.worktree); }
 
   /** A copy of the working tree that is kept, within what this Session may take of the disk. */
@@ -210,8 +212,19 @@ export class TurnMarks {
   }
   /** Whether one of the agent's steps ran in this stretch, in any Turn there still is a record of. */
   async stepAt(): Promise<(from: number, to: number) => boolean> {
-    await (this.recalled ??= (async () => { for (const ref of (await this.shadow.refs(prefix)).slice(0, this.current ? -1 : undefined)) this.doings.recall(endOf(await this.read(ref))?.steps ?? []); })()
-      .catch(error => { this.recalled = null; throw error; }));
+    await (this.recalled ??= (async () => {
+      const turns: TurnRecord[] = [];
+      for (const ref of await this.shadow.refs(prefix)) turns.push(await this.read(ref));
+      for (const [i, turn] of (this.current ? turns.slice(0, -1) : turns).entries()) {
+        const end = endOf(turn);
+        if (end?.steps) { this.doings.recall(end.steps); continue; }
+        // No steps on record (the service was started again while it ran, or its start was not copied): all of it counts, to
+        // its end, or else to the next Turn or the start of this service, whichever came first.
+        const next = turns[i + 1]?.marks[0]!.at, from = Date.parse(turn.marks[0]!.at) - START_WAIT_MS;
+        const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
+        if (to > from) this.doings.recall([[from, to]]);
+      }
+    })().catch(error => { this.recalled = null; throw error; }));
     return (from, to) => this.doings.within(from, to);
   }
   private recalled: Promise<void> | null = null;

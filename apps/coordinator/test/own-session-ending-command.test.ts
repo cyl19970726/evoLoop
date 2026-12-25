@@ -45,7 +45,7 @@ for (const [shape, script, first] of SHAPES) test(`put aside: ${shape} is stoppe
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.equal(reply.body.state, "kept");
   await quiet(session.cwd);
-  assert.ok(!existsSync(`${session.cwd}/b.txt`) && !existsSync(`${session.cwd}/c.txt`), `a later step ran: ${written(session.cwd)}`);
+  assert.deepEqual(written(session.cwd).filter(name => ["b.txt", "c.txt", "late.txt"].includes(name)), [], `a later step ran: ${written(session.cwd)}`);
 });
 
 for (const how of ["discard", "pull_request"] as const) test(`${how}: the loop is stopped as a whole, then the way goes on`, async () => {

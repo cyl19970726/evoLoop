@@ -138,41 +138,28 @@ async function helpers(engines: Map<number, number>, parentOf: (pid: number) => 
 export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }> }
 /** The start of one process told twice differs by less than this. */
 const SAME_START_MS = 500;
-/** How long a process with others under it gets to leave when asked. It is waited for by nothing: what is under it is held. */
-const OUTER_MS = 500;
 /**
  * Stops these commands as a whole. Everything of them is held still first, so that no shell takes its next step when another of its
- * processes ends, whether or not it ignores or traps what it is asked with. Then from the outside in each is asked to end and, when
- * it stays, ended; the innermost, which do the work, have until `graceMs` is over. A process is signalled only while it is still the
- * one that was listed (same start).
+ * processes ends, and then everything is ended where it stands, what was started last first. Nothing is asked to leave: what a
+ * process does when asked is one more step of the command, and what it begins then is found by nobody. A process is held only
+ * while it is still the one that was listed (same start).
  */
-export async function stopCommands(commands: LeftRunning[], graceMs: number): Promise<void> {
+export async function stopCommands(commands: LeftRunning[]): Promise<void> {
   type One = LeftRunning["group"][number];
-  const held = new Map<number, One>(), parents = new Map<number, number>();
+  const held = new Set<number>();
   const send = (pid: number, signal: NodeJS.Signals) => { try { process.kill(pid, signal); } catch { /* gone */ } };
   const same = (what: Known | undefined, one: One) => !!what && !what.zombie && Math.abs(Date.parse(what.since) - Date.parse(one.since)) < SAME_START_MS;
-  const remaining = async (list: One[]) => { const now = await listProcesses(list.map(one => one.pid)); return list.filter(one => same(now.get(one.pid), one)); };
-  const end = async (list: One[], until: number) => {
-    let left = await remaining(list);
-    for (const one of left) { send(one.pid, "SIGTERM"); send(one.pid, "SIGCONT"); }
-    while ((left = await remaining(left)).length && Date.now() < until) await new Promise(done => setTimeout(done, 40));
-    for (const one of left) send(one.pid, "SIGKILL");
-  };
   try {
     // What was forked while they were being held is found under what is held by then, and held as well.
     for (let found = commands.flatMap(command => command.group), round = 0; found.length && round < 20; round++) {
       const before = await listProcesses("all");
-      for (const one of found) if (one.pid > 1 && one.pid !== process.pid && same(before.get(one.pid), one)) { send(one.pid, "SIGSTOP"); held.set(one.pid, one); }
-      const after = await listProcesses("all");
-      for (const [pid, what] of after) parents.set(pid, what.ppid);
-      found = [...after].filter(([pid, what]) => held.has(what.ppid) && !held.has(pid) && !what.zombie && pid !== process.pid).map(([pid, what]) => ({ pid, since: what.since }));
+      for (const one of found) if (one.pid > 1 && one.pid !== process.pid && same(before.get(one.pid), one)) { send(one.pid, "SIGSTOP"); held.add(one.pid); }
+      found = [...await listProcesses("all")].filter(([pid, what]) => held.has(what.ppid) && !held.has(pid) && !what.zombie && pid !== process.pid).map(([pid, what]) => ({ pid, since: what.since }));
     }
-    const deadline = Date.now() + graceMs, over = new Set([...held.keys()].map(pid => parents.get(pid)!));
-    for (const one of held.values()) if (over.has(one.pid)) await end([one], Math.min(deadline, Date.now() + OUTER_MS));
-    await end([...held.values()].filter(one => !over.has(one.pid)), Math.max(deadline, Date.now() + OUTER_MS));
   } finally {
-    // Nothing is ever left held, also when what runs could not be told halfway.
-    for (const pid of held.keys()) send(pid, "SIGCONT");
+    // What is held is ended, also when what runs could not be told halfway: nothing is left held, and nothing goes on. Under
+    // before over, so that nothing is let go by its parent's end.
+    for (const pid of [...held].reverse()) send(pid, "SIGKILL");
   }
 }
 /**
