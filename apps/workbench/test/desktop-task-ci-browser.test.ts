@@ -1058,7 +1058,7 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     await toTask(page);
     await tab(page, "验收 2/3").waitFor({ timeout: 5_000 });
     const found = await table(page);
-    assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["第 1 次", "第 2 次", "第 3 次"]);
+    assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["要做到", "第 1 次", "第 2 次", "第 3 次"]);
     assert.deepEqual(await marks(found), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "untried"]]);
     await found.getByText("第 3 次才对", { exact: false }).waitFor({ timeout: 5_000 });
     await found.getByText("还没换上", { exact: false }).waitFor({ timeout: 5_000 });
@@ -1091,7 +1091,7 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     await toTask(page);
     await tab(page, "验收 退回了").waitFor({ timeout: 5_000 });
     const found = await table(page);
-    assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["结果"]);
+    assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["要做到", "结果"]);
   });
 
   await t.test("accepted: said as passed; closed: what was handed in is still there", async t => {

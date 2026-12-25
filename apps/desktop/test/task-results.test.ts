@@ -43,7 +43,8 @@ test("delivered again and not tried: a column of its own, all not tried; one who
 
 test("what was said goes with the words of its condition, not with its number", () => {
   const before = tried("d1", 2, [{ result: "passed", seen: "看到甲了" }, { result: "failed", seen: "乙不对" }, { result: "passed", seen: "丙好" }]);
-  const table = resultsOf(facts({ observations: [before] }), ["丙", "乙改过了", "甲"]);
+  // Changing a condition writes the Task anew, so the delivery is no longer of the Task as it stands.
+  const table = resultsOf(facts({ revision: { id: "r2" }, observations: [before] }), ["丙", "乙改过了", "甲"]);
   // Moved: found where it is now. Changed: nothing of the old one hangs on it.
   assert.deepEqual(cells(table), [["passed"], [null], ["passed"]]);
   assert.deepEqual(table.rows.map(row => row.seen?.words ?? null), ["丙好", null, "看到甲了"]);

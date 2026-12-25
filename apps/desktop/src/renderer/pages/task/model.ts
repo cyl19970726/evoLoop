@@ -35,6 +35,15 @@ export function currentDelivery(detail: Pick<Facts, "revision" | "deliveries">):
   return last && last.taskRevisionId === detail.revision.id ? last : null;
 }
 
+/**
+ * The delivery whose work there is to show. Closing a Task writes its wording anew, so of a closed one `currentDelivery` has nothing: there it is
+ * the delivery the last close was made on.
+ */
+export function deliveryOf(detail: Pick<Facts, "task" | "revision" | "deliveries" | "closures">): Delivery | null {
+  const closedOn = detail.task.state === "done" ? newest(detail.closures)?.deliveryId : undefined;
+  return detail.deliveries?.find(item => item.id === closedOn) ?? currentDelivery(detail);
+}
+
 const onDelivery = (detail: Pick<Facts, "observations">, delivery: Delivery | null): ConsumerObservation[] =>
   delivery ? (detail.observations ?? []).filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
 
@@ -46,6 +55,10 @@ const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null 
   const last = seen.filter(item => item.result === "used" || returns(item, flowName)).at(-1);
   return !!last && last.result !== "used";
 };
+
+/** Sent back and not made again since: what the "做" step and the acceptance tab say. */
+export const returnedNow = (detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal">, standing: Pick<GoalMapTask, "place"> | null): boolean =>
+  standing?.place === "rework" || sentBack(onDelivery(detail, currentDelivery(detail)), detail.proposal?.flowName);
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -99,12 +112,17 @@ function factPhase(detail: Facts, me: string): Phase {
   return task.state === "todo" && !detail.deliveries?.length ? "draft" : "doing";
 }
 
-/** What there is to try, with what I have already said of each on the delivery that waits. */
-export function placesOf(detail: Facts, me: string): Place[] {
+/** What there is to try, one entry for each written condition: whatever counts them, counts these. */
+export function itemsOf(detail: Pick<Facts, "revision" | "proposal">): Array<{ how: string; expect: string | null }> {
   const conditions = acceptanceConditions(detail.revision.acceptance), written = detail.proposal?.acceptanceItems;
-  const items = written && (!conditions.length || written.length === conditions.length)
+  return written && (!conditions.length || written.length === conditions.length)
     ? written.map(item => ({ how: item.how ?? "", expect: item.expect ?? null }))
     : conditions.map(condition => ({ how: condition, expect: null }));
+}
+
+/** What there is to try, with what I have already said of each on the delivery that waits. */
+export function placesOf(detail: Facts, me: string): Place[] {
+  const items = itemsOf(detail);
   const mine = onDelivery(detail, currentDelivery(detail)).filter(item => item.observer === me);
   return items.map((item, index) => {
     // The last time it was looked at counts; a record that left it unchecked says nothing of it.
@@ -197,7 +215,7 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
   revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null, zone?: Zone): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
-  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
+  const delivery = currentDelivery(detail);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
     steps.push({ name: step, state, note, tone, since });
@@ -208,7 +226,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   // read, or never under way: no time rather than a wrong one.
   else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
 
-  const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const returned = returnedNow(detail, standing), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");
