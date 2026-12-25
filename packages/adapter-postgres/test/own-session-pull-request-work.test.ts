@@ -422,7 +422,7 @@ test("a Task that handed the same pull request in already is shown and left alon
     acceptanceItems: [{ how: "看", expect: "有" }], noStageReason: "测试" });
   await apply("lead", { type: "task.start", taskId: handed, expectedVersion: 1, reason: "开工" });
   await apply("receiver", { type: "delivery.record", taskId: handed, expectedVersion: 2, artifactRef: third.address, artifactRevision: says.get(third.number)!.headRefOid!, contentHash: "c".repeat(64), technicalResult: "passed", technicalEvidence: "跑过", reason: "交" });
-  await answer({ ...third, taskId: handed }, "used"); const last = await task(handed); await apply("lead", { type: "task.close", taskId: handed, expectedVersion: last.task!.version, deliveryId: last.deliveries.at(-1)!.id, acceptance: last.task!.acceptance, reason: "收了" });
+  await answer({ ...third, taskId: handed }, "used"); const last = await task(handed); await apply("lead", { type: "task.close", taskId: handed, expectedVersion: last.task!.version, deliveryId: last.deliveries.at(-1)!.id, acceptanceResult: "met", acceptanceEvidence: "看过", reason: "收了" });
   const theirsNow = await look(third); assert.deepEqual([(await task(handed)).task!.state, theirsNow.taskId, theirsNow.step], ["done", handed, "checks_failed"]);
   // Another pull request whose number begins the same, or is in another repository, is not that one.
   const other = await opened({}, one.number * 10); assert.equal((await shown(other)).taskId, null);
