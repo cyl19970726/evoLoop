@@ -1,5 +1,5 @@
 /** What the right half of a Session's page shows when it is first looked at. */
-import type { OwnSessionMode } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionMode } from "@evoloop/contracts/own-sessions";
 import type { SceneRange } from "@evoloop/contracts/scene";
 import type { SceneTab } from "../session/slot";
 
@@ -14,3 +14,10 @@ export const foldersOf = (path: string): string[] => path.split("/").slice(0, -1
 
 /** One that only looks has nothing changed to show: it opens on the code. */
 export const firstTab = (mode: OwnSessionMode, chosen: SceneTab | null): SceneTab => chosen ?? (mode === "look" ? "files" : "changes");
+
+/** A team agent's Session is looked at, never written to here. One of one's own that only talks has nothing to change, and one that only looks commits nothing. */
+export function tabsOf(own: Pick<OwnSession, "mode"> | null): SceneTab[] {
+  if (!own) return ["preview", "changes", "files"];
+  if (own.mode === "talk") return ["preview", "terminal", "files"];
+  return own.mode === "look" ? ["preview", "changes", "terminal", "files"] : ["preview", "changes", "terminal", "files", "pr"];
+}

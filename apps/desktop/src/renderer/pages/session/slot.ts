@@ -1,17 +1,20 @@
-/** The right half of a session page: what it is given. The page draws the left half and owns everything that is remembered about the right one. */
+/** The right half of a session's or an agent's page: what it is given. The page draws the left half and owns everything that is remembered about the right one. */
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { Pointed } from "../../../shared/pointed";
 
 export type SceneTab = "preview" | "changes" | "terminal" | "files" | "pr";
 export interface SceneProps {
   sessionId: string;
-  /** Null: a session of the team's, of which only changes and files are read. */
+  /** Null: a session of the team's, which is only looked at: its preview, changes and files. */
   own: OwnSession | null;
   tab: SceneTab;
   onTab(tab: SceneTab): void;
   wide: boolean;
   onWide(wide: boolean): void;
   close(): void;
+  /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. */
+  address?: { port: number; path: string } | null;
+  went?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;

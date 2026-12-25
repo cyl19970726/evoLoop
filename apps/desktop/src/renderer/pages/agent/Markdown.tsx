@@ -6,6 +6,7 @@ import { createContext, createElement, memo, useContext, useState, type ReactNod
 import MarkdownIt from "markdown-it";
 import { Check, Copy } from "lucide-react";
 import { ask } from "../../data/hooks";
+import { localAddress } from "../scene/address";
 
 // Line breaks are kept: agents write one thought a line.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
@@ -42,10 +43,14 @@ export function blocksOf(source: string, shown: ReadonlySet<string> = new Set())
 
 const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
 
+/** Where the page has a right half with a preview, an address of this machine is shown there. Elsewhere it is a link like any other. */
+export const OpenLocal = createContext<((address: { port: number; path: string }) => void) | null>(null);
+
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
+  const here = useContext(OpenLocal), address = here && localAddress(href);
   if (!openable(href)) return <span>{children}</span>;
-  const open = () => void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
+  const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
     <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
     {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}

@@ -8,6 +8,7 @@ import { lookup } from "node:dns/promises";
 import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { BlockList, connect, isIP, isIPv4, type Socket } from "node:net";
 import { pipeline, type Duplex } from "node:stream";
+import { Refused } from "./tunnel";
 
 export interface ProxyDeps {
   /** A connection to a port of the service's machine; rejects when it is not given. */
@@ -56,11 +57,11 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
       // A server that goes away in the middle ends the page's answer too, or the page would wait for the rest for good.
       pipeline(answer, response, () => undefined);
     });
-    out.on("error", () => {
+    out.on("error", error => {
       // A kept connection the server had closed meanwhile: once more, on a new one.
       if (again && bodiless && out.reusedSocket && !response.headersSent) return forward(incoming, response, to, false);
       if (response.headersSent) return void response.destroy();
-      refuse(response, `打不开 ${to.host}：没有服务在听，或这个端口不是这个会话起的。`);
+      refuse(response, error instanceof Refused ? error.message : `打不开 ${to.host}：没有服务在听，或这个端口不是这个会话起的。`);
     });
     response.on("close", () => { if (!response.writableFinished) out.destroy(); });
     if (bodiless) out.end(); else incoming.pipe(out);

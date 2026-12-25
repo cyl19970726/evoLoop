@@ -1,5 +1,5 @@
 /** The head of the page: the agent's name, one sentence about what it is doing now, and behind it the steps of that stretch of work. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
@@ -21,13 +21,13 @@ const stretchOf = (entries: readonly WorkspaceEntry[], turns: readonly Workspace
   return { turn: turns.find(turn => turn.id === id) ?? null, entries: id ? entries.filter(entry => entry.turnId === id) : [] };
 };
 
-export function Header({ name, state, offline, asks, asked, stopped, entries, turns }: { name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
+export function Header({ name, state, offline, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
   const { turn, entries: own } = stretchOf(entries, turns);
   const running = !offline && !stopped && state === "working" && turn?.state === "running";
   const taskId = turn?.origin?.taskId;
   const rows = own.filter((entry): entry is Step | Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "tool" || entry.kind === "message" && entry.role === "assistant" && entry.body !== "");
   return (
-    <PageHead title={name}>
+    <PageHead title={name} actions={actions}>
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
       {running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />

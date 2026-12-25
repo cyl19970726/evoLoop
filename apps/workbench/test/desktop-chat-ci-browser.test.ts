@@ -976,3 +976,82 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 1);
   });
 });
+
+test("an agent's page opens its right half: what it changed and what it serves", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const member = (n: number, name: string, session: string | null) => ({ id: uuid(10 + n), name, roleId: uuid(100), chat: { seatId: uuid(10 + n) }, sessionId: session, state: session ? "idle" : null, sessionIds: session ? [session] : [] });
+  const patch = "@@ -1,2 +1,2 @@\n const b = 1;\n-const shown = amount;\n+const shown = format(amount);\n";
+  const resources = {
+    "resource:team": read({ members: [member(1, "开发甲", sessionId), member(2, "开发乙", uuid(201)), member(3, "还没有会话", null)] }),
+    preview: { port: null, path: "/", title: "", state: "ready", message: null, external: null },
+  };
+  const sceneReads = {
+    changes: { range: "uncommitted", base: "main", branch: "work/money", files: [{ path: "src/money.js", change: "update", added: 1, removed: 1, patch, patchTruncated: false }],
+      truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo: { available: true, turnId: "t1", files: 1, kept: [] } },
+    processes: { commands: [], services: [{ pid: 1, name: "开发服务", port: 5173, since: at(1), by: "session" }], unavailable: null, asOf: at(2), check: null },
+  };
+  const said = { ...words("a", "开发服务开着：http://127.0.0.1:5173/pay，另一个在 http://localhost:7000"), role: "assistant", author: { kind: "agent", id: "a", label: "开发甲" } };
+  const opened = () => open(t, dist, { chat: chatOf([words("q", "改一下金额的显示"), said], [turn()]), resources, sceneReads });
+  const side = (page: any) => page.getByRole("region", { name: "现场" });
+  const changed = (page: any) => page.locator('[data-group="src/money.js"]', { hasText: "const shown = format(amount);" });
+  const to = (page: any, name: string) => page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: new RegExp(name) }).click();
+
+  await t.test("closed to begin with; opened it has the preview, the changes and the files, and nothing that writes", async t => {
+    const { page, sent } = await opened();
+    assert.equal(await side(page).count(), 0);
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await side(page).getByRole("tab", { name: /改动\s*1/, selected: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await side(page).getByRole("tab").allInnerTexts()).map(name => name.replace(/\s*\d+$/, "").trim()), ["预览", "改动", "文件"]);
+    await changed(page).waitFor({ timeout: 5_000 });
+    assert.equal(await side(page).getByRole("button", { name: /撤销本轮|提交并创建 PR|终端/ }).count(), 0);
+    const kept = (await sent("place.write")).at(-1)!;
+    assert.deepEqual([kept.page, kept.id], ["agent", uuid(11)]);
+  });
+
+  await t.test("a line picked and said about goes into the agent's chat, with where it is", async t => {
+    const { page, sent } = await opened();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await changed(page).locator("[data-gutter]").click({ timeout: 5_000 });
+    const box = side(page).getByRole("textbox", { name: "对选中的说一句" });
+    await box.fill("这里为什么改");
+    await box.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    const [message] = (await sent("chat.send")).slice(-1);
+    assert.deepEqual(message.target, { seatId: uuid(11) });
+    assert.match(message.content, /src\/money\.js[\s\S]*这里为什么改/);
+  });
+
+  await t.test("another agent and back: the right half is as it was left, and each has its own", async t => {
+    const { page } = await opened();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await side(page).getByRole("tab", { name: "文件" }).click();
+    await to(page, "开发乙");
+    await page.getByRole("button", { name: "打开右边" }).waitFor({ timeout: 5_000 });
+    assert.equal(await side(page).count(), 0);
+    await to(page, "开发甲");
+    await side(page).getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("an address of this machine pressed in the chat is shown in the preview, not handed to the browser", async t => {
+    const { page, sent } = await opened();
+    await page.getByRole("link", { name: "http://127.0.0.1:5173/pay" }).click();
+    await side(page).getByRole("tab", { name: "预览", selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go"), undefined, { timeout: 5_000 });
+    const [went] = (await sent("preview.go")).slice(-1);
+    assert.deepEqual([went.sessionId, went.port, went.path], [sessionId, 5173, "/pay"]);
+    // One that is in no list of the services is asked for all the same: the service says whether it may be seen.
+    await page.getByRole("link", { name: "http://localhost:7000" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show" && item[1].port === 7000), undefined, { timeout: 5_000 });
+    assert.deepEqual(await sent("external.open"), []);
+  });
+
+  await t.test("where there is no right half, the address is answered as before", async t => {
+    const { page, sent } = await opened();
+    await to(page, "还没有会话");
+    await page.getByRole("link", { name: "http://127.0.0.1:5173/pay" }).click();
+    await page.getByRole("alert").filter({ hasText: "打不开：只打开 https 链接" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "打开右边" }).count(), 0);
+    assert.deepEqual(await sent("preview.go"), []);
+  });
+});

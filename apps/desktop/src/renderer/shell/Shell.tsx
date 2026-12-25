@@ -35,7 +35,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} />;
     const member = place.kind === "agent" ? memberAt(place.id) : undefined;
-    return member ? <AgentPage key={member.id} member={member} onOpenAgent={openAgent} onOpenTask={openTask} /> : <TodayPage onOpenAgent={openAgent} onOpenTask={openTask} onOpenSession={openSession} />;
+    return member ? <AgentPage key={member.id} member={member} panel onOpenAgent={openAgent} onOpenTask={openTask} /> : <TodayPage onOpenAgent={openAgent} onOpenTask={openTask} onOpenSession={openSession} />;
   };
   return (
     <div className="flex h-full">
