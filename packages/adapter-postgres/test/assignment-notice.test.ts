@@ -323,6 +323,13 @@ async function told(taskId: string) {
 }
 const set = (messageId: string, state: string, reason: string | null = null) =>
   pool.query("UPDATE session_message SET state=$3,blocked_reason=$4,version=version+1 WHERE project_id=$1 AND message_id=$2", [p, messageId, state, reason]);
+test("reading: assigned again to the same Session, it is the newer notice that counts", async () => {
+  const taskId = await newTask(); await apply(await assign(taskId)); await apply(await assign(taskId));
+  const [old, fresh] = await notices(taskId); assert.equal(old.state, "cancelled");
+  assert.deepEqual((await told(taskId)).notice, { state: "undelivered", by: "message", messageId: fresh.message_id, reason: "还在排队" });
+  await drain(s1);
+});
+
 const none = (reason: string, by: string | null = null, messageId: string | null = null) => ({ state: "none", by, messageId, reason });
 
 test("reading: waiting, stopped, in work, answered, put into a running Turn, withdrawn", async () => {

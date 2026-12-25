@@ -61,8 +61,8 @@ export async function readAssignmentNotices(db: Pick<Pool | PoolClient, "query">
       UNION ALL
       SELECT n.message_id,n.state,n.blocked_reason FROM session_message n
         JOIN operation_journal j ON j.project_id=n.project_id AND j.operation_id=n.operation_id
-        WHERE line.entry_id IS NULL AND n.project_id=a.project_id AND n.target_kind='owned' AND n.session_id=a.target_id
-          AND n.context_task_id=a.task_id AND n.created_at>=a.updated_at
+        WHERE line.entry_id IS NULL AND a.state='assigned' AND n.project_id=a.project_id AND n.target_kind='owned' AND n.session_id=a.target_id
+          AND n.context_task_id=a.task_id
           AND j.command_type='task.assignment.set' AND (j.result->>'version')::int=a.version
       LIMIT 1) m ON true
     WHERE a.project_id=$1 AND a.task_id=ANY($2::uuid[]) AND a.state<>'released' AND NOT (a.state='assigned' AND t.state IN ('done','cancelled'))`,
