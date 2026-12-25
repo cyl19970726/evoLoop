@@ -1,7 +1,17 @@
+import { pullRequestUrl } from "@evoloop/contracts";
 import type { Pool } from "pg";
 
 const reviewerRole = "b14ec6d9-348a-4737-96c1-42047d023bd8";
 const marker = /^架构审核 (\S+) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f]{40}) (通过|要改|要使用者定|不通过)$/;
+const linesOf = (text: string | null) => text?.split(/\r\n|\r|\n/) ?? [];
+/**
+ * What a review says of the checks themselves, in a line of its own under the verdict: 没有, 有，…, or 说不准，…. Every other line that has
+ * the word is handed on whole. The gate judges the words: anything but 没有 is asked about.
+ */
+const relaxed = (lines: string[]) => lines.flatMap(line => {
+  const text = line.replace(/\*\*|`/g, "").trim(), said = /^(?:[-*+>#\s]|\d{1,3}[.、)])*放松检查\s*[：:]?(.*)$/.exec(text);
+  return text.includes("放松检查") ? [(said ? said[1]! : text).trim().slice(0, 600)] : [];
+});
 
 export async function mergeReviewFacts(pool: Pool, projectId: string, repository: string, pr: number, leaderActorId: string | null) {
   const ref = repository.toLowerCase() + "#" + pr;
@@ -46,12 +56,15 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   `, [projectId, reviewerRole, "架构审核 " + ref + " "]);
   const reviews = [];
   for (const row of signed.rows) {
-    for (const line of row.evidence.split(/\r?\n/)) {
-      const match = marker.exec(line);
+    // One report can review several pull requests: what stands under a verdict, down to the next one, is said of that verdict's.
+    const lines = linesOf(row.evidence);
+    for (const [at, line] of lines.entries()) {
+      const match = marker.exec(line), next = lines.findIndex((other, n) => n > at && marker.test(other));
       if (match?.[1] !== ref) continue;
       reviews.push({
         taskId:match[2]!, head:match[3]!, verdict:match[4]!, passed:match[4] === "通过" && row.result === "passed",
         deliveryId:row.delivery_id, reviewer:row.submitted_by, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
+        relaxed:relaxed(lines.slice(at + 1, next < 0 ? undefined : next)),
       });
     }
   }
@@ -62,9 +75,10 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   // of a role not merged or retired by then.
   const recorded = await pool.query<{
     task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
+    evidence:string | null; reason:string | null;
   }>(`
     SELECT DISTINCT ON (o.observation_id) o.task_id, d.artifact_revision AS head, o.review_verdict AS verdict, o.delivery_id,
-           o.actor_id AS reviewer, b.session_id, effective.revision_id AS role_revision_id,
+           o.actor_id AS reviewer, o.evidence, o.reason, b.session_id, effective.revision_id AS role_revision_id,
            to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
     FROM consumer_observation o
     JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
@@ -96,9 +110,15 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
   for (const row of recorded.rows) reviews.push({
     taskId:row.task_id, head:row.head, verdict:words[row.verdict]!, passed:row.verdict === "pass",
     deliveryId:row.delivery_id, reviewer:row.reviewer, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
+    relaxed:relaxed([...linesOf(row.evidence), ...linesOf(row.reason)]),
   });
+  // A Task registered after its pull request was opened is named nowhere in the description: which Tasks handed it in is known here.
+  const path = "/" + repository.toLowerCase() + "/pull/" + pr;
+  const delivered = await pool.query<{ task_id:string; artifact_ref:string }>(`SELECT DISTINCT task_id,artifact_ref FROM delivery
+    WHERE project_id=$1 AND strpos(lower(artifact_ref),$2)>0 ORDER BY task_id`, [projectId, path]);
+  const deliveredBy = [...new Set(delivered.rows.filter(row => pullRequestUrl(row.artifact_ref)?.endsWith(path)).map(row => row.task_id))];
   // Newest first across both sources, as the gate reads them.
   reviews.sort((a, b) => b.at.localeCompare(a.at));
   return { projectId, repository, pr, roleId:reviewerRole, leaderActorId, nominations:nominations.rows,
-    nominatedTasks:[...new Set(nominations.rows.map(row => row.taskId))], reviews };
+    nominatedTasks:[...new Set(nominations.rows.map(row => row.taskId))], reviews, deliveredBy };
 }
