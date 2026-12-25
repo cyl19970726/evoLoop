@@ -373,9 +373,9 @@ export class OwnSessionService {
     const all = records.filter(value => value.pullRequest?.url === pullRequest.url);
     // One that is only being ended still holds the branch.
     if (all.some(value => value.id !== record.id && (value.state === "open" || value.state === "preparing" || value.state === "ending"))) return null;
-    if (all.some(value => value.state === "kept")) return "会话是放着的，没有结束：接着做它，服务就把话说给它。";
+    if (all.some(value => value.state === "kept")) return "会话是放着的，没有结束：接着做它，还没听过的话服务会说给它。";
     const failed = all.find(value => value.state === "failed");
-    if (failed) return `在这条分支上另开的会话没建起来：${(failed.problem ?? "没写原因").slice(0, 300)}。在它那里重试，或者结束它。`;
+    if (failed) return `在这条分支上开的会话没建起来：${(failed.problem ?? "没写原因").slice(0, 300)}。在它那里重试，或者结束它。`;
     if (records.some(value => value.id === id)) return "为这件事另开过一个会话，也结束了。";
     const project = await this.tried(projectId), principal = await this.principal(record);
     if (!project || !principal || !record.repository || !record.branch) return "配置里没有这个项目或者所有者了。";

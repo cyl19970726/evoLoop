@@ -262,8 +262,31 @@ const heard = async (one: Opened) => (await queued(one)).map(row => row.content 
 const setState = (value: Opened, to: string) => pool.query("UPDATE own_session SET state=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, value.id, to]);
 /** The step the work list names for it. */
 const nextAction = async (one: Opened) => (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!.nextAction;
-const turnsAre = async (one: Opened, ...steps: string[]) => { for (const to of steps) await pool.query("UPDATE session_message SET state=$3,version=version+1 WHERE project_id=$1 AND session_id=$2 AND state IN ('queued','processing')", [projectId, one.sessionId, to]); };
-const turnsOver = (one: Opened) => pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, one.sessionId]);
+const turnsAre = async (one: Opened, ...steps: string[]) => { for (const to of steps) await pool.query("UPDATE session_message SET state=$3,version=version+1,updated_at=$4 WHERE project_id=$1 AND session_id=$2 AND sender_actor_id='notices' AND state IN ('queued','processing','unknown')", [projectId, one.sessionId, to, now()]); };
+const turnsOver = (one: Opened) => turnsAre(one, "processing", "completed_without_reply");
+/** A Turn of the Session about something else, before what the service says is taken up. Returns how it is over. */
+async function atSomethingElse(one: Opened, how: "running" | "unknown" = "running") {
+  const messageId = randomUUID(), at = now(), change = (table: string, to: string) => pool.query(`UPDATE ${table} SET state=$3,version=version+1,updated_at=$4 WHERE project_id=$1 AND message_id=$2`, [projectId, messageId, to, now()]);
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'owner','别的事','processing',1,$5,$5)`, [projectId, messageId, randomUUID(), one.sessionId, at]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,'receiver',$6,$7,$8,1,$9,$9)`, [projectId, randomUUID(), messageId, one.sessionId, randomUUID(), how, `turn-${messageId}`, "a".repeat(64), at]);
+  return async () => { await change("session_message_processing", "completed"); await change("session_message", "completed_without_reply"); };
+}
+/** Ended, with its worktree gone, so that another one can take the branch. */
+const ended = async (value: Opened) => { git(repository, "worktree", "remove", "--force", (await liveOwnSessions(pool)).find(item => item.id === value.id)!.cwd); await setState(value, "ended"); };
+const sessionsOf = async (one: Opened) => (await service.list(owner, projectId)).filter(value => value.pullRequest?.number === one.number);
+/** One the service opened to go on with it, once it can be spoken to. */
+async function ready(one: Opened, id: string, sessionId: string): Promise<Opened> {
+  await service.kick(projectId, id);
+  await pool.query(`UPDATE runtime_session SET state='ready',version=version+1,native_thread_id=$3,native_session_id=$4 WHERE project_id=$1 AND session_id=$2 AND state='reserved'`,
+    [projectId, sessionId, `thread-${sessionId}`, `native-${sessionId}`]);
+  await service.kick(projectId, id);
+  assert.equal((await service.get(owner, projectId, id)).state, "open");
+  return { ...one, id, sessionId };
+}
+/** What stands on the Task of who has it. */
+const written = async (one: Opened) => (await uow.transaction(projectId, async tx => tx.attention?.getFollowUp(one.taskId)))!;
 
 test("sent back: the Session is told what did not hold, and what it pushes is tried again by itself", async () => {
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed");
@@ -296,7 +319,12 @@ test("told twice and nothing pushed: then it is the Leader's, and still goes on 
   await turnsOver(one); let at = await look(one, {}, 3);
   assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, /没看到日期[^]*PR 的评论里[^]*task\.reopen/);
   // The work list no longer says that the Session is at it.
-  assert.match(await nextAction(one), /接着做不下去，原因已经发给组长/); restart(); await look(one); assert.match(await nextAction(one), /接着做不下去/);
+  assert.match(await nextAction(one), /接着做不下去，原因由服务发给组长/); restart(); await look(one); assert.match(await nextAction(one), /接着做不下去/);
+  // What the Leader writes there himself is his, also after the service comes up again.
+  const { task: it } = await task(one.taskId), before = await written(one);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: one.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: before.version,
+    waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "我先看一眼 PR 上的评论", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  await look(one); restart(); await look(one, {}, 2); assert.equal((await written(one)).actionTaken, "我先看一眼 PR 上的评论");
   said2 = await heard(one); assert.equal(said2.length, 2);
   at = await look(one, { headRefOid: sha() }, 2);
   assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 2, 1]);
@@ -306,9 +334,23 @@ test("a Session that is held up does not hold up what was pushed by hand", async
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one);
   await look(one, { headRefOid: sha() }, 2, 10 * MINUTE); assert.equal((await deliveries(one)).length, 1);
   await look(one, {}, 2, 10 * MINUTE); assert.equal((await deliveries(one)).length, 2);
-  // With nothing pushed it is not said again to one that has not heard it yet, however long that takes.
-  await answer(one, "failed"); await look(one, {}, 5, 20 * MINUTE);
-  assert.deepEqual([(await heard(one)).length, told], [2, []]);
+  // Not held up but at something else of its own: what it pushes on the way is not done, however long that takes.
+  await answer(one, "failed"); await look(one); let over = await atSomethingElse(one);
+  await look(one, { headRefOid: sha() }, 4, 20 * MINUTE); assert.deepEqual([(await deliveries(one)).length, told], [2, []]);
+  await over(); await look(one, {}, 2); assert.deepEqual([(await deliveries(one)).length, told], [3, []]);
+});
+
+test("words that nobody takes up, with nothing pushed either, are the Leader's after half an hour, and the work list says so", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); assert.equal((await look(one, {}, 2, 10 * MINUTE)).step, "fixing"); assert.equal(told.length, 0);
+  let at = await look(one, {}, 5, 20 * MINUTE); assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 1, 1]);
+  assert.match(at.why!, /排了半小时还没轮到，会话停着/); assert.match(told[0]!.words, /没看到日期/); assert.match(await nextAction(one), /接着做不下去/);
+  await turnsAre(one, "processing"); at = await look(one, {}, 2); assert.equal(at.step, "fixing"); assert.match(await nextAction(one), /会话在改/);
+  // A failed check that is not heard, too. While it is at something else it is only late.
+  const two = await opened({ checks: [check("unit", "failure")] }), over = await atSomethingElse(two); await look(two, {}, 5, 20 * MINUTE); assert.equal(told.length, 0);
+  await over(); at = await look(two); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(told[0]!.words, /检查没过/);
+  // Nor is it known whether the Turn before is over.
+  const three = await opened(); await look(three, {}, 3); await answer(three, "failed"); await look(three); await atSomethingElse(three, "unknown");
+  at = await look(three, { headRefOid: sha() }, 3, 20 * MINUTE); assert.deepEqual([at.step, told.length, (await deliveries(three)).length], ["leader", 1, 1]); assert.match(at.why!, /不知道会话上一轮停没停/);
 });
 
 test("a Session that is at it for longer than that is waited for: what it pushes on the way is not tried", async () => {
@@ -316,10 +358,11 @@ test("a Session that is at it for longer than that is waited for: what it pushes
   await look(one, { headRefOid: sha() }, 4, 20 * MINUTE); await look(one, { headRefOid: sha() }, 4, 20 * MINUTE);
   assert.deepEqual([(await deliveries(one)).length, told], [1, []]);
   await turnsAre(one, "completed_without_reply"); await look(one, {}, 2); assert.equal((await deliveries(one)).length, 2);
-  // Whether it was taken up cannot be told: what was pushed goes on after half an hour, and with nothing pushed the Leader hears of it.
-  await answer(one, "failed"); await look(one); await turnsAre(one, "processing", "unknown"); assert.equal((await look(one, {}, 2)).step, "fixing"); assert.equal(told.length, 0);
-  let at = await look(one, {}, 3, 20 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /不知道会话听没听到/);
-  at = await look(one, { headRefOid: sha() }, 3); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 3, 1]);
+  // At it for an hour, and then nobody can tell whether it still is: half an hour from there the Leader hears of it, and what was pushed is not tried before it is known.
+  await answer(one, "failed"); await look(one); await turnsAre(one, "processing"); await look(one, {}, 3, 20 * MINUTE); await turnsAre(one, "unknown");
+  await look(one, { headRefOid: sha() }, 3); assert.deepEqual([(await deliveries(one)).length, told], [2, []]);
+  let at = await look(one, {}, 3, 20 * MINUTE); assert.deepEqual([at.step, told.length, (await deliveries(one)).length], ["leader", 1, 2]); assert.match(at.why!, /不知道会话听没听到/);
+  await turnsAre(one, "completed_without_reply"); at = await look(one, {}, 3); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 3, 1]);
 });
 
 test("what cannot be said to the Session is the Leader's after a while, and is said once it can be", async () => {
@@ -329,13 +372,13 @@ test("what cannot be said to the Session is the Leader's after a while, and is s
     const at = await look(one, {}, 6, 6 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /一直发不出去（FORBIDDEN）/); assert.match(told[0]!.words, /没看到日期/);
     assert.match(await nextAction(one), /接着做不下去/);
   } finally { state.refusesWords = false; }
-  assert.equal((await look(one, {}, 2, 60 * MINUTE)).step, "fixing"); assert.equal((await heard(one)).length, 1); assert.match(await nextAction(one), /会话在改/);
+  assert.equal((await look(one, {}, 2)).step, "fixing"); assert.equal((await heard(one)).length, 1); assert.match(await nextAction(one), /会话在改/);
 });
 
 test("closed and opened again after it did not hold: the same commit is not tried again, and it does not stop there", async () => {
-  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one);
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one); await turnsOver(one);
   await look(one, { state: "closed" }); await look(one, { state: "open" }, 2, 20 * MINUTE);
-  assert.equal((await task(one.taskId)).task!.state, "in_progress"); await turnsOver(one);
+  assert.equal((await task(one.taskId)).task!.state, "in_progress");
   let at = await look(one, {}, 3); assert.equal(at.step, "fixing"); assert.match(at.why!, /由服务发给它/); assert.equal((await heard(one)).length, 2);
   await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, told.length, (await deliveries(one)).length], ["leader", 1, 1]);
   at = await look(one, { headRefOid: sha() }, 2); assert.deepEqual([at.step, at.failures, (await deliveries(one)).length], ["trying", 1, 2]);
@@ -385,9 +428,7 @@ test("another approach and nothing pushed for it: said once more, then the Leade
 
 test("the Session was ended: another one on the same branch goes on, told by the service and not by the owner, and only one", async () => {
   const one = await opened(); await look(one, {}, 3);
-  const ended = async (value: Opened) => { git(repository, "worktree", "remove", "--force", (await liveOwnSessions(pool)).find(item => item.id === value.id)!.cwd);
-    await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, value.id]); };
-  const all = async () => (await service.list(owner, projectId)).filter(value => value.pullRequest?.number === one.number);
+  const all = () => sessionsOf(one);
   await ended(one); await answer(one, "failed");
   const at = await look(one, {}, 1, 60 * MINUTE); assert.equal(at.step, "fixing"); assert.match(at.why!, /另开一个接着改/);
   await look(one, {}, 2, 60 * MINUTE); restart(); await look(one, {}, 2, 60 * MINUTE);
@@ -395,15 +436,7 @@ test("the Session was ended: another one on the same branch goes on, told by the
   const [next] = other, before = (await all()).find(value => value.id === one.id)!;
   assert.deepEqual([next!.branch, next!.mode, next!.title, next!.firstMessage, next!.pullRequest!.state], [before.branch, "branch_existing", "接着改：导出的文件名带日期", null, "open"]);
   assert.deepEqual([(await heard(one)).length, told], [0, []]);
-  const ready = async (id: string, sessionId: string): Promise<Opened> => {
-    await service.kick(projectId, id);
-    await pool.query(`UPDATE runtime_session SET state='ready',version=version+1,native_thread_id=$3,native_session_id=$4 WHERE project_id=$1 AND session_id=$2 AND state='reserved'`,
-      [projectId, sessionId, `thread-${sessionId}`, `native-${sessionId}`]);
-    await service.kick(projectId, id);
-    assert.equal((await service.get(owner, projectId, id)).state, "open");
-    return { ...one, id, sessionId };
-  };
-  const second = await ready(next!.id, next!.sessionId);
+  const second = await ready(one, next!.id, next!.sessionId);
   await look(second, {}, 2); const words = await heard(second); assert.equal(words.length, 1);
   assert.match(words[0]!, /^原来开这个 PR 的会话已经结束了，由你在同一条分支（own\/[^）]+）上接着改[^]*没看到日期/);
   // The one that was ended says and hands in nothing any more, however often it is looked at.
@@ -416,10 +449,41 @@ test("the Session was ended: another one on the same branch goes on, told by the
   const third = { ...one, id: last!.id, sessionId: last!.sessionId };
   await setState(third, "ending"); await look(second, {}, 2, 60 * MINUTE); assert.deepEqual([(await all()).length, told], [3, []]);
   await setState(third, "failed"); let over = await look(second, {}, 2, 60 * MINUTE); assert.equal(over.step, "leader"); assert.match(over.why!, /没建起来[^]*重试/); assert.equal(told.length, 1);
-  await setState(third, "preparing"); await ended(await ready(last!.id, last!.sessionId)); over = await look(second, {}, 3, 60 * MINUTE);
+  await setState(third, "preparing"); await ended(await ready(one, last!.id, last!.sessionId)); over = await look(second, {}, 3, 60 * MINUTE);
   assert.deepEqual([(await all()).length, over.step], [3, "leader"]); assert.match(over.why!, /另开过一个会话，也结束了/);
   // Each of the three is looked at, and the Leader hears of the one thing once.
   await look(third, {}, 2, 60 * MINUTE); await look(one, {}, 2, 60 * MINUTE); assert.equal(told.length, 1);
+});
+
+test("ended after it had heard: what it pushed is tried, another goes on where nothing was, and the one that is over takes no step of the other's", async () => {
+  // It heard, pushed, and was ended.
+  const pushed = await opened(); await look(pushed, {}, 3); await answer(pushed, "failed"); await look(pushed); await turnsOver(pushed); await ended(pushed);
+  await look(pushed, { headRefOid: sha() }, 3); assert.deepEqual([(await deliveries(pushed)).length, (await sessionsOf(pushed)).length, told], [2, 1, []]);
+  // The same for another way of doing it.
+  await answer(pushed, "failed"); const anew = await opened(); await look(anew, {}, 3); await answer(anew, "failed");
+  await apply("lead", { type: "task.reopen", taskId: anew.taskId, expectedVersion: (await task(anew.taskId)).task!.version, reason: "用现成的函数" });
+  await look(anew); await turnsOver(anew); await ended(anew); await look(anew, { headRefOid: sha() }, 3); assert.deepEqual([(await deliveries(anew)).length, (await sessionsOf(anew)).length, told], [2, 1, []]);
+
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one); await turnsOver(one); await ended(one); await look(one, {}, 2);
+  const next = (await sessionsOf(one)).find(value => value.id !== one.id)!, two = await ready(one, next.id, next.sessionId); await look(two); assert.equal((await heard(two)).length, 1);
+  // The other is at it: half of what it does is not handed in for the one that is over, which only says where to look.
+  await look(two, { headRefOid: sha() }, 4, 5 * MINUTE); assert.equal((await deliveries(one)).length, 1); assert.match((await shown(one)).why ?? "", /另一个会话接着/);
+  await turnsOver(two); await look(two, {}, 2); assert.equal((await deliveries(one)).length, 2);
+  // Told twice for nothing it is the Leader's, and stays so on the work list, whichever of them is looked at.
+  await answer(one, "failed"); await look(two); await turnsOver(two); await look(two, {}, 2); await turnsOver(two); await look(two, {}, 2);
+  assert.equal(told.length, 1); const { version } = await written(one); await look(one, {}, 4); assert.equal((await written(one)).version, version); assert.match(await nextAction(one), /接着做不下去/);
+});
+
+test("words that were taken back before anybody heard them are said again", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one);
+  const taken = () => pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, one.sessionId, now()]);
+  for (let n = 2; n < 4; n++) { await taken(); await look(one, {}, 2); assert.deepEqual((await queued(one)).map(row => row.state), [...Array<string>(n - 1).fill("cancelled"), "queued"]); }
+  restart(); await look(one, {}, 2); const words = await heard(one); assert.equal(words.length, 3); assert.equal(words[0], words[2]);
+  await turnsOver(one); await look(one, {}, 2); assert.equal((await heard(one)).length, 4); assert.equal(told.length, 0, "heard once, and not twice");
+  // Whoever takes them back every time has decided so: the Leader hears of it, and it is not said for ever. What is pushed is tried all the same.
+  for (let n = 0; n < 5; n++) { await taken(); await look(one); }
+  assert.deepEqual([(await heard(one)).length, told.length, (await shown(one)).step], [6, 1, "leader"]); assert.match(told[0]!.words, /收回了三次/);
+  await look(one, { headRefOid: sha() }, 3); assert.equal((await deliveries(one)).length, 2);
 });
 
 test("the Session was set aside, or none may be opened: the Leader is told once, with what was to be said", async () => {
@@ -434,6 +498,12 @@ test("the Session was set aside, or none may be opened: the Leader is told once,
   // Put away again with that still waiting in it: nobody hears it there, and it did hear nothing.
   const queuedThen = await opened(); await look(queuedThen, {}, 3); await answer(queuedThen, "failed"); await look(queuedThen); await setState(queuedThen, "kept");
   assert.equal((await look(queuedThen, {}, 2)).step, "leader"); assert.equal(told.length, 1);
+  // Put away after it heard: nobody is at it either.
+  const heardThen = await opened({ checks: [check("unit", "failure")] }); await look(heardThen, {}, 2); await turnsOver(heardThen); await look(heardThen, {}, 2); assert.equal(told.length, 0); await setState(heardThen, "kept");
+  assert.equal((await look(heardThen, {}, 2)).step, "leader"); assert.equal(told.length, 1);
+  // Two of them put away: neither stands in for the other.
+  const keptOne = await opened(), keptTwo = await opened({}, keptOne.number); await look(keptOne, {}, 4); await answer(keptOne, "failed"); await setState(keptOne, "kept"); await setState(keptTwo, "kept");
+  await look(keptOne, {}, 2); assert.deepEqual([(await shown(keptOne)).step, (await shown(keptTwo)).step, told.length], ["leader", "leader", 1]);
 });
 
 test("tried, then only the main line taken in: not tried again; anything else is", async () => {
@@ -483,14 +553,14 @@ test("what the description lacks is asked for once; without an answer it is regi
   await look(one); restart(); at = await look(one);
   assert.equal((await queued(one)).length, 1, "asked again"); assert.equal((await task(one.taskId)).task, null);
   // Its Turn is over: the description is read once more, and what is there then counts.
-  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, message.message_id]);
+  await turnsOver(one);
   await look(one); assert.equal((await task(one.taskId)).task, null, "registered with what was read before the Turn was over");
   await look(one, { body: body() });
   assert.equal((await task(one.taskId)).proposal!.acceptanceItems!.length, 2);
 
   const silent = await opened({ body: "怎么试：打开 A；应该看到：甲\n改页面：不改\n说完了" });
   await look(silent);
-  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, silent.sessionId]);
+  await turnsOver(silent);
   await look(silent); assert.equal((await task(silent.taskId)).task, null, "registered at the very look that saw the Turn over");
   await look(silent);
   assert.deepEqual((await task(silent.taskId)).proposal!.acceptanceItems, [{ how: "打开 A", expect: "甲" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
@@ -558,7 +628,7 @@ test("a failed check and a conflict are said to the Session, once for each commi
   assert.equal(at.step, "conflict"); assert.equal((await queued(one)).length, 3); assert.match((await queued(one))[2].content, /和主线冲突了/);
   at = await look(one, { mergeable: null }, 3); assert.equal((await deliveries(one)).length, 0, "handed in before it was known whether it can be merged");
   at = await look(one, { mergeable: true, checks: [] }, 3); assert.deepEqual([at.step, at.why], ["checks_running", "PR 上还没有检查。"]); assert.equal((await deliveries(one)).length, 0);
-  assert.equal((await look(one, { checks: green }, 2)).step, "trying"); assert.deepEqual(told, []);
+  assert.equal((await look(one, { checks: green }, 2)).step, "trying"); assert.equal(told.length, 0);
 
   // What the service said still waits when the owner ends the Session: it goes with the owner's own words, or the Session would never be over.
   const busy = await opened(); await look(busy, { checks: failing }, 2);
@@ -567,6 +637,10 @@ test("a failed check and a conflict are said to the Session, once for each commi
   await service.kick(projectId, busy.id); assert.deepEqual((await queued(busy)).map(row => row.state), ["cancelled"]);
   await pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, busy.sessionId]);
   await service.kick(projectId, busy.id); assert.equal((await service.get(owner, projectId, busy.id)).state, "ended");
+  // And another one goes on with what was taken back, as with what was heard and not done.
+  await look(busy, {}, 3); assert.deepEqual([(await sessionsOf(busy)).length, told], [2, []]);
+  const idle = await opened({ mergeable: false }); await look(idle, {}, 2); await turnsOver(idle); await look(idle, {}, 2); assert.equal((await sessionsOf(idle)).length, 1);
+  await ended(idle); await look(idle, {}, 3); assert.deepEqual([(await sessionsOf(idle)).length, told], [2, []]);
 
   // Ended while its worktree still has the branch: nobody can go on there, and the Leader is told. With the branch free, another goes on.
   const over = await opened(); await look(over);
@@ -712,7 +786,7 @@ test("what lost against another writer is done at the next look, and nobody hear
   const held = workDeps.execute; let once = true;
   workDeps.execute = async (principal, command) => { if (once && command.type === "delivery.record") { once = false; return { status: "rejected", operationId: command.operationId, code: "VERSION_CONFLICT", message: "changed" } as CommandResult; } return held(principal, command); };
   try { await look(one); assert.equal(once, false); assert.equal((await deliveries(one)).length, 0); await look(one); } finally { workDeps.execute = held; }
-  assert.equal((await deliveries(one)).length, 1); assert.deepEqual(told, []);
+  assert.equal((await deliveries(one)).length, 1); assert.equal(told.length, 0);
 });
 
 test("a page changed after it was registered is not handed in: the Leader decides", async () => {
@@ -730,8 +804,9 @@ test("two Sessions with the same pull request have one Task between them", async
   // One of them is being ended, and then it is: what did not hold is said to the other, and no third one is opened.
   await answer(one, "failed");
   for (const state of ["ending", "ended"]) {
-    await pool.query("UPDATE own_session SET state=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, one.id, state]); await look(one, {}, 2, 60 * MINUTE);
+    await pool.query("UPDATE own_session SET state=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, one.id, state]); await look(one, {}, 2, state === "ending" ? 10 * MINUTE : 60 * MINUTE);
     assert.deepEqual([(await service.list(owner, projectId)).filter(value => value.pullRequest?.number === one.number).length, (await heard(one)).length, (await heard(two)).length, told], [2, 0, 1, []], state);
+    if (state === "ending") await turnsAre(two, "processing");
   }
 });
 
