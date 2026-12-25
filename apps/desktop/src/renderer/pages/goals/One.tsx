@@ -41,12 +41,12 @@ export const One = memo(function One({ drawn, truncated, now, chosen, on, onGoal
         </div>
         {tasks.map(({ task, box: place }) => {
           // The place is written here, so what the end of the line would say of it again is left out.
-          const words = placeOf(task), end = beside(task, now), time = end === words ? "" : end, here = task.id === chosen;
+          const status = placeOf(task), end = beside(task, now), time = end === status ? "" : end, here = task.id === chosen;
           return (
             <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-pressed={here} onClick={() => onTask(task)}
               className={`${card} goal-card flex flex-col justify-center gap-1.5 px-3.5 text-left ${here ? "border-primary shadow-[0_0_0_1px_var(--accent)]" : "hover:border-text-secondary"}`} style={at(place)}>
               <span className="line-clamp-2 text-[14.5px] font-semibold leading-[1.4]">{task.title}</span>
-              <span className={`flex items-center gap-[7px] text-label ${ink[task.place]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="flex-none">{words}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
+              <span className={`flex items-center gap-[7px] text-label ${ink[task.place]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="flex-none">{status}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
             </button>
           );
         })}
