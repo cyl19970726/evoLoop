@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { describeOpenPrConflicts, openPrMigrationConflicts } from "./lib/migration-numbers.mjs";
 import { readOpenPrState } from "./check-open-pr-migrations.mjs";
 
@@ -65,6 +65,7 @@ test("O5. readOpenPrState asks gh for the open PRs with their files and git for 
 
 test("O6. the command: exit 1 naming both PRs for a clash that involves --pr, exit 0 when only other PRs clash, exit 2 when gh cannot answer", () => {
   const bin = mkdtempSync(join(tmpdir(), "gh-")), data = join(bin, "prs.json");
+  after(() => rmSync(bin, { recursive: true, force: true }));
   const prs = [pr(442, "mine", pair("111", "mine")), pr(448, "theirs", pair("111", "theirs")), pr(500, "alone", pair("120", "alone")), pr(600, "p", pair("130", "p")), pr(601, "q", pair("130", "q"))];
   writeFileSync(data, page(prs));
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ -f "${join(bin, "broken")}" ] && { echo boom >&2; exit 1; }\ncat "${data}"\n`); chmodSync(join(bin, "gh"), 0o755);
@@ -137,6 +138,7 @@ test("a PR with more than 100 files is read page by page, so its migration past 
 
 test("the command, with --pr and with --local, reads past 100 files of an open PR", () => {
   const bin = mkdtempSync(join(tmpdir(), "gh-")), data = join(bin, "answers.json");
+  after(() => rmSync(bin, { recursive: true, force: true }));
   const big = pr(7, "large", []);
   big.files = largeFiles("900");
   writeFileSync(data, JSON.stringify({ inventory: largeInventory([big]), pages: { 0: filesPage(big.files, 0), 100: filesPage(big.files, 100), 200: filesPage(big.files, 200) },

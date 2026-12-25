@@ -5,7 +5,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, makeAdapters, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
 
 import { attemptLog, auditRequest, githubRequestId } from "./merge-attempt-log.mjs";
@@ -252,6 +252,7 @@ test("the config must live outside the repository and name an absolute CLI and a
 
 test("command-line and environment config selectors must name the deployed development config", () => {
   const dir = mkdtempSync(join(tmpdir(), "gate-source-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const alternate = join(dir, "alternate.json");
   // An empty config is sufficient: the gate must reject its location before reading it.
   writeFileSync(alternate, "{}");

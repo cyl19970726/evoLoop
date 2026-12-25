@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { SKILLS_DIR, checkSkillSync, differences, hashTree, processesIn, sessionRunCheck, syncSkills, syncWorkspace, verifySkills } from "./sync-skills.mjs";
 
 const git = (cwd, ...args) => {
@@ -17,6 +17,7 @@ const none = async () => [];
 /** A repository with two commits: c1 (skills v1) and c2 (one skill file changed, one added, a business file changed). Returns the paths and both hashes. */
 function origin() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "skills-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, "origin");
   mkdirSync(repo);
   git(repo, "init", "-q", "-b", "main");
@@ -96,6 +97,7 @@ test("S3. the summary line and the list: counts of consistent and unsynced, a mi
 
 test("S4. a release without skills to compare, and the config check: absolute paths only", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "skills-empty-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const none1 = await syncSkills({ workspaces: [join(root, "x")], sourceDir: root, sha: "a".repeat(40), lister: none });
   assert.match(none1.summary, /没有核对（发布里没有 \.agents\/skills）/); assert.equal(none1.unsynced.length, 0);
   assert.equal(checkSkillSync(undefined), null); assert.equal(checkSkillSync(false), null);
