@@ -1,5 +1,6 @@
+import type { RecoveryHold } from '@evoloop/contracts/session-messages';
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
-import { sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
+import { WAIT_FOR_UNDATED_TURN, sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
 import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
@@ -22,7 +23,6 @@ type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;re
   interruptTurn?(binding:RuntimeBinding,turnId:string):Promise<void>};
 const marker=(operationId:string)=>`[evoloop-message-operation:${operationId}]`;
 const TERMINAL_HISTORY_GRACE_MS=30_000;
-const WAIT_FOR_UNDATED_TURN='等待原生终态核对';
 const object=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 const textOf=(v:unknown):string=>{const x=object(v);if(typeof x?.text==='string')return x.text;
   return Array.isArray(x?.content)?x.content.map(p=>object(p)?.text).filter(p=>typeof p==='string').join('\n'):'';};
@@ -132,7 +132,9 @@ const WAIT_TEXT:Record<string,string>={
 export function dispatchBlockedReason(error:DomainError):string{
   if(GRANT_CODES.includes(error.code))return `MESSAGE_GRANT_MISSING: ${error.message}`;
   if(error.code==='SESSION_NOT_READY'&&/^SESSION_/.test(waitCodeOf(error.message)??''))return error.message;
-  return `${error.code}: ${WAIT_TEXT[error.code]??error.message}`;
+  // A closed recovery gate brings its own words: what stopped the Session, and what then happens to the message.
+  const held=(error as DomainError&{held?:RecoveryHold|null}).held;
+  return `${error.code}: ${held?held.reason+held.action:WAIT_TEXT[error.code]??error.message}`;
 }
 /** Told to the Session when this message's earlier Turn ended because the provider had no room: part of the work may already be done in this Thread. */
 const RETRIED_TEXT='The platform is sending this message again: the earlier Turn for it in this Thread ended because the model service had no capacity. If that Turn already did part of the work, carry on from there and do not repeat finished actions.\n';
@@ -292,6 +294,10 @@ export class SessionMessagePump {
         try{await this.deps.service.preflightDispatch(message.projectId,message.id);}
         catch(error){
           if(error instanceof DomainError){
+            // The line entry this message asks about is gone: drop the request instead of waking the Session for it.
+            if(error.code==='LINE_ENTRY_WITHDRAWN'){await this.deps.service.cancelWithdrawnLineRequest(message.projectId,message.id);return;}
+            // The assignment or Task this notice asks about changed: drop the notice, the receipt of that change already said so.
+            if(error.code==='ASSIGNMENT_NOTICE_STALE'){await this.deps.service.cancelStaleAssignmentNotice(message.projectId,message.id);return;}
             // The code leads the saved reason for a missing grant: the queue skips such a message (see listPendingSessionMessages).
             await this.note(message,dispatchBlockedReason(error));return;}
           throw error;
@@ -343,7 +349,7 @@ export class SessionMessagePump {
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
         }
         catch(error){
-          if(error instanceof DomainError&&['SESSION_BUSY','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
+          if(error instanceof DomainError&&['SESSION_SET_ASIDE','SESSION_BUSY','RECOVERY_BLOCKED','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
             await this.note(message,dispatchBlockedReason(error));return;
           }
           throw error;
@@ -475,7 +481,7 @@ export class SessionMessagePump {
     this.quietTurns.delete(message.id);
     if(!turn.completedAtUtc||!['completed','failed','interrupted'].includes(turn.status)){
       if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))
-        await this.deps.service.noteTurnWait(message,turn.id,'等待原生终态核对：原轮次尚未确认结束');
+        await this.deps.service.noteTurnWait(message,turn.id,`${WAIT_FOR_UNDATED_TURN}：原轮次尚未确认结束`);
       if(record.interruptOperationId&&!record.interruptAttemptedAt&&turn.status==='inProgress'){
         if(!runtime.interruptTurn)throw new DomainError('INTERRUPT_UNAVAILABLE','owned native interrupt is unavailable');
         // A Turn may finish after the first page was read. Recheck the exact ID

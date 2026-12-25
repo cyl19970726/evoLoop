@@ -3,6 +3,7 @@
 // role.revise command. A file never decides anything: accepting the revision is still role.decide, with a reason.
 // The page never runs `team apply`. The YAML parser is loaded only when a file is previewed.
 import { roleProposalSchema, type RoleRecord, type RoleRevision, type StoredRoleProposal } from "@evoloop/contracts/roles";
+import type { RoleSettingsRevision } from "@evoloop/contracts/role-settings";
 import { fieldLabels } from "./roleStanding";
 
 const order = ["title", "roleClass", "templateKey", "goal", "independentResponsibility", "ownerScope", "inputs", "writableAssets", "deliverables",
@@ -32,8 +33,28 @@ function block(value: unknown, indent: string): string[] {
   return [`${indent}${scalar(value)}`];
 }
 
+/** How the Role runs as role.yml set it: not part of the decided text, written by `evoloop project apply`, not by a revision from this page. */
+export type AppliedSettings = Pick<RoleSettingsRevision, "version" | "spec"> | null;
+const settingKeys = ["skills", "can", "runtime", "needs"] as const;
+
+function settingsLines(settings: AppliedSettings): string[] {
+  const spec = settings?.spec;
+  if (!settings || !spec) return [];
+  // An empty list is written `[]`: a bare key reads back as null, which the file's reader refuses (`can: []` grants no engine action).
+  const list = (name: string, values: readonly string[] | undefined, indent: string) => !values ? []
+    : values.length ? [`${indent}${name}:`, ...values.map(value => `${indent}  - ${scalar(value)}`)] : [`${indent}${name}: []`];
+  return [...list("skills", spec.skills, ""), ...list("can", spec.can, ""),
+    ...(spec.runtime ? ["runtime:", ...(spec.runtime.provider ? [`  provider: ${spec.runtime.provider}`] : []), ...list("models", spec.runtime.models, "  ")] : []), ...list("needs", spec.needs, ""),
+    `settingsVersion: ${settings.version}`];
+}
+
+/** The same value with every object's keys in one order, so two writings of one setting compare equal. */
+const canonical = (value: unknown): string => JSON.stringify(value, (_, inner) => inner && typeof inner === "object" && !Array.isArray(inner)
+  ? Object.fromEntries(Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : inner);
+
 /** The text of one revision as a Role file, ready for a revision: `expectedVersion` is the duty's current version, `reason` left to fill. */
-export function roleYaml(role: Pick<RoleRecord, "projectId" | "id" | "version">, revision: Pick<RoleRevision, "version" | "proposal">, heading: string): string {
+export function roleYaml(role: Pick<RoleRecord, "projectId" | "id" | "version">, revision: Pick<RoleRevision, "version" | "proposal">, heading: string,
+  settings: AppliedSettings = null): string {
   const spec = revision.proposal as unknown as Record<string, unknown>;
   const keys = [...order.filter(key => key in spec), ...Object.keys(spec).filter(key => !order.includes(key))];
   const lines = [
@@ -41,6 +62,7 @@ export function roleYaml(role: Pick<RoleRecord, "projectId" | "id" | "version">,
     "apiVersion: evoloop/v1", "kind: Role", `projectId: ${scalar(role.projectId)}`, `roleId: ${scalar(role.id)}`,
     `expectedVersion: ${role.version}  # 照抄；别人先改了会被拒`,
     `reason: ""  # 改版时必填：为什么改`,
+    ...settingsLines(settings),
     "spec:",
   ];
   for (const key of keys) {
@@ -62,7 +84,7 @@ export interface ParsedRevision {
 
 /** Reads one Role file the way `role plan` reads it, and checks it against this duty now. Throws with a sentence a person can act on. */
 export async function parseRoleYaml(text: string, role: Pick<RoleRecord, "projectId" | "id" | "version">,
-  facts: { nowUtc: string; firstTaskOpen(taskId: string): Promise<boolean | null> }): Promise<ParsedRevision> {
+  facts: { nowUtc: string; firstTaskOpen(taskId: string): Promise<boolean | null>; settings?: AppliedSettings }): Promise<ParsedRevision> {
   if (new TextEncoder().encode(text).length > 256 * 1024) throw new Error("文件超过 256 KiB；职责书用不了这么长。");
   const { isAlias, isNode, parseDocument, visit } = await import("yaml");
   let value: unknown;
@@ -78,7 +100,7 @@ export async function parseRoleYaml(text: string, role: Pick<RoleRecord, "projec
   }
   const file = value as Record<string, unknown> | null;
   if (!file || typeof file !== "object" || Array.isArray(file)) throw new Error("文件里没有职责：应以 apiVersion、kind、projectId、roleId 开头。");
-  const known = new Set(["apiVersion", "kind", "projectId", "roleId", "expectedVersion", "reason", "spec"]);
+  const known = new Set(["apiVersion", "kind", "projectId", "roleId", "expectedVersion", "reason", "spec", ...settingKeys, "settingsVersion"]);
   const stray = Object.keys(file).filter(key => !known.has(key));
   if (stray.length) throw new Error(`文件里有职责文件不认的字段：${stray.slice(0, 4).join("、")}。`);
   if (file.apiVersion !== "evoloop/v1" || file.kind !== "Role") throw new Error("这不是职责文件：apiVersion 应是 evoloop/v1，kind 应是 Role。");
@@ -98,6 +120,9 @@ export async function parseRoleYaml(text: string, role: Pick<RoleRecord, "projec
     : { ok: false, text: `文件照抄的是第 ${String(expected)} 版，职责现在是第 ${role.version} 版：先看看别人改了什么，再按新版本重新导出` });
   checks.push(reason ? { ok: true, text: `写了修订理由：“${reason.length > 40 ? `${reason.slice(0, 40)}…` : reason}”` }
     : { ok: false, text: "还没写修订理由（reason）：接受的人要看到为什么改" });
+  const inFile = Object.fromEntries(settingKeys.flatMap(key => file[key] === undefined ? [] : [[key, file[key]]]));
+  if (Object.keys(inFile).length && canonical(inFile) !== canonical(facts.settings?.spec ?? {}))
+    checks.push({ ok: "warn", text: "文件里的 skills、can、runtime 和现在用的不一样：这里只改职责书，这几项用 evoloop project apply 改" });
   const open = await facts.firstTaskOpen(proposal.firstTaskId);
   checks.push(open === true ? { ok: true, text: "首项任务还没关" }
     : open === false ? { ok: false, text: "首项任务已经做完或取消了：修订要换一项还没关的首项任务" }

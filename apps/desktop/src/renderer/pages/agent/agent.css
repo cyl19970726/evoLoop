@@ -1,0 +1,18 @@
+/* The few motions of the agent page. Short, and none where the person asked for less. */
+@keyframes agent-appear { from { opacity: 0; transform: translateY(4px); } }
+@keyframes agent-pulse { 50% { opacity: 0.35; } }
+
+.appear { animation: agent-appear 150ms ease-out; }
+.running-mark { animation: agent-pulse 1.6s ease-in-out infinite; }
+.writing-mark { animation: agent-pulse 1s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .appear, .running-mark, .writing-mark { animation: none; }
+}
+/* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */
+textarea[data-reading] { caret-color: transparent; }
+/* A card that takes no press yet looks it (pages/agent/settle.ts). */
+[data-settling] :is(button, summary) { opacity: .5; }
+/* A card held at its height (pages/today): what has just been said in it, and the button that sets an agent going, stay in view though the
+   card is longer now. */
+[data-locked] :is([role=alert], [role=status], [data-release]) { position: sticky; bottom: 0; background: var(--background); }

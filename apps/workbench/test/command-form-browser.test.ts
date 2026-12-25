@@ -150,7 +150,7 @@ test("the command form on the schedule page: @evoloop/ui markup, required fields
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Checked by its original operation ID elsewhere: back on the page, the form reads the same operation and clears the draft.
-    await page.getByRole("link", { name: "按原操作 ID 核对" }).first().click();
+    await page.getByRole("link", { name: "去核对", exact: true }).first().click();
     await page.getByRole("button", { name: "按操作 ID 核对" }).click();
     await page.getByText(/已应用；正在回读当前数据/).waitFor();
     await page.goBack();

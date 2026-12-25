@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, stat } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeEvent, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
@@ -9,7 +9,7 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { MediaRow, PgSessionMedia } from "@evoloop/adapter-postgres/chat-media";
 import { sniffImage, type Thumbnailer } from "./images.js";
 import type { MediaFiles } from "./files.js";
-import { ReadRefusal, readRegularFile } from "./safe-read.js";
+import { ReadRefusal, inside, readRegularFile } from "./safe-read.js";
 
 const object = (v: unknown): Record<string, unknown> | null => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const sourceKeyOf = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 24);
@@ -37,6 +37,8 @@ const safeName = (name: string) => {
 
 export interface MediaServiceDeps {
   store: PgSessionMedia; files: MediaFiles; uow: UnitOfWork; canWrite: () => boolean;
+  /** Where a Session given `cwd` is at work now (`SceneService.directory`): a file is read where the right pane lists it. Absent (some tests): `cwd`. */
+  directory?(projectId: string, sessionId: string, cwd: string): Promise<string>;
   thumbnail?: Thumbnailer; log?: (message: string) => void;
   /** Free bytes on the disk the media root is on; default: asked of the file system. */
   freeBytes?: () => Promise<number>;
@@ -229,9 +231,10 @@ export class SessionMediaService {
   }
 
   async readFile(principal: Principal, projectId: string, sessionId: string, path: string): Promise<FileReadResult> {
-    const session = await this.session(principal, projectId, sessionId);
+    const { cwd } = await this.session(principal, projectId, sessionId), at = await this.deps.directory?.(projectId, sessionId, cwd) ?? cwd;
     try {
-      const read = await readRegularFile(path, session.cwd, MEDIA_LIMITS.imageBytes, "truncate");
+      // Never from the other one when it is not in this one: a file deleted there would come back with what it had. A full path says itself which it means.
+      const read = await readRegularFile(path, isAbsolute(path) && !inside(at, path) ? cwd : at, MEDIA_LIMITS.imageBytes, "truncate");
       const info = sniffImage(read.bytes);
       if (info) {
         if (read.truncated) throw new DomainError("TOO_LARGE", `图片有 ${read.size} 字节，超过 ${MEDIA_LIMITS.imageBytes} 字节上限`);

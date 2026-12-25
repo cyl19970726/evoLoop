@@ -1,4 +1,4 @@
-import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
+import type { MessageTaskContext, RecoveryHold } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -83,12 +83,20 @@ export class DirectInputService {
     try{runtime=this.deps.runtime();if(!this.deps.canWrite()||!runtime.isReady())
       return result(false,null,null,"NATIVE_UNAVAILABLE");}
     catch{return result(false,null,null,"NATIVE_UNAVAILABLE");}
+    // A stopped Session starts no new Turn for anyone: that is the answer whatever this sender may do.
+    const stopped=(state:{state:string;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null})=>{
+      // A Turn that ended without a completion time still counts as running until it is checked.
+      const why=state.state==="idle"?state.stop:state.unsettled;
+      return why?{...result(false,null,null,why.code,why.reason),canRelease:why.canRelease}:null;
+    };
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
     catch(error){
       // Without a grant the reason is still not "no authorization" when the runtime cannot take an addition at all: a Session whose
       // runtime has no mid-turn input (Claude) running a turn is told so, because adding a grant would not change it.
       try{
+        const held=stopped(await this.deps.store.inspect(projectId,sessionId,principal.actorId));
+        if(held)return held;
         const owned=await this.deps.bindingFor(projectId,sessionId);
         const known=runtime.capabilitiesFor?.(owned)??runtime.capabilities?.();
         if(known&&!known.delivery.midTurnInput&&(await this.deps.store.inspect(projectId,sessionId,principal.actorId)).state==="running")
@@ -97,12 +105,17 @@ export class DirectInputService {
       // The refusal's own message names what is missing (main): it travels with the reason.
       return result(false,null,null,"DIRECT_GRANT_MISSING",error instanceof DomainError?error.message:undefined);
     }
+    // Before the short lock: a retry of a waiting message takes it for a moment, and a stopped Session is stopped all the same.
+    const state=await this.deps.store.inspect(projectId,sessionId,principal.actorId);
+    const held=stopped(state);
+    if(held)return held;
     if(this.lock.isBusy(projectId,sessionId))return result(false,null,null,"SESSION_INPUT_BUSY");
     const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
     if(!capabilities)return result(false,null,null,"NATIVE_CAPABILITY_UNKNOWN");
-    const state=await this.deps.store.inspect(projectId,sessionId,principal.actorId);
     if(state.state==="busy")return result(false,null,null,"SESSION_BUSY");
     if(state.state==="running"){
+      // Words put into a Turn that is being stopped would count as delivered and be acted on by nobody: they wait and go after it.
+      if(state.stopping)return result(false,null,null,"TURN_STOPPING","它正在停，这句先存着，停好就送。");
       // What the runtime cannot do comes first: a grant to steer does not make a runtime without mid-turn input steerable.
       if(!capabilities.delivery.midTurnInput)return result(false,null,null,"NATIVE_STEER_UNAVAILABLE");
       if(!grant.canSteer)return result(false,null,null,"DIRECT_STEER_DISABLED");
@@ -139,7 +152,10 @@ export class DirectInputService {
       hasDecisionAuthority(principal,projectId,"session")?undefined:principal.actorId);
     return {...page,items:page.items.map(publicDirectInput)};
   }
-  async submit(principal:Principal,projectId:string,sessionId:string,command:DirectInputCommand):Promise<DirectInputReceipt>{
+  /** `claim` runs inside the reservation of a new input, before anything is sent; `sending` right before the native call, so a
+   * caller knows that an error thrown without it left nothing with the runtime. See the seat service. */
+  async submit(principal:Principal,projectId:string,sessionId:string,command:DirectInputCommand,
+    caller:{claim?:Parameters<PgDirectInputs["reserve"]>[7];sending?():void}={}):Promise<DirectInputReceipt>{
     if(!hasPermission(principal,projectId,"session")||!mayAccessSession(principal,projectId,sessionId)||!this.deps.canWrite())
       throw new DomainError("FORBIDDEN","Current Session writer is unavailable");
     const key=`${projectId}\u0000${command.inputId}`;
@@ -173,7 +189,7 @@ export class DirectInputService {
         throw new DomainError("NATIVE_ADMISSION_MISSING",qualification.reason);
       fingerprint=qualification.fingerprint;
     }
-    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin);
+    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,caller.claim);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
     if(reserved.created)await this.deps.attachments?.record(projectId,record.inputId,checked.ids);
@@ -214,10 +230,12 @@ export class DirectInputService {
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
+        caller.sending?.();
         const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId,extra);
         await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
+      caller.sending?.();
       const turn=await runtime.startConversationTurn(binding,input,record.inputId,extra);
       await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
@@ -261,6 +279,11 @@ export class DirectInputService {
       return publicDirectInput(await this.deps.store.unknown(projectId,record.inputId,"Native acknowledgement unavailable; reconcile original input"));
     }
     }finally{release();if(!provedBusy)this.provedUnsent.delete(key);}
+  }
+  /** For the caller that reserved an input and can prove it never left: the record then says so, and it is not tried again. */
+  async abandon(projectId:string,inputId:string,reason:string):Promise<void>{
+    await this.deps.store.reject(projectId,inputId,reason);
+    this.provedUnsent.delete(`${projectId}\u0000${inputId}`);
   }
   /** Read only: a crash or lost reply never causes a second native send. */
   async reconcile(principal:Principal,projectId:string,inputId:string):Promise<DirectInputReceipt>{

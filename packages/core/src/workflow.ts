@@ -8,6 +8,7 @@ import type {
   Goal,
   MergeFactReader,
   Principal,
+  RuntimeRunRecord,
   TaskCompletionView,
   Stage,
   StageReview,
@@ -16,10 +17,10 @@ import type {
   TaskProposal,
   TaskRevision,
 } from "@evoloop/contracts";
-import { DomainError } from "@evoloop/contracts/ports";
+import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { failedDeliveryNext } from "@evoloop/contracts/acceptance-convention";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
-import type { Transaction } from "@evoloop/contracts/ports";
+import type { RunDeliveryFacts, Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
@@ -27,6 +28,7 @@ import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
+import { currentRound, deliveredPullRequest, judgingObservation, requireGoodLiveUse, saysWhatWasSeen, writeWhatWasSeen } from "./live-use.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -72,6 +74,8 @@ export interface WorkflowContext {
   mergeFacts?: MergeFactReader;
   /** Judge a `task.close` by every check it makes, then stop before anything is written. */
   checkOnly?: boolean;
+  /** With `checkOnly` on `task.close`: everything but the record of real use, which is what "handed over" means. */
+  handoverCheck?: boolean;
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -96,7 +100,27 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
   const run = await tx.getRuntimeRun(delivery.runId);
   if (!run || run.projectId !== delivery.projectId || run.taskId !== delivery.taskId ||
       run.state !== "completed" || !delivery.sourceRunVersion || run.version !== delivery.sourceRunVersion)
-    throw new DomainError("DELIVERY_RUN_CHANGED", "current source Run no longer supports this passed Delivery");
+    throw new DomainError("DELIVERY_RUN_CHANGED", "这份交付背后的 Run 已经变了，撑不起“技术检查通过”。要重新交付。");
+}
+/**
+ * The fixed recipient of a completed, not stopped, ordinary Run records its Delivery in person, because no signed submission
+ * of that Run exists (none was saved while it ran). The recipient is the one ordinary.submit would have accepted.
+ * This is a weaker origin than a seal: it proves who records, that the Run completed and that the input did not change, not
+ * that the artifact came out of the Run. So it is allowed once per Run: a Run that already has a Delivery (the recipient's
+ * first record, sent back or not) cannot be recorded again this way; a new attempt goes through a new Run.
+ */
+async function recipientRecordsUnsubmittedRun(tx: Transaction, run: RuntimeRunRecord, actorId: string,
+  personalSubmitter: string | undefined): Promise<RunDeliveryFacts | null> {
+  if (run.state !== "completed" || run.stopRequestedAt || (personalSubmitter !== undefined && personalSubmitter !== actorId)) return null;
+  // An evaluation attempt is judged by what it sealed while it ran; a record declared afterwards would be judged as if it were that.
+  if (run.evaluationBinding)
+    throw new DomainError("DELIVERY_EVALUATION_RUN_UNSIGNED", `Run ${run.id} 是评价尝试的 Run，它的交付只认 Run 里的签名提交，不能在 Run 之后补记。`);
+  const facts = await tx.getRunDeliveryFacts?.(run.id);
+  if (!facts || facts.managed || facts.submissionState !== null || facts.fixedRecipient !== actorId) return null;
+  if (facts.deliveryId)
+    throw new DomainError("DELIVERY_RUN_ALREADY_RECORDED", `Run ${run.id} 已经有交付 ${facts.deliveryId}。原承担者在 Run 之后补记，` +
+      "每个 Run 只能一次；要再交，按返工开新的 Run，在那个 Run 里用 ordinary.submit 签名提交。");
+  return facts;
 }
 /** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
 function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
@@ -142,6 +166,9 @@ async function askToLookAtResult(tx: Transaction, task: Task, principal: Princip
     expiredAt: null, expiryNote: null });
 }
 
+/** The reason saved on an unconfirmed assignment released because its Task ended. */
+export const TASK_ENDED_RELEASE = "任务已结束";
+
 async function newTaskRevision(
   tx: Transaction,
   task: Task,
@@ -170,6 +197,14 @@ async function newTaskRevision(
     reason,
     createdAt: now,
   };
+  // Every way a Task ends comes here. An assignment nobody confirmed is released with it, before the revision is written; a
+  // confirmed one stays, as the record of who did the work.
+  if (state === "done" || state === "cancelled") {
+    const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(task.id);
+    if (assignment?.state === "assigned")
+      await tx.sessionAssignments!.saveTaskSessionAssignment({ ...assignment, version: assignment.version + 1, state: "released",
+        actorId, reason: TASK_ENDED_RELEASE, updatedAt: now }, assignment.version);
+  }
   await tx.insertTaskRevision(revision);
   if (previous.basisSetId && basisSetId) {
     const old = found(
@@ -212,17 +247,30 @@ function mergeTarget(latest: PrDelivery | undefined, boundUrl: string | null) {
   return {repository, pullRequest: Number(pathname.split("/").at(-1)), head: latest.artifactRevision.toLowerCase()};
 }
 
-async function requireMerged(projectId: string, deliveries: readonly PrDelivery[], mergeFacts: MergeFactReader | undefined): Promise<void> {
+export async function requireMerged(projectId: string, deliveries: readonly PrDelivery[], mergeFacts: MergeFactReader | undefined):
+  Promise<{ pullRequest: number; head: string; mainCommit: string }> {
   const binding = pullRequestBinding(deliveries);
   if (binding.problem) throw new DomainError(binding.conflict ? "TASK_PR_MISMATCH" : "MERGE_NOT_VERIFIABLE", binding.problem);
   const target = mergeTarget(deliveries.at(-1), binding.url);
   if (!target) throw new DomainError("MERGE_NOT_VERIFIABLE", "最新交付缺少可核对的绑定 PR 地址或完整提交。");
   const {pullRequest, head} = target;
   const fact = mergeFacts ? await mergeFacts({projectId, ...target}) : { state: "unreadable" as const, detail: "no repository reader is configured for this service" };
-  if (fact.state === "merged") return;
+  if (fact.state === "merged") return { pullRequest, head, mainCommit: fact.mainCommit };
   if (fact.state === "unreadable")
-    throw new DomainError("MERGE_FACT_UNREADABLE", `the merge of PR #${pullRequest} (head ${head.slice(0, 8)}) could not be read, so the Task cannot close: ${fact.detail}`);
-  throw new DomainError("MERGE_NOT_VERIFIED", `PR #${pullRequest} (head ${head.slice(0, 8)}) is not merged into the main line as the repository shows, so the Task cannot close yet: ${fact.detail}. Say nothing about it being merged; merge it, let the repository be read again, then close.`);
+    throw new DomainError("MERGE_FACT_UNREADABLE", `PR #${pullRequest}（头提交 ${head.slice(0, 8)}）合没合并读不到，任务现在关不了：${fact.detail}`);
+  throw new DomainError("MERGE_NOT_VERIFIED", `仓库里看到 PR #${pullRequest}（头提交 ${head.slice(0, 8)}）还没有合并进主干，任务现在关不了：${fact.detail}。自己说“已合并”不算：合并以后，等仓库读到了再关。`);
+}
+
+/** For `used`: the PR Deliveries, plus the latest one whatever it names, so a report after a PR is refused and one before it is not. */
+const prDeliveries = <T extends PrDelivery>(deliveries: readonly T[]): T[] =>
+  deliveries.filter((delivery, i) => i === deliveries.length - 1 || deliveredPullRequest([delivery]));
+
+/** What a `used` Task must have on the main line: the current round's PR Deliveries, or none when the round delivered no PR. */
+export async function usedMergeDeliveries<T extends PrDelivery & { id: string }>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
+  const round = await currentRound(reader, taskId, deliveries);
+  // Right after a send-back the round is empty: the Delivery sent back still stands for what there is to read.
+  const current = round.length ? round : deliveries.slice(-1);
+  return deliveredPullRequest(current) ? prDeliveries(current) : [];
 }
 
 /** The number of the PR a Delivery's artifact names (`https://github.com/<owner>/<repo>/pull/483`, `…/pull/483/files`, or `#483`), or null. */
@@ -261,6 +309,7 @@ export async function applyWorkflow({
   subjectsFor,
   methodResultReview,
   projectOwner,
+  handoverCheck,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -496,6 +545,8 @@ export async function applyWorkflow({
       const proposal = await tx.getTaskProposal(task.id);
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
+      let recordedByRecipient = false;
+      let sourceRunEndedAt: string | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
         if (run.projectId !== c.projectId || run.taskId !== task.id)
@@ -512,13 +563,26 @@ export async function applyWorkflow({
           actorId, c.operationId, c.expectedVersion, {artifactRef:c.artifactRef,artifactRevision:c.artifactRevision,
             contentHash:c.contentHash,technicalResult:c.technicalResult,
             technicalEvidence:c.technicalEvidence,reason:c.reason}) ?? null;
+        // A completed Run whose recipient never saved a signed submission (ordinary.submit closes when the Run ends): only that
+        // fixed recipient, in person, may record it. Anyone else, and any Run with a submission of its own, still needs the seal.
+        const late = proposal?.acceptanceMode && !submittedByActorId
+          ? await recipientRecordsUnsubmittedRun(tx, run, actorId, personalSubmitter) : null;
+        if (late) {
+          submittedByActorId = actorId;
+          recordedByRecipient = true;
+          // When the Run ended: the server time of its last terminal run.status event, written when its Turn settled. Not
+          // updatedAt, which a reviewer's reconciliation moves; only a Run without such an event (older records) falls back to it.
+          sourceRunEndedAt = late.endedAt ?? run.updatedAt;
+        }
         if (proposal?.acceptanceMode && !submittedByActorId)
-          throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter");
+          throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter, " +
+            "or, for a completed Run with no signed submission at all, its fixed recipient in person");
         sourceRunVersion = run.version;
       }
       // Keep signed bytes for exact sealing, including older file references.
       // Internal project routes remain verifiable even if signed before this validator.
-      const signedIntent = !!c.runId && !!submittedByActorId;
+      // The recipient's own record has no signed bytes: its artifact is checked like any unsigned Delivery.
+      const signedIntent = !!c.runId && !!submittedByActorId && !recordedByRecipient;
       const internalRef = /^document:/i.test(c.artifactRef) || /#\/p\//i.test(c.artifactRef);
       let artifact: ReturnType<typeof parseArtifactReference> | null = null;
       if (!signedIntent || internalRef) {
@@ -533,6 +597,11 @@ export async function applyWorkflow({
             throw new DomainError('ARTIFACT_DOCUMENT_NOT_FOUND','Read the exact Document revision in this project before Delivery');
           if (original.contentHash.toLowerCase() !== c.contentHash.toLowerCase())
             throw new DomainError('ARTIFACT_HASH_MISMATCH','contentHash must equal the saved Document revision SHA-256');
+          // The one cheap tie to the Run's output a later record has: the Document revision existed when the Run ended.
+          // A revision written after that is not this Run's result. (Repository commits and outside addresses get no such check.)
+          if (recordedByRecipient && sourceRunEndedAt && Date.parse(original.createdAt) > Date.parse(sourceRunEndedAt))
+            throw new DomainError('DELIVERY_ARTIFACT_AFTER_RUN', `Document 修订 ${artifact.revisionId} 写于 ${original.createdAt}，` +
+              `晚于 Run ${c.runId} 结束（${sourceRunEndedAt}）。Run 之后补记只能交这个 Run 结束前已有的修订；新写的产物要按返工开新的 Run 交。`);
         }
       }
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "in_progress", c.reason);
@@ -542,7 +611,8 @@ export async function applyWorkflow({
         artifactRef: signedIntent ? c.artifactRef : artifact?.artifactRef ?? c.artifactRef,
         artifactRevision: c.artifactRevision,
         contentHash: c.contentHash, technicalResult: c.technicalResult,
-        technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now };
+        technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now,
+        ...(recordedByRecipient && { recordedAfterRun: true }) };
       await tx.insertDelivery(delivery);
       const delivered = result(c.operationId, task.id, delivery.id, revision.version);
       // The same commit delivered again after a 要改 / 不通过 verdict on it: back to the author, as that verdict asked.
@@ -559,7 +629,7 @@ export async function applyWorkflow({
       const task = found(await tx.getTask(c.taskId), "task");
       if (task.state !== "in_progress") throw new DomainError("INVALID_STATE", "consumer observation requires in-progress task");
       const proposal = await tx.getTaskProposal(task.id);
-      if (proposal?.completionBoundary === "merged" && c.result === "used" &&
+      if ((proposal?.completionBoundary === "merged" || proposal?.completionBoundary === "used") && c.result === "used" &&
           (delivery.taskRevisionId !== task.currentRevisionId || (await tx.listDeliveries(task.id)).at(-1)?.id !== delivery.id))
         throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。" + staleDeliveryNext(await tx.listDeliveries(task.id), task));
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
@@ -648,6 +718,12 @@ export async function applyWorkflow({
         const conditions = acceptanceConditions(reviewed.acceptance);
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
+        // A Task with acceptance items keeps what was seen, passes included. A person's own record stands as given.
+        if (proposal?.acceptanceItems && principal.identityKind !== "human") {
+          const unsaid = c.conditionResults.filter(item => item.result !== "notChecked" && !saysWhatWasSeen(item.seen)).map(item => item.number);
+          if (unsaid.length) throw new DomainError("CONDITION_SEEN_REQUIRED",
+            `第 ${unsaid.join("、")} 条没写实际看到了什么。每条 passed 或 failed 都在 seen 里${writeWhatWasSeen}`);
+        }
         if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           ...(c.outsideConditions ? { outsideConditions: true as const } : {}),
@@ -697,7 +773,7 @@ export async function applyWorkflow({
       version(task.version, c.expectedVersion);
       if (task.state !== "in_progress") throw new DomainError("INVALID_STATE", "task must be in progress");
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
-        throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before closing");
+        throw new DomainError("TASK_BUSY", "还有没结束或结果不明的 Run，先处理掉再关。");
       if (c.acceptanceResult !== "met") throw new DomainError("ACCEPTANCE_UNMET", "task acceptance must be met before closure");
       if (!!c.deliveryId === !!c.decisionId) throw new DomainError("CLOSURE_EVIDENCE_REQUIRED", "choose exactly one Delivery or settled cognition Decision");
       const proposal = await tx.getTaskProposal(task.id);
@@ -707,13 +783,13 @@ export async function applyWorkflow({
         const deliveries = await tx.listDeliveries(task.id);
         const latest = deliveries.at(-1);
         if (!latest || latest.id !== c.deliveryId || latest.taskRevisionId !== task.currentRevisionId)
-          throw new DomainError("STALE_DELIVERY", "close requires latest delivery for the current Task revision. " + staleDeliveryNext(deliveries, task));
+          throw new DomainError("STALE_DELIVERY", "只能按当前这一版任务的最新交付关闭。" + staleDeliveryNext(deliveries, task));
         if (latest.technicalResult !== "passed")
-          throw new DomainError("TECHNICAL_CHECK_FAILED", "latest delivery has not passed technical checks. " + failedDeliveryNext);
+          throw new DomainError("TECHNICAL_CHECK_FAILED", "最新的交付没有通过技术检查。" + failedDeliveryNext);
         if (proposal?.acceptanceMode) await requireCurrentPassedRun(tx, latest);
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)
-          throw new DomainError("QUEUE_RUN_MISMATCH", "close requires the current claimed Queue attempt's Delivery");
+          throw new DomainError("QUEUE_RUN_MISMATCH", "要用队列里这次认领对应的那份交付关闭。");
         if (proposal?.flowName) {
           // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
           await requireFlowChecksUsed(tx, proposal, latest);
@@ -734,24 +810,27 @@ export async function applyWorkflow({
             (answeredByReview.size ? `第 ${[...answeredByReview].join("、")} 条由架构审核步给结论，不在此列。` : ""));
           if (queueAcceptance) {
             const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
-            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "指定的验收人还没有对当前这份交付记过“用过、通过”。");
           }
         } else if (proposal?.useRequired || proposal?.acceptanceMode) {
           // listObservations preserves the service's persistent write order. Evaluate every permitted
           // observer's latest observation first, then require that the decisive used signer is the
           // declared consumer; a later failed or notUsed observation must not be filtered away.
-          const observed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id).at(-1);
+          const recorded = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id);
+          // A handed-over `used` Delivery is judged as its handover is: a later "could not check" takes nothing back.
+          const observed = proposal?.completionBoundary === "used" && await tx.liveUse?.getHandover(latest.id)
+            ? judgingObservation(recorded, proposal.flowName) : recorded.at(-1);
           if (observed?.result !== "used" ||
               (proposal.consumer && observed.observer !== proposal.consumer) ||
               (queueAcceptance && observed.observer !== queueAcceptance.consumerId))
-            throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+            throw new DomainError("USE_NOT_OBSERVED", "指定的验收人还没有对当前这份交付记过“用过、通过”。");
           if (proposal?.acceptanceMode === "independent_agent" &&
             (!latest.submittedByActorId || observed.observerKind !== "agent" || observed.actorId !== observed.observer ||
               observed.actorId === latest.submittedByActorId))
-            throw new DomainError("SELF_ACCEPTANCE", "current Delivery lacks independent agent use");
+            throw new DomainError("SELF_ACCEPTANCE", "这份交付还缺一个不是作者本人的智能体来验收。");
           if (proposal?.acceptanceMode === "human_required" &&
             (observed.observerKind !== "human" || observed.actorId !== proposal.consumer || observed.observer !== proposal.consumer))
-            throw new DomainError("TRUSTED_HUMAN_REQUIRED", "current Delivery lacks the declared human's use");
+            throw new DomainError("TRUSTED_HUMAN_REQUIRED", "这份交付还缺指定的那个人本人来验收。");
           // A use that left conditions unchecked (the merge, a release) let the gate merge; the Task closes only on a use that checked them all.
           // A person's own acceptance (recorded with a human credential) is their word, whatever its checklist shows.
           const unchecked = uncheckedConditions(observed, new Set());
@@ -761,9 +840,17 @@ export async function applyWorkflow({
         }
         // The completion boundary comes after the delivery and use checks: `merged` adds one condition, it replaces none.
         if (proposal?.completionBoundary === "merged") await requireMerged(c.projectId, deliveries, mergeFacts);
+        // `used` (DEC-073): merged when the Task ever delivered a PR, then a good record of real use. The handover check is this
+        // same rule without that last step.
+        if (proposal?.completionBoundary === "used") {
+          const toMerge = await usedMergeDeliveries(tx, task.id, deliveries);
+          if (toMerge.length) await requireMerged(c.projectId, toMerge, mergeFacts);
+          if (!handoverCheck) await requireGoodLiveUse(tx, task.id, latest.id);
+        }
         closureEvidence = {deliveryId:latest.id,decisionId:null,sourceInboxId:null,sourceEventId:null,sourceTaskId:null,waitingInboxId:null,handoffDispatchId:null,handoffTaskId:null};
       } else {
         if (proposal?.useRequired || proposal?.acceptanceMode) throw new DomainError("USE_NOT_OBSERVED", "a cognition decision cannot replace required consumer use");
+        if (proposal?.completionBoundary === "used") throw new DomainError("LIVE_USE_MISSING", "这件任务要真用过才算完成，凭决定关闭替代不了真用记录。");
         const fact = await tx.getCognitiveClosureFact?.(c.decisionId!);
         if (!fact || fact.projectId !== c.projectId || fact.taskId !== task.id || fact.taskRevisionId !== task.currentRevisionId ||
           fact.purpose !== "cognition" || fact.recipientRoleId !== fact.cognitiveRoleId ||

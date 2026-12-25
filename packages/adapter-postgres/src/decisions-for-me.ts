@@ -65,7 +65,7 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, principa
 const closedOf = (r: Record<string, any>): ClosedDecision => ({ id: r.request_id, title: r.subject, question: r.question, state: r.state, proposedBy: r.requested_by, taskId: r.task_id,
   sessionId: r.session_id, turnId: r.anchor_turn_id, answer: r.state === "answered" ? r.answer : r.default_answer, reason: r.answer_reason ?? null, answeredBy: r.answered_by ?? null,
   at: iso(r.state === "answered" ? r.answered_at : r.expired_at), expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer ?? null,
-  expiryNote: r.expiry_note ?? null, category: r.category ?? null, delivery: deliveryOf(r) });
+  expiryNote: r.expiry_note ?? null, category: r.category ?? null, delivery: deliveryOf(r), ...(r.answer_relay ? { answerRelay: r.answer_relay } : {}) });
 
 /**
  * One request with what became of its answer. Readable by whoever the request names (asker, recipient) and by a Task decision authority;
@@ -81,7 +81,9 @@ export async function readDecisionRequest(pool: Pool, projectId: string, princip
     options: r.options, readerBrief: r.reader_brief, state: r.state, answer: r.answer, answerReason: r.answer_reason, answeredBy: r.answered_by, answeredAt: r.answered_at ? iso(r.answered_at) : null,
     withdrawnReason: r.withdrawn_reason, version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), sessionId: r.session_id, turnId: r.anchor_turn_id,
     expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer, category: r.category, expiredAt: r.expired_at ? iso(r.expired_at) : null, expiryNote: r.expiry_note,
-    delivery: deliveryOf(r), ...(r.recipient_resolution?.at ? { recipientVerifiedAt: r.recipient_resolution.at } : {}) };
+    delivery: deliveryOf(r), ...(r.recipient_resolution?.at ? { recipientVerifiedAt: r.recipient_resolution.at } : {}),
+    // 群里作答: answered in a group and recorded by someone else; null-free so a request answered in person reads as before.
+    ...(r.answer_relay ? { answerRelay: r.answer_relay } : {}) };
 }
 
 interface RequestHistoryRow {

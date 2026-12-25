@@ -30,7 +30,7 @@ const maxNamedEntries = 24;
 const key = encodeURIComponent;
 export const holdLabel: Record<QueueHoldCode, string> = {
   not_adopted: "队列尚未采纳", task_changed: "任务修订已变化", task_unavailable: "任务不可承接",
-  dependency: "依赖尚未放行", session_unready: "智能体尚未就绪", binding_changed: "职责绑定已变化",
+  dependency: "依赖尚未放行", handover_withdrawn: "等前置重新交付", session_unready: "智能体尚未就绪", binding_changed: "职责绑定已变化",
   grant_revoked: "授权已撤销", occupied: "智能体已被占用", run_in_flight: "运行仍在进行",
   unknown: "运行结果未知", awaiting_acceptance: "等待验收者使用与验收", budget_exhausted: "累计尝试达到上限",
   manual_review: "等待人工复核",

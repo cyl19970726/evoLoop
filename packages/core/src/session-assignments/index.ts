@@ -1,3 +1,4 @@
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { hasDecisionAuthority, hasPermission, type AppliedResult, type Principal, type Task } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionAssignmentCommand, SessionAssignmentTransaction, SessionProfileRecord, TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
@@ -20,6 +21,7 @@ async function targetRole(tx: Transaction, projectId: string, target: SessionTar
   if (target.kind === "owned") {
     const session = requireRecord(await tx.getRuntimeSession(target.sessionId), "Session");
     if (session.projectId !== projectId) fail("PROJECT_SCOPE", "Session belongs to another project");
+    if (isOwnSessionScope(session.authorizationScope)) fail("OWN_SESSION", "使用者自己开的会话不接任务。");
     if (!allowInactive && session.state !== "ready") fail("SESSION_UNAVAILABLE", "Owned Session must be ready");
     return session.roleId;
   }
@@ -93,6 +95,8 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
     await tx.sessionLines?.assertNotQueuedInLine(task.id, command.operationId);
   if (command.type === "task.assignment.set") {
     if (!hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Assignment requires Task decision authority");
+    // Ending releases an unconfirmed assignment; assigning the ended Task again would leave it unconfirmed, and told, once more.
+    if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "已结束的任务不能再派；要再做，先 task.reopen。");
     const roleId = await targetRole(tx, command.projectId, command.target);
     if (task.owner !== roleId) fail("ROLE_MISMATCH", "Task owner must match the target Session role");
     const role = requireRecord(await tx.getRole(roleId), "Role");

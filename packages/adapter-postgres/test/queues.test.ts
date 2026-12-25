@@ -551,7 +551,8 @@ test('queue claim, old Loop Session, duplicate messages, Delivery and release fa
   const beforeClose=(await central.getTask(lead,p,taskId)).task;
   await apply({type:'task.close',projectId:p,operationId:randomUUID(),taskId,expectedVersion:beforeClose.version,
     deliveryId:delivery.revisionId!,acceptanceResult:'met',acceptanceEvidence:'Current delivery used',reason:'A accepted'});
-  const releaseOperationId=queueIntentId('release',p,queueId,entryId,retryRunId,
+  const releaseOperationId=queueIntentId('release',p,queueId,entryId,
+    String((await central.getResidentQueue(lead,p,queueId)).entries.find(x=>x.id===entryId)!.version),retryRunId,
     (await central.getTask(lead,p,taskId)).closures.at(-1)!.id);
   for(const table of ['resident_queue_claim','resident_queue_entry'] as const){
     await withWriteFault(table,'UPDATE',async()=>{

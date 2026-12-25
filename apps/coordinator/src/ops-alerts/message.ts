@@ -1,5 +1,6 @@
 import type { AlertMessage } from "./outlet.js";
 import { redact } from "../session-messages/error-line.js";
+import { childLossWhyText } from "@evoloop/contracts/provider-hold";
 
 export interface PendingWork { ready: number; queued: number; awaitingAcceptance: number }
 export interface AffectedSession { sessionId: string; role: string | null }
@@ -13,6 +14,16 @@ export interface AlertDetails {
   pausedSessions?: { provider: string; sessions: number }[];
   /** Scheduling stall: the scheduler's state, the start of its last error, its last tick, the silence limit in minutes. */
   schedulingState?: string; lastError?: string | null; lastTickAt?: string | null; thresholdMinutes?: number;
+  /** Quota-blocked Session: which one, what closed its gate, since when, how much waits; a pause released after it began and the code its resume was refused with. */
+  sessionId?: string; role?: string | null; model?: string | null; causeKind?: "message" | "run"; causeId?: string; blockedSince?: string; queuedMessages?: number;
+  releasedHoldId?: string; releasedAt?: string; resumeRefused?: string; gatePhase?: string;
+  /** Lost Codex child: why the connection was lost, when, the original Turn it cut off, why the system did not take it over (child-loss.ts). */
+  lossReason?: string | null; lostAt?: string; originalId?: string; originalKind?: "message" | "run" | null; why?: string;
+  /** How one span of a Session a loss left blocked ended (child-loss.ts, endedChildLossBlockAlerts). */
+  endedBy?: "closed" | "reclosed" | "other_cause" | "released"; span?: string; gateClosedAt?: string;
+  /** A lost child's record: every team Turn it cut off (at most 20) and how many there were. */
+  turns?: Array<{ sessionId: string; role: string | null; kind: "message" | "run" | null; originalId: string; sender: string | null; state: string | null;
+    gateBlocked: boolean; resumedBySystem: boolean }>; turnTotal?: number;
 }
 
 const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
@@ -32,6 +43,9 @@ const duration = (from: string, to: string) => {
   return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 };
 
+const lossText = (reason: string | null | undefined) => reason === "line_limit" ? "一行输出超过上限，被本侧切断" : reason === "process_exited" ? "子进程退出"
+  : reason === "stdout_closed" ? "子进程输出关闭" : reason === "stdin_error" ? "子进程不再读输入" : reason === "protocol_error" ? "协议错误" : reason ?? "原因未记录";
+
 /** The alert as it is sent. Times are UTC ISO strings, so a reader in any zone can place them. Free text from a provider is redacted and cut short. */
 export function buildAlert(input: { projectId: string; key: string; kind: AlertMessage["kind"]; event: "opened" | "resolved"; openedAt: string; resolvedAt: string | null; details: AlertDetails }): AlertMessage {
   const { projectId, key, kind, event, openedAt, resolvedAt, details } = input;
@@ -45,6 +59,37 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {
     text = `【evoLoop 恢复】${providerName(details.provider)} 提供方已放行，共暂停 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。${details.releasedBy ? `放行人 ${details.releasedBy}。` : ""}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+  } else if (kind === "session_quota_block" && event === "opened") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const release = details.releasedAt ? `${providerName(details.provider)} 已在 ${details.releasedAt} 放行，但这个会话没有跟着接回${details.resumeRefused ? `（${details.resumeRefused}）` : ""}。` : "";
+    text = `【evoLoop 告警·运营值守】会话 ${who} 因模型额度用完被挡住：从 ${details.blockedSince ?? openedAt} 起不处理新消息，排着 ${details.queuedMessages ?? 0} 条。${release}错误类别 ${details.category ?? "quota_exhausted"}${reason ? `：${reason}` : ""}${details.model ? `；模型 ${details.model}` : ""}。请值守换模型或补额度后，用 runtime.session.recovery.resume 放行这个会话（挡住它的${details.causeKind === "run" ? " Run" : "消息"} ${details.causeId ?? "?"}）。这是运营的事，不用找负责人，不开决定请求。放行后会再发一条恢复消息。`;
+  } else if (kind === "session_quota_block") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const how = details.gatePhase === "closed" ? "会话已关闭" : `${details.releasedBy ? `放行人 ${details.releasedBy}` : "闸门已不再等这次失败"}`;
+    text = `【evoLoop 恢复】会话 ${who} 不再被额度挡住，共挡住 ${duration(details.blockedSince ?? openedAt, resolvedAt ?? openedAt)}（${details.blockedSince ?? openedAt} 至 ${resolvedAt}）。${how}。${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+  } else if (kind === "child_loss_block" && event === "opened") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const original = details.originalKind === "run" ? `Run ${details.originalId ?? "?"}` : `消息 ${details.originalId ?? "?"}`;
+    text = `【evoLoop 告警·运营值守】会话 ${who} 被 Codex 子进程断开（${lossText(details.lossReason)}，${details.lostAt ?? openedAt}）打断后没有自动恢复：${childLossWhyText(details.why) || "原因未记录"}。被打断的是${original}，它不会重做。请核对原轮次后用 runtime.session.recovery.resume 放行这个会话。这是运营的事，不用找负责人，不开决定请求。放行后会再发一条恢复消息。`;
+  } else if (kind === "child_loss_block") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const since = `${details.lostAt ?? openedAt} 的 Codex 子进程断开`;
+    const closedAt = details.gateClosedAt ?? resolvedAt;
+    if (details.endedBy === "reclosed" && details.span === "in-flight")
+      text = `【evoLoop 更新】会话 ${who}：${since}打断的那一轮已读回，会话门在 ${closedAt} 关上了，这一条到此结束。门关着若系统没能自动放开，会另发一条告警。`;
+    else if (details.endedBy === "reclosed")
+      text = `【evoLoop 更新】会话 ${who}：会话门在 ${closedAt} 又一次因${since}打断的那一轮关上，算新的一段，这一条到此结束；新的一段若系统没能自动放开，会另发一条告警。`;
+    else if (details.endedBy === "other_cause")
+      text = `【evoLoop 更新】会话 ${who}：会话门不再等${since}打断的那一轮，但现在因为别的原因关着（${closedAt} 起），这一条到此结束；那个原因有它自己的提醒。`;
+    else if (details.endedBy === "closed")
+      text = `【evoLoop 恢复】会话 ${who} 已关闭，${since}的这一条到此结束（${resolvedAt}）。`;
+    else
+      text = `【evoLoop 恢复】会话 ${who} 不再被${since}挡住，共 ${duration(details.lostAt ?? openedAt, resolvedAt ?? openedAt)}。${details.releasedBy ? `放行人 ${details.releasedBy}。` : "闸门已不再等被打断的那一轮。"}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+  } else if (kind === "child_loss") {
+    const turns = details.turns ?? [];
+    const listed = turns.map(t => `${t.role ?? "未命名职责"}（${t.sessionId.slice(0, 8)}）的${t.kind === "run" ? `Run ${t.originalId.slice(0, 8)}` : `消息 ${t.originalId.slice(0, 8)}${t.sender ? `（发送方 ${t.sender}）` : ""}`}${t.resumedBySystem ? "，已自动接回" : t.gateBlocked ? "，仍挡着" : ""}`).join("；");
+    const extra = (details.turnTotal ?? turns.length) - turns.length;
+    text = `【evoLoop 记录·运营值守】Codex 子进程断开（${lossText(details.lossReason)}，${details.lostAt ?? openedAt}），打断了 ${details.turnTotal ?? turns.length} 轮：${listed || "无"}${extra > 0 ? ` 等另外 ${extra} 轮` : ""}。被打断的消息不重发，Run 不重跑；没自动接回的会话另有告警。这是记录，不用回复。`;
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
     text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;

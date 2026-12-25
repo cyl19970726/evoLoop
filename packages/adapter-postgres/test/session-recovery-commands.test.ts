@@ -84,6 +84,9 @@ test('formal commands preserve failure, fixed business input and original M thro
   let view=await workflow.getSessionRecovery(lead,projectId,sessionId);
   assert.equal(view.gate!.phase,'blocked');assert.equal(view.gate!.resumeMessageId,originalM);
   await assert.rejects(messages.beginDispatch(projectId,originalM,randomUUID(),randomUUID(),'a'.repeat(64)),/recovery|gate/i);
+  // A failed claimed Task is decided by a retry, not by a release: nothing offers one.
+  const held=await uow.read(projectId,tx=>tx.seats!.recoveryHold(sessionId));
+  assert.equal(held!.canRelease,false);assert.match(held!.reason,/决定是否重试/);
   const session=await workflow.getRuntimeSession(lead,projectId,sessionId);
   await apply({type:'runtime.session.executionProfile.revise',sessionId,expectedVersion:session.version,expectedExecutionProfileRevisionId:session.executionProfile!.revision.revisionId,model:'reviewed-model',sandbox:'danger-full-access',approvalPolicy:'never',evidenceRef:'fixture://exact-grant-and-provider',reason:'Explicit controlled revision'});
   const revised=await workflow.getRuntimeSession(lead,projectId,sessionId);
@@ -140,7 +143,9 @@ test('formal commands preserve failure, fixed business input and original M thro
   assert.equal((await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!.phase,'awaiting_acceptance');
   const bOp=randomUUID(),bRun=randomUUID(),bClaim=randomUUID();
   const bCommand:any={type:'queue.claim',projectId,operationId:bOp,queueId,entryId:entryB,claimId:bClaim,runId:bRun,runOperationId:bOp,expectedVersion:2};
-  const blocked=await workflow.execute(lead,bCommand);assert.equal(blocked.status,'rejected');
+  // A busy gate is not a decision about the claim: it is thrown and leaves no saved result under the operation ID.
+  await assert.rejects(workflow.execute(lead,bCommand),{code:'QUEUE_CLAIM_NOT_YET'});
+  assert.equal((await pool.query('SELECT 1 FROM operation_journal WHERE project_id=$1 AND operation_id=$2',[projectId,bOp])).rowCount,0);
   const originalMessage=await messages.detail(projectId,originalM);
   const priorCause=(await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!.causeId;
   const priorRetryDecisions=(await workflow.getSessionRecovery(lead,projectId,sessionId)).decisions.filter(d=>d.kind==='retry_failed').length;

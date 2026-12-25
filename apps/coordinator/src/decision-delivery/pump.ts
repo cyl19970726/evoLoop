@@ -18,6 +18,12 @@ export interface DecisionDeliveryDeps {
 
 const one = (text: string) => text.replace(/\s+/g, " ").trim();
 
+/** 群里作答: where the answer was given and who recorded it; it was not given by the answerer in the workbench. */
+export function relayLine(relay: NonNullable<DecisionDeliveryJob["answerRelay"]>): string {
+  const where = relay.messages.map(m => m.kind === "incoming" ? `来信游标 ${m.cursor}${m.senderLabel ? `（${m.senderLabel}）` : ""}` : `发送闸记录 ${m.outboundId}`).join("、");
+  return `答复方式：在群「${relay.groupLabel ?? relay.groupId}」里答复（${where}），由 ${relay.recordedBy} 代录；不是答复人本人在工作台作答。`;
+}
+
 /** What the Session reads. Everything it needs to carry on is in the text: which request, what was asked, what the answer is, who and when. */
 export function decisionMessageText(job: DecisionDeliveryJob, reachedOrigin: boolean): string {
   const head = job.kind === "expired" ? "【决定请求没等到答复，按默认处理】" : "【决定请求已有答复】";
@@ -27,6 +33,7 @@ export function decisionMessageText(job: DecisionDeliveryJob, reachedOrigin: boo
   } else {
     lines.push(`答案：${job.answer}`, `理由：${job.answerReason?.trim() ? job.answerReason.trim() : "没有写理由"}`,
       `答复人：${job.answeredBy ?? "未记录"}，答复时间：${job.answeredAt ?? "未记录"}`);
+    if (job.answerRelay) lines.push(relayLine(job.answerRelay));
   }
   if (!reachedOrigin) lines.push(`这条请求原来由会话 ${job.originSessionId} 提出，它已经关闭，所以送到了你这里；请按这条结果接着做，或转给能接着做的人。`);
   if (job.verdictOn) lines.push(`这是你对任务 ${job.verdictOn.taskId} 的交付 ${job.verdictOn.deliveryId} 给的“要使用者定”。请按答复在同一份交付上重新记一次结论：observation.record 带 verdict，pass、changes 或 reject 选一个。不重新记，任务会一直停在这里。`);

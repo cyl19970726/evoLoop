@@ -1,0 +1,334 @@
+/**
+ * 终端: at the left what the agent has run and what it is serving, and the person's own terminals; at the right the output of the chosen command,
+ * and under it the person's terminal.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, IconButton } from "@evoloop/ui";
+import { Plus, RotateCw, X } from "lucide-react";
+import type { SceneCommand } from "@evoloop/contracts/scene";
+import type { SceneProps } from "../session/slot";
+import type { Placed } from "./diff";
+import { refused, useIO, type TerminalInfo, type Terminals } from "./io";
+import { useLines, within, type Range } from "./lines";
+import { linksOn } from "./links";
+import { lineLimit, Rest, useWhole } from "./long";
+import { plain } from "./plain";
+import { pointedFromTerminal, samePointed } from "./pointed";
+import { Rows } from "./Rows";
+import { SayBox, useBoxed } from "./SayBox";
+import { pasteable } from "./paste";
+import { useEvery, useMoved, useSteadyRead } from "./steady";
+
+/** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
+export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
+
+interface Line { at: number; text: string }
+const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
+
+/** As long as the main process refuses typing after a loss. */
+const quietMs = 1000;
+
+function Output({ props, command, again }: { props: SceneProps; command: SceneCommand; again: (() => void) | null }) {
+  const io = useIO();
+  const [got, setGot] = useState<{ of: string; lines: Line[]; cut: boolean; trouble: string | null } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; lines: Line[]; pointed: ReturnType<typeof pointedFromTerminal>; focus: boolean } | null>(null);
+  const saying = !!pick && pick.range.group === command.entryId && samePointed(pick.pointed, props.pointed);
+  const box = saying && !props.away;
+  useBoxed(props, box);
+  const { turnId, nativeItemId, entryId, state, endedAt } = command;
+  const latest = useRef(io.command);
+  latest.current = io.command;
+  const [retry, setRetry] = useState(0);
+  useEvery(!!got?.trouble, () => setRetry(count => count + 1));
+  useEffect(() => {
+    if (!turnId || !nativeItemId) return;
+    let here = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      const result = await latest.current(turnId, nativeItemId);
+      if (!here) return;
+      setGot(refused(result) ? { of: entryId, lines: [], cut: false, trouble: result.message }
+        : { of: entryId, lines: plain(result.output).map((text, at) => ({ at: at + 1, text })), cut: result.cut, trouble: null });
+      // One that still runs is read again while it is looked at.
+      if (state === "running") timer = setTimeout(() => void read(), 2000);
+    };
+    void read();
+    return () => { here = false; clearTimeout(timer); };
+  }, [turnId, nativeItemId, entryId, state, endedAt, retry]);
+
+  const lines = saying ? pick.lines : got?.of === command.entryId ? got.lines : [];
+  const { handlers } = useLines((range, byNumber) => {
+    const pointed = pointedFromTerminal(command.command, lines.slice(range.from - 1, range.to).map(line => line.text).join("\n"));
+    setPick({ range: { ...range, group: command.entryId }, lines, pointed, focus: byNumber });
+    props.point(pointed);
+  });
+  const chosen = saying ? pick.range : null;
+  const { isCut, show, whole } = useWhole<number>();
+  const render = useCallback((line: Line) => (
+    <div data-line={line.at} data-group={command.entryId}
+      className={`flex h-full select-text whitespace-pre px-4 text-small leading-[23px] ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
+        ${/^\s*[✓✔]/.test(line.text) ? "text-[var(--role-green)]" : /^\s*[✗✖✘]/.test(line.text) ? "text-destructive" : "text-text-secondary"}`}>
+      {isCut(line.at, line.text) ? <>{line.text.slice(0, lineLimit)}<Rest length={line.text.length} show={() => show(line.at)} /></> : line.text || " "}
+    </div>
+  ), [chosen, command.entryId, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  const width = useMemo(() => lines.reduce((widest, line) => Math.max(widest, whole.has(line.at) ? line.text.length : Math.min(line.text.length, lineLimit)), 0), [lines, whole]);
+  const say = box && pick ? <div className="sticky left-0 flex justify-end pr-4"><SayBox props={props} focus={pick.focus} /></div> : null;
+
+  return (
+    <section aria-label="命令的输出" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
+        <h3 className="min-w-0 truncate font-mono text-label" title={command.command}>{command.command}</h3>
+        <span className="flex-1" />
+        {again && <Button variant="secondary" size="compact" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
+      </div>
+      {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
+        : got?.of !== command.entryId ? <p className="px-4 py-3 text-small text-text-secondary">正在读输出…</p>
+        : got.trouble ? <p role="alert" className="px-4 py-3 text-small text-warning">{got.trouble}</p>
+        : <div className="flex min-h-0 flex-1 flex-col" {...handlers}>
+            {got.cut && <p className="flex-none px-4 pt-1.5 text-label text-text-secondary">只有末尾的部分</p>}
+            <Rows key={command.entryId} label="输出内容" items={lines} keyOf={key} heightOf={height} placeOf={place} render={render} width={width} under={say ? { key: String(pick!.range.to), node: say } : null} />
+          </div>}
+    </section>
+  );
+}
+
+/**
+ * The library writes style elements of its own, and the page's policy lets in only those that carry its number. They get it here, so the policy
+ * stays as it is.
+ */
+function numbered<T>(work: () => T): T {
+  const nonce = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content, make = document.createElement;
+  if (!nonce) return work();
+  document.createElement = function (this: Document, ...args: Parameters<Document["createElement"]>) {
+    const element = make.apply(this, args);
+    if (args[0].toLowerCase() === "style") element.nonce = nonce;
+    return element;
+  } as Document["createElement"];
+  try { return work(); } finally { document.createElement = make; }
+}
+
+/**
+ * The library colours some text (a program's own exact colours) by writing a `style` attribute, which the page's policy refuses. The same set
+ * through the element's style is let in. This reaches inside the library, whose version is pinned; a browser test holds it.
+ */
+function coloured(screen: object): void {
+  const factory = (screen as { _core?: { _renderService?: { _renderer?: { value?: { _rowFactory?: { _addStyle?(element: HTMLElement, style: string): void } } } } } })
+    ._core?._renderService?._renderer?.value?._rowFactory;
+  if (factory?._addStyle) factory._addStyle = (element, style) => { element.style.cssText += `${style};`; };
+}
+
+function Screen({ terminals, terminal, picked, typed, open }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
+  // How the command it was opened for ended, and what the network did to something typed.
+  const [ran, setRan] = useState<number | null>(null);
+  const [lost, setLost] = useState<{ maybe: boolean } | null>(null);
+  // After something was lost, what is typed at once is thrown away too, until a pause; and the line the shell is on may hold part of it.
+  const [shut, setShut] = useState(false);
+  const [half, setHalf] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const latest = useRef({ picked, typed, open });
+  latest.current = { picked, typed, open };
+  const { id } = terminal;
+  useEffect(() => {
+    let gone = false, leave = () => {};
+    void (async () => {
+      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css")]);
+      const element = host.current;
+      if (gone || !element) return;
+      const colour = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
+      const screen = new Terminal({ fontFamily: colour("--font-mono") || "monospace", fontSize: 13, scrollback: 50_000, cursorBlink: true,
+        theme: { background: "#0d0e10", foreground: colour("--text") || "#e8e9ec", selectionBackground: "#2c4068" } });
+      const fit = new FitAddon();
+      screen.loadAddon(fit);
+      numbered(() => screen.open(element));
+      coloured(screen);
+      // A link whose address is not what is read is not one: left as plain words.
+      screen.parser.registerOscHandler(8, () => true);
+      screen.registerLinkProvider(linksOn(screen, url => latest.current.open(url)));
+      fit.fit();
+      // What was kept is sent again with the questions programs once asked in it. The screen answers them as it reads; those answers are not
+      // the person's and are held back until it has read all of it. What the person types, pastes or composes meanwhile goes through: the
+      // screen marks it so, just before it hands it over. Without the mark (another version of it) everything is held back, as the answers must be.
+      let replaying = 0, byHand = false;
+      (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
+      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
+      // The same second the main process waits for: every key within it starts it again.
+      let closed: ReturnType<typeof setTimeout> | undefined;
+      const close = () => { clearTimeout(closed); setShut(true); closed = setTimeout(() => { closed = undefined; setShut(false); }, quietMs); };
+      const off = terminals.watch(id, event => {
+        if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
+        else if (event.kind === "data") screen.write(event.bytes);
+        else if (event.kind === "reset") screen.reset();
+        else if (event.kind === "command") setRan(event.code);
+        // What is thrown away afterwards surely did not go; that does not settle what may have got there before it.
+        else if (event.kind === "unsent") { setLost(before => ({ maybe: event.maybe || !!before?.maybe })); close(); }
+        else if (event.kind === "halfLine") setHalf(true);
+        else if (event.kind === "slow") setSlow(event.waiting);
+        else setState(event);
+      });
+      terminals.resize(id, screen.cols, screen.rows);
+      screen.onResize(size => terminals.resize(id, size.cols, size.rows));
+      const released = () => { if (screen.hasSelection() && screen.getSelection().trim()) latest.current.picked(screen.getSelection()); };
+      element.addEventListener("pointerup", released);
+      // A key or a paste here is for the shell: the person has gone on. By the key itself, since the screen also sends things nobody typed.
+      // While it takes nothing, a key only starts the second again. Enter and Ctrl-C leave the shell on a line of its own.
+      const goneOn = () => { if (closed) return close(), false; setLost(null); return true; };
+      const pressed = (event: KeyboardEvent) => {
+        if (event.metaKey || ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+        if (goneOn() && (event.key === "Enter" && !event.isComposing || event.ctrlKey && event.key.toLowerCase() === "c")) setHalf(false);
+        latest.current.typed();
+      };
+      // The screen would hand on the clipboard as it is: taken here, ahead of its own listeners, and cleaned first.
+      const pasted = (event: ClipboardEvent) => {
+        event.preventDefault(); event.stopPropagation();
+        goneOn(); latest.current.typed();
+        const text = pasteable(event.clipboardData?.getData("text/plain") ?? "");
+        if (text) screen.paste(text);
+      };
+      element.addEventListener("keydown", pressed, true);
+      element.addEventListener("paste", pasted, true);
+      const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
+      observer.observe(element);
+      screen.focus();
+      leave = () => {
+        clearTimeout(closed);
+        off(); observer.disconnect(); screen.dispose();
+        element.removeEventListener("pointerup", released); element.removeEventListener("keydown", pressed, true); element.removeEventListener("paste", pasted, true);
+      };
+    })().catch(() => { if (!gone) setFailed(true); });
+    return () => { gone = true; leave(); };
+  }, [terminals, id]);
+  return (
+    <>
+      {state.state === "lost" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">连接断了，正在接回</p>}
+      {state.state === "elsewhere" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">这个终端在别处打开了，这里不再跟着走。切走再切回来，就接回这里。</p>}
+      {state.state === "exited" ? <p role="status" className="flex-none px-4 py-1 text-small">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}{state.reason ? `：${state.reason}` : ""}</p>
+        : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
+        : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
+      {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
+      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。"}{shut && "现在打不进去，停一秒再打。"}</p>}
+      {half && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">这一行可能不完整，看一眼再按回车。</p>}
+      {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
+      {/* Its keys are its own: Esc and the digits too. */}
+      <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
+    </>
+  );
+}
+
+const ago = (since: string) => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 1 ? "刚开" : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`; };
+function Entry({ on, dot, name, note, onClick }: { on: boolean; dot: string; name: string; note: string; onClick(): void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} title={name} className={`flex min-h-[50px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${on ? "bg-selected" : "hover:bg-selected"}`}>
+      <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} />
+      <span className="min-w-0 flex-1"><span className="block truncate text-small">{name}</span><span className="block truncate text-label text-text-secondary">{note}</span></span>
+    </button>
+  );
+}
+
+export function TerminalTab({ props, port }: { props: SceneProps; port(port: number): void }) {
+  const io = useIO(), { terminals } = io;
+  const read = useSteadyRead("scene.processes", {});
+  const [mine, setMine] = useState<TerminalInfo[]>([]);
+  const [shown, setShown] = useState<{ command: string | null; terminal: string | null }>({ command: null, terminal: null });
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
+  const shellBox = !!said && samePointed(said, props.pointed) && !props.away;
+  useBoxed(props, shellBox);
+
+  // Why none can be opened here. Not yet known until the list has been answered once, and nothing is offered before that.
+  const [off, setOff] = useState<string | null | undefined>(undefined);
+  const [unlisted, setUnlisted] = useState<string | null>(null);
+
+  const list = useRef(terminals);
+  list.current = terminals;
+  const relist = useCallback(async () => {
+    const result = await list.current?.list();
+    if (!result) return;
+    if (refused(result)) return setUnlisted(result.message);
+    setUnlisted(null);
+    setOff("off" in result ? result.off : null);
+    setMine("off" in result ? [] : result);
+  }, []);
+  useEffect(() => { void relist(); }, [relist, read.data]);
+  useEvery(unlisted !== null, () => void relist());
+  useMoved(() => void relist());
+
+  // The same command run again is the same line, as it is now.
+  const commands = useMemo(() => [...new Map((read.data?.commands ?? []).map(command => [command.command, command])).values()].reverse(), [read.data]);
+  const services = (read.data?.services ?? []).filter(service => service.by === "session");
+  // Both stay: the latest command above, the person's terminal below.
+  const command = commands.find(item => item.command === shown.command) ?? commands[0];
+  const terminal = mine.find(item => item.id === shown.terminal) ?? mine[0];
+
+  const opening = useRef(false);
+  const open = async (run?: string) => {
+    if (!terminals || opening.current) return;
+    opening.current = true;
+    setTrouble(null);
+    const result = await terminals.open(run).finally(() => { opening.current = false; });
+    if (refused(result)) return setTrouble(result.message);
+    setShown(now => ({ ...now, terminal: result.id }));
+    await relist();
+  };
+  // What closing would end with it is said before; with nothing inside it closes at once.
+  const [closing, setClosing] = useState<{ id: string; said: string } | null>(null);
+  const askToClose = async (id: string) => {
+    const found = await terminals?.running(id);
+    if (!found) return;
+    if (refused(found)) return setClosing({ id, said: `读不到里面还有什么在跑（${found.message}）。关掉会一起停。` });
+    if (!found.length) return close(id);
+    setClosing({ id, said: `里面还在跑：${found.map(item => `${item.name}（进程 ${item.pid}）`).join("、")}。关掉会一起停。` });
+  };
+  const close = async (id: string) => {
+    setClosing(null);
+    const result = await terminals?.close(id);
+    if (result) setTrouble(result.message);
+    setShown(now => ({ ...now, terminal: null }));
+    await relist();
+  };
+  const can = off === null ? terminals : null;
+  const caption = (text: string) => <h3 className="px-2.5 pb-1.5 pt-3 text-label text-text-secondary">{text}</h3>;
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <nav aria-label="终端" className="w-[176px] flex-none overflow-y-auto border-r border-border px-2 pb-2">
+        {caption("它开的")}
+        {commands.map(item => <Entry key={item.entryId} on={command?.command === item.command} name={item.command}
+          dot={item.state === "running" ? "bg-running" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
+          note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
+        {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
+        {!commands.length && !services.length && <p className="px-2.5 text-label text-text-secondary">{read.data?.unavailable ?? read.error ?? (read.data ? "还没跑过命令" : "正在读…")}</p>}
+        {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
+        {can && <>
+          {caption("你开的")}
+          {mine.map((item, index) => <Entry key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} dot={item.state === "open" ? "bg-done" : "bg-line-strong"}
+            note={item.state === "open" ? "开着" : "已经结束"} onClick={() => setShown(now => ({ ...now, terminal: item.id }))} />)}
+          <Button variant="ghost" size="compact" className="w-full justify-start" onClick={event => { if (event.detail < 2) void open(); }}><Plus aria-hidden="true" />开一个</Button>
+        </>}
+      </nav>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {(trouble ?? unlisted) && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble ?? unlisted}</p>}
+        {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
+        {can && terminal ? (
+          <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
+            <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
+              <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
+              <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
+              <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void askToClose(terminal.id)} />
+            </div>
+            {closing?.id === terminal.id && <div role="group" aria-label="关掉终端前" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+              <p className="min-w-0 flex-1 basis-60 text-small">{closing.said}</p>
+              <Button variant="primary" size="compact" onClick={() => void close(terminal.id)}>关掉</Button>
+              <Button variant="ghost" size="compact" onClick={() => setClosing(null)}>不关</Button>
+            </div>}
+            <Screen key={terminal.id} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
+              open={io.openExternal}
+              typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
+          </section>
+        ) : !command && <p className="px-4 py-3 text-small text-text-secondary">还没有可看的输出。</p>}
+        {shellBox && <div className="absolute bottom-3 right-3 z-10"><SayBox props={props} focus={false} /></div>}
+      </div>
+    </div>
+  );
+}

@@ -23,7 +23,7 @@ export function registerObjectJumpRoutes(app: FastifyInstance, service: Workflow
     const { projectId } = z.strictObject({ projectId: z.uuid() }).parse(request.params);
     const { q } = z.strictObject({ q: z.string().max(200) }).parse(request.query);
     await requireProjectRead(request.principal, projectId);
-    return findJumpObjects(pool, projectId, q);
+    return findJumpObjects(pool, projectId, request.principal!.actorId, q);
   });
   /** `GET /api/projects/:projectId/jump/refs?q=a,b,c` (Task a910ee96): up to 50 candidates found in body text, answered one by one. */
   app.get("/api/projects/:projectId/jump/refs", async request => {
@@ -31,6 +31,6 @@ export function registerObjectJumpRoutes(app: FastifyInstance, service: Workflow
     const { q } = z.strictObject({ q: z.string().min(1).max(jumpBatchLimit * 41) }).parse(request.query);
     const candidates = z.array(z.string().min(1).max(40)).min(1).max(jumpBatchLimit).parse(q.split(",").map(text => text.trim()).filter(Boolean));
     await requireProjectRead(request.principal, projectId);
-    return findJumpObjectsBatch(pool, projectId, candidates);
+    return findJumpObjectsBatch(pool, projectId, request.principal!.actorId, candidates);
   });
 }

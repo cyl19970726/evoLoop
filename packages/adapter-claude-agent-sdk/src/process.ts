@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 
 export interface ProcessHooks {
@@ -16,6 +16,22 @@ export function signalGroup(child: { pid?: number | undefined; kill(signal: Node
     try { process.kill(-child.pid, signal); return; } catch { /* group already gone; try the child */ }
   }
   try { child.kill(signal); } catch { /* already exited */ }
+}
+
+/** Ends a child and what it started, and waits until it is gone; false when even SIGKILL did not end it in time. */
+export async function endGroup(child: ChildProcess, graceMs = 3_000): Promise<boolean> {
+  if (!child.pid) return true;
+  const gone = () => child.exitCode !== null || child.signalCode !== null;
+  const exit = (ms: number) => gone() ? Promise.resolve(true) : new Promise<boolean>(done => {
+    const timer = setTimeout(() => { child.off("exit", left); done(false); }, ms);
+    const left = () => { clearTimeout(timer); done(true); };
+    child.once("exit", left);
+  });
+  signalGroup(child, "SIGTERM");
+  const ended = await exit(graceMs);
+  // Also after a clean exit: a command it had started may still be running in its group.
+  signalGroup(child, "SIGKILL");
+  return ended || exit(2_000);
 }
 
 /** True when the chunk may carry a user message. A chunk that cannot be parsed is treated as one. */

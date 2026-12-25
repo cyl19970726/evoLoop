@@ -22,7 +22,7 @@
     },
     {
       "id": "acceptance",
-      "label": "独立验收 · 默认 Agent，指定才由人"
+      "label": "验收与真用过 · 按流转排，不由作者验"
     }
   ],
   "nodes": [
@@ -56,7 +56,7 @@
       "col": 2,
       "type": "backend",
       "label": "Leader 组织工作",
-      "sublabel": "依赖、顺序、承接与验收人"
+      "sublabel": "按流转排，开工前试能力"
     },
     {
       "id": "dispatch",
@@ -96,16 +96,16 @@
       "lane": "acceptance",
       "col": 4,
       "type": "security",
-      "label": "指定验收者亲用",
-      "sublabel": "默认验收 Session；可指定人"
+      "label": "独立验收并亲用",
+      "sublabel": "按流转排给不是作者的人"
     },
     {
-      "id": "done",
+      "id": "used",
       "lane": "acceptance",
       "col": 5,
       "type": "database",
-      "label": "通过后关闭并释放",
-      "sublabel": "未通过沿原 Task 返工"
+      "label": "真用过（试行）",
+      "sublabel": "真实场景用一次，写下看到什么"
     },
     {
       "id": "staffing",
@@ -194,15 +194,15 @@
     {
       "id": "e7",
       "from": "verify",
-      "to": "done",
-      "label": "达到该Task验收",
+      "to": "used",
+      "label": "通过＝交了",
       "role": "main"
     },
     {
       "id": "e8",
-      "from": "done",
+      "from": "used",
       "to": "sync",
-      "label": "事实更新",
+      "label": "完成",
       "role": "return"
     },
     {
@@ -216,7 +216,7 @@
       "id": "e10",
       "from": "verify",
       "to": "work",
-      "label": "未通过：同任务返工",
+      "label": "验收未通过",
       "role": "error"
     },
     {
@@ -253,6 +253,13 @@
       "to": "pool",
       "label": "认可的登记",
       "role": "return"
+    },
+    {
+      "id": "e11",
+      "from": "used",
+      "to": "work",
+      "label": "没过：回原任务返工",
+      "role": "error"
     }
   ],
   "mainPath": [
@@ -264,7 +271,7 @@
     "work",
     "submit",
     "verify",
-    "done",
+    "used",
     "sync"
   ],
   "cards": [
@@ -291,7 +298,7 @@
       "title": "授权与验收是两件事",
       "items": [
         "授权范围内，Agent可自行建任务、排期和执行；不是每个Task都先等人审批。",
-        "任务明确验收人和方式；只有指定human review的那一项等待用户。"
+        "验收按流转排给不是作者的人，没配流转的由 Leader 安排；只有指定 human review 的那一项等用户。"
       ]
     },
     {
@@ -299,7 +306,8 @@
       "title": "写回与同步的落地缺口",
       "items": [
         "执行者先提交有来源的阶段结果；运行真正结束后才能形成可验收交付。",
-        "当前Run结束≠Task完成。Lead先周期对账，通知只是加速；漏通知也可从台账恢复。"
+        "当前Run结束≠Task完成。Lead先周期对账，通知只是加速；漏通知也可从台账恢复。",
+        "试行：“真用过”这一档。任务声明了才检查，还不是默认。"
       ]
     },
     {

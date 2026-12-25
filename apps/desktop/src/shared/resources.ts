@@ -1,0 +1,116 @@
+/**
+ * Everything a page can read, by name. The page names a resource; the path it is read from is known only to the main process
+ * (main/resources.ts), so a page can never ask for an arbitrary address with the person's token.
+ * To add one: a line in `resourceTypes` below, a line in main/resources.ts (path, version, which events make it stale), and its test.
+ */
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { z } from "zod";
+import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord } from "@evoloop/contracts";
+import type { Handoff } from "@evoloop/contracts/team";
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { RoleRecord } from "@evoloop/contracts/roles";
+import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
+import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
+import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
+import type { OwnSession, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
+import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
+import type { SessionLineEntry } from "@evoloop/contracts/session-line";
+import type { StageProjection } from "@evoloop/contracts/stage-projection";
+import type { GoalMap } from "./goal-map";
+import type { TeamView } from "./team";
+
+export interface OpenWork {
+  /** The most urgent first: at most 1000. */
+  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState }>;
+  /** There are more than these: no number counted here is a total. */
+  more: boolean;
+}
+export interface DayClosings {
+  /** The day it was read for, in the project's zone, `YYYY-MM-DD`. On another day it says nothing. */
+  day: string;
+  /** Done now and done today, newest first. */
+  tasks: Array<{ id: string; title: string; at: string }>;
+  /** The day has more events than are read (20000): the list is not the whole day. */
+  more: boolean;
+}
+
+export interface ResourceTypes {
+  /** What waits for this person. */
+  decisions: DecisionsForMe;
+  /** The agents of the project and what each is doing. */
+  team: TeamView;
+  /** One page, in the order of the random IDs: not the newest. `nextCursor` not null: there are more than these. */
+  tasks: Page<Task>;
+  task: TaskDetail;
+  /** Which Session has the Task. `id` is the Task's. `assignment` null: it was given to none. */
+  taskAssignment: { assignment: TaskSessionAssignment | null };
+  /** The Task's place in a managed Session's queue, where it may wait before anybody has it. `id` is the Task's. `entry` null: it is in none. */
+  taskLine: { entry: Pick<SessionLineEntry, "state" | "suspendReason"> | null };
+  /**
+   * The pull requests its Deliveries name, as the service last read them from their host (`fetchedAt`, `stale`). `id` is the Task's. A merge or a check there is no event
+   * here: a page that shows them asks again (`resource.refresh`), at most every 15 seconds, the service does not read more often itself.
+   */
+  taskPullRequests: PullRequestsView;
+  /** Every wording the Task has had, oldest first: when work started is only here. */
+  taskRevisions: Array<{ revision: TaskRevision }>;
+  /** Every step of the Task's personal hand-offs, newest first: an answer writes its own words over what was handed over. */
+  taskHandoffs: { items: Handoff[] };
+  /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
+  taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader">;
+  documents: Page<Document>;
+  document: DocumentDetail;
+  /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
+  goals: Page<Goal>;
+  goal: Goal;
+  stages: Stage[];
+  /** Every stage with the count of its Tasks; the service gives them all at once. */
+  milestones: StageProjection;
+  /** Goals, stages and every Task with where it stands. The sidebar counts from it and 目标与任务 is drawn from it. */
+  goalMap: GoalMap;
+  openWork: OpenWork;
+  closings: DayClosings;
+  role: RoleRecord;
+  discussion: DiscussionRecord;
+  /** `id` is the Session's id, not its key. */
+  session: SessionSnapshot;
+  /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
+  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true };
+  /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
+  inputs: NativeInputView[];
+  /** What this identity may do that a page shows a button for. */
+  me: { mayRelease: boolean; mayMessage: boolean;
+    /** Who is signed in, as `consumer` and `liveUse.plan.by` write it. Missing in a copy from before it was read. */
+    actorId?: string;
+    /** What the service takes it for. Null: it does not say. */
+    identityKind?: "human" | "agent" | null;
+    /**
+     * Whether it may record what it saw of a Delivery at all. Whether of this one is for the Task to say: its `consumer` is this `actorId`, and with
+     * `human_required` a human. Null, or missing in an older copy: not known, so there is no button.
+     */
+    mayAccept?: boolean | null; mayClose?: boolean };
+  /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
+  seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
+  /** The zone the project's schedules agree on; null: use this computer's. */
+  zone: { timeZone: string | null };
+  /** Whether this identity may open sessions of its own here, and from what. A service from before them has no such path: `HTTP_404`. */
+  ownOptions: OwnSessionOptions;
+  /** One's own sessions, the most recently used first. */
+  ownSessions: OwnSession[];
+}
+export type ResourceName = keyof ResourceTypes;
+
+/** Read by itself, without an id. */
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+/** Read for one object. */
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export type ListName = (typeof listNames)[number];
+export type ObjectName = (typeof objectNames)[number];
+
+export const resourceRef = z.union([
+  z.strictObject({ name: z.enum(listNames) }),
+  z.strictObject({ name: z.enum(objectNames), id: z.uuid() }),
+]);
+export type ResourceRef = z.infer<typeof resourceRef>;
+/** The key a resource is stored under: its id, or "" for a list. */
+export const refKey = (ref: ResourceRef): string => "id" in ref ? ref.id.toLowerCase() : "";

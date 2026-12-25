@@ -1,12 +1,17 @@
 import { holdsProvider, providerHeldMessage, RATE_LIMIT_RETRY_DELAYS_MS, retriesAfterWait } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
+import { isOwnSessionScope, ownSessionSetAside } from '@evoloop/contracts/own-session-store';
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { releaseForWordsSaidWhileStopping } from "../session-recovery.js";
+import { assertOwnedMessageRecipient } from "./recipient.js";
+import { ASSIGNMENT_NOTICE_STALE, isStaleAssignmentNotice, STALE_NOTICE_REASON } from "../session-assignments/notice.js";
+import { cancelQueuedRequest, ENTRY_WITHDRAWN } from "../session-line/request.js";
 import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
@@ -109,11 +114,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
   if(command.type==='session.message.post'){
     if(await store.getSessionMessage(command.messageId))throw new DomainError('ALREADY_EXISTS','message ID already exists');
     if(command.target.kind==='owned'){
-      const session=required(await tx.getRuntimeSession(command.target.sessionId),'Session');
-      if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-        throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'owned recipient must be a ready bound Session');
-      if(!mayAccessSession(principal,command.projectId,session.id))
-        throw new DomainError('FORBIDDEN','This identity is not granted access to that Session');
+      await assertOwnedMessageRecipient(tx,principal,command.projectId,command.target.sessionId);
     }else{
       const link=required(await tx.getHostLink(command.target.linkId),'host link');
       if(link.host.kind!=='external'||link.state==='revoked')throw new DomainError('MANUAL_TARGET_ONLY','external recipient must be a current manual link');
@@ -232,6 +233,8 @@ export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFac
   grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord,reader:Reader):Promise<SessionMessageDispatchGrant|null>;
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
+  /** Who an actor is now, for what their own stop lets their words do; without it words said while a Turn was stopping wait for the next ones. */
+  principalOf?(projectId:string,actorId:string):Promise<Principal|null>;
 }
 /** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
 async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
@@ -240,6 +243,12 @@ async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRe
     (await reader.sessionLines?.getSessionLine(sessionId))?.controllerActorId === item.senderActorId;
   if (confirmation && entry.pinnedActorId && entry.pinnedActorId !== receiver)
     throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
+}
+
+/** A line confirmation request always names its entry's Task, so a message without a Task context needs no lookup. */
+async function isWithdrawnLineRequest(reader: Reader, item: SessionMessageRecord): Promise<boolean> {
+  return item.target.kind === "owned" && !!item.context &&
+    await reader.sessionLines?.isWithdrawnEntryRequest(item.target.sessionId, item.context.taskId, item.id) === true;
 }
 
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
@@ -257,9 +266,19 @@ export class SessionMessageService {
     if(item.state!==(retry?'processing':'queued')||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
     if(item.supersededAt&&!item.supersededConfirmedAt)
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
+    // Before every waiting reason: a request nobody waits for any more must not stay queued behind a hold or a missing grant.
+    if(!retry&&await isWithdrawnLineRequest(reader,item))
+      throw new DomainError('LINE_ENTRY_WITHDRAWN','its Session line entry was withdrawn before this confirmation request was delivered');
+    // Likewise an assignment notice for an assignment or Task that changed after the notice was queued.
+    if(!retry&&await isStaleAssignmentNotice(reader,item))
+      throw new DomainError(ASSIGNMENT_NOTICE_STALE,'the assignment or Task this notice asks about changed before it was delivered');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
+    // Read with the transaction that begins the Turn: none begins in an own Session once it is put aside or ending.
+    const scope=session.authorizationScope;
+    const own=isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope.slice('own-session:'.length)) : null;
+    if(own&&ownSessionSetAside(own))throw new DomainError('SESSION_SET_ASIDE','这个会话先放着了，这句话等它接着做以后按顺序送达。');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
@@ -293,6 +312,27 @@ export class SessionMessageService {
   /** Side-effect-free gate before Task answer scheduling can act on behalf of the sender. */
   async preflightDispatch(projectId:string,messageId:string):Promise<void>{
     await this.deps.uow.read(projectId,async reader=>{await this.admission(projectId,messageId,reader);});
+  }
+  /**
+   * Cancel a confirmation request whose line entry was withdrawn while the message stayed queued (left by versions whose line.remove
+   * did not cancel it). Both facts are read again in the project's transaction; if either changed, nothing is written.
+   */
+  async cancelWithdrawnLineRequest(projectId:string,messageId:string):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const item=await tx.sessionMessages?.getSessionMessage(messageId);
+      if(item?.target.kind!=='owned'||!await isWithdrawnLineRequest(tx,item))return false;
+      return !!await cancelQueuedRequest(tx,item.id,item.target.sessionId,ENTRY_WITHDRAWN,this.deps.clock.now());
+    });
+  }
+  /** Cancel an assignment notice that went stale while queued; both facts are read again in the project's transaction. */
+  async cancelStaleAssignmentNotice(projectId:string,messageId:string):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const item=await tx.sessionMessages?.getSessionMessage(messageId);
+      if(item?.state!=='queued'||item.target.kind!=='owned'||!await isStaleAssignmentNotice(tx,item))return false;
+      await tx.sessionMessages!.updateSessionMessage({...item,state:'cancelled',blockedReason:STALE_NOTICE_REASON,
+        version:item.version+1,updatedAt:this.deps.clock.now()},item.version);
+      return true;
+    });
   }
   async get(projectId:string,id:string){return this.deps.uow.read(projectId,async r=>required(await r.sessionMessages?.getSessionMessage(id)??null,'message'));}
   /** Message and processing are read from the same repeatable-read project snapshot. */
@@ -600,6 +640,10 @@ export class SessionMessageService {
           failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
         await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
         await store.markSessionMessageSettled(p.sessionId,messageId,now);
+        if(turn.status==='interrupted'&&p.interruptActorId&&p.interruptRequestedAt){
+          const by=await this.deps.principalOf?.(projectId,p.interruptActorId);
+          if(by)await releaseForWordsSaidWhileStopping(tx,by,projectId,p.sessionId,p.interruptRequestedAt,now,()=>this.deps.ids.next());
+        }
       }
       // Codex's cumulative native observation already counts this Turn; only a runtime without that
       // source writes the bound Turn's provider accounting here.

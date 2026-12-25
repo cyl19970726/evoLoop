@@ -1,18 +1,20 @@
-import type { ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readdir } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { access, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { query, type Options, type Query, type SDKAssistantMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate, WorkspaceState } from "@evoloop/contracts/session-timeline";
-import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
+import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
   RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeSkillPlan, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
+import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
-import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
+import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, systemPromptOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
-import { signalGroup, spawnClaudeProcess } from "./process.js";
+import { endGroup, signalGroup, spawnClaudeProcess } from "./process.js";
 
 export { classifyResult, thinkingTokensOf, turnCost, turnThinking, usageOf } from "./classify.js";
 export { CLAUDE_BUILTIN_PLUGIN_SKILLS, MAX_INSTRUCTION_BYTES, planSkillsOf, skillPlanHash, skillPluginManifest, skillSettingsOf,
@@ -51,7 +53,7 @@ const CHILD_ENV_KEYS = [
   // minutes without a result (CLI 2.1.319 against a mock API); a low value settles it as authentication_failed.
   "CLAUDE_CODE_MAX_RETRIES",
 ] as const;
-const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS"]);
+const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS", "EVOLOOP_SESSION_ID"]);
 
 export interface ClaudeAgentSdkAdapterOptions {
   /** Dedicated CLAUDE_CONFIG_DIR for every child (login, settings, transcripts); also holds the Turn ledger. */
@@ -93,6 +95,12 @@ export interface ClaudeAgentSdkAdapterOptions {
    * cwd's AGENTS.md (else CLAUDE.md) itself.
    */
   contextMode?: ContextMode;
+  /**
+   * The Session's own instructions, asked before each Turn and given to the model as system prompt with that Turn's request
+   * (never recorded once for the conversation, never put into the prompt). Null or absent: none. A failure stops the Turn
+   * before it is sent.
+   */
+  sessionInstructions?: (binding: RuntimeBinding) => string | null | Promise<string | null>;
   now?: () => Date;
 }
 
@@ -122,6 +130,10 @@ interface LiveTurn {
   settled: boolean;
   /** Tool calls seen in this Turn and not yet answered, by call ID, so the result can complete the step the live stream showed running. */
   openTools: Map<string, RuntimeHistoryItem>;
+  /** The text and thinking blocks the model is writing, and the names of the finished ones. */
+  blocks: StreamedBlocks;
+  /** The last Item written to the ledger; the final answer usually repeats it. */
+  lastItem: RuntimeHistoryItem | null;
   release: () => void;
   done: Promise<void>;
 }
@@ -167,6 +179,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   private readonly childEnv: Record<string, string>;
   private readonly bindings = new Map<string, RuntimeBinding>();
   private readonly live = new Map<string, LiveTurn>();
+  /** Trial Turns under way, and those that are over but whose process would not end, until it does; `gone` says whether it ended in time. */
+  private readonly trials = new Set<{ stop(): void; gone: Promise<boolean> }>();
   private readonly attempted = new Set<string>();
   /** Fresh ordinary-conversation admissions, keyed like live Turns; consumed by the next start. */
   private readonly conversationQualifications = new Map<string, { fingerprint: string; observedAt: number }>();
@@ -227,13 +241,14 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   onEvent(_listener: (event: RuntimeEvent) => void): () => void { return () => undefined; }
   private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
   /**
-   * Live steps of a running Turn: each assistant message's text, thinking and tool calls as they are observed, a tool call completed by its result,
-   * and the Turn's start and end. These are the entries the ledger holds a moment later; no reply is streamed character by character.
+   * Live steps of a running Turn: text and thinking as the model writes them, tool calls as they are observed, a tool call completed by its result,
+   * and the Turn's start and end. A finished step is the entry the ledger holds a moment later, under the identity it had from its first word.
    */
   onWorkspaceUpdate(listener: (event: WorkspaceRuntimeUpdate) => void): () => void {
     this.workspaceUpdates.add(listener); return () => this.workspaceUpdates.delete(listener);
   }
-  private emitWorkspace(binding: RuntimeBinding, live: LiveTurn, update: { kind: "entry"; entry: WorkspaceEntry } | { kind: "turn"; turn: import("@evoloop/contracts/session-timeline").WorkspaceTurn }): void {
+  private emitWorkspace(binding: RuntimeBinding, live: LiveTurn, update: { kind: "entry"; entry: WorkspaceEntry } | { kind: "turn"; turn: import("@evoloop/contracts/session-timeline").WorkspaceTurn } |
+    { kind: "text-delta"; itemId: string; delta: string } | { kind: "reasoning-delta"; itemId: string; delta: string; source: "thinking" }): void {
     if (!this.workspaceUpdates.size) return;
     const event = { projectId: binding.projectId, sessionId: binding.sessionId, threadId: binding.nativeThreadId, turnId: live.turnId,
       observedAt: this.now(), ...update } as WorkspaceRuntimeUpdate;
@@ -245,6 +260,14 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     entry.freshness = "live";
     entry.order = { kind: "live-item", key: entry.id, position: null, generation: null };
     return entry;
+  }
+  private emitStreamed(binding: RuntimeBinding, live: LiveTurn, changes: StreamedChange[]): void {
+    for (const change of changes) {
+      if (change.kind === "more") this.emitWorkspace(binding, live, change.type === "text" ? { kind: "text-delta", itemId: change.itemId, delta: change.text }
+        : { kind: "reasoning-delta", itemId: change.itemId, delta: change.text, source: "thinking" });
+      else this.emitWorkspace(binding, live, { kind: "entry", entry: { ...this.liveEntry(binding, live, change.item, "running"),
+        state: change.kind === "start" ? "running" : "interrupted" } });
+    }
   }
   /** bypassPermissions never asks; there is no approval stream to subscribe to. */
   onApprovalRequest(_listener: (request: RuntimeApprovalRequest) => void | Promise<void>): () => void { return () => undefined; }
@@ -374,7 +397,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       try { instructions = await readInstructions(binding.cwd); }
       catch { throw new RuntimeNotSentError("turn/start", "project instructions could not be read"); }
     }
-    return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions };
+    let sessionInstructions: string | null = null;
+    try { sessionInstructions = (await this.options.sessionInstructions?.(binding))?.trim() || null; }
+    catch { throw new RuntimeNotSentError("turn/start", "Session instructions could not be read"); }
+    return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions, sessionInstructions };
   }
 
   async inspect(binding: RuntimeBinding): Promise<unknown> {
@@ -551,8 +577,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const released = new Promise<void>(resolveRelease => { release = resolveRelease; });
     const live: LiveTurn = { binding, projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
       controller: new AbortController(), query: null, child: null, sent: false, blocked: false, onSent: null,
-      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(),
-      context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null }, observed: false,
+      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(), blocks: new StreamedBlocks(), lastItem: null,
+      context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null, sessionInstructions: null }, observed: false,
       release, done: Promise.resolve() };
     // Registered before any await so a concurrent read never mistakes this start for an orphan.
     this.live.set(key, live);
@@ -652,7 +678,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     return {
       abortController: live.controller,
       cwd: binding.cwd,
-      env: { ...this.childEnv },
+      // The evoLoop Session this Turn belongs to, for the commands it runs: Claude gives them no thread of its own (Codex sets CODEX_THREAD_ID),
+      // and the evoLoop CLI tells the server which Session it runs in (a group assistant's messages and tasks, §5.7 of the harness design).
+      env: { ...this.childEnv, EVOLOOP_SESSION_ID: binding.sessionId },
       ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
       spawnClaudeCodeProcess: spawnOptions => {
         const child = spawnClaudeProcess(spawnOptions, {
@@ -680,8 +708,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       ...(live.context.plan?.plugins.length ? { plugins: live.context.plan.plugins.map(plugin =>
         ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
       // Not recorded as a snapshot, so each Turn's request carries the instructions recorded for that Turn.
-      ...(live.context.instructions ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const,
-        append: live.context.instructions.text, snapshot: false } } : {}),
+      ...systemPromptOf(live.context),
       settings: { ...CHILD_SETTINGS, ...(live.context.plan ? skillSettingsOf(live.context.plan) : {}) },
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
@@ -695,6 +722,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       // with) reach this adapter only with this option. A subagent that answers in plain text, without a tool call, was invisible: subagentModels
       // stayed empty. The adapter keeps only the model from those messages, never their content (see drive()).
       forwardSubagentText: true,
+      // Text and thinking as the model writes them. The finished messages still come whole, and the request to the model is the same.
+      includePartialMessages: true,
       ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
       ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
     };
@@ -705,6 +734,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       for await (const message of live.query!) {
         if (message.type === "system" && message.subtype === "init") await this.observeCapabilities(live, message);
         else if (message.type === "assistant" && message.parent_tool_use_id === null) await this.observeAssistant(live, message, binding);
+        else if (message.type === "stream_event") { if (message.parent_tool_use_id === null) this.emitStreamed(binding, live, live.blocks.accept(message.event, message.uuid)); }
         else if (message.type === "user" && message.parent_tool_use_id === null) this.observeToolResults(binding, live, message);
         // A subagent's own messages carry the model it answered with; only its model is kept, never its content.
         else if (message.type === "assistant") { const child = safeModel((message as { message?: { model?: unknown } }).message?.model); if (child) live.subagentModels.add(child); }
@@ -799,20 +829,21 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (answered) live.observedModel = answered;
     const content: unknown[] = Array.isArray(message.message?.content) ? message.message.content : [];
     const items: RuntimeHistoryItem[] = [];
-    content.forEach((block, index) => {
+    content.forEach(block => {
       const value = block as { type?: unknown; text?: unknown; id?: unknown; name?: unknown; thinking?: unknown };
       // Thinking text exactly as Claude returned it. Omitted (empty) or redacted thinking is recorded as unreadable,
       // never filled in; the signature and redacted data are not stored.
-      if (value.type === "thinking" || value.type === "redacted_thinking") items.push({ id: `${message.uuid}:${index}`, type: "reasoning",
+      if (value.type === "thinking" || value.type === "redacted_thinking") items.push({ id: live.blocks.finish(message.message.id, message.uuid, value.type, typeof value.thinking === "string" ? value.thinking : ""), type: "reasoning",
         source: "thinking", text: value.type === "thinking" && typeof value.thinking === "string" && value.thinking.trim() ? value.thinking : null,
         redacted: value.type === "redacted_thinking" });
-      else if (value.type === "text" && nonempty(value.text)) items.push({ id: `${message.uuid}:${index}`, type: "agentMessage", text: value.text, phase: "commentary" });
+      else if (value.type === "text" && nonempty(value.text)) items.push({ id: live.blocks.finish(message.message.id, message.uuid, "text", value.text), type: "agentMessage", text: value.text, phase: "commentary" });
       // Tool input can carry file contents or secrets; only the call identity is kept.
       else if (value.type === "tool_use" && nonempty(value.id)) items.push({ id: value.id, type: "toolCall", name: nonempty(value.name) ? value.name : null });
     });
     for (const item of items) {
       try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
+      live.lastItem = item;
       if (binding) {
         if (item.type === "toolCall") live.openTools.set(item.id, item);
         this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed") });
@@ -838,9 +869,13 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   }
 
   private async settle(live: LiveTurn, settlement: TurnSettlement, answer: { id: string; text: string } | null): Promise<void> {
-    if (answer && settlement.status === "completed")
-      await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId,
-        item: { id: answer.id, type: "agentMessage", text: answer.text, phase: "final_answer" } });
+    this.emitStreamed(live.binding, live, live.blocks.drop());
+    if (answer && settlement.status === "completed") {
+      // The result repeats the closing text. It is the same step, so it keeps the name that text was streamed under.
+      const last = live.lastItem, repeated = last?.type === "agentMessage" && last.text === answer.text;
+      const item: RuntimeHistoryItem = { id: repeated ? last.id : answer.id, type: "agentMessage", text: answer.text, phase: "final_answer" };
+      await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item });
+    }
     await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "turn.settled", at: this.now(), turnId: live.turnId, ...settlement });
     live.settled = true;
     this.emitWorkspace(live.binding, live, { kind: "turn", turn: { id: live.turnId, state: settlement.status, startedAt: null, completedAt: settlement.completedAtUtc,
@@ -946,14 +981,102 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     }
   }
 
+  private engine: { of: string; version: string } | null = null;
+  /** The Claude Code version the next Turn runs on; asked again when the configured executable was replaced. */
+  async engineVersion(): Promise<string> {
+    const executable = this.options.executable;
+    if (!executable) {
+      const manifest = join(dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")), "package.json");
+      const { claudeCodeVersion } = JSON.parse(await readFile(manifest, "utf8")) as { claudeCodeVersion?: unknown };
+      if (typeof claudeCodeVersion !== "string" || !claudeCodeVersion) throw new RuntimeProtocolError("the Claude Agent SDK names no Claude Code version");
+      return `claude ${claudeCodeVersion}`;
+    }
+    const file = await stat(executable), of = `${file.ino}:${file.size}:${file.mtimeMs}`;
+    if (this.engine?.of === of) return this.engine.version;
+    // Like the SDK: a script is run with Node, anything else by itself.
+    const [command, ...args] = /\.[cm]?js$/.test(executable) ? [process.execPath, executable, "--version"] : [executable, "--version"];
+    const said = await new Promise<string>((done, fail) => execFile(command!, args, { env: { ...this.childEnv }, timeout: 15_000 },
+      (error, stdout) => error ? fail(new RuntimeProtocolError("Claude Code did not report its version")) : done(stdout)));
+    const version = /\d+\.\d+\.\d+[A-Za-z0-9.+-]*/.exec(said)?.[0];
+    if (!version) throw new RuntimeProtocolError("Claude Code did not report its version");
+    this.engine = { of, version: `claude ${version}` };
+    return this.engine.version;
+  }
+
+  /**
+   * One whole Turn outside every Session, with the rights and tools a Session's Turn has: its own process, not persisted, project settings
+   * not read, the Role's skills as plugins. What it said and what it cost; the caller judges the answer. This runtime has no question of
+   * its own (AskUserQuestion is off), so `asked` is never true.
+   */
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+    if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
+    if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+    const controller = new AbortController();
+    const spawned: { child: ChildProcess | null } = { child: null };
+    let timedOut = false, assistantError: string | null = null;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const stop = () => controller.abort();
+    spec.signal?.addEventListener("abort", stop, { once: true });
+    let gone!: (ended: boolean) => void;
+    const own = { stop, gone: new Promise<boolean>(done => { gone = done; }) };
+    this.trials.add(own);
+    const plan = spec.skills.claudePlan;
+    // The SDK ends its stream only once the process is gone; one that does not go must not keep the trial, or the service's stop, for good.
+    const cut = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("the trial was cut off")), { once: true }));
+    const read = async (): Promise<CapabilityTrialTurnResult> => {
+      const trial = query({ prompt: spec.prompt, options: {
+        abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
+        settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
+        ...(plan?.plugins.length ? { plugins: plan.plugins.map(plugin => ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
+        permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+        disallowedTools: [...(this.options.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS)],
+        ...(spec.model ? { model: spec.model } : {}),
+        ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
+        ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
+        ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
+        spawnClaudeCodeProcess: spawnOptions => {
+          if (controller.signal.aborted) throw new Error("the trial was cut off");
+          return spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true });
+        },
+      } });
+      for await (const message of trial) {
+        if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
+        if (message.type !== "result") continue;
+        const usage = usageOf(message.usage);
+        const classified = classifyResult(message as ObservedResult, { assistantError, interruptRequested: false });
+        return classified.status === "completed" ? { outcome: "answered", text: message.subtype === "success" ? message.result : "", asked: false, usage }
+          : classified.status === "failed" ? { outcome: "refused", failure: classified.error, usage } : { outcome: "error", detail: "the trial was interrupted", usage };
+      }
+      return { outcome: "error", detail: "the trial ended without a result", usage: null };
+    };
+    try { return await Promise.race([read(), cut]); }
+    catch {
+      return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : controller.signal.aborted ? "the trial was stopped" : "Claude process failed during the trial", usage: null };
+    } finally {
+      clearTimeout(timer);
+      spec.signal?.removeEventListener("abort", stop);
+      controller.abort();
+      // It has a Session's full rights: the trial is over only when its process is.
+      const ended = spawned.child ? await endGroup(spawned.child) : true;
+      // Whoever closes this adapter later still has to hear of one that is left.
+      if (ended) this.trials.delete(own); else spawned.child!.once("exit", () => this.trials.delete(own));
+      gone(ended);
+    }
+  }
+
   async close(): Promise<void> {
     const wasReady = this.isReady();
     this.ready = false;
     this.closed = true;
     const turns = [...this.live.values()];
     for (const live of turns) { live.closing = true; live.blocked = true; live.release(); live.controller.abort(); }
+    const trials = [...this.trials];
+    for (const trial of trials) trial.stop();
     if (!await settledWithin(Promise.allSettled(turns.map(live => live.done)), 3_000))
       for (const live of turns) if (live.child) signalGroup(live.child, "SIGKILL");
+    // The caller gives up the instance after this. A trial that is still running then is an error it has to hear of.
+    const left = (await Promise.all(trials.map(trial => trial.gone))).includes(false);
     if (wasReady) for (const listener of this.disconnects) { try { listener("adapter closed"); } catch { /* teardown continues */ } }
+    if (left) throw new RuntimeUnknownError("close", null, "a trial's process did not exit");
   }
 }

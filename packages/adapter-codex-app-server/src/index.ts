@@ -5,8 +5,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
-import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
+import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ListItemsOptions, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimeUsage, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
+import { UNREADABLE_THREAD, ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
@@ -14,6 +14,7 @@ import { mapWorkItem } from "./work-trace.js";
 import { mapWorkspaceEvent } from "./workspace-map.js";
 import { WorkspaceHistoryReader } from "./workspace-read.js";
 import { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
+export { redactSecrets } from "./workspace-map.js";
 export { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
 
 const OWNER = ownerOf("codex");
@@ -157,7 +158,13 @@ const MAX_SEEN_TOOL_CALLS = 10_000;
 const TURN_LIST_ATTACH_RETRIES = 5;
 const TURN_LIST_ATTACH_DELAY_MS = 100;
 
-export type NativeChildStopReason = 'adapter_closed' | 'stdout_closed' | 'stdin_error' | 'process_exited' | 'spawn_error' | 'protocol_error';
+/**
+ * `line_limit`: one stdout line passed `maxLineBytes`, so this side cut the connection (and so the child) itself. That is our own memory bound, not something the
+ * child got wrong: JSON-RPC over stdio sets no line size. It was reported as `protocol_error` before; a `plugin/list` answer over 64 MiB could end the owner child that
+ * way (Task: child exit recovery). `protocol_error` is kept for what the child really got wrong (malformed JSON, a non-object message, an
+ * invalid method or response id) and for refusals of our own observers.
+ */
+export type NativeChildStopReason = 'adapter_closed' | 'stdout_closed' | 'stdin_error' | 'process_exited' | 'spawn_error' | 'line_limit' | 'protocol_error';
 /** Transport loss and child exit are separate observations. Neither proves a native Turn result. */
 export interface NativeChildDiagnostic {
   startId: string;
@@ -306,6 +313,38 @@ function nativeInputQuestions(value:unknown):NativeInputQuestion[]|null{
   return questions;
 }
 
+const MAX_TRIAL_TEXT = 64 * 1024;
+/** What one trial thread said, asked and used, taken from the notifications as they come. */
+class TrialThread {
+  text = "";
+  asked = false;
+  usage: RuntimeUsage | null = null;
+  private turnId: string | null = null;
+  private whenKnown: ((turnId: string) => void) | null = null;
+  constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void) {}
+  /** The Turn's id, from the answer to turn/start or from anything the thread reports about it: the answer may come late or never. */
+  turnIs(id: unknown): void {
+    if (!nonempty(id) || this.turnId) return;
+    this.turnId = id;
+    this.whenKnown?.(id);
+  }
+  /** Calls back with the Turn's id, now or as soon as the thread names it. */
+  known(callback: (turnId: string) => void): void { if (this.turnId) callback(this.turnId); else this.whenKnown = callback; }
+  notice(method: string, params: Record<string, unknown>): void {
+    this.turnIs(params.turnId ?? object(params.turn)?.id);
+    const item = object(params.item), turn = object(params.turn), total = object(object(params.tokenUsage)?.total);
+    if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT);
+    else if (method === "thread/tokenUsage/updated" && total) this.usage = trialUsage(total);
+    else if (method === "turn/completed" && turn) this.settle(turn);
+  }
+}
+/** Codex counts cached input inside `inputTokens`; evoLoop keeps the two apart. */
+function trialUsage(total: Record<string, unknown>): RuntimeUsage {
+  const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
+  const input = count(total.inputTokens), cached = count(total.cachedInputTokens);
+  return { inputTokens: input === null ? null : Math.max(0, input - (cached ?? 0)), outputTokens: count(total.outputTokens), cacheReadInputTokens: cached };
+}
+
 export class CodexAppServerAdapter implements RuntimePort {
   private child: ChildProcessWithoutNullStreams | null = null;
   private ownedProcess: ChildProcessWithoutNullStreams | null = null;
@@ -330,6 +369,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   private conversationTurnInFlight = new Set<string>();
   /** Ephemeral threads of probeModel, by native thread ID; never bindings, so no Session can be driven through them. */
   private probes = new Map<string, (turn: Record<string, unknown>) => void>();
+  /** Ephemeral threads of trialTurn, likewise never bindings. */
+  private trials = new Map<string, TrialThread>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
   private nativeInputListeners = new Set<(event:NativeInputEvent)=>void|Promise<void>>();
@@ -737,7 +778,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   /** Newline-delimited JSON with a per-line ceiling; an oversized line cannot be resynchronized. */
   private readLines(child: ChildProcessWithoutNullStreams): void {
     let buffered: Buffer[] = [], bufferedBytes = 0;
-    const overflow = (): void => { buffered = []; bufferedBytes = 0; if (this.child === child) this.disconnect("stdout line exceeded limit", "protocol_error"); };
+    const overflow = (): void => { buffered = []; bufferedBytes = 0; if (this.child === child) this.disconnect("stdout line exceeded limit", "line_limit"); };
     const emit = (bytes: Buffer): void => {
       const text = bytes.toString("utf8");
       this.receive(text.endsWith("\r") ? text.slice(0, -1) : text);
@@ -888,6 +929,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const params = object(message.params);
       const threadId = params?.threadId;
       if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
+      if (nonempty(threadId)) this.trials.get(threadId)?.notice(message.method, params!);
       if (!nonempty(threadId) || !this.bindings.has(threadId)) return;
       const turn = object(params?.turn);
       const status=object(params?.status)?.type??params?.status;
@@ -1006,6 +1048,8 @@ export class CodexAppServerAdapter implements RuntimePort {
     const params = object(message.params);
     const threadId = params?.threadId ?? params?.conversationId;
     const binding = nonempty(threadId) ? this.bindings.get(threadId) : undefined;
+    const trial = nonempty(threadId) ? this.trials.get(threadId) : undefined;
+    if (trial) { this.answerTrial(trial, id, message.method, params!); return; }
     if(message.method==='item/tool/requestUserInput'||message.method==='mcpServer/elicitation/request'){
       await this.handleNativeInput(message,binding);
       return;
@@ -1101,6 +1145,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
+    this.trials.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -1203,6 +1248,83 @@ export class CodexAppServerAdapter implements RuntimePort {
         this.probes.delete(threadId);
         // A refusal leaves only an idle thread in memory.
         void this.request("thread/unsubscribe", { threadId }, this.timeout, undefined, undefined, true).catch(() => undefined);
+      }
+    }
+  }
+
+  /** The CLI version this connection runs on. */
+  async engineVersion(): Promise<string> { return this.protocolIdentity; }
+
+  /** A trial thread's own question is answered by the system; nothing else is granted to it, as for any thread that is no Session's. */
+  private answerTrial(trial: TrialThread, id: string | number, method: string, params: Record<string, unknown>): void {
+    trial.turnIs(params.turnId);
+    if (method === "currentTime/read" && this.features.modern) { this.send({ id, result: { currentTimeAt: Math.floor(Date.now() / 1000) } }); return; }
+    const questions = method === "item/tool/requestUserInput" ? nativeInputQuestions(params.questions) : null;
+    if (questions && trial.questionReply !== null) {
+      trial.asked = true;
+      this.send({ id, result: { answers: Object.fromEntries(questions.map(question => [question.id, { answers: [trial.questionReply!] }])) } });
+      return;
+    }
+    if (method === "mcpServer/elicitation/request") this.send({ id, result: { action: "decline" } });
+    else this.send({ id, error: { code: -32601, message: "Unsupported server request" } });
+  }
+
+  /**
+   * One whole Turn on an ephemeral thread that belongs to no Session and leaves no rollout, with the rights a Session has. What it said,
+   * whether it asked, and what it cost; the caller judges the answer.
+   */
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+    if (!this.ready) return { outcome: "error", detail: "App Server not ready", usage: null };
+    if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+    let threadId: string | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    let trial: TrialThread | undefined;
+    let lost: (() => void) | undefined, stop: (() => void) | undefined;
+    // Asked for and not seen to end: it may still be working, and spending quota.
+    let open = false;
+    const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
+    try {
+      const config = spec.skills.codexConfig;
+      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: "danger-full-access",
+        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(config ? { config } : {}) }));
+      const id = object(started?.thread)?.id;
+      if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
+      threadId = id;
+      type End = Record<string, unknown> | "timeout" | "lost" | "stopped";
+      let settle!: (turn: End) => void;
+      const ended = new Promise<End>(done => { settle = done; });
+      trial = new TrialThread(spec.questionReply, settle);
+      this.trials.set(id, trial);
+      timer = setTimeout(() => settle("timeout"), timeoutMs);
+      lost = this.onDisconnect(() => settle("lost"));
+      stop = () => settle("stopped");
+      spec.signal?.addEventListener("abort", stop, { once: true });
+      if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+      open = true;
+      const acknowledged = call("turn/start", { threadId: id, input: [{ type: "text", text: spec.prompt }] }).then(answer => trial!.turnIs(object(object(answer)?.turn)?.id));
+      const turn = await Promise.race([ended, acknowledged.then(() => ended)]);
+      open = turn === "timeout" || turn === "stopped";
+      const usage = trial.usage;
+      if (turn === "stopped") return { outcome: "error", detail: "the trial was stopped", usage };
+      if (turn === "timeout") return { outcome: "error", detail: `no answer within ${Math.round(timeoutMs / 1000)} s`, usage };
+      if (turn === "lost") return { outcome: "error", detail: "the connection to the App Server was lost", usage };
+      if (turn.status === "completed") return { outcome: "answered", text: trial.text, asked: trial.asked, usage };
+      const failure = turnFailure(turn.error, new Date());
+      return failure ? { outcome: "refused", failure, usage } : { outcome: "error", detail: `the trial Turn ended ${String(turn.status).slice(0, 40)}`, usage };
+    } catch (error) {
+      // Refused, or never sent: there is no Turn. No answer in time is not the same as none.
+      if (error instanceof RuntimeServerError || error instanceof RuntimeNotSentError) open = false;
+      return { outcome: "error", detail: (error instanceof Error ? error.message : "trial failed").slice(0, 300), usage: trial?.usage ?? null };
+    } finally {
+      clearTimeout(timer);
+      lost?.();
+      if (stop) spec.signal?.removeEventListener("abort", stop);
+      if (threadId) {
+        const id = threadId;
+        const release = () => { this.trials.delete(id); void call("thread/unsubscribe", { threadId: id }).catch(() => undefined); };
+        // The thread is kept until its Turn has a name to be stopped by, even when the answer to turn/start never came.
+        if (open && trial) trial.known(turnId => { void call("turn/interrupt", { threadId: id, turnId }).catch(() => undefined); release(); });
+        else release();
       }
     }
   }
@@ -1614,7 +1736,12 @@ export class CodexAppServerAdapter implements RuntimePort {
       return {available:true,reason:terminalFailedTurn?
         'Owned full-profile Thread has a confirmed failed terminal Turn; recheck it after exact full resume before the next Turn':
         'Owned full-profile Thread has no active Turn; exact full policy is confirmed on resume and sent on the Turn',fingerprint};
-    }catch{return unavailable('Owned native Thread could not be read');}
+    }catch(error){
+      // Only the engine saying it has no such Thread may be taken for one that is lost: a read that timed out, or a lost connection, says nothing about it.
+      const gone=error instanceof RuntimeServerError&&error.method==='thread/read'&&
+        (error.category==='thread_unavailable'||error.category==='rollout_not_found');
+      return unavailable(gone?UNREADABLE_THREAD:'Owned native Thread read did not finish');
+    }
   }
 
   /** Caller first persists the ordinary message dispatch; one operation gets one native start. */
@@ -1902,6 +2029,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     return typeof thread?.name === "string" ? thread.name : null;
   }
 
+  /**
+   * Codex writes a Thread to disk with its first Turn: one that never had a Turn is gone after a restart, and nothing can be said
+   * into its Session. Naming it writes it (seen on 0.170.0). The business name, where there is one, replaces this one later.
+   */
+  async persistThread(binding: RuntimeBinding): Promise<void> {
+    if (this.features.modern) await this.setThreadName(binding, `evoLoop ${binding.sessionId.slice(0, 8)}`);
+  }
+
   async setThreadName(binding: RuntimeBinding, name: string): Promise<void> {
     this.owned(binding);
     if (!this.features.modern)
@@ -1976,7 +2111,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     return { data: turns as RuntimeTurn[], nextCursor: nonempty(result?.nextCursor) ? result.nextCursor : null };
   }
 
-  async listItems(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimePage<unknown>> {
+  async listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options: ListItemsOptions = {}): Promise<RuntimePage<unknown>> {
     this.owned(binding);
     if (!nonempty(turnId)) throw new RuntimeProtocolError("turn ID required");
     const result = object(await this.request("thread/items/list", { threadId: binding.nativeThreadId, turnId, limit: 100, ...(cursor ? { cursor } : {}) }));
@@ -1984,7 +2119,12 @@ export class CodexAppServerAdapter implements RuntimePort {
     const items = result.data.map(entry => {
       const wrapper = object(entry), item = object(wrapper?.item);
       if (wrapper?.turnId !== turnId || !item || !nonempty(item.id) || !nonempty(item.type)) throw new RuntimeProtocolError("item page does not match requested owned turn");
-      return item;
+      // Only when asked: a command's start and end, which the page keeps on the entry rather than the item (the group harness needs when a group
+      // read ran). Unasked, the item is returned as stored: run evidence digests these items.
+      if (!options.commandTimes || item.type !== "commandExecution") return item;
+      const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+      const times = Object.fromEntries((["startedAtMs", "completedAtMs"] as const).filter(key => !valid(item[key]) && valid(wrapper[key])).map(key => [key, wrapper[key]]));
+      return Object.keys(times).length ? { ...item, ...times } : item;
     });
     return { data: items, nextCursor: nonempty(result.nextCursor) ? result.nextCursor : null };
   }

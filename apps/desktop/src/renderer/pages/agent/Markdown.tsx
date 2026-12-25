@@ -1,0 +1,152 @@
+/**
+ * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
+ * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
+ */
+import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
+import MarkdownIt from "markdown-it";
+import { Check, Copy } from "lucide-react";
+import { ask } from "../../data/hooks";
+import { localAddress } from "../scene/address";
+import { Changed, OpenFile } from "./context";
+import { linkedFile, namedFile } from "./files";
+
+// Line breaks are kept: agents write one thought a line.
+const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
+// Only a whole address becomes a link; no bare domain or e-mail is guessed into one.
+markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
+
+type Token = ReturnType<typeof markdown.parse>[number];
+
+const fileName = (src: string): string => { const last = src.split("/").at(-1) ?? ""; try { return decodeURIComponent(last); } catch { return last; } };
+
+/** A paragraph that only places pictures which are shown under the message anyway. */
+const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): boolean => !!inline?.children?.some(child => child.type === "image") &&
+  inline.children.every(child => child.type === "softbreak" || child.type === "text" && !child.content.trim() || child.type === "image" && shown.has(fileName(String(child.attrGet("src") ?? ""))));
+
+/** What the author wrote for each picture the words place. */
+export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "image" && child.content.trim() ? [[fileName(String(child.attrGet("src") ?? "")), child.content.trim()] as const] : []));
+
+/** The address of every picture the words place. */
+export const picturesNamed = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "image" ? [String(child.attrGet("src") ?? "")] : []);
+
+/** The source of each top block, in order; those that only place `shown` pictures are left out. */
+export function blocksOf(source: string, shown: ReadonlySet<string> = new Set()): string[] {
+  const lines = source.split("\n"), ranges: Array<[number, number]> = [];
+  let depth = 0;
+  const tokens = markdown.parse(source, {});
+  for (const [index, token] of tokens.entries()) {
+    if (depth === 0 && token.map && token.nesting >= 0 && !(token.type === "paragraph_open" && onlyPictures(tokens[index + 1], shown))) ranges.push(token.map);
+    depth += token.nesting;
+  }
+  return ranges.map(([from, to]) => lines.slice(from, to).join("\n"));
+}
+
+const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
+
+/** Where the page has a right half with a preview, an address of this machine is shown there. Elsewhere it is a link like any other. */
+export const OpenLocal = createContext<((address: { port: number; path: string }) => void) | null>(null);
+
+export function Link({ href, children }: { href: string; children: ReactNode }) {
+  const [shut, setShut] = useState(false);
+  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
+  if (!openable(href)) {
+    const path = openFile && linkedFile(href, changed);
+    return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline">{children}</button> : <span>{children}</span>;
+  }
+  const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
+  return <>
+    <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
+    {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
+  </>;
+}
+
+/** Words in backticks. Those that name a file changed here open it, where there is somewhere to open it. */
+function Code({ words }: { words: string }) {
+  const openFile = useContext(OpenFile), changed = useContext(Changed), path = openFile && namedFile(words, changed);
+  const code = <code className={codeClass}>{words}</code>;
+  return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left underline-offset-4 hover:underline">{code}</button> : code;
+}
+const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
+
+function CodeBlock({ code, language }: { code: string; language: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  return (
+    <figure className="group/code overflow-hidden rounded-lg border border-border bg-field">
+      <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
+        <button type="button" onClick={copy} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
+          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "已复制" : "复制"}
+        </button>
+      </figcaption>
+      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
+    </figure>
+  );
+}
+
+const blockClass: Record<string, string> = {
+  p: "", h1: "text-body font-semibold", h2: "text-body font-semibold", h3: "font-semibold", h4: "font-semibold", h5: "font-semibold", h6: "font-semibold",
+  ul: "flex list-disc flex-col gap-1 pl-5", ol: "flex list-decimal flex-col gap-1 pl-5", li: "pl-0.5 marker:text-muted-foreground [&>ul]:mt-1 [&>ol]:mt-1",
+  blockquote: "border-l-2 border-line-strong pl-3 text-text-secondary",
+  table: "w-full min-w-max text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
+};
+
+/** Where a picture can be shown in its place, the page says how; elsewhere only its name is written. */
+export const PlaceImage = createContext<((src: string, alt: string) => ReactNode) | null>(null);
+function Image({ src, alt }: { src: string; alt: string }) {
+  const place = useContext(PlaceImage);
+  if (place) return place(src, alt);
+  // The picture itself is shown under the message, from what the service kept; here is where it was named.
+  return <span className="text-text-secondary">图：{alt || "图片"}</span>;
+}
+
+/** The inline tokens of one line of text. */
+function inline(tokens: Token[]): ReactNode[] {
+  const stack: Array<{ tag: string; href: string; children: ReactNode[] }> = [{ tag: "", href: "", children: [] }];
+  const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
+  tokens.forEach((token, index) => {
+    if (token.nesting === 1) stack.push({ tag: token.type === "link_open" ? "a" : token.tag, href: String(token.attrGet("href") ?? ""), children: [] });
+    else if (token.nesting === -1) {
+      const made = stack.pop();
+      if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
+    } else if (token.type === "code_inline") put(stack.some(open => open.tag === "a") ? <code key={index} className={codeClass}>{token.content}</code> : <Code key={index} words={token.content} />);
+    else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
+    else if (token.type === "image") put(<Image key={index} src={String(token.attrGet("src") ?? "")} alt={token.content} />);
+    else put(token.content);
+  });
+  return stack[0]!.children;
+}
+
+/** The elements of one block's tokens. */
+function elements(tokens: Token[]): ReactNode[] {
+  const stack: Array<{ tag: string; hidden: boolean; start?: number; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
+  tokens.forEach((token, index) => {
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, children: [] });
+    else if (token.nesting === -1) {
+      const made = stack.pop();
+      if (!made) return;
+      if (made.hidden) { made.children.forEach(put); return; }
+      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start }, ...made.children);
+      put(made.tag === "table" ? <div key={index} className="overflow-x-auto rounded-lg border border-border" tabIndex={0}>{element}</div> : element);
+    } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
+    else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);
+    else if (token.type === "hr") put(<hr key={index} className="border-t border-border" />);
+    else put(token.content);
+  });
+  return stack[0]!.children;
+}
+
+const Block = memo(function Block({ source }: { source: string }) {
+  return <>{elements(markdown.parse(source, {}))}</>;
+});
+
+export const Markdown = memo(function Markdown({ source, pictures }: { source: string; /** Names of the pictures shown with this message. */ pictures?: ReadonlySet<string> }) {
+  return (
+    <div className="flex min-w-0 select-text flex-col gap-3 [overflow-wrap:anywhere]">
+      {blocksOf(source, pictures).map((block, index) => <Block key={index} source={block} />)}
+    </div>
+  );
+});

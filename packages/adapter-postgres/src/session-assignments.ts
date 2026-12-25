@@ -4,6 +4,7 @@ import type { AssignmentConfirmation, SessionAssignmentPage, SessionAssignmentTr
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import { fallbackSessionIdentity } from "@evoloop/contracts/session-identity";
+import { cancelAssignmentNotices, NOTICE_WITHDRAWN_ASSIGNMENT, readAssignmentNotices } from "./assignment-notices.js";
 
 type Row = QueryResultRow;
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
@@ -29,6 +30,8 @@ function page<T>(rows: Row[], limit: number, mapper: (r: Row) => T, key: (r: Row
   return { items: items.map(mapper), nextCursor: rows.length > limit ? key(items[items.length - 1]!) : null };
 }
 export class PgSessionAssignments implements SessionAssignmentTransaction {
+  /** Assignment notices withdrawn in this transaction (see Transaction.withdrawnAssignmentNotices). */
+  withdrawnNotices = 0;
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}
   async getSessionIdentity(target: SessionTarget): Promise<SessionIdentity | null> {
     const result = await this.client.query("SELECT * FROM session_profile WHERE project_id=$1 AND target_kind=$2 AND target_id=$3",
@@ -63,6 +66,7 @@ export class PgSessionAssignments implements SessionAssignmentTransaction {
       [this.projectId, taskId]);
     return result.rows[0] ? assignmentOf(result.rows[0]) : null;
   }
+  readAssignmentNotices(taskIds: string[]) { return readAssignmentNotices(this.client, this.projectId, taskIds); }
   async listTaskSessionAssignments(target: SessionTarget, limit: number, cursor?: string): Promise<SessionAssignmentPage<TaskSessionAssignment>> {
     bounded(limit);
     const result = await this.client.query(`SELECT * FROM task_session_assignment WHERE project_id=$1 AND target_kind=$2 AND target_id=$3
@@ -109,6 +113,9 @@ export class PgSessionAssignments implements SessionAssignmentTransaction {
          actor_id=$15,reason=$16,updated_at=$17 WHERE project_id=$1 AND task_id=$2 AND version=$18 RETURNING version`;
     const applied = await this.client.query(sql, expectedVersion === 0 ? values : [...values, expectedVersion]);
     if (!applied.rowCount) throw new DomainError("VERSION_CONFLICT", "Task assignment version changed");
+    // The only place an assignment is written: whatever changed it, a notice not yet delivered asks about a version that is gone.
+    this.withdrawnNotices += await cancelAssignmentNotices(this.client, this.projectId, value.taskId, NOTICE_WITHDRAWN_ASSIGNMENT,
+      value.updatedAt, value.state === "accepted" && value.target.kind === "owned" ? value.target.sessionId : undefined);
     await this.client.query(`INSERT INTO task_session_assignment_revision(project_id,task_id,version,task_revision_id,target_kind,target_id,
       recipient_actor_id,state,ack_method,ack_actor_id,ack_observer_actor_id,ack_evidence,ack_source_ref,ack_at,actor_id,reason,updated_at)
       VALUES(${Array.from({ length: 17 }, (_, i) => `$${i + 1}`).join(",")})`, values);

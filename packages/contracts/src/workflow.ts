@@ -11,10 +11,12 @@ const shortName = z.string().trim().min(1).max(40);
 const dueOn = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), "dueOn must be a real calendar date");
 const ladderKeys = z.array(z.string().regex(/^M[0-9]+(?:\.[0-9]+)?$/)).max(10).refine(keys => new Set(keys).size === keys.length, "ladderKeys must be unique");
 const conditionNumber = z.number().int().positive();
+/** What was actually seen when the condition was tried. Required for `passed` and `failed` on a Task with acceptance items. */
+const conditionSeen = z.string().trim().min(1).max(600).optional();
 const conditionResultSchema = z.discriminatedUnion("result", [
-  z.strictObject({ number: conditionNumber, result: z.literal("passed") }),
-  z.strictObject({ number: conditionNumber, result: z.literal("failed"), reason: z.string().trim().min(1).max(400).regex(/^[^\r\n]+$/) }),
-  z.strictObject({ number: conditionNumber, result: z.literal("notChecked") }),
+  z.strictObject({ number: conditionNumber, result: z.literal("passed"), seen: conditionSeen }),
+  z.strictObject({ number: conditionNumber, result: z.literal("failed"), reason: z.string().trim().min(1).max(400).regex(/^[^\r\n]+$/), seen: conditionSeen }),
+  z.strictObject({ number: conditionNumber, result: z.literal("notChecked"), seen: conditionSeen }),
 ]);
 export type ConditionResult = z.infer<typeof conditionResultSchema>;
 
@@ -292,9 +294,15 @@ export interface TaskProposal {
   /**
    * When the Task may close (Task b5993311). `delivered`: a passed, used Delivery is enough (the behaviour before this field). `merged`: the PR the Delivery names must also be
    * merged into the main line, as the repository itself shows (`CompletionFacts`); the closer's own statement counts for nothing. Null: declared nothing (a Task made before
-   * the field existed), which closes as `delivered`.
+   * the field existed), which closes as `delivered`. `used` (DEC-073): handed over (and merged, when the Task delivered a PR) and a good record of real use.
    */
   completionBoundary?: CompletionBoundary | null;
+  /** The acceptance conditions as written (how to try, what to see); `acceptance` is their rendering. Absent: a free-text acceptance. */
+  acceptanceItems?: import("./live-use.js").AcceptanceItem[];
+  notPass?: string;
+  /** What this Task needs of whoever does it, on top of what the Role needs (DEC-075). Absent: nothing added. */
+  needs?: import("./capabilities.js").Capability[];
+  taskSize?: import("./live-use.js").TaskSize;
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;
   flowVersion?: number;
@@ -314,7 +322,7 @@ export interface TaskProposal {
   stopCondition: string;
   createdAt: string;
 }
-export type CompletionBoundary = "delivered" | "merged";
+export type CompletionBoundary = "delivered" | "merged" | "used";
 /** What the repository says about the PR a Delivery names, read when a Task closes or is read back. Never taken from the closer. */
 export type MergeFact =
   | { state: "merged"; mainCommit: string; via: "ancestor" | "merge_commit"; detail: string }
@@ -333,6 +341,9 @@ export interface TaskCompletionView {
   /** The last delivery and its repository evidence when the current revision awaits a new delivery. */
   previousDelivery?: { id: string; taskRevisionId: string; head: string | null; fact: MergeFact | null; reason: string };
   reason: string;
+  /** Only for `used`: the handover in force, null before it. */
+  handedOver?: import("./live-use.js").TaskHandover | null;
+  liveUse?: { plan: import("./live-use.js").LiveUsePlan | null; records: import("./live-use.js").LiveUseRecord[] };
 }
 /** The repository read behind the `merged` boundary; supplied by the host (the coordinator reads the project's registered repository). */
 export type MergeFactReader = (input: { projectId: string; repository: string; pullRequest: number; head: string }) => Promise<MergeFact>;
@@ -359,6 +370,11 @@ export interface Delivery {
   sourceRunVersion?: number | null;
   /** Trusted submission signer. Null for historical or manually registered Run deliveries. */
   submittedByActorId?: string | null;
+  /**
+   * True: the Run's fixed recipient recorded this Delivery after the Run had completed, with no signed submission. Its artifact
+   * and result were declared after the Run, not sealed from it while it ran (docs/architecture/contracts.md). Absent: not so.
+   */
+  recordedAfterRun?: boolean;
   artifactRef: string;
   artifactRevision: string;
   contentHash: string;

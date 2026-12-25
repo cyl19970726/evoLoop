@@ -1,0 +1,604 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, constants } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
+import { DomainError } from "@evoloop/contracts/ports";
+
+/**
+ * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
+ * chose, so it is checked as a ref before git sees it and is never where an option could be read. None of them is given the
+ * service's environment, and git runs no hook: what a repository holds must not reach the service's database or tokens.
+ */
+export interface CommandOptions { cwd: string; env?: NodeJS.ProcessEnv | undefined; timeoutMs?: number | undefined }
+/** What the engine's child processes get (adapter-codex-app-server), without the engine's own home. */
+const ENV_KEYS = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+  "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE"];
+function environment(also: readonly string[] = [], set: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of [...ENV_KEYS, ...also]) { const value = process.env[key]; if (value) out[key] = value; }
+  return { ...out, ...set };
+}
+const run = (file: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number | undefined }): Promise<string> =>
+  new Promise((resolve, reject) => {
+    execFile(file, [...args], { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024,
+      encoding: "utf8" }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      const said = stderr.trim().split("\n").slice(-4).join(" ").slice(0, 600);
+      reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code }));
+    });
+  });
+const QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
+export const git = (cwd: string, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) => run("git", [...QUIET, ...args],
+  { cwd, timeoutMs: options.timeoutMs, env: environment(["SSH_AUTH_SOCK"], { GIT_TERMINAL_PROMPT: "0", ...options.env }) });
+const line = async (cwd: string, args: readonly string[]) => (await git(cwd, args)).trim();
+const attempt = async (cwd: string, args: readonly string[]) => line(cwd, args).catch(() => null);
+
+export async function checkBranchName(repository: string, name: string): Promise<void> {
+  const refused = () => new DomainError("INVALID_BRANCH", "这个分支名不能用。");
+  if (!name || name.startsWith("-") || name.length > 250) throw refused();
+  // Given as a full ref, so that nothing in the name is expanded (`@{-1}`) or read as an option.
+  await git(repository, ["check-ref-format", `refs/heads/${name}`]).catch(() => { throw refused(); });
+}
+
+interface Worktree { path: string; branch: string | null }
+export async function worktrees(repository: string): Promise<Worktree[]> {
+  const list: Worktree[] = [];
+  for (const block of (await git(repository, ["worktree", "list", "--porcelain", "-z"])).split("\0\0")) {
+    const fields = block.split("\0");
+    const path = fields.find(value => value.startsWith("worktree "))?.slice(9);
+    if (path) list.push({ path, branch: fields.find(value => value.startsWith("branch refs/heads/"))?.slice(18) ?? null });
+  }
+  return list;
+}
+
+/** Local branches and those of `origin`, most recent first, each once. */
+export async function branches(repository: string, query = "", limit = 100): Promise<OwnSessionBranch[]> {
+  const out = await git(repository, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(committerdate:iso-strict)",
+    "refs/heads", "refs/remotes/origin"]);
+  const held = new Map((await worktrees(repository)).flatMap(value => value.branch ? [[value.branch, value.path] as const] : []));
+  const found = new Map<string, OwnSessionBranch>();
+  for (const row of out.split("\n")) {
+    const [ref, at] = row.split("\0");
+    if (!ref || !at) continue;
+    const local = ref.startsWith("refs/heads/");
+    const name = local ? ref.slice("refs/heads/".length) : ref.slice("refs/remotes/origin/".length);
+    if (name === "HEAD" || name.startsWith("-") || (found.has(name) && !local)) continue;
+    if (query && !name.toLowerCase().includes(query.toLowerCase())) continue;
+    found.set(name, { name, lastAt: new Date(at).toISOString(), checkedOutAt: held.get(name) ?? null });
+  }
+  return [...found.values()].sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, limit);
+}
+
+/** Where a new branch or a look starts: the remote's default branch when it can be had, else the local one. */
+export async function startingPoint(repository: string, defaultBranch: string): Promise<{ ref: string; commit: string }> {
+  await checkBranchName(repository, defaultBranch);
+  await git(repository, ["fetch", "--no-tags", "origin", defaultBranch], { timeoutMs: 30_000 }).catch(() => undefined);
+  for (const ref of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
+    const commit = await attempt(repository, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (commit) return { ref, commit };
+  }
+  throw new DomainError("DEFAULT_BRANCH_MISSING", `仓库里没有默认分支 ${defaultBranch}。`);
+}
+
+export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
+export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);
+
+/** The worktree root, made if absent, by its real path: worktree paths are compared and granted exactly. */
+export async function realRoot(root: string): Promise<string> {
+  await mkdir(root, { recursive: true });
+  return realpath(root);
+}
+
+export interface WorkingCopy {
+  mode: "branch_new" | "branch_existing" | "look" | "talk";
+  repository: string | null; cwd: string; branch: string | null; baseCommit: string | null;
+}
+/**
+ * Makes the working directory, or finds it made. Called again after a restart for a copy that was not finished: what is half
+ * there was made by this service and has had no Session in it, so it is removed and made again.
+ */
+export async function makeWorkingCopy(copy: WorkingCopy): Promise<void> {
+  if (copy.mode === "talk") { await mkdir(copy.cwd, { recursive: true }); return; }
+  const repository = copy.repository!;
+  // Only this Session's own half-made worktree is cleared (locked, if `add` was cut off). No `prune`: the repository's other
+  // worktrees, moved or missing ones included, are the user's.
+  if ((await worktrees(repository)).some(value => value.path === copy.cwd))
+    await git(repository, ["worktree", "remove", "--force", "--force", "--", copy.cwd]);
+  // An empty directory is left by a `worktree add` that was stopped before it registered anything.
+  await rmdir(copy.cwd).catch(() => undefined);
+  const add = (args: string[]) => git(repository, ["worktree", "add", ...args], { timeoutMs: 600_000 });
+  if (copy.mode === "look") { await add(["--detach", "--", copy.cwd, copy.baseCommit!]); return; }
+  const branch = copy.branch!;
+  await checkBranchName(repository, branch);
+  const tip = await branchTip(repository, branch);
+  if (copy.mode === "branch_new") {
+    if (tip && tip !== copy.baseCommit) throw new DomainError("BRANCH_TAKEN", `分支 ${branch} 已经有别的内容。`);
+    await add(tip ? ["--", copy.cwd, branch] : ["--no-track", "-b", branch, "--", copy.cwd, copy.baseCommit!]);
+  } else await add(tip ? ["--", copy.cwd, branch] : ["--track", "-b", branch, "--", copy.cwd, `refs/remotes/origin/${branch}`]);
+}
+
+/**
+ * `prepare` of the configuration, in the new worktree. It runs as a process group of its own, so that stopping the service,
+ * or the ten minutes running out, ends what it started as well.
+ */
+export function prepareWorkingCopy(cwd: string, argv: readonly string[], signal?: AbortSignal, timeoutMs = 600_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("stopped"));
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: environment(), detached: true, stdio: ["ignore", "ignore", "pipe"] });
+    let said = "", ended: string | null = null, harder: NodeJS.Timeout | undefined;
+    const group = (kind: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, kind); } catch { /* gone already */ } };
+    const end = (why: string) => { ended = why; group("SIGTERM"); harder = setTimeout(() => group("SIGKILL"), 3000); };
+    const late = setTimeout(() => end("准备命令超过十分钟"), timeoutMs), stopped = () => end("stopped");
+    signal?.addEventListener("abort", stopped, { once: true });
+    const done = (error: Error | null) => {
+      clearTimeout(late); clearTimeout(harder); signal?.removeEventListener("abort", stopped);
+      child.stderr?.destroy();
+      if (error) reject(error); else resolve();
+    };
+    child.stderr?.setEncoding("utf8").on("data", chunk => { said = (said + chunk).slice(-4000); });
+    child.on("error", done);
+    child.on("exit", code => {
+      if (ended) { group("SIGKILL"); return done(new Error(ended)); }
+      // What it said last may still be on its way.
+      setTimeout(() => done(code === 0 ? null : new Error(said.trim().split("\n").slice(-4).join(" ").slice(0, 600) || `退出码 ${code}`)), 50);
+    });
+  });
+}
+
+export interface WorkingState {
+  changes: OwnSessionChanges;
+  /** The tree the working content would make. */
+  tree: string;
+  /** Stands for all of it, what is inside submodules included: two equal marks are the same content. */
+  mark: string;
+  dirty: boolean;
+  /** Submodules holding changes that are not committed. */
+  nested: string[];
+}
+async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string }> {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-index-"));
+  try {
+    const index = join(directory, "index"), env = { GIT_INDEX_FILE: index };
+    // The worktree's index, so that unchanged files are not read again. The copy keeps the index's own time: git reads a file
+    // again when it is not older than the index, and a newer time on the copy would hide an edit of the same size and second.
+    const real = await line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    try {
+      const written = await stat(real);
+      await copyFile(real, index);
+      await utimes(index, written.atime, Math.floor(written.mtimeMs / 1000));
+    } catch { await git(cwd, ["read-tree", "HEAD"], { env }); }
+    // Git refuses to add a repository with no commit, and would refuse the whole add with it: those are counted apart.
+    const bare: string[] = [];
+    for (const path of await untrackedRepositories(cwd)) if (!await attempt(join(cwd, path), ["rev-parse", "--verify", "--quiet", "HEAD"])) bare.push(path);
+    await git(cwd, ["add", "--all", "--", ".", ...bare.map(path => `:(exclude,literal)${path}`)], { env, timeoutMs: 120_000 });
+    const tree = (await git(cwd, ["write-tree"], { env })).trim();
+    const head = await line(cwd, ["rev-parse", "HEAD"]);
+    let files = bare.length, added = 0, removed = 0;
+    for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree])).split("\0")) {
+      const [plus, minus, path] = row.split("\t");
+      if (path === undefined) continue;
+      files++; added += Number(plus) || 0; removed += Number(minus) || 0;
+    }
+    return { tree, files, added, removed, head };
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+/** What the index holds only as a pointer to another repository's commit. */
+const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"])).split("\0")
+  .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
+/**
+ * Submodules checked out in this worktree, nested ones too: a pointer of the index that .gitmodules names. Read one level at a time,
+ * since `git submodule status` fails as a whole on an entry of either that the other does not have.
+ */
+async function submodules(cwd: string, under = ""): Promise<string[]> {
+  const root = join(cwd, under);
+  if (!existsSync(join(root, ".gitmodules"))) return [];
+  const registered = new Set((await attempt(root, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
+    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []));
+  const found: string[] = [];
+  for (const path of await pointers(root)) {
+    if (!registered.has(path) || !existsSync(join(root, path, ".git"))) continue;
+    const full = under ? `${under}/${path}` : path;
+    found.push(full, ...await submodules(cwd, full));
+  }
+  return found;
+}
+
+// ---- repositories inside the worktree that are not its submodules: git saves at most a pointer to one ----
+
+const untrackedRepositories = async (root: string) => (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))
+  .split("\0").flatMap(name => name.endsWith("/") ? [name.slice(0, -1)] : []);
+/** Every directory the index has files in: a `git init` inside one of them shows nowhere in the outer repository. */
+async function trackedDirectories(root: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const file of (await git(root, ["ls-files", "-z"])).split("\0"))
+    for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
+      const directory = file.slice(0, at);
+      if (found.has(directory)) break;
+      found.add(directory);
+    }
+  return found;
+}
+/**
+ * Every directory with a `.git` of its own, whether the outer repository tracks it, points at it or knows nothing of it, those inside
+ * submodules too. Ignored ones are among the ignored files.
+ */
+async function ownRepositories(cwd: string): Promise<string[]> {
+  const modules = await submodules(cwd), found: string[] = [];
+  for (const path of ["", ...modules]) {
+    const root = join(cwd, path);
+    for (const name of new Set([...await untrackedRepositories(root), ...await pointers(root), ...await trackedDirectories(root)])) {
+      const full = path ? `${path}/${name}` : name;
+      if (!modules.includes(full) && existsSync(join(cwd, full, ".git"))) found.push(full);
+    }
+  }
+  return found.sort();
+}
+/** What one of them may weigh and still be kept whole. */
+const KEEP_BYTES = 200 * 1024 * 1024, KEEP_ENTRIES = 100_000;
+/** Whether all of a directory can be read and is small enough to keep. */
+async function keepable(directory: string): Promise<boolean> {
+  const waiting = [directory];
+  let bytes = 0, read = 0;
+  while (waiting.length) {
+    const at = waiting.pop()!;
+    const entries = await readdir(at, { withFileTypes: true }).catch(() => null);
+    if (!entries || (read += entries.length) > KEEP_ENTRIES) return false;
+    for (const entry of entries) {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) waiting.push(path);
+      else if (entry.isFile()) {
+        const readable = await access(path, constants.R_OK).then(() => true, () => false);
+        if (!readable || (bytes += (await lstat(path)).size) > KEEP_BYTES) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * What is not committed, untracked files included. It comes from a temporary index, so the worktree's own index is left alone.
+ * The tree of a worktree says nothing about what is edited inside its submodules, so each of those is read as well.
+ */
+export async function workingState(cwd: string): Promise<WorkingState> {
+  const own = await one(cwd);
+  const changes = { files: own.files, added: own.added, removed: own.removed };
+  const nested: string[] = [], inside: string[] = [];
+  for (const path of await submodules(cwd)) {
+    const at = join(cwd, path), state = await one(at);
+    inside.push(`${path}\0${state.tree}\0${state.head}`);
+    changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
+    if (state.files) nested.push(path);
+  }
+  const mark = inside.length ? createHash("sha1").update([own.tree, ...inside].join("\0")).digest("hex") : own.tree;
+  return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested };
+}
+
+/** The files that differ between two trees `workingState` wrote. */
+export async function changedBetween(cwd: string, from: string, to: string): Promise<string[]> {
+  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+}
+
+/** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */
+export async function unbranched(cwd: string): Promise<number> {
+  return Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));
+}
+/** Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. */
+export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null): Promise<number> {
+  if (!branch) return unbranched(cwd);
+  const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
+  const from = remote ?? baseCommit;
+  return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
+}
+
+// ---- git directories that go with the worktree: its submodules', checked out or not ----
+// The rule: whatever git directory is removed with the worktree, the commits in it that its remote lacks are listed and saved.
+
+/** One of them. `checkout` is its working directory where one is left. */
+export interface InnerGit { name: string; directory: string; checkout: string | null }
+/** Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. */
+async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<InnerGit[]> {
+  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"]));
+  const found = new Map<string, InnerGit>();
+  const add = async (name: string, checkout: string) => {
+    const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"]));
+    if (!found.has(directory)) found.set(directory, { name, directory, checkout });
+    return directory;
+  };
+  for (const path of await submodules(cwd)) await add(path, join(cwd, path));
+  const store = async (folder: string, under: string) => {
+    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
+      // A submodule's name may hold slashes; its own submodules are kept inside it.
+      if (!existsSync(join(directory, "HEAD"))) { await store(directory, name); continue; }
+      if (!found.has(directory)) found.set(directory, { name, directory, checkout: null });
+      await store(join(directory, "modules"), name);
+    }
+  };
+  await store(join(own, "modules"), "");
+  for (const path of repositories) {
+    const checkout = join(cwd, path);
+    if (!(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
+    const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"])).catch(() => null);
+    if (directory?.startsWith(`${own}${sep}`)) await add(path, checkout);
+  }
+  return [...found.values()];
+}
+/** Run in the directory itself: what it says of its working directory may name one that is gone. */
+const inGit = (inner: InnerGit, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) =>
+  git(inner.directory, ["--git-dir", inner.directory, "--work-tree", inner.directory, ...args], options);
+/** A read that fails counts as having some: saving it then either works or says why, and nothing is removed. */
+const hasLocal = async (inner: InnerGit, from: readonly string[]) =>
+  (await inGit(inner, ["rev-list", "-n1", ...from, "--not", "--remotes"]).catch(() => "unreadable")).trim() !== "";
+/** The commit each pointer of the index stands at, those of submodules too, by path. */
+async function pointedAt(cwd: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const path of ["", ...await submodules(cwd)])
+    for (const row of (await git(join(cwd, path), ["ls-files", "--stage", "-z"])).split("\0"))
+      if (row.startsWith("160000 ")) found.set(`${path ? `${path}/` : ""}${row.slice(row.indexOf("\t") + 1)}`, row.split(" ")[1]!);
+  return found;
+}
+
+// ---- ignored files: not saved with the rest, so the owner is told of those that are new ----
+
+/** Changed files named one by one inside one ignored directory; past this the directory stands for them. */
+const NAMED_INSIDE = 20;
+/** Entries read inside one ignored directory; what lies past this is not known, so it counts as changed. */
+const READ_INSIDE = 200_000;
+
+const baseline = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-ignored.json"]);
+/** Name to size and time; a wholly ignored directory is one entry. Submodules are read too: they go with the worktree. */
+async function ignoredNow(cwd: string): Promise<Record<string, string>> {
+  const found: Record<string, string> = {};
+  for (const path of ["", ...await submodules(cwd)]) {
+    const out = await git(join(cwd, path), ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]);
+    for (const entry of out.split("\0")) {
+      if (!entry) continue;
+      const name = path ? `${path}/${entry}` : entry;
+      if (name.endsWith("/")) { found[name] = ""; continue; }
+      const at = await lstat(join(cwd, name)).catch(() => null);
+      if (at) found[name] = `${at.size}:${at.mtimeMs}`;
+    }
+  }
+  return found;
+}
+/** What `prepare` left, kept in the worktree's own git directory, which goes when the worktree goes. */
+export async function rememberIgnored(cwd: string): Promise<void> {
+  await writeFile(await baseline(cwd), JSON.stringify(await ignoredNow(cwd)));
+}
+/**
+ * The files of one directory written, or put there, since `since`. `all` is false when there may be more than those named.
+ * A newer change time alone counts only for a file with one name: a package manager linking a file elsewhere changes it too.
+ */
+async function changedInside(cwd: string, directory: string, since: number): Promise<{ names: string[]; all: boolean }> {
+  const names: string[] = [], waiting = [directory];
+  let read = 0;
+  while (waiting.length) {
+    const at = waiting.pop()!;
+    const entries = await readdir(join(cwd, at), { withFileTypes: true }).catch(() => null);
+    if (!entries || (read += entries.length) > READ_INSIDE) return { names, all: false };
+    const files = entries.filter(entry => !entry.isDirectory()).map(entry => `${at}${entry.name}`);
+    for (const entry of entries) if (entry.isDirectory()) waiting.push(`${at}${entry.name}/`);
+    const facts = await Promise.all(files.map(file => lstat(join(cwd, file)).catch(() => null)));
+    files.forEach((file, index) => {
+      const fact = facts[index];
+      if (fact && (fact.mtimeMs >= since || fact.ctimeMs >= since && fact.nlink === 1)) names.push(file);
+    });
+    if (names.length > NAMED_INSIDE) return { names, all: false };
+  }
+  return { names, all: true };
+}
+export interface NewIgnored {
+  names: string[];
+  partial: string[];
+  /** Size and times of each file in `names`, so that one changed again gives another mark. */
+  stamps?: string[];
+  /** The repositories that are packed whole: one that appears after the look is another mark. */
+  repositories?: string[];
+}
+/**
+ * Ignored files and directories that appeared or changed since the worktree was made. In a directory that was already there the
+ * files themselves are named; one with more than can be named is in `partial` instead.
+ */
+export async function newIgnored(cwd: string): Promise<NewIgnored> {
+  const file = await baseline(cwd);
+  const before = await readFile(file, "utf8").then(text => JSON.parse(text) as Record<string, string>, () => ({} as Record<string, string>));
+  const since = await stat(file).then(fact => fact.mtimeMs, () => 0);
+  const names: string[] = [], partial: string[] = [];
+  for (const [name, at] of Object.entries(await ignoredNow(cwd))) {
+    if (before[name] !== at) { names.push(name); continue; }
+    if (!name.endsWith("/")) continue;
+    const inside = await changedInside(cwd, name, since);
+    if (inside.all) names.push(...inside.names);
+    else partial.push(name);
+  }
+  return { names: names.sort(), partial: partial.sort() };
+}
+
+/**
+ * The mark of a worktree as the owner was shown it: its content, then what was listed as going with it unsaved.
+ * `ignored` is the second part of an earlier mark, or what is there now.
+ */
+export function markOf(content: string, ignored: NewIgnored | string | null): string {
+  const part = typeof ignored === "string" ? ignored.slice(ignored.indexOf(".") < 0 ? ignored.length : ignored.indexOf("."))
+    : ignored && (ignored.names.length || ignored.partial.length || ignored.repositories?.some(Boolean))
+      ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial, "", ...ignored.stamps ?? [], "", ...ignored.repositories ?? []].join("\0")).digest("hex").slice(0, 20)}` : "";
+  return part ? `${content.slice(0, 40)}${part}` : content;
+}
+export type Standing = Omit<WorkingState, "nested"> & { ignored: NewIgnored; repositories: string[];
+  /** The git directories to bundle before the worktree goes, and the names of those whose commits the owner is shown. */
+  inner: InnerGit[]; submoduleCommits: string[] };
+/**
+ * Everything ending has to look at: what is uncommitted, the repositories of its own to keep whole, what goes unsaved (ignored
+ * and new, or a repository too large to keep, which comes first), and one mark for all of it.
+ */
+export async function standing(cwd: string): Promise<Standing> {
+  const state = await workingState(cwd), ignored = await newIgnored(cwd);
+  const repositories: string[] = [], unsaved: string[] = [];
+  const all = await ownRepositories(cwd);
+  for (const path of all) {
+    // Sorted, so the one around it came first; packed whole, it has this one in it.
+    if (repositories.some(outer => path.startsWith(`${outer}/`))) continue;
+    if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+  }
+  const stamps: string[] = [];
+  for (const name of ignored.names) {
+    if (name.endsWith("/")) continue;
+    const info = await lstat(join(cwd, name)).catch(() => null);
+    stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
+  }
+  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
+  const inner: InnerGit[] = [], submoduleCommits: string[] = [], pointed = await pointedAt(cwd);
+  for (const one of await innerGitDirectories(cwd, all)) {
+    const at = pointed.get(one.name);
+    // Shown: on a ref (stashes and tags too), at HEAD, or pointed at. Saved: also what only the reflog still holds.
+    const shown = await hasLocal(one, ["--exclude=refs/evoloop/*", "--all"]) ||
+      !!at && !!(await inGit(one, ["rev-list", "-n1", at, "--not", "--remotes"]).catch(() => "")).trim();
+    if (shown) submoduleCommits.push(one.name);
+    if (shown || state.nested.includes(one.name) || await hasLocal(one, ["--all", "--reflog"])) inner.push(one);
+  }
+  submoduleCommits.sort();
+  const { nested: _dirty, ...rest } = state;
+  return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
+    mark: markOf(state.mark, { ...gone, repositories: [...repositories, "", ...submoduleCommits] }) };
+}
+
+// ---- what is kept of a worktree that goes ----
+
+const KEPT_DAYS = 7, DISCARDED = "refs/evoloop/discarded", BESIDE = "evoloop-discarded";
+const AS_SERVICE = { GIT_AUTHOR_NAME: "evoLoop", GIT_AUTHOR_EMAIL: "evoloop@localhost", GIT_COMMITTER_NAME: "evoLoop", GIT_COMMITTER_EMAIL: "evoloop@localhost" };
+const commitOf = async (cwd: string, tree: string, message: string) =>
+  (await git(cwd, ["commit-tree", tree, "-p", "HEAD", "-m", message], { env: AS_SERVICE })).trim();
+/** Saves what is about to be thrown away as a commit of its own, under a ref kept for seven days. */
+export async function keepDiscarded(cwd: string, id: string, tree: string): Promise<string> {
+  const ref = `${DISCARDED}/${id}`;
+  await git(cwd, ["update-ref", ref, await commitOf(cwd, tree, `discarded changes of own session ${id}`)]);
+  return ref;
+}
+/** Commits that only the worktree pointed at stay under a ref of their own, which nothing expires. */
+export async function keepCommits(cwd: string, id: string): Promise<void> {
+  const head = await line(cwd, ["rev-parse", "HEAD"]);
+  await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${head.slice(0, 12)}`, head]);
+}
+/**
+ * Short file names for what is saved of directories, since a path written out can pass what a file name may hold. Which is which is
+ * listed beside them, in `<list>.json`.
+ */
+async function listed(directory: string, list: string, kind: string, paths: readonly string[]): Promise<Array<[string, string]>> {
+  await mkdir(directory, { recursive: true });
+  const names = paths.map((path, n): [string, string] => [`${n + 1}-${createHash("sha1").update(path).digest("hex").slice(0, 12)}.${kind}`, path]);
+  await writeFile(join(directory, `${list}.json`), JSON.stringify(Object.fromEntries(names), null, 2));
+  return names;
+}
+/**
+ * A submodule's history lives in the worktree and goes with it, so what is only there is written, history and all, to a
+ * bundle in the repository's own git directory, kept as long as the other discarded work.
+ */
+export async function keepNested(cwd: string, id: string, inner: readonly InnerGit[]): Promise<void> {
+  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  const files = await listed(directory, "submodules", "bundle", inner.map(one => one.name));
+  for (const [n, [file]] of files.entries()) {
+    const module = inner[n]!;
+    if (module.checkout) {
+      const state = await one(module.checkout);
+      if (state.files) await git(module.checkout, ["update-ref", DISCARDED,
+        await commitOf(module.checkout, state.tree, `discarded in submodule of own session ${id}`)]);
+    }
+    // A bundle takes refs: what only the reflog or an older stash holds is given one first, in the copy that is about to go.
+    const rows = (await inGit(module, ["rev-list", "--parents", "--all", "--reflog", "--not", "--remotes"])).split("\n")
+      .filter(Boolean).map(row => row.split(" "));
+    const parents = new Set(rows.flatMap(row => row.slice(1)));
+    for (const [tip, at] of rows.map(row => row[0]!).filter(sha => !parents.has(sha)).map((sha, at) => [sha, at] as const))
+      await inGit(module, ["update-ref", `refs/evoloop/kept/${at}`, tip]);
+    await inGit(module, ["bundle", "create", join(directory, file), "--all"], { timeoutMs: 600_000 });
+  }
+}
+/** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */
+export async function keepRepositories(cwd: string, id: string, paths: readonly string[]): Promise<void> {
+  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  for (const [file, path] of await listed(directory, "repositories", "tar.gz", paths))
+    await run("tar", ["-czf", join(directory, file), "-C", cwd, "--", path], { cwd, env: environment(), timeoutMs: 600_000 });
+}
+export async function dropOldDiscarded(repository: string, now: Date): Promise<void> {
+  const old = now.getTime() - KEPT_DAYS * 86_400_000;
+  const out = await git(repository, ["for-each-ref", "--format=%(refname)%00%(committerdate:unix)", DISCARDED]);
+  for (const row of out.split("\n")) {
+    const [ref, at] = row.split("\0");
+    if (ref && at && Number(at) * 1000 < old) await git(repository, ["update-ref", "-d", ref]);
+  }
+  const beside = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE);
+  for (const name of await readdir(beside).catch(() => [] as string[]))
+    if ((await stat(join(beside, name))).mtimeMs < old) await rm(join(beside, name), { recursive: true, force: true });
+}
+
+/**
+ * Removes a worktree this service made, once what was to be kept of it is kept. A removal that was cut off is finished: the
+ * directory is the service's own, so what is left of it is cleared by hand. One the user locked stays. The branch stays.
+ * `unfinished` is a worktree `add` never completed: git may still hold its own lock on it, and nothing in it is the user's.
+ */
+export async function removeWorkingCopy(repository: string | null, cwd: string, unfinished = false): Promise<void> {
+  // A talk directory is not a worktree: what is in it stays.
+  if (!repository) { await rmdir(cwd).catch(() => undefined); return; }
+  const registered = async () => (await worktrees(repository)).some(value => value.path === cwd);
+  const remove = () => git(repository, ["worktree", "remove", "--force", ...unfinished ? ["--force"] : [], "--", cwd], { timeoutMs: 600_000 });
+  if (await registered()) {
+    try { await remove(); }
+    catch (error) {
+      if (/locked/i.test((error as Error).message)) throw error;
+      await rm(cwd, { recursive: true, force: true });
+      if (await registered()) await remove();
+    }
+  } else await rm(cwd, { recursive: true, force: true });
+}
+
+/**
+ * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
+ * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
+ */
+export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string }> {
+  const state = await workingState(cwd);
+  const nothing = (missing: string) => ({ pullRequest: null, missing, mark: state.mark });
+  if (state.dirty) return nothing("还有没提交的改动。");
+  if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
+  const head = await line(cwd, ["rev-parse", "HEAD"]);
+  const remote = (await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).catch(() => "")).split("\t")[0];
+  if (remote !== head) return nothing("远端的分支还不是本地这一版。");
+  let found: Array<{ number: number; url: string; state: string }>;
+  try {
+    found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
+      { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
+  } catch { return nothing("查不到 PR（gh 没装、没登录或读不到）。"); }
+  const first = found[0];
+  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark } : nothing("这条分支还没有开着的 PR。");
+}
+
+/** What `gh` says of a pull request now. Only `state` is used so far; the head, the merge time and the draft flag come in the same call. */
+export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean }
+
+/**
+ * What became of a pull request already recorded. It is asked by its address, which names the host and the repository, so a
+ * re-pointed `origin` or another `gh repo set-default` cannot make it read another repository's pull request of the same number.
+ * `gh` runs in the repository while it is there (the worktree is gone once the Session ends), else in the temporary directory.
+ * Throws when it cannot be told (no network, `gh` not logged in, cut off, an answer not understood): then nothing is known,
+ * closed least of all.
+ */
+export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
+  const cwd = await directoryExists(repository) ? repository : tmpdir();
+  const said = await new Promise<string>((resolve, reject) => {
+    // Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever.
+    execFile("gh", ["pr", "view", url, "--json=state,headRefOid,mergedAt,isDraft"], { cwd, timeout: timeoutMs, signal,
+      killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8",
+      env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
+    (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
+  });
+  const found = JSON.parse(said) as { state?: unknown; headRefOid?: unknown; mergedAt?: unknown; isDraft?: unknown };
+  const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
+  const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
+  if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
+  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true };
+}

@@ -855,7 +855,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // On the way to a message (a link, 还没选): the size change is the page's own doing (回到最新内容 appearing, the 现在 card folding), not a
       // reason to put the old reading place back; aim at the message again from here.
       if (travelling(node)) reaim(node);
-      else if ((hidden || changed && !follow.current) && position) { restorePosition(node, position); putBack.current = node.scrollTop; atRest(); }
+      // While an opened step is being brought into sight, that says where the list stands: the place from before it is not put back over it. The two
+      // run in no order to count on, and the last one would stay (a step opened on a phone, the 现在 card unfolding just then, was left half out of sight).
+      else if ((hidden || changed && !follow.current) && position) { if (hidden || node.dataset.revealing === undefined) { restorePosition(node, position); putBack.current = node.scrollTop; } atRest(); }
       viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
       hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
@@ -868,7 +870,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const above = new ResizeObserver(() => {
       const position = readingPositions.get(scope);
       if (!position || !mayKeep.current(node) || travelling(node) || restore.current || Math.abs(pageTopOf(node, node) - position.listTop) < .5) return;
-      if (!follow.current && pageTopOf(node, node) < position.listTop) { restorePosition(node, position); putBack.current = node.scrollTop; }
+      if (!follow.current && node.dataset.revealing === undefined && pageTopOf(node, node) < position.listTop) { restorePosition(node, position); putBack.current = node.scrollTop; }
       atRest();
     });
     for (const part of Array.from(agentPage(node)?.children ?? [])) above.observe(part);

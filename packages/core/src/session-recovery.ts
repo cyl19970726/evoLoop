@@ -1,6 +1,7 @@
-import { hasDecisionAuthority, type Principal, type RuntimeSessionRecord } from '@evoloop/contracts';
+import { hasDecisionAuthority, mayAccessSession, type Principal, type RuntimeSessionRecord } from '@evoloop/contracts';
+import { isAssignmentNotice } from "./session-assignments/notice.js";
 import { DomainError, type Transaction } from '@evoloop/contracts/ports';
-import type { ExecutionProfileRevision, SessionRecoveryCommand } from '@evoloop/contracts/session-recovery';
+import type { ExecutionProfileRevision, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
 
 export interface RecoveryAuthority {
   canRevise(principal:Principal,session:RuntimeSessionRecord,target:{model:string;sandbox:'danger-full-access';approvalPolicy:'never'}):Promise<boolean>;
@@ -140,4 +141,71 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
     reason:command.reason,decisionOperationId:command.operationId,updatedAt:now},gate.version);
   return {result:{status:'applied' as const,operationId:command.operationId,entityId:session.id,version:gate.version+1},
     effects:[{kind:command.type,entityId:session.id,version:gate.version+1}]};
+}
+
+/** On the record of a release made by saying something more, so that it can be told from a release someone pressed. */
+export const OWN_STOP_REASON = '所有者停下后又说了一句';
+
+/**
+ * Whether what this person says to the Session next releases it. Only a stop they pressed themselves does: the gate was closed by
+ * that Turn, the engine ended it as a plain interrupt, and nothing else holds the Session. Anything short of that keeps the gate
+ * until someone releases it: an agent's or another person's stop, a failure of its own, an unknown outcome, a queue claim,
+ * unconfirmed model settings, a paused model account.
+ */
+export async function releasedByWords(reader: {
+    recovery?: Pick<NonNullable<Transaction['recovery']>, 'getActiveProviderHold'> | undefined;
+    sessionMessages?: Pick<NonNullable<Transaction['sessionMessages']>, 'getSessionMessageProcessing'> | undefined;
+  }, principal: Principal,
+  session: RuntimeSessionRecord, gate: SessionRecoveryGate | null): Promise<boolean> {
+  if (principal.identityKind !== 'human' || principal.actorId.startsWith('worker-') ||
+    !hasDecisionAuthority(principal, session.projectId, 'session') || !mayAccessSession(principal, session.projectId, session.id)) return false;
+  if (session.state !== 'ready' || !session.nativeThreadId || !session.nativeSessionId ||
+    session.executionProfile && session.executionProfile.activationState !== 'active') return false;
+  if (gate?.phase !== 'blocked' || gate.causeKind !== 'message' || gate.causeState !== 'failed' || !gate.causeId ||
+    gate.queueId || gate.claimId) return false;
+  const turn = await reader.sessionMessages?.getSessionMessageProcessing(gate.causeId);
+  // The adapters give an interrupt they were asked for no failure of its own, so this is the whole of what is recorded for one.
+  if (!turn || turn.sessionId !== session.id || turn.state !== 'failed' || turn.interruptActorId !== principal.actorId ||
+    turn.failure !== 'Native Turn interrupted' || turn.failureCategory) return false;
+  return !await reader.recovery?.getActiveProviderHold(session.runtimeProvider ?? 'codex');
+}
+
+/**
+ * Call this in the transaction that takes a person's own words to a Session, after they are written: the release is then saved
+ * with them or not at all. It goes the way of the release someone presses, with its checks and its record; where that refuses,
+ * the words stay as they are and the gate stays closed.
+ */
+export async function releaseOwnStop(tx: Transaction, principal: Principal, projectId: string, sessionId: string, now: string,
+  nextId: () => string) {
+  const session = await tx.getRuntimeSession(sessionId);
+  if (!session || session.projectId !== projectId || !tx.recovery) return [];
+  const gate = await tx.recovery.getRecoveryGate(sessionId);
+  if (!await releasedByWords(tx, principal, session, gate)) return [];
+  try {
+    return (await applySessionRecovery(tx, principal, { type: 'runtime.session.recovery.resume', projectId, operationId: nextId(),
+      sessionId, expectedVersion: gate!.version, expectedCauseId: gate!.causeId!, resumeMessageId: gate!.resumeMessageId,
+      reason: OWN_STOP_REASON, evidenceRef: `session-message:${gate!.causeId}` }, now, nextId)).effects;
+  } catch (error) {
+    // Its refusals all come before it writes anything.
+    if (error instanceof DomainError) return [];
+    throw error;
+  }
+}
+
+/**
+ * Words said to a Session after their sender pressed stop, while its Turn had not ended yet. Call this in the transaction that settles that
+ * Turn: they release the stop as words said a moment later would. When they were said is what the seat kept, where it kept them: words from
+ * before the press that were only handed on after it release nothing.
+ */
+export async function releaseForWordsSaidWhileStopping(tx: Transaction, principal: Principal, projectId: string, sessionId: string,
+  pressedAt: string, now: string, nextId: () => string) {
+  const waiting = (await tx.sessionMessages!.listSessionMessages({ kind: 'owned', sessionId }, 50)).items
+    .filter(item => item.state === 'queued' && item.senderActorId === principal.actorId && item.senderOrigin !== 'hub');
+  for (const item of waiting) {
+    // Assigning work is not saying "go on": an assignment notice never releases a stop.
+    if (await isAssignmentNotice(tx, item)) continue;
+    const saidAt = (await tx.seats?.message(item.id))?.createdAt ?? item.createdAt;
+    if (Date.parse(saidAt) > Date.parse(pressedAt)) return releaseOwnStop(tx, principal, projectId, sessionId, now, nextId);
+  }
+  return [];
 }

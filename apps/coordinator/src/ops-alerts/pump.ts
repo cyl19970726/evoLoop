@@ -1,5 +1,9 @@
+import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { openProviderHoldAlert, openSchedulingStallAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert, resolveProviderHoldAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { endedSessionQuotaAlerts, listQuotaBlockedSessions, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+  resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
+import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import { sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
@@ -27,8 +31,8 @@ const RUNNING = "state='running'";
 const iso = (value: unknown): string | null => value ? new Date(value as string | Date).toISOString() : null;
 
 /**
- * Tells someone outside the workbench when the whole organisation may be standing still (Task 5da8b6d9): a provider pause opened or lifted, and a stall
- * (no new Run for a while while work waits). It only READS the state of the system and writes its own `ops_alert` rows; nothing it does, or fails to do,
+ * Tells someone outside the workbench when the whole organisation may be standing still (Task 5da8b6d9): a provider pause opened or lifted, a Session
+ * that a spent model quota keeps blocked after (or without) a pause, and a stall (no new Run for a while while work waits). It only READS the state of the system and writes its own `ops_alert` rows; nothing it does, or fails to do,
  * changes a pause, a release, a Run or a Task. An unreachable outlet costs retries and a recorded error, nothing else.
  */
 export class OpsAlertPump {
@@ -38,7 +42,11 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
+  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>;
+    /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
+    childLossHoldMs?: number;
+    /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
+    childLossMinAgeMs?: number; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
     now?: () => Date; send?: (outlet: AlertOutletConfig, message: AlertMessage) => Promise<OutletResult>; onError?: (error: unknown) => void; onGiveUp?: (line: string) => void }) {}
   start(): void { if (!this.stopped) return; this.stopped = false; this.schedule(1000); }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
@@ -62,7 +70,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }
@@ -76,8 +84,9 @@ export class OpsAlertPump {
     // A ready Task is explained when its owner Role has Sessions and every one of them is on a held provider; a queued item when its own Session is;
     // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are. No held provider: nothing is left out.
     const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
-    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where})
-      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where} AND s.runtime_provider NOT IN ${held}))`;
+    const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
+    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
+      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where} AND s.runtime_provider NOT IN ${held}))`;
     const readyFilter = excludePaused ? `AND NOT ${everySessionPaused("s.role_id=t.owner")}` : "";
     const lineFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=l.project_id AND s.session_id=l.session_id AND s.runtime_provider IN ${held})` : "";
     const residentFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=e.project_id AND s.session_id=e.session_id AND s.runtime_provider IN ${held})` : "";
@@ -86,7 +95,7 @@ export class OpsAlertPump {
       (SELECT count(*)::int FROM task t WHERE t.project_id=$1 AND t.state='todo' ${readyFilter}
         AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))
         AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','suspended','starting'))
-        AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.state IN ('assigned','accepted'))) AS ready,
+        AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.task_revision_id=t.current_revision_id AND a.state IN ('assigned','accepted'))) AS ready,
       (SELECT count(*)::int FROM session_line_entry l WHERE l.project_id=$1 AND l.state IN ('queued','suspended','starting') ${lineFilter})
         + (SELECT count(*)::int FROM resident_queue_entry e WHERE e.project_id=$1 AND e.state IN ('queued','held','claimed') ${residentFilter}) AS queued,
       (SELECT count(DISTINCT d.task_id)::int FROM delivery d JOIN task t ON t.project_id=d.project_id AND t.task_id=d.task_id
@@ -98,6 +107,7 @@ export class OpsAlertPump {
   /** Non-closed Sessions on a provider whose pause is open, by provider: what the stall alert says it left out. */
   private async pausedSessions(projectId: string): Promise<{ provider: string; sessions: number }[]> {
     return (await this.deps.pool.query(`SELECT s.runtime_provider AS provider, count(*)::int AS sessions FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed'
+      AND ${teamSessionSql("s.project_id", "s.session_id")}
       AND s.runtime_provider IN (SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held') GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
       .map(r => ({ provider: String(r.provider), sessions: Number(r.sessions) }));
   }
@@ -107,7 +117,8 @@ export class OpsAlertPump {
         (SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
           WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role,
         count(*) OVER () AS total
-      FROM runtime_session s WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed' ORDER BY s.created_at,s.session_id LIMIT 8`, [projectId, hold.provider])).rows;
+      FROM runtime_session s WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed' AND ${teamSessionSql("s.project_id", "s.session_id")}
+      ORDER BY s.created_at,s.session_id LIMIT 8`, [projectId, hold.provider])).rows;
     return { provider: hold.provider, category: hold.category, reason: hold.reason, heldAt: iso(hold.opened_at)!,
       sessions: sessions.map(s => ({ sessionId: s.session_id, role: s.role ?? null })), sessionTotal: sessions[0] ? Number(sessions[0].total) : 0, pending: await this.pending(projectId) };
   }
@@ -128,6 +139,48 @@ export class OpsAlertPump {
       const details = { ...alert.details, ...(hold?.released_by ? { releasedBy: hold.released_by } : {}), ...(hold?.release_reason ? { releaseReason: hold.release_reason } : {}) };
       await resolveProviderHoldAlert(pool, { projectId, alertKey: alert.alert_key, resolvedAt: iso(hold?.released_at) ?? this.now().toISOString(), details });
     }
+  }
+
+  /**
+   * A Session that a spent model quota stopped and that no open provider pause explains (most often: the pause was released, but this Session
+   * could not be resumed with it, so it stays blocked). One alert per blocked span (key `quota-block:<session>:<failed Turn>:<ms the gate closed>`),
+   * opened when the pump sees it and resolved when the gate is no longer closed by that Turn since that moment. It goes only to the configured outlet, the operations on-call: nothing
+   * here writes to a Session, opens a decision request, or asks the owner.
+   */
+  private async reconcileQuotaBlocks(projectId: string): Promise<void> {
+    const { pool } = this.deps;
+    // Ended spans first: a Session whose old span is over and whose gate closed again can then have its new alert in the same round.
+    for (const ended of await endedSessionQuotaAlerts(pool, projectId, this.now().toISOString())) {
+      const details = { ...ended.details, ...(ended.gatePhase ? { gatePhase: ended.gatePhase } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
+      await resolveSessionQuotaAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: ended.endedAt, details });
+    }
+    for (const blocked of await listQuotaBlockedSessions(pool, projectId)) {
+      const details: AlertDetails = { sessionId: blocked.sessionId, role: blocked.role, provider: blocked.provider, model: blocked.model, category: blocked.failureCategory,
+        ...(blocked.failure ? { reason: blocked.failure } : {}), causeKind: blocked.causeKind, causeId: blocked.causeId, blockedSince: blocked.blockedSince,
+        queuedMessages: blocked.queuedMessages, ...(blocked.release ? { releasedHoldId: blocked.release.holdId, releasedAt: blocked.release.releasedAt,
+          ...(blocked.release.skippedCode ? { resumeRefused: blocked.release.skippedCode } : {}) } : {}) };
+      await openSessionQuotaAlert(pool, { projectId, sessionId: blocked.sessionId, causeId: blocked.causeId, blockedSince: blocked.blockedSince, openedAt: this.now().toISOString(), details });
+    }
+  }
+
+  /**
+   * A lost Codex child (migration 214). `child_loss_block`: a Session the system did not get going again, opened exactly when the execution-loss
+   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; once its opening got through,
+   * the requirements Session and the Leader are not told. `child_loss`: one record per lost child listing every Turn it cut off, sent once.
+   * Both go only to the configured outlet: nothing here writes to a Session, opens a decision request, or asks the owner.
+   */
+  private async reconcileChildLosses(projectId: string): Promise<void> {
+    const { pool } = this.deps;
+    const holdMs = this.deps.childLossHoldMs ?? CHILD_LOSS_ALERT_HOLD_MS, now = this.now().toISOString();
+    for (const ended of await endedChildLossBlockAlerts(pool, projectId)) {
+      const details = { ...ended.details, endedBy: ended.endedBy, ...(ended.gateClosedAt ? { gateClosedAt: ended.gateClosedAt } : {}), ...(ended.endedBy === "closed" ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
+      await resolveChildLossBlockAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: now, details });
+    }
+    for (const block of await listChildLossBlocks(pool, projectId, RECOVERABLE_CHILD_LOSSES, holdMs, childLossUndatedHoldMs(holdMs), this.deps.childLossMinAgeMs))
+      await openChildLossBlockAlert(pool, { projectId, block, openedAt: now });
+    for (const record of await listUnrecordedChildLosses(pool, projectId, holdMs)) await recordChildLoss(pool, { projectId, record, at: now });
   }
 
   /**
@@ -201,12 +254,16 @@ export class OpsAlertPump {
   private async deliver(projectId: string, settings: AlertSettings): Promise<void> {
     const { pool } = this.deps;
     const send = this.deps.send ?? ((outlet, message) => sendAlert(outlet, message));
-    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL OR (state='resolved' AND resolved_delivered_at IS NULL)) ORDER BY opened_at,alert_key LIMIT 20`, [projectId])).rows;
+    // A message given up on (all its tries used) is not picked again, so it never keeps newer alerts out of the batch.
+    // A lost child's record (`child_loss`) is over when it is written: only its opening message is sent.
+    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL AND open_attempts<$2
+        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2 AND kind<>'child_loss') ORDER BY opened_at,alert_key LIMIT 20`,
+      [projectId, MAX_DELIVERY_ATTEMPTS])).rows;
     for (const row of rows) {
       if (!this.deps.canWrite()) return;
       for (const event of ["opened", "resolved"] as const) {
         const done = event === "opened" ? row.open_delivered_at : row.resolved_delivered_at;
-        if (done || (event === "resolved" && row.state !== "resolved")) continue;
+        if (done || (event === "resolved" && (row.state !== "resolved" || row.kind === "child_loss"))) continue;
         const attempts: number = event === "opened" ? row.open_attempts : row.resolved_attempts;
         if (attempts >= MAX_DELIVERY_ATTEMPTS) break;
         if (row.last_attempt_at && attempts > 0 && this.now().getTime() - new Date(row.last_attempt_at).getTime() < backoffMs(attempts)) break;

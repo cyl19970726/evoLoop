@@ -1,0 +1,146 @@
+import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
+import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { NativeInputView } from "@evoloop/contracts/session-observation";
+import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionLineEntry } from "@evoloop/contracts/session-line";
+import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
+import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
+import { projectPath, ServiceError, type Api } from "./api";
+import { readTeam } from "./team";
+import type { TeamView } from "../shared/team";
+import { readClosings, readOpenWork, readZone } from "./today";
+
+interface Source {
+  /** `before`: the copy on this computer, for the one reading that builds on it. */
+  read(api: Api, projectId: string, id: string, before?: unknown): Promise<unknown>;
+  /** The object's version inside the answer, so an event about a version already here is not read twice. Absent: every event makes it stale. */
+  version?(body: never): number | null;
+  /** A part of it could not be read just now: it is read again, though nothing changes meanwhile. */
+  partial?(body: never): boolean;
+}
+/** `id` is a UUID here: the page's request was checked before it came this far. */
+const from = (path: (id: string) => string): Source["read"] => (api, projectId, id) => api.read(projectPath(projectId, path(id)));
+
+/** All goals, up to 500: a first page of 50 in the order of random IDs leaves out any one of them. */
+const readGoals: Source["read"] = async (api, projectId) => {
+  const items: Goal[] = [];
+  let cursor = "", next: string | null = null;
+  for (let page = 0; page < 10; page += 1) {
+    const answer: Page<Goal> = await api.read(projectPath(projectId, `/goals?limit=50${cursor}`));
+    items.push(...answer.items); next = answer.nextCursor;
+    if (!next) break;
+    cursor = `&cursor=${encodeURIComponent(next)}`;
+  }
+  return { items, nextCursor: next };
+};
+/** What is overdue, and which stage a goal stands at, go by the day of the project's zone. */
+const inZone = (path: string): Source["read"] => async (api, projectId) => {
+  const zone = await readZone(api, projectId) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return api.read(projectPath(projectId, `${path}?timeZone=${encodeURIComponent(zone)}`));
+};
+const readSeat: Source["read"] = async (api, projectId, id) => {
+  const at = <T>(rest: string) => api.read<T>(projectPath(projectId, `/seats/${id}${rest}`));
+  const [detail, held, unconfirmed] = await Promise.all([at("?limit=20"), at("/messages?state=held"), at("/messages?state=unconfirmed")]);
+  return { detail, held, unconfirmed };
+};
+/** The answers to words said straight in that mean the Session is held, with the service's sentence about it. */
+const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
+const readRecovery: Source["read"] = async (api, projectId, id) => {
+  const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
+  const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
+  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
+};
+/** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
+async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
+  for (let tries = 1; ; tries += 1) {
+    const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
+    // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null };
+    // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
+    // Not up yet, the runtime cannot say: asked again, like an answer that did not come.
+    if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able && able.reasonCode !== "NATIVE_UNAVAILABLE" ? null : undefined;
+    if (tries === 5) return undefined;
+    await new Promise(done => setTimeout(done, 200));
+  }
+}
+const readMe: Source["read"] = async (api, projectId) => {
+  const { principal } = await api.read<{ principal: Principal }>("/api/session");
+  // The service refuses a runtime worker whatever it was granted.
+  return { mayRelease: hasDecisionAuthority(principal, projectId, "session") && !principal.actorId.startsWith("worker-"),
+    mayMessage: hasPermission(principal, projectId, "session"), mayClose: hasDecisionAuthority(principal, projectId, "task"),
+    actorId: principal.actorId, identityKind: principal.identityKind ?? null,
+    // The service asks for the permission first, then who it is: the second is not known when it does not say.
+    mayAccept: hasPermission(principal, projectId, "task") ? principal.identityKind ? true : null : false };
+};
+
+/** Where each name is read from. The only list of read paths. */
+export const sources: Record<ResourceName, Source> = {
+  decisions: { read: from(() => "/decisions-for-me") },
+  team: { read: (api, projectId, _id, before) => readTeam(api, projectId, before as TeamView | null | undefined ?? null) },
+  tasks: { read: from(() => "/tasks?limit=100") },
+  // Deliveries, reviews and assignments of a Task are reported as `task` without raising its version: always read again.
+  task: { read: from(id => `/tasks/${id}`) },
+  taskAssignment: { read: async (api, projectId, id) => ({ assignment: await api.read(projectPath(projectId, `/tasks/${id}/assignment`)) }) },
+  taskLine: { read: async (api, projectId, id) => ({ entry: (await api.read<{ lines: Array<{ entries: SessionLineEntry[] }> }>(projectPath(projectId, "/session-lines")))
+    .lines.flatMap(line => line.entries).find(entry => entry.taskId === id && ["queued", "suspended", "starting"].includes(entry.state)) ?? null }) },
+  taskPullRequests: { read: from(id => `/tasks/${id}/pull-requests`) },
+  taskRevisions: { read: from(id => `/tasks/${id}/revisions`) },
+  taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
+  documents: { read: from(() => "/documents?limit=100") },
+  taskWork: { read: from(id => `/work-management/tasks/${id}`) },
+  document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
+  goals: { read: readGoals },
+  goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },
+  stages: { read: from(() => "/stages") },
+  milestones: { read: inZone("/stages/milestones") },
+  // A service from before it has no such path: `HTTP_404`.
+  goalMap: { read: inZone("/goal-map") },
+  openWork: { read: readOpenWork },
+  closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
+  me: { read: readMe },
+  seat: { read: readSeat },
+  zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
+  ownOptions: { read: from(() => "/own-sessions/options") },
+  // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
+  ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
+  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
+  inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
+  role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
+  discussion: { read: from(id => `/discussions/${id}`) },
+  session: { read: from(id => `/session-work/${encodeURIComponent(`owned:${id}`)}`) },
+};
+
+export interface Affected { ref: ResourceRef; /** Null: stale whatever is stored. */ version: number | null }
+
+/** What one stored event makes stale (the table in docs/architecture/project-events.md, section 3). */
+export function affectedBy(event: StoredProjectEvent): Affected[] {
+  // What becomes of words said to a seat is reported as something of its Session's, naming the seat.
+  const seat = event.kind === "object.changed" && event.seatId && event.objectType !== "seat" ? [{ ref: { name: "seat" as const, id: event.seatId }, version: null }] : [];
+  // One's own sessions are seats: whether one of them runs, or waits for an answer, is in their list.
+  const own = event.seatId || event.kind === "object.changed" && event.objectType === "seat" ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
+  return [...seat, ...own, ...affectedByObject(event)];
+}
+function affectedByObject(event: StoredProjectEvent): Affected[] {
+  const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
+  // A stop, a release and an answer are each reported only as something of the Session's.
+  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
+  if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
+  if (event.kind === "session.state") return session(event.sessionId);
+  const { objectId: id, revision: version } = event;
+  switch (event.objectType) {
+    // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
+    // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
+    // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
+    case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
+    case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
+    case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
+    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" }, { name: "goalMap" })];
+    case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
+    case "seat": return stale({ name: "seat", id }, { name: "team" });
+    case "session": return [...session(id), ...stale({ name: "team" })];
+    case "message": case "direct_input": case "run": return session(event.sessionId);
+    default: return [];
+  }
+}

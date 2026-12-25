@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { ChatSegment } from "../src/shared/bridge";
+import { duration, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
+import { digitKey } from "../src/renderer/pages/agent/keys";
+
+const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
+const said = (id: string, second: number, role: "input" | "assistant", body: string, turnId = "t1") => ({ ...common(id, second, turnId), kind: "message", role, state: "completed", body }) as unknown as WorkspaceEntry;
+const ran = (id: string, second: number, name = "Command", more: Record<string, unknown> = {}, turnId = "t1") =>
+  ({ ...common(id, second, turnId), kind: "tool", name, summary: name, preview: id, state: "completed", exitCode: 0, durationMs: 1000, ...more }) as unknown as Step;
+const turn = (id: string, more: Partial<WorkspaceTurn> = {}) => ({ id, state: "completed", failure: null, completedAt: null, ...more }) as unknown as WorkspaceTurn;
+const segment = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")], more: Partial<ChatSegment> = {}) =>
+  ({ sessionKey: "owned:s1", handover: null, entries, turns, ...more }) as unknown as ChatSegment;
+const closed = { open: new Set<string>(), details: new Map() };
+const ids = (rows: { id: string }[]) => rows.map(row => row.id);
+
+test("the steps of a turn are one line, and become rows of their own when opened", () => {
+  const entries = [said("q", 0, "input", "看一下"), ran("a", 1, "Read file"), ran("b", 2, "Read file"), ran("c", 3), said("r", 5, "assistant", "好了")];
+  const build = rowBuilder();
+  assert.deepEqual(ids(build([segment(entries)], closed, [], false)), ["q", "steps:a", "r"]);
+  assert.deepEqual(ids(build([segment(entries)], { ...closed, open: new Set(["steps:a"]) }, [], false)), ["q", "steps:a", "step:a", "step:b", "step:c", "r"]);
+});
+
+test("a group counts what was done, how long it took and what did not work", () => {
+  const steps = [ran("a", 1, "Read"), ran("b", 3, "Read"), ran("c", 10, "Bash", { exitCode: 1, durationMs: 61_000 })];
+  assert.deepEqual(groupSummary(steps, false), { words: "读了 2 个文件，跑了 1 条命令，用时 1 分 10 秒", failures: 1 });
+  assert.equal(groupSummary(steps, true).words, "读了 2 个文件，跑了 1 条命令");
+  assert.equal(duration(400), "不到 1 秒");
+  assert.equal(duration(3_600_000), "1 小时");
+});
+
+test("a row that did not change is the same object, so the list does not draw it again", () => {
+  const first = said("q", 0, "input", "一"), second = said("r", 1, "assistant", "二");
+  const build = rowBuilder();
+  const before = build([segment([first, second])], closed, [], false);
+  const after = build([segment([first, { ...second, body: "二三" } as WorkspaceEntry])], closed, [], false);
+  assert.equal(after[0], before[0]);
+  assert.notEqual(after[1], before[1]);
+});
+
+test("a turn that failed says so after its last entry, with the steps that did not work", () => {
+  const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" } as unknown as WorkspaceTurn["failure"];
+  const rows = rowBuilder()([segment([said("q", 0, "input", "做"), ran("a", 1), ran("b", 2, "Command", { exitCode: 1 })], [turn("t1", { state: "failed", failure })])], closed, [], true);
+  assert.deepEqual(ids(rows), ["q", "steps:a", "failure:t1"]);
+  const last = rows.at(-1)!;
+  assert.equal(last.kind === "failure" && last.tried.map(step => step.id).join(), "b");
+});
+
+test("a change of the main session is marked, and an answer to a choice sits where it was given", () => {
+  const old = segment([said("q", 0, "input", "一"), said("r", 2, "assistant", "问题")]);
+  const next = segment([said("s", 20, "input", "二", "t2")], [turn("t2", { state: "running" })], { sessionKey: "owned:s2", handover: { at: at(10), by: "使用者", reason: "换人" } } as Partial<ChatSegment>);
+  const receipt = { id: "d1", at: at(5), question: "要吗", answer: "要" };
+  assert.deepEqual(ids(rowBuilder()([old, next], closed, [receipt], true)), ["q", "r", "receipt:d1", "handover:owned:s2:2026-01-01T00:00:10.000Z", "s", "working"]);
+});
+
+test("the service's own bookkeeping is not shown, and a stopped turn is one card", () => {
+  const notice = (id: string, second: number, label: string, nativeKind: string | null = null) => ({ ...common(id, second), kind: "notice", label, nativeKind, body: "说明", state: "completed" }) as unknown as WorkspaceEntry;
+  const rows = rowBuilder()([segment([notice("n1", 0, "未关联的原生输入", "userMessage"), said("r", 1, "assistant", "好"), notice("n2", 2, "Wait"), notice("n3", 3, "Unsupported native item"), notice("n4", 4, "Turn interrupted", "turnCompleted")],
+    [turn("t1", { state: "interrupted" })])], closed, [], false);
+  assert.deepEqual(ids(rows), ["r", "failure:t1"]);
+});
+
+test("why a turn stopped is said in words, and going on is offered only when it can help", () => {
+  const why = (category: string, message = "") => stoppedWords({ state: "failed", failure: { category, message, summary: "x", httpStatus: null, providerCode: null } });
+  assert.equal(why("connection_lost").title, "连不上模型");
+  assert.equal(why("connection_lost", "request timed out").title, "等模型超时了");
+  assert.deepEqual([why("quota_exhausted").title, why("quota_exhausted").retry], ["模型额度用完了", false]);
+  assert.equal(why("a_new_category").title, "运行它的程序出错了");
+  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮被停掉了");
+  assert.equal(messageFailure("quota_exhausted：Model provider quota or balance exhausted"), "模型额度用完了");
+  assert.equal(messageFailure("something in english"), "");
+  assert.equal(waitReason("SESSION_BUSY", "SESSION_BUSY: a turn is active"), "对方正忙");
+  assert.equal(waitReason(null, "NEW_CODE: 要先登录"), "要先登录");
+  assert.equal(waitReason(null, "NEW_CODE: not ready"), "");
+});
+
+test("a task the chat turns to gets one card, under the words that handed it over, with the changes its turns report", () => {
+  const origin = { kind: "message", id: "m", taskId: "task", taskRevisionId: "rev" };
+  const rows = rowBuilder()([segment([said("i", 0, "input", "去做", { origin } as never), ran("a", 1), said("r", 2, "assistant", "好了"), said("i2", 3, "input", "再看", { turnId: "t2", origin } as never)],
+    [turn("t1", { origin, changes: { files: 3, added: 24, removed: 9 } } as never), turn("t2", { origin } as never)])], closed, [], false);
+  assert.deepEqual(ids(rows), ["i", "task:task", "steps:a", "r", "i2"]);
+  assert.deepEqual(rows[1], { kind: "task", id: "task:task", taskId: "task", files: 3, added: 24, removed: 9 });
+});
+
+test("older steps of the same turn read in above keep the fold's name, so the place and what was opened stay", () => {
+  const build = rowBuilder(), open = { ...closed, open: new Set(["steps:b"]) };
+  assert.deepEqual(ids(build([segment([ran("b", 2), ran("c", 3)])], open, [], false, true)), ["steps:b", "step:b", "step:c"]);
+  assert.deepEqual(ids(build([segment([ran("a", 1), ran("b", 2), ran("c", 3)])], open, [], false, true)), ["steps:b", "step:a", "step:b", "step:c"]);
+});
+
+test("a receipt from before what has been read is not put on top until that is read", () => {
+  const receipts = [{ id: "r", at: at(1), question: "放哪里", answer: "上面" }], entries = [said("q", 5, "input", "接着做")];
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, receipts, false, true)), ["q"]);
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, receipts, false, false)), ["receipt:r", "q"]);
+});
+
+test("a number chooses only while the person is in no box and no word is being chosen", () => {
+  const press = (more: Record<string, unknown> = {}) => digitKey({ key: "2", repeat: false, metaKey: false, ctrlKey: false, altKey: false, target: { tagName: "BODY" }, ...more });
+  assert.equal(press(), 2);
+  assert.equal(press({ target: { tagName: "TEXTAREA", value: "" } }), null);
+  assert.equal(press({ target: { tagName: "INPUT", value: "" } }), null);
+  assert.equal(press({ target: { tagName: "DIV", isContentEditable: true } }), null);
+  assert.equal(press({ isComposing: true }), null);
+  assert.equal(press({ keyCode: 229 }), null);
+});
+
+test("words kept by one's own stop only say they are waiting: the line above the box says why", () => {
+  assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false, true), "");
+  assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false), "它停着");
+  assert.equal(waitReason("SESSION_BUSY", null, false, true), "对方正忙");
+});

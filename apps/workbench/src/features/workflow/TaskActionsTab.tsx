@@ -3,6 +3,7 @@
 // Each form records the versions it opened on (useCommand); the commands are pinned in task-commands.test.ts.
 import React from "react";
 import { acceptanceConditions, hasDecisionAuthority, hasPermission, type ConditionResult, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
+import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
@@ -201,7 +202,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
               type: "observation.record", taskId: task.id, deliveryId: seen.deliveryId,
               acceptanceBaseline: { expectedVersion: seen.taskVersion, taskRevisionId: seen.revisionId },
               observer: context.principal.actorId, observerKind: "human", result: values.result,
-              evidence: values.evidence, reason: "指定使用者本人登记本次固定交付的实际使用情况。",
+              evidence: values.evidence, reason: taskAcceptanceReason,
               ...conditionResultFields(conditions, seen.deliveryId, values)
             })} />
           : <CommandForm context={context} submitLabel="记录使用观察" permission="task"

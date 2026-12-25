@@ -15,7 +15,12 @@ import type {
 } from "@evoloop/contracts";
 import { parseQueueHandoff, type QueueHandoff } from "@evoloop/contracts/runtime-handoff";
 import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
-import { applyWorkflow, completionView, type MethodResultReview } from "./workflow.js";
+import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
+import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
+import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } from "@evoloop/contracts/capabilities";
+import { assertCapable } from "./task-dispatch-guard.js";
+import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
+export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
@@ -34,10 +39,12 @@ import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
+import { assignmentAsRead, NOTICE_WITHDRAWAL_TOLD, noticeWithdrawnLine, notifyAssignment, readTaskAssignment } from "./session-assignments/notice.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
 import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
+export { recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -50,7 +57,7 @@ import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
 export { taskAnswerInputBlock } from "./task-collaboration.js";
 import { applyQueue } from "./queues/index.js";
-import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
+import { canonicalTaskInputJson, taskInputChanged, taskInputSignature } from "./task-input.js";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { applyEvaluation, taskSignature } from "./evaluation/index.js";
 import type { ScheduleCommand } from "@evoloop/contracts/scheduling";
@@ -58,10 +65,11 @@ export { RuntimeWorkflowService, describeTurnEffort, mergeRunActual } from "./ru
 export { applyProviderHoldRelease } from "./provider-hold.js";
 import type { Clock, ContentHasher, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { assertRequiredLines } from "./required-lines.js";
+const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET", "QUEUE_CLAIM_NOT_YET", "CAPABILITY_UNTRIED", "CAPABILITY_LACKING"]);
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
-import { applySessionRecovery, type RecoveryAuthority } from './session-recovery.js';
-export { MODEL_CHANGE_UNSUPPORTED_MESSAGE } from './session-recovery.js';
+import { applySessionRecovery, releasedByWords, releaseOwnStop, type RecoveryAuthority } from './session-recovery.js';
+export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releaseOwnStop } from './session-recovery.js';
 import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 
 export { DomainError } from "@evoloop/contracts/ports";
@@ -69,6 +77,8 @@ export { DomainError } from "@evoloop/contracts/ports";
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   /** The coordinator supplies the same project communication policy to public and internal command paths. */
   communicationCheck?: import("./communication.js").CommunicationCheck;
+  /** Whether whoever is about to get work was seen to have what it needs; null: nothing is needed, or it is nobody this service can try. Absent: not looked at. */
+  capabilityGate?(projectId: string, what: CapabilityDispatch, actorId: string): Promise<CapabilityVerdict | null>;
   reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   decisionRequestRecipients?: readonly Principal[];
   /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
@@ -225,9 +235,12 @@ function pageLimit(limit = 50): number {
 
 const STAGE_CHOICE_MESSAGE = "Choose one: (a) stageId, the id of an active stage (a stage Task also needs consumer, evidence and stopCondition); or (b) noStageReason, why this Task is not part of any stage (leave stageId out or write null).";
 const STAGE_SET_MESSAGE = "Choose one: stageId (an active stage), or stageId: null plus noStageReason.";
-type SessionMessagePostGuard = (reader: Reader, command: Extract<Command, { type: "session.message.post" }>) => Promise<void>;
+type SessionMessagePostGuard = (tx: Transaction, command: Extract<Command, { type: "session.message.post" }>) => Promise<void>;
 
 function checkAcceptanceSequence(boundary: string | null | undefined, precondition: string | null | undefined) {
+  if (boundary === "used" && precondition === "release")
+    throw new DomainError("ACCEPTANCE_PRECONDITION_CONFLICT",
+      "used 要先交了才能真用，验收前置 release 却要求先发布才能验收。按候选验收，发布后的使用记成真用。");
   if (boundary === "merged" && precondition === "release")
     throw new DomainError("ACCEPTANCE_PRECONDITION_CONFLICT",
       "合并前需要验收，验收前置 release 却要求先发布。开发任务请按候选验收，发布后的核验另登记为 delivered 任务。");
@@ -278,17 +291,24 @@ export class WorkflowService {
    * `written`: the command came in through the command entry, so a message in it is what its sender wrote and may nominate a
    * Task for architecture review. Messages the coordinator composes (line confirmations, acceptance dispatches, notice packets)
    * quote other people's words under the Leader's identity: a quoted line neither nominates nor gets the message refused.
+   * `saidNow`: they are being said at this moment, not handed on later from where they were kept: only such words release
+   * their sender's own stop.
    */
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false): Promise<CommandResult> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false, saidNow = written): Promise<CommandResult> {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
-    const projectOwner = command.type === "observation.record" && command.verdict === "owner"
-      ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
-    const resolveRecipient = !!projectOwner || command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
+    const asksOwner = command.type === "observation.record" && command.verdict === "owner";
+    // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
+    const projectOwner = command.type === "task.liveUse.record"
+      ? await this.deps.projectOwner?.(command.projectId).catch(() => {
+          throw new DomainError("PROJECT_OWNER_UNREADABLE", "读不到项目的使用者本人（projectOwners），这次真用记录没有记。修好配置后用同一个 operationId 重试。");
+        }) ?? null
+      : asksOwner ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
+    const resolveRecipient = !!(asksOwner && projectOwner) || command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
       command.type === "task.close" && !!this.deps.taskMethods?.resultReviewer;
     const previous = resolveRecipient ? await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId)) : null;
     let methodResultReview: MethodResultReview | undefined;
@@ -296,7 +316,7 @@ export class WorkflowService {
     if (resolveRecipient && !previous) {
       let recipient: string | undefined;
       if (command.type === "decision.request.create") recipient = command.requestedFrom;
-      if (projectOwner) recipient = projectOwner;
+      if (asksOwner && projectOwner) recipient = projectOwner;
       if (command.type === "decision.request.recipient.resolve") {
         recipient = await this.deps.uow.read(command.projectId, async reader => {
           const request = await reader.decisionRequests?.getDecisionRequest(command.requestId);
@@ -311,9 +331,13 @@ export class WorkflowService {
         proof = await this.deps.hubDecisionRecipient(command.projectId, recipient).catch(() => null);
       }
     }
+    // Read before the transaction: it asks the engine and the Role's files, and must not hold the project meanwhile.
+    const capability = await this.capabilityOf(command, principal);
     // The transaction consumes the signed snapshot locally, after waiting for the project lock.
     const subjectsFor = (actorId: string) => recipientSubjects(command.projectId, actorId, this.deps.decisionRequestRecipients ?? [], proof);
     return this.deps.uow.transaction(command.projectId, async (tx) => {
+      tx.capability = capability.verdict;
+      tx.waitsForTrial = capability.waiting;
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -330,13 +354,19 @@ export class WorkflowService {
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow));
         result = outcome.result;
         effects = outcome.effects;
+        // Read after the savepoint held and before the journal: the journalled receipt is what a replay returns.
+        const changedTask = NOTICE_WITHDRAWAL_TOLD.has(command.type) && "taskId" in command ? command.taskId : undefined;
+        if (changedTask && result.status === "applied" && (tx.withdrawnAssignmentNotices?.() ?? 0) > 0) {
+          const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(changedTask);
+          result = { ...result, notices: [...result.notices ?? [], noticeWithdrawnLine(assignment?.version ?? 0)] };
+        }
       } catch (error) {
-        // A provider hold is a temporary state, not a decision about this command: nothing is journalled, so the same operation
-        // ID is evaluated afresh once the hold is released instead of replaying the refusal forever.
-        if (error instanceof DomainError && error.code === "PROVIDER_HELD") throw error;
+        // An ability not seen or seen to be missing (trying again may change it), a provider hold, or a queue release or claim that cannot happen yet, is a temporary state, not a decision about this
+        // command: nothing is journalled, so the same operation ID is evaluated afresh later instead of replaying the refusal forever.
+        if (error instanceof DomainError && NOT_JOURNALLED.has(error.code)) throw error;
         if (error instanceof DomainError) {
           result = {
             status: "rejected", operationId: command.operationId, code: error.code,
@@ -366,6 +396,32 @@ export class WorkflowService {
     });
   }
 
+  /** Whether whoever gets the work of this command was seen to have what it needs. Commands that give nothing out are not looked at. */
+  private async capabilityOf(command: Command, principal: Principal): Promise<{ verdict: CapabilityVerdict | null; waiting: ReadonlySet<string> }> {
+    const gate = this.deps.capabilityGate, waiting = new Set<string>();
+    const ask = (what: CapabilityDispatch) => gate!(command.projectId, what, principal.actorId);
+    const verdict = !gate ? null
+      : command.type === "line.append" ? await ask({ sessionId: command.sessionId, taskId: command.taskId })
+      : command.type === "runtime.run.reserve" ? command.evaluation ? null : await ask({ sessionId: command.sessionId, taskId: command.taskId })
+      : command.type === "task.assignment.set" ? command.target.kind === "owned" ? await ask({ sessionId: command.target.sessionId, taskId: command.taskId }) : null
+      : command.type === "team.dispatch" ? await ask({ member: command.to, taskId: command.taskId })
+      : command.type === "task.start" ? await ask({ taskId: command.taskId })
+      : command.type === "queue.claim" || command.type === "queue.continue" || command.type === "queue.retryFailed" ? await ask({ queueEntryId: command.entryId }) : null;
+    if (gate && command.type === "line.begin") {
+      // The entries before it: one that could not be tried just now does not hold it up.
+      const before = await this.deps.uow.read(command.projectId, async reader => {
+        const lines = reader.sessionLines, entry = await lines?.getSessionLineEntry(command.entryId);
+        const queued = entry ? (await lines!.listUnfinishedSessionLineEntries(entry.sessionId)).filter(item => item.state === "queued") : [];
+        return queued.slice(0, Math.max(queued.findIndex(item => item.id === command.entryId), 0));
+      });
+      for (const entry of before) {
+        const own = await ask({ sessionId: entry.sessionId, taskId: entry.taskId });
+        if (own?.state === "open" && own.later) waiting.add(entry.id);
+      }
+    }
+    return { verdict, waiting };
+  }
+
   /** The Task and Delivery a precondition mark or its withdrawal is about: the Delivery belongs to the Task and is its current one (the same notion of current as the acceptance relay). */
   private async preconditionTarget(tx: Transaction, taskId: string, deliveryId: string) {
     const task = required(await tx.getTask(taskId), "Task");
@@ -377,7 +433,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -387,6 +443,10 @@ export class WorkflowService {
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
     await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry);
+    if (isLiveUseCommand(command))
+      return applyLiveUse({ tx, principal, command, now, projectOwner, nextId: () => this.deps.ids.next(),
+        ...(this.deps.collaborationAuthority && { isProjectActor: this.deps.collaborationAuthority.isProjectActor }),
+        ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) });
     if (command.type.startsWith("task.attention."))
       return applyTaskAttention(tx, command as import("@evoloop/contracts").TaskAttentionCommand,
         principal.actorId, now);
@@ -412,13 +472,23 @@ export class WorkflowService {
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message.")) {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
+      const outcome = await applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
+      // Only words that came in through the command entry are what their sender said just now: a notice or a timer releases nothing.
+      if (saidNow && command.type === "session.message.post" && command.target.kind === "owned") outcome.effects.push(
+        ...await releaseOwnStop(tx, principal, command.projectId, command.target.sessionId, now, () => this.deps.ids.next()));
+      return outcome;
     }
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
     if (command.type === "session.profile.set" || command.type === "session.identity.set" || command.type.startsWith("task.assignment.")) {
       const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now });
-      return { result, effects: [{ kind: command.type, entityId: result.entityId, version: result.version! }] };
+      const effects = [{ kind: command.type, entityId: result.entityId, version: result.version! }];
+      if (command.type !== "task.assignment.set") return { result, effects };
+      // Today's assignment is told to its Session in the same transaction; what cannot be told is said in the receipt.
+      const told = await notifyAssignment(tx, principal, command, now,
+        { nextId: () => this.deps.ids.next(), communicationCheck: this.deps.communicationCheck });
+      return { result: { ...result, ...(told.notices.length && { notices: [...result.notices ?? [], ...told.notices] }) },
+        effects: [...effects, ...told.effects] };
     }
     const base = { status: "applied" as const, operationId: command.operationId };
     const actorId = principal.actorId;
@@ -433,9 +503,15 @@ export class WorkflowService {
         throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
       if (command.scope !== "future" && (command.title !== undefined || command.content !== undefined || command.acceptance !== undefined))
         throw new DomainError("TASK_CONTENT_OWNED", "Edit current Task content through task.update and choose its repeat scope");
-      if (command.scope !== "future" && task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "Current Task has already started");
+      if (command.scope !== "future" && task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工，先退回待办。");
       if (command.scope !== "future") await requireNoInflightRun(tx, task.id);
-      const view = await tx.taskTiming.set(command, actorId, now);
+      // Future copies take the items from the Task, so their wording is not edited here and their body keeps the generated table.
+      const held = command.scope !== "this" && (command.content !== undefined || command.acceptance !== undefined)
+        ? await tx.getTaskProposal(existingTiming?.rootTaskId ?? task.id) : null;
+      if (held?.acceptanceItems && command.acceptance !== undefined)
+        throw new DomainError("ACCEPTANCE_ITEMS_OWNED", "这个系列的验收是按条目排出来的，改验收用 task.update 的 acceptanceItems。");
+      const view = await tx.taskTiming.set(held?.acceptanceItems && command.content !== undefined
+        ? { ...command, content: contentWithAcceptance(command.content, held.acceptanceItems, held.notPass) } : command, actorId, now);
       return { result: { ...base, entityId: task.id, version: view.version }, effects: [{ kind: "task.timing", entityId: task.id, version: view.version }] };
     }
     if (command.type === "task.timing.stop") {
@@ -609,6 +685,17 @@ export class WorkflowService {
         if (command.stageId === null && !noStageChosen) throw new DomainError("STAGE_CHOICE_INVALID", "stageId: null (not part of any stage) needs noStageReason. " + STAGE_CHOICE_MESSAGE);
         // Missing or malformed fields are collected and refused together, so one try shows everything to fix.
         const problems: DomainError[] = [];
+        const items = command.acceptanceItems;
+        if (!items === !command.acceptance)
+          problems.push(new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "验收写一种：acceptanceItems（每条写怎么试、应该看到）或一段 acceptance 文字。"));
+        if (command.notPass && !items)
+          problems.push(new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "notPass（什么不算过）和 acceptanceItems 一起写。"));
+        if (command.liveUsePlan && command.completionBoundary !== "used")
+          problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "liveUsePlan 只用在 completionBoundary: \"used\" 的任务上。"));
+        if (command.liveUsePlan) {
+          try { await assertAgreedUse(command.projectId, command.liveUsePlan, now, this.deps.collaborationAuthority?.isProjectActor); }
+          catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
+        }
         const collect = async (check: () => void | Promise<unknown>): Promise<void> => {
           try { await check(); } catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
         };
@@ -635,6 +722,8 @@ export class WorkflowService {
           problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
         // The stored mode follows the target: human means the named human must use the result, anything else (or nothing) an Agent other
         // than the author. A decision-only Task stores no mode and no target.
+        if (decisionOnly && command.completionBoundary === "used")
+          problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "decision 任务没有交付，不能要求真用。"));
         const createdMode = decisionOnly ? undefined : command.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
         const createdTarget = command.acceptanceTarget === "decision" ? null : command.acceptanceTarget ?? null;
         if (createdMode === "human_required" && !command.consumer)
@@ -645,21 +734,24 @@ export class WorkflowService {
           problems.push(new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly"));
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
-          problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)"));
+          problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used), \"merged\" (also needs its PR merged into the main line, as the repository shows) or \"used\" (also needs a good record of real use)"));
         throwAllProblems(problems);
+        const liveUse = command.completionBoundary === "used" ? liveUseStore(tx) : null;
+        const acceptance = items ? renderAcceptance(items, command.notPass) : command.acceptance!;
+        const content = contentWithAcceptance(command.content, items, command.notPass);
         const revisionId = this.deps.ids.next();
         const documentId = this.deps.ids.next();
         const contentRevisionId = this.deps.ids.next();
         const document: Document = { projectId: command.projectId, id: documentId, title: command.title,
           kind: "task", status: "draft", version: 1, currentRevisionId: contentRevisionId, adoptedRevisionId: null };
         const contentRevision: DocumentRevision = { projectId: command.projectId, documentId, id: contentRevisionId,
-          body: command.content, format: "markdown", mediaType: "text/markdown", originalName: `${documentId}.md`,
-          payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: this.deps.hasher.hash(command.content),
+          body: content, format: "markdown", mediaType: "text/markdown", originalName: `${documentId}.md`,
+          payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: this.deps.hasher.hash(content),
           author: actorId, createdAt: now, previousRevisionId: null, reason: "Initial task content" };
         const task: Task = { projectId: command.projectId, id: command.taskId, version: 1,
-          currentRevisionId: revisionId, title: command.title, content: command.content,
+          currentRevisionId: revisionId, title: command.title, content,
           contentDocumentId: documentId, contentRevisionId, kind: command.kind ?? null, domainId: command.domainId ?? null,
-          acceptance: command.acceptance, owner: command.owner, state: "todo" };
+          acceptance, owner: command.owner, state: "todo" };
         const revision: TaskRevision = { projectId: command.projectId, taskId: task.id, id: revisionId,
           version: 1, title: task.title, content: task.content, contentDocumentId: documentId, ...(visualEvidence && { visualEvidence }), ...(method && { method }),
           contentRevisionId, kind: task.kind, domainId: task.domainId ?? null, acceptance: task.acceptance, owner: task.owner,
@@ -679,7 +771,7 @@ export class WorkflowService {
           : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
         const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
           acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
-        const review = pin ? await flowReviewConditions(tx, pin, command.acceptance) : null;
+        const review = pin ? await flowReviewConditions(tx, pin, acceptance) : null;
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
           stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
@@ -690,7 +782,11 @@ export class WorkflowService {
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
+          ...(items && { acceptanceItems: items }), ...(command.notPass && { notPass: command.notPass }),
+          ...(command.taskSize && { taskSize: command.taskSize }), ...(command.needs && { needs: orderedCapabilities(command.needs) }),
           evidence: command.evidence ?? "", stopCondition: command.stopCondition ?? "", createdAt: now });
+        if (liveUse && command.liveUsePlan) await liveUse.appendLiveUsePlan({ projectId: command.projectId, taskId: task.id, version: 1,
+          ...command.liveUsePlan, actorId, reason: "task.create", createdAt: now });
         // The ownership side table (migration 118) is written with the proposal, never separately, so the two cannot disagree.
         if (command.stageId) await tx.putTaskStage?.({ projectId: command.projectId, taskId: task.id, version: 1, stageId: command.stageId, noStageReason: null,
           actorId, reason: "task.create", updatedAt: now }, 0);
@@ -711,8 +807,11 @@ export class WorkflowService {
         if (command.retentions !== undefined && command.basis === undefined)
           throw new DomainError("INVALID_RETENTION", "Retentions require an explicit basis selection");
         if (command.basis !== undefined && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its fixed inputs");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换固定输入，先退回待办。");
         if (task.state === "done" || task.state === "cancelled") throw new DomainError("INVALID_STATE", "Reopen the Task before changing it");
+        // Any update makes a new revision, and a handover belongs to the revision it was made for: it would be voided without a word.
+        if (task.state === "in_progress" && await tx.liveUse?.handoverInForce(task.id))
+          throw new DomainError("REOPEN_REQUIRED", "这件任务已经交了，改动会让“交了”作废。要改请先重开，或等真用记完。");
         await requireNoInflightRun(tx, task.id);
         requireBody(command.content);
         const documentIds = command.documentIds ?? (await tx.listLinks(task.id)).map(link => link.documentId);
@@ -730,7 +829,7 @@ export class WorkflowService {
           throw new DomainError("REOPEN_REQUIRED", "重新打开任务后再更换固定对照图");
         const domainId = command.domainId === undefined ? prior.domainId ?? null : command.domainId;
         if (domainId !== (prior.domainId ?? null) && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its domain");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换业务领域，先退回待办。");
         if (domainId && domainId !== (prior.domainId ?? null)) {
           const domain = required(await tx.getBusinessDomain(domainId), "Business domain");
           if (domain.state !== "active") throw new DomainError("DOMAIN_RETIRED", "Task requires an active domain");
@@ -755,7 +854,38 @@ export class WorkflowService {
         const acceptanceTarget = asked.acceptanceTarget === "decision" ? null
           : asked.acceptanceTarget !== undefined ? asked.acceptanceTarget : priorProposal?.acceptanceTarget ?? null;
         const acceptancePrecondition = command.acceptancePrecondition !== undefined ? command.acceptancePrecondition : priorProposal?.acceptancePrecondition ?? null;
-        if (command.acceptancePrecondition !== undefined) checkAcceptanceSequence(priorProposal?.completionBoundary, acceptancePrecondition);
+        const priorBoundary = priorProposal?.completionBoundary ?? null;
+        const boundary = command.completionBoundary ?? priorBoundary;
+        const boundaryChanged = boundary !== priorBoundary;
+        if (boundaryChanged) {
+          if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "completion boundary changes require Task decision authority");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改完成边界，先重开。");
+          if (boundary === "used") liveUseStore(tx);
+          if (boundary === "used" && priorProposal && !priorProposal.acceptanceMode && !priorProposal.useRequired)
+            throw new DomainError("LIVE_USE_NOT_EXPECTED", "这件任务没有交付验收，不能要求真用。");
+        }
+        if (boundaryChanged || command.acceptancePrecondition !== undefined) checkAcceptanceSequence(boundary, acceptancePrecondition);
+        // Items, once written, are the source: `acceptance` is their rendering, so an old caller that writes it back unchanged passes.
+        const priorItems = priorProposal?.acceptanceItems;
+        const items = command.acceptanceItems === undefined ? priorItems : command.acceptanceItems ?? undefined;
+        const notPass = items ? (command.notPass === undefined ? priorProposal?.notPass : command.notPass ?? undefined) : undefined;
+        if (command.notPass && !items)
+          throw new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "notPass（什么不算过）和 acceptanceItems 一起写。");
+        // Items untouched: keep the stored wording and body, which may carry lines the service added (a daily copy's late-start rule).
+        const itemsKept = !!priorItems && command.acceptanceItems === undefined && command.notPass === undefined;
+        const rendered = items ? renderAcceptance(items, notPass) : undefined;
+        const acceptance = itemsKept ? task.acceptance : rendered ?? command.acceptance ?? task.acceptance;
+        if (items && command.acceptance !== undefined && command.acceptance !== task.acceptance && command.acceptance !== rendered)
+          throw command.acceptanceItems === undefined
+            ? new DomainError("ACCEPTANCE_ITEMS_OWNED", "这件任务的验收是按条目排出来的。改条目用 acceptanceItems；要退回一段文字，同时写 acceptanceItems: null。")
+            : new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "acceptanceItems 和 acceptance 只写一种。");
+        if (!items && priorItems && command.acceptance === undefined)
+          throw new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "acceptanceItems: null 要同时给一段 acceptance。");
+        const content = itemsKept && command.content === task.content ? task.content
+          : items ? contentWithAcceptance(command.content, items, notPass)
+          : priorItems ? stripAcceptanceBlock(command.content) : command.content;
+        const taskSize = command.taskSize ?? priorProposal?.taskSize;
+        const needs = command.needs === undefined ? priorProposal?.needs : command.needs ? orderedCapabilities(command.needs) : undefined;
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -771,7 +901,7 @@ export class WorkflowService {
           command.acceptancePrecondition !== undefined && command.acceptancePrecondition !== (priorProposal?.acceptancePrecondition ?? null);
         if (conventionChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance target and acceptance precondition changes require Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing its acceptance target or acceptance precondition");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改验收对象或验收前提，先重开。");
         }
         if (priorProposal?.acceptanceMode === "human_required" &&
           (acceptanceMode !== "human_required" || asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) &&
@@ -779,11 +909,11 @@ export class WorkflowService {
           throw new DomainError("TRUSTED_HUMAN_REQUIRED", "changing human acceptance requires the current human consumer");
         if (acceptanceMode !== (priorProposal?.acceptanceMode ?? null)) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance mode changes require Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance mode");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改验收方式，先重开。");
         }
         if (priorProposal?.acceptanceMode && asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "changing the acceptance consumer requires Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance consumer");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换验收人，先重开。");
         }
         if (acceptanceMode === "human_required" && !(asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer))
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
@@ -791,7 +921,7 @@ export class WorkflowService {
         const stageId = command.stageId === undefined ? priorStageId : command.stageId;
         const stageChanged = stageId !== priorStageId;
         if (stageChanged && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its stage association");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换所属阶段，先退回待办。");
         if (command.stageId !== undefined && stageId !== null) {
           const stage = required(await tx.getStage(stageId), "Stage");
           if (stage.state !== "active") throw new DomainError("INVALID_STAGE", "Only an active stage can receive a Task");
@@ -802,7 +932,7 @@ export class WorkflowService {
         if (command.stageId !== undefined && stageId !== null &&
           (!consumer.trim() || !evidence.trim() || !stopCondition.trim()))
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
-        const contentChanged = task.content !== command.content;
+        const contentChanged = task.content !== content;
         const kind = command.kind === undefined ? task.kind : command.kind;
         const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
         // Checked when a revision makes the Task an interface Task or changes its method: an interface Task made before the rule keeps
@@ -815,15 +945,15 @@ export class WorkflowService {
         if (method !== (prior.method ?? null) && task.state !== "todo")
           throw new DomainError("REOPEN_REQUIRED", method === INTERFACE_TASK_METHOD && affectsInterface === true
             ? `任务已开工，补方法要先退回待办：先 task.reopen，再用 task.update 写 method: ${INTERFACE_TASK_METHOD}。方法属于任务输入，开工后换了它，这一轮的 Run 就交不上。`
-            : "Return the Task to todo before changing its method");
-        if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
+            : "任务已经开工：要换方法，先退回待办。");
+        if (task.state === "in_progress" && (contentChanged || task.acceptance !== acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
           asked.consumer !== undefined && asked.consumer !== priorProposal?.consumer ||
           acceptanceMode !== (priorProposal?.acceptanceMode ?? null) ||
           conventionChanged || purposeChanged ||
           command.evidence !== undefined && command.evidence !== priorProposal?.evidence ||
           command.stopCondition !== undefined && command.stopCondition !== priorProposal?.stopCondition))
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its execution scope");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改要做的事（正文、验收、负责人、关联文档这些），先重开或退回待办。");
         const revisionId = this.deps.ids.next();
         let contentRevisionId = task.contentRevisionId;
         let contentDocumentVersion: number | null = null;
@@ -833,8 +963,8 @@ export class WorkflowService {
             throw new DomainError("CONTENT_BASELINE_CHANGED", "Primary document changed outside the Task revision");
           contentRevisionId = this.deps.ids.next();
           const nextContent: DocumentRevision = { projectId: task.projectId, documentId: doc.id, id: contentRevisionId,
-            body: command.content, format: "markdown", mediaType: "text/markdown", originalName: `${doc.id}.md`,
-            payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: this.deps.hasher.hash(command.content),
+            body: content, format: "markdown", mediaType: "text/markdown", originalName: `${doc.id}.md`,
+            payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: this.deps.hasher.hash(content),
             author: actorId, createdAt: now, previousRevisionId: doc.currentRevisionId, reason: command.reason };
           await tx.insertDocumentRevision(nextContent);
           contentDocumentVersion = doc.version + 1;
@@ -856,7 +986,7 @@ export class WorkflowService {
         }
         const basisSetId = (prior.basisSetId || selectedExtras !== undefined) ? this.deps.ids.next() : null;
         const revision: TaskRevision = { ...prior, id: revisionId, version: task.version + 1, state: task.state, title: command.title,
-          content: command.content, contentRevisionId, kind, domainId, method, ...(visualEvidence && { visualEvidence }), acceptance: command.acceptance, owner: command.owner,
+          content, contentRevisionId, kind, domainId, method, ...(visualEvidence && { visualEvidence }), acceptance, owner: command.owner,
           basisSetId, actorId, reason: command.reason, createdAt: now };
         await tx.insertTaskRevision(revision);
         if (basisSetId) {
@@ -873,13 +1003,15 @@ export class WorkflowService {
           owner: revision.owner }, task.version);
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
-        const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, command.acceptance) : null;
-        if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined) {
+        const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, acceptance) : null;
+        if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined ||
+            items || boundaryChanged || taskSize || needs) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
-            acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
+            acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: boundary,
+            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }), ...(needs && { needs }),
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
                 ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),
@@ -897,7 +1029,7 @@ export class WorkflowService {
         for (const id of documentIds.filter(id => !linked.includes(id))) await tx.insertLink({ projectId: task.projectId,
           id: this.deps.ids.next(), taskId: task.id, documentId: id, actorId, createdAt: now });
         if (command.repeatScope === "this_and_future") {
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "Current Task has already started");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工，先退回待办。");
           if (command.expectedTimingVersion === undefined)
             throw new DomainError("TIMING_VERSION_REQUIRED", "Read the current timing version before editing future Tasks");
           if (!tx.taskTiming?.updateFuture) throw new DomainError("TIMING_UNAVAILABLE", "Future Task template unavailable");
@@ -905,7 +1037,7 @@ export class WorkflowService {
           if (!timing || !await this.deps.taskTimingAuthority?.(command.projectId, actorId, command.owner,
             taskTimingScopeId(timing.rootTaskId)))
             throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
-          await tx.taskTiming.updateFuture(task.id, { title: command.title, content: command.content, acceptance: command.acceptance }, command.expectedTimingVersion, actorId, now);
+          await tx.taskTiming.updateFuture(task.id, { title: command.title, content, acceptance }, command.expectedTimingVersion, actorId, now);
         }
         // Said once, when the conditions change: an update that leaves them alone repeats nothing.
         const told = review?.numbers.join() !== (priorProposal?.flowReviewConditions ?? []).join() ? review?.notices ?? [] : [];
@@ -919,6 +1051,8 @@ export class WorkflowService {
         if (task.state !== "todo") throw new DomainError("INVALID_STATE", "Only a todo Task may start");
         await requireTaskTimingReady(tx, task.id, now);
         await requireNoInflightRun(tx, task.id);
+        await assertAcceptanceComplete(tx, task.id);
+        assertCapable(tx);
         const proposal = await tx.getTaskProposal(task.id);
         if (proposal?.stageId && (await tx.getStage(proposal.stageId))?.state !== "active")
           throw new DomainError("INVALID_STAGE", "Task stage is no longer active");
@@ -1015,6 +1149,9 @@ export class WorkflowService {
         }
         const document = required(await tx.getDocument(impact.documentId), "Impact document");
         if (document.adoptedRevisionId !== impact.toRevisionId) throw new DomainError("STALE_IMPACT", "Target document revision is no longer adopted");
+        if (command.acceptance !== undefined && command.acceptance !== task.acceptance &&
+            (await tx.getTaskProposal(task.id))?.acceptanceItems)
+          throw new DomainError("ACCEPTANCE_ITEMS_OWNED", "这件任务的验收是按条目排出来的，改验收用 task.update 的 acceptanceItems。");
         const previousRevision = required(await tx.getTaskRevision(task.id, task.currentRevisionId), "Task revision");
         const previousBasis = required(await tx.getBasisSet(task.id, previousRevision.id, required(previousRevision.basisSetId, "Basis set ID")), "Basis set");
         const member = previousBasis.members.find((item) => item.documentId === impact.documentId);
@@ -1125,6 +1262,8 @@ export class WorkflowService {
               const entry=(await tx.queue.getResidentQueue(command.queueId))!.entries.find(x=>x.id===command.entryId)!;
               const task=required(await tx.getTask(entry.taskId),"Task");
               await requireTaskTimingReady(tx, task.id, now);
+              await assertAcceptanceComplete(tx, task.id);
+              assertCapable(tx);
               const taskRevision=required(await tx.getTaskRevision(task.id,task.currentRevisionId),"Task revision");
               if(!taskRevision.basisSetId)throw new DomainError("BASIS_UNAVAILABLE","Queue handoff requires a fixed Task basis");
               const session=required(await tx.getRuntimeSession(entry.sessionId),"Session");
@@ -1343,6 +1482,22 @@ export class WorkflowService {
     const detail = await this.readTask(principal, projectId, taskId);
     if (!detail.proposal?.completionBoundary) return detail;
     const boundary = detail.proposal.completionBoundary;
+    if (boundary === "used") {
+      const { liveUse, toMerge, changed } = await this.deps.uow.read(projectId, async reader => {
+        const latest = detail.deliveries?.at(-1);
+        return { toMerge: await usedMergeDeliveries(reader, taskId, detail.deliveries ?? []),
+          changed: detail.task.state !== "done" && !!latest && await taskInputChanged(reader, detail.task, latest.taskRevisionId), liveUse: {
+          handedOver: detail.task.state === "done" && latest ? await reader.liveUse?.getHandover(latest.id) ?? null
+            : await reader.liveUse?.handoverInForce(taskId) ?? null,
+          plan: await reader.liveUse?.getLiveUsePlan(taskId) ?? null,
+          records: await reader.liveUse?.listLiveUses(taskId) ?? [],
+        } };
+      });
+      const readyToHandOver = (mergeFacts: import("@evoloop/contracts").MergeFactReader | undefined) => this.deps.uow.read(projectId, reader => assessHandover(reader,
+        { projectId, taskId, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(), ...(mergeFacts && { mergeFacts }) })
+        .then(() => true, error => { if (error instanceof DomainError) return false; throw error; }));
+      return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts, changed, readyToHandOver) };
+    }
     const completion = await completionView(projectId, boundary, detail.deliveries ?? [], this.deps.mergeFacts);
     const latest = detail.deliveries?.at(-1);
     // Closing creates a new revision. Its closure explicitly identifies the accepted delivery.
@@ -1363,9 +1518,12 @@ export class WorkflowService {
    * transaction: nothing can be written and the project's write lock is not taken. The merge is read first, so the repository is not read while it is open.
    */
   async closeRefusal(projectId: string, taskId: string, deliveryId: string): Promise<{ code: string; message: string } | null> {
-    const { boundary, deliveries } = await this.deps.uow.read(projectId, async reader => ({
-      boundary: (await reader.getTaskProposal(taskId))?.completionBoundary, deliveries: await reader.listDeliveries(taskId) }));
-    const completion = boundary === "merged" ? await completionView(projectId, boundary, deliveries, this.deps.mergeFacts) : null;
+    const { boundary, deliveries, toMerge } = await this.deps.uow.read(projectId, async reader => {
+      const boundary = (await reader.getTaskProposal(taskId))?.completionBoundary, deliveries = await reader.listDeliveries(taskId);
+      return { boundary, deliveries, toMerge: boundary === "used" ? await usedMergeDeliveries(reader, taskId, deliveries) : [] };
+    });
+    const completion = boundary === "merged" ? await completionView(projectId, boundary, deliveries, this.deps.mergeFacts)
+      : toMerge.length ? await completionView(projectId, "merged", toMerge, this.deps.mergeFacts) : null;
     if (completion && !completion.met) return { code: "MERGE_NOT_VERIFIED", message: completion.reason };
     try {
       await this.deps.uow.read(projectId, async reader => {
@@ -1383,12 +1541,62 @@ export class WorkflowService {
       throw error;
     }
   }
+  /**
+   * The periodic check behind "handed over" (DEC-073): for each open `used` Task whose latest Delivery meets everything but real
+   * use, write the handover. The repository is read outside the write transaction. `next` continues the round; null ends it.
+   */
+  async recordHandovers(projectId: string, after: string | null = null, limit = 20): Promise<{ recorded: string[]; next: string | null; failed: unknown[] }> {
+    const candidates = await this.deps.uow.read(projectId, async reader => await reader.liveUse?.handoverCandidates(limit, after) ?? []);
+    const recorded: string[] = [], failed: unknown[] = [];
+    for (const taskId of candidates) {
+      try {
+        // Acceptance first, with the merge taken as given: only a Task that is otherwise handed over is worth reading the repository for.
+        await this.deps.uow.read(projectId, reader => assessHandover(reader, { projectId, taskId, now: this.deps.clock.now(),
+          nextId: () => this.deps.ids.next(), mergeFacts: async () => ({ state: "merged", mainCommit: "0".repeat(40), via: "ancestor", detail: "assumed" }) }));
+        const toMerge = await this.deps.uow.read(projectId, async reader =>
+          usedMergeDeliveries(reader, taskId, await reader.listDeliveries(taskId)));
+        const merge = toMerge.length ? await completionView(projectId, "merged", toMerge, this.deps.mergeFacts) : null;
+        if (merge && !merge.met) continue;
+        // Only the commit just read counts: a newer Delivery waits for the next round.
+        const mergeFacts = async (input: { head: string; pullRequest: number }) =>
+          merge?.fact && input.head === merge.head && input.pullRequest === merge.pullRequest ? merge.fact
+            : { state: "unreadable" as const, detail: "the Delivery changed during the check" };
+        const input = () => ({ projectId, taskId, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(), mergeFacts });
+        await this.deps.uow.read(projectId, reader => assessHandover(reader, input()));
+        await this.deps.uow.transaction(projectId, async tx => {
+          const value = await assessHandover(tx, input());
+          if (await tx.liveUse!.getHandover(value.deliveryId)) return;
+          await tx.liveUse!.insertHandover(value);
+          recorded.push(taskId);
+        });
+      } catch (error) {
+        // Not handed over yet: the close rule said why. Anything else is a real failure, reported after the other Tasks had their turn.
+        if (!(error instanceof DomainError)) failed.push(error);
+      }
+    }
+    return { recorded, next: candidates.length === limit ? candidates.at(-1)! : null, failed };
+  }
+  /** Everything handed over and waiting for real use (DEC-073), with whether its agreed date has come. */
+  async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
+  }
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
+  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  }
+  private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    const observedAt = this.deps.clock.now(), limit = 500;
+    const found = await reader.liveUse?.waiting(limit + 1) ?? [];
+    const items = found.slice(0, limit).map(item => ({ ...item,
+      due: !!item.plan && Date.parse(item.plan.dueAt) <= Date.parse(observedAt), forYou: !!actorId && item.plan?.by === actorId }));
+    return { observedAt, items, truncated: found.length > limit };
+  }
   private readTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     return this.read(principal, projectId, async (reader) => {
       const task = required(await reader.getTask(taskId), "Task");
       const revision = required(await reader.getTaskRevision(taskId, task.currentRevisionId), "Task revision");
       const basis = revision.basisSetId ? required(await reader.getBasisSet(taskId, revision.id, revision.basisSetId), "Basis set") : null;
-      return { task, revision, basis, personalHandoff: await reader.team?.handoff(taskId) ?? null, links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
+      return { task, revision, basis, personalHandoff: await reader.team?.handoff(taskId) ?? null, assignment: await readTaskAssignment(reader, task), links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
     });
   }
   /** Which schedule occurrence created the Task (null when none); read from the occurrence row, not from revision text. */
@@ -1545,7 +1753,7 @@ export class WorkflowService {
       const holds=await reader.recovery.listProviderHolds(20);
       const items:ProviderHoldView[]=[];
       for(const hold of holds){
-        const impact=hold.state==='held'?await reader.recovery.providerHoldImpact(hold.provider):[];
+        const impact=hold.state==='held'?await reader.recovery.providerHoldImpact(hold.provider,{teamOnly:true}):[];
         items.push({...hold,impact,queuedMessages:impact.reduce((n,i)=>n+i.queuedMessages,0)});
       }
       return {items,observedAtUtc:this.deps.clock.now()};
@@ -1579,6 +1787,7 @@ export class WorkflowService {
         gate?.phase==='awaiting_acceptance'?'record_delivery_use_and_accepted_release':
         session.executionProfile?.activationState==='pending'?'dispatch_authorized_business_attempt':'normal_work';
       return {sessionId,executionProfile:session.executionProfile??null,gate,decisions,queues,nextAction,
+        resumesOnYourWords:await releasedByWords(reader,principal,session,gate),
         partial:allQueues.length>20||observedDecisions.length>20||causeUnavailable,observedAtUtc:this.deps.clock.now()};
     });
   }
@@ -1628,7 +1837,8 @@ export class WorkflowService {
     });
   }
   getTaskAssignment(principal: Principal, projectId: string, taskId: string) {
-    return this.read(principal, projectId, reader => reader.sessionAssignments?.getTaskSessionAssignment(taskId) ?? Promise.resolve(null));
+    return this.read(principal, projectId, async reader =>
+      assignmentAsRead(await reader.sessionAssignments?.getTaskSessionAssignment(taskId) ?? null, await reader.getTask(taskId)));
   }
   getAssignmentConfirmation(principal: Principal, projectId: string, taskId: string, assignmentVersion: number) {
     return this.read(principal, projectId, reader => reader.sessionAssignments?.getAssignmentConfirmation(taskId, assignmentVersion) ?? Promise.resolve(null));

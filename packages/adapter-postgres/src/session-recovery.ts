@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
-import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
+import { ownOpeners, teamSessionSql } from './own-sessions.js';
+import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
+import { CHILD_LOSS_ALERT_HOLD_MS, PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
 
@@ -12,6 +14,44 @@ const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,se
   resumeMessageId:r.resume_message_id,decisionOperationId:r.decision_operation_id,updatedAt:iso(r.updated_at),
   ...(r.blocked_since ? {blockedSince:iso(r.blocked_since)} : {}),
   failureCategory:r.failure_category??null});
+/** A Turn of this Session that ended without a completion time and is still being checked, or null. */
+export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
+  const row=(await db.query(`SELECT m.blocked_reason FROM session_message_processing p JOIN session_message m
+      ON m.project_id=p.project_id AND m.message_id=p.message_id
+    WHERE p.project_id=$1 AND p.session_id=$2 AND p.state IN ('running','unknown') ORDER BY p.started_at LIMIT 1`,
+    [projectId,sessionId])).rows[0];
+  return unsettledTurn(row?.blocked_reason);
+}
+
+/**
+ * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
+ * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
+ */
+export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
+  // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts); `child_loss_releasing` is listChildLossGates'.
+  const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
+      COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
+        AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
+        AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
+      -- Only while the system's own resume is due: once the alert wait is over (it was refused, or the runtime is not back), a person releases.
+      EXISTS(SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=g.project_id AND c.session_id=g.session_id
+        AND c.cause_id=g.cause_id AND c.version=g.version AND c.blocked_since > now() - $3::int * interval '1 millisecond') AS child_loss_releasing,
+      CASE WHEN g.cause_kind='run' AND EXISTS(SELECT 1 FROM resident_queue_claim c WHERE c.project_id=g.project_id
+            AND c.claim_id=g.claim_id AND c.released_at IS NULL)
+          AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.state<>'completed')
+          THEN 'retry_decision'
+        WHEN EXISTS(SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id
+            AND e.activation_state<>'active') THEN 'model_settings' END AS unreleasable,
+      (SELECT h.category FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
+        WHERE h.project_id=g.project_id AND s.session_id=g.session_id AND h.state='held') AS provider_hold
+    FROM session_recovery_gate g CROSS JOIN LATERAL (SELECT COALESCE((SELECT p.failure_category FROM session_message_processing p
+        WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
+      (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
+    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs])).rows[0];
+  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
+    childLossReleasing:row.child_loss_releasing,
+    unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
+}
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,
   revisionId:r.revision_id,version:r.version,previousRevisionId:r.previous_revision_id,
   model:r.model,...(r.reasoning_effort?{reasoningEffort:r.reasoning_effort}:{}),sandbox:r.sandbox,approvalPolicy:r.approval_policy,cwd:r.cwd,
@@ -332,10 +372,17 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
   async listProviderHolds(limit:number):Promise<ProviderHold[]>{
     const r=await this.client.query(`${SELECT_HOLD} WHERE h.project_id=$1
       ORDER BY (h.state='held') DESC,h.opened_at DESC LIMIT $2`,[this.projectId,Math.max(1,Math.min(limit,50))]);
-    return r.rows.map(holdOf);
+    const holds=r.rows.map(holdOf);
+    // The list is the team's: it names none of the owner's own Sessions, in the cause or in what a release resumed.
+    const own=await ownOpeners(this.client,this.projectId,holds.flatMap(h=>[h.causeSessionId,h.causeMessageId,
+      ...h.releaseSummary?.resumed??[],...(h.releaseSummary?.skipped??[]).map(x=>x.sessionId)]).filter((x):x is string=>!!x));
+    const mine=(id:string|null)=>!!id&&own.has(id);
+    return holds.map(h=>({...h,causeSessionId:mine(h.causeSessionId)?null:h.causeSessionId,causeMessageId:mine(h.causeMessageId)?null:h.causeMessageId,
+      releaseSummary:h.releaseSummary&&{resumed:h.releaseSummary.resumed.filter(id=>!mine(id)),skipped:h.releaseSummary.skipped.filter(x=>!mine(x.sessionId))}}));
   }
-  /** Sessions of the provider with their gate and queued messages: what a release would free, and what is waiting. */
-  async providerHoldImpact(provider:'codex'|'claude'):Promise<ProviderHoldImpact[]>{
+  /** Sessions of the provider with their gate and queued messages: what a release would free, and what is waiting.
+   * A release frees them all; `teamOnly` is for showing them, which leaves the owner's own out. */
+  async providerHoldImpact(provider:'codex'|'claude',{teamOnly=false}:{teamOnly?:boolean}={}):Promise<ProviderHoldImpact[]>{
     const r=await this.client.query(`SELECT s.session_id,g.phase,
         (g.phase='blocked' AND g.cause_kind='message' AND EXISTS (SELECT 1 FROM session_message_processing p
           WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
@@ -346,7 +393,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
         (SELECT count(*)::int FROM session_message m WHERE m.project_id=s.project_id AND m.target_kind='owned'
           AND m.session_id=s.session_id AND m.state='queued') AS queued
       FROM runtime_session s LEFT JOIN session_recovery_gate g ON g.project_id=s.project_id AND g.session_id=s.session_id
-      WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed'
+      WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed'${teamOnly?` AND ${teamSessionSql('s.project_id','s.session_id')}`:''}
       ORDER BY s.session_id LIMIT 200`,[this.projectId,provider]);
     return r.rows.map(row=>({sessionId:row.session_id,gatePhase:row.phase??null,blockedByQuotaFailure:!!row.blocked_by_quota,
       queuedMessages:row.queued}));
@@ -379,7 +426,9 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     const profile=await this.getCurrentExecutionProfile(sessionId);
     const permitted=gate.phase==='open'||(kind==='run'&&['retrying','reworking'].includes(gate.phase)&&gate.retryRunId===id)||
       (kind==='message'&&gate.phase==='message_pending'&&gate.resumeMessageId===id);
-    if(!permitted)throw new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup');
+    // A message saves why it waits, for people to read: the words travel beside the error.
+    if(!permitted)throw Object.assign(new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup'),
+      {held:kind==='message'?await readRecoveryHold(this.client,this.projectId,sessionId):null});
     if(profile?.activationState==='active')return;
     if(kind==='run'&&profile?.activationState==='pending'){
       const existing=await this.client.query('SELECT 1 FROM runtime_run WHERE project_id=$1 AND run_id=$2',

@@ -7,7 +7,7 @@ const requestOf = (r: QueryResultRow): DecisionRequest => ({ projectId: r.projec
   recipientSubjects: r.recipient_subjects, requesterSubject: r.requester_subject, taskId: r.task_id, subject: r.subject, question: r.question, options: r.options, readerBrief: r.reader_brief, state: r.state, answer: r.answer, answerReason: r.answer_reason,
   answeredBy: r.answered_by, answeredAt: iso(r.answered_at), withdrawnReason: r.withdrawn_reason, version: r.version, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
   sessionId: r.session_id, turnId: r.anchor_turn_id, expiresAt: iso(r.expires_at), defaultAnswer: r.default_answer, category: r.category,
-  expiredAt: iso(r.expired_at), expiryNote: r.expiry_note });
+  expiredAt: iso(r.expired_at), expiryNote: r.expiry_note, ...(r.answer_relay ? { answerRelay: r.answer_relay } : {}) });
 
 export class PgDecisionRequests implements DecisionRequestTransaction {
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}

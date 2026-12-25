@@ -1,0 +1,16 @@
+/** Where the reader is. A place is listed in the sidebar only when its page exists: add the page in Shell.tsx, then the line here. */
+export type Place = { kind: "today" } | { kind: "goals" } | { kind: "agent"; /** TeamMember.id */ id: string }
+  /** `from`: where going back leads. */
+  | { kind: "task"; id: string; from: Place }
+  /** One's own, only where the service has them: a new one being written, and one that was opened. */
+  | { kind: "new-session" } | { kind: "session"; id: string; from: Place };
+
+export const places = [
+  { kind: "today", name: "今天", icon: "today" },
+  { kind: "goals", name: "目标与任务", icon: "task" },
+  // 文档, 团队, 日程: not made yet.
+] as const;
+
+export const samePlace = (a: Place, b: Place): boolean => a.kind === b.kind && ("id" in a ? a.id : "") === ("id" in b ? b.id : "");
+/** The Task pages gone through are left at once. */
+export const cameFrom = (place: Place): Exclude<Place, { kind: "task" }> => place.kind === "task" ? cameFrom(place.from) : place;

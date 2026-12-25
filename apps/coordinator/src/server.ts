@@ -1,6 +1,11 @@
+import { faultCode } from "./fault-log.js";
+import { closeConnectionsPromptly } from "./prompt-close.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
+import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
+import { registerSceneRoutes } from "./scene/routes.js";
+import type { SceneService } from "./scene/service.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
 import { statfs } from "node:fs/promises";
@@ -36,6 +41,11 @@ import { registerAllocationRelationRoutes } from "./allocation-relations/routes.
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
+import { registerSeatRoutes } from "./seats/routes.js";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
+import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
+import type { OwnSessionService } from "./own-sessions/service.js";
+import type { SeatService } from "./seats/service.js";
 import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
 import { registerConnectorRouteReads, type ConnectorRouteReader, type ConnectorDeliveryReader,
@@ -64,13 +74,23 @@ import type { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
+import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
+import { registerGroupAddRoutes } from "./group-add/routes.js";
+import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
+import { attachTerminalUpgrades, registerTerminalRoutes } from "./terminal/routes.js";
+import { recordSeatSender, registerTaskOriginRoutes } from "./group-harness/origin-routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
+import { registerGoalMapRoutes } from "./goal-map/routes.js";
+import { registerCapabilityRoutes } from "./capability-trial/routes.js";
+import type { CapabilityTrialService } from "./capability-trial/service.js";
 import type { Pool } from "pg";
 import { registerEvaluationRoutes, type ReadEvaluationPacket } from "./evaluation/routes.js";
 import { OrchestrationError } from "@evoloop/core/orchestration";
 import { registerOrchestrationDisabledRoutes, registerOrchestrationRoutes, registerPlanningSourcesRoute, registerWorkStatusRoute,
   type WorkStatusesReader, type OrchestrationRouteOptions,
   type PlanningSourcesReader } from "./orchestration/routes.js";
+import { registerOwnSessionGate } from "./own-sessions/gate.js";
 import { authorizeWorkerRequest, type WorkerGuardFacts } from "./workers/guard.js";
 import type { WorkerIdentity } from "./workers/types.js";
 import { registerOrdinaryRunSubmissionRoutes, type OrdinaryRunSubmissionRoutes } from "./ordinary-run-submission/routes.js";
@@ -146,8 +166,11 @@ export async function buildServer(options: {
   /** Who sent a message, as the receiving Session is told: the page shows the same class (Task bedd0ef3). */
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
+  seats?: SeatService;
+  ownSessions?: OwnSessionService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
+  scene?: SceneService;
   /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
   pagesOrigin?: string | null;
   connectorRoutes?: ConnectorRouteReader;
@@ -218,8 +241,12 @@ export async function buildServer(options: {
   workIndex?: LeaderWorkIndexReader;
   /** The work board and the scheduling event stream (DEC-045 Q2). */
   workBoard?: Omit<WorkBoardRouteDeps, "service">;
+  /** The project event stream the desktop client connects to (DEC-076). */
+  projectEvents?: Omit<ProjectEventRouteDeps, "service">;
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
   leaderRecipientAlert?: (projectId: string) => Promise<import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null>;
+  /** Writes the service log line of a 503 RESULT_UNCONFIRMED (default: the error log). */
+  faultLine?(line: string): void;
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
   /** Where each repeated-cause attention item went (delivered, blocked with its reason, skipped for lack of a requirements Session). */
   sessionAttention?: (projectId: string, visibility?: SessionStallVisibility) => Promise<unknown>;
@@ -242,11 +269,35 @@ export async function buildServer(options: {
   decisionRequestsWaitingAt?: (projectId: string, principal: Principal, query: DecisionRequestsWaitingQuery) => Promise<DecisionRequestsWaitingAt | null>;
   /** Called after a command was applied, so a background loop can act on it now instead of at its next poll. Must not throw. */
   onCommandApplied?: (command: Command, principal: Principal) => void;
+  /**
+   * Called after a command was applied, before the answer: records the caller's Session for a sent message and the origin of a created task
+   * (docs/architecture/group-assistant-harness.md §5.7). A failure is logged and never fails the command.
+   */
+  recordCommandOrigin?: (command: Command, principal: Principal, headers: import("node:http").IncomingHttpHeaders) => Promise<void>;
+  /** The task-origin read and set routes (§5.7). */
+  taskOrigins?: (projectId: string) => import("./group-harness/origin-routes.js").TaskOriginStore;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
+  /** 群助手, adding a group in a few lines (group-add/routes.ts). */
+  groupAdd?: Omit<import("./group-add/routes.js").GroupAddDeps, "service">;
   taskAttentionPool?: Pool;
+  /** 群助手 harness reads (problem cards and the later blocks). */
+  groupHarnessPool?: Pool;
+  /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
+  groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
+  /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
+  groupNotices?: { store(projectId: string): import("./group-notices/routes.js").GroupNoticeRouteStore; retry: import("./group-notices/routes.js").GroupNoticeRetry };
+  /** The owner's terminals and the preview tunnel (terminal/routes.ts): REST here, the WebSocket upgrades on the same server. */
+  terminals?: import("./terminal/routes.js").TerminalRouteDeps;
+  /** The send gate's mode per project (observe unless the enabled groupHarness entry says enforce). */
+  groupHarnessSendGate?: SendGateModeOf;
+  /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
+  groupHarnessGateSettings?: GateSettingsOf;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
+  goalMapPool?: Pool;
+  /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
+  capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
   workers?: { authenticate(header: string | undefined): Promise<WorkerIdentity | null>; facts(identity: WorkerIdentity): WorkerGuardFacts };
   ordinarySubmissions?: OrdinaryRunSubmissionRoutes;
@@ -258,6 +309,7 @@ export async function buildServer(options: {
 }) {
   const credentials = authConfigSchema.parse(options.credentials);
   const app = Fastify({ logger: false, bodyLimit: 128 * 1024 });
+  closeConnectionsPromptly(app);
   app.decorateRequest("principal", null);
   app.decorateRequest("workerIdentity", null);
   app.addHook("onRequest", async (request, reply) => {
@@ -295,6 +347,10 @@ export async function buildServer(options: {
       return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
     }
   });
+  // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
+  // Workers are held to their own Sessions by their routes.
+  const ownSessions = options.ownSessions;
+  if (ownSessions) registerOwnSessionGate(app, (projectId, ids, actorId) => ownSessions.hidden(projectId, ids, actorId));
   // Body-aware scope authorization applies to every worker API request, including plugin routes.
   app.addHook("preValidation", async (request, reply) => {
     if (request.workerIdentity && (!options.workers || !await authorizeWorkerRequest(request.workerIdentity,
@@ -303,6 +359,10 @@ export async function buildServer(options: {
   });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
+      // Routes whose input errors reach people mark the error: their messages are complete sentences already.
+      if ((error as { plain?: boolean }).plain) return reply.code(400).send({ code: "INVALID_INPUT",
+        message: `${[...new Set(error.issues.map(x => x.message))].slice(0, 10).join("；")}。`,
+        issues: error.issues.map(x => ({ path: x.path, code: x.code, message: x.message })) });
       // The field's own message carries the accepted form and an example (e.g. executeAtUtc); without it the caller cannot fix the input.
       const first = error.issues.slice(0, 10).map(x => `${x.path.join(".") || "(根)"}：${x.message}`).join("；");
       return reply.code(400).send({ code: "INVALID_INPUT", message: `输入不符合当前接口合同。${first}`,
@@ -315,6 +375,9 @@ export async function buildServer(options: {
       if (error.statusCode === 400) return reply.code(400).send({ code: "INVALID_INPUT", message: "请求格式不合法。" });
     }
     // A failed connection/response is not proof that the database commit failed.
+    // The caller only gets requestId, so the original code has to be findable by it. The route is its pattern: no IDs, query, body or parameters.
+    // A request ID starts over with every service start; the time tells two of them apart.
+    (options.faultLine ?? (line => console.error(line)))(`Request unconfirmed: requestId=${request.id} code=${faultCode(error)} route=${request.method} ${request.routeOptions.url ?? "unmatched"} at=${new Date().toISOString()}`);
     return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
   });
   const who = (p: Principal | null) => { if (!p) throw new DomainError("FORBIDDEN", "未认证"); return p; };
@@ -435,6 +498,9 @@ export async function buildServer(options: {
         }
       }
       if (command.type === "runtime.session.reserve") {
+        // Only the service makes an own Session (own-sessions/service.ts); its authorizations are not for others to use.
+        if (isOwnSessionScope(command.authorizationScope))
+          throw new DomainError("FORBIDDEN", "自己开的会话只能从“你的会话”里开。");
         const dynamic = await options.isDynamicSession?.(command.projectId,command.sessionId);
         if (!dynamic && !command.model)
           throw new DomainError("MODEL_SELECTION_REQUIRED","新建会话必须指定此环境明确授权的精确模型 slug。先用 models --project 查询；若无可选模型，请在 runtime.grants 的 model 或 models 中配置授权。");
@@ -510,6 +576,10 @@ export async function buildServer(options: {
       ? await options.manualStop!.execute(who(request.principal),command)
       : await options.service.execute(who(request.principal), command, bypassedStaffingChecks, undefined, undefined, true);
     if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
+    if (result.status === "applied" && options.recordCommandOrigin) {
+      try { await options.recordCommandOrigin(command, who(request.principal), request.headers); }
+      catch (error) { request.log.warn({ code: "TASK_ORIGIN_NOT_RECORDED", err: error instanceof Error ? error.message.slice(0, 200) : String(error) }, "origin not recorded"); }
+    }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
@@ -558,13 +628,21 @@ export async function buildServer(options: {
     await options.service.getProject(principal, p.projectId);
     const decisions = await options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
     // A Turn waiting on a question is blocked until it is answered; answering uses session.input.reply, as on the Session's own page.
-    const waiting = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    const asked = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
+    const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
+    const waiting = asked.filter(item => !others.has(item.sessionId));
     const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
       return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
     }
     return withQuestions;
+  });
+  // Everything handed over and waiting for real use (DEC-073): one read for "what should be used by now".
+  app.get("/api/projects/:projectId/live-use", async request => {
+    const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
+    return options.service.liveUseWaiting(who(request.principal), projectId);
   });
   if (options.decisionRequestsWaitingAt) app.get("/api/projects/:projectId/decision-requests/waiting-at", async request => {
     const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
@@ -796,7 +874,9 @@ export async function buildServer(options: {
   });
   app.get("/api/projects/:projectId/runtime/sessions", async request => {
     const projectId = params(request.params).projectId!;
-    const sessions = await options.service.listRuntimeSessions(who(request.principal), projectId);
+    // The owner's own Sessions are listed by the own-sessions routes, not among the team's.
+    const sessions = (await options.service.listRuntimeSessions(who(request.principal), projectId))
+      .filter(session => !isOwnSessionScope(session.authorizationScope));
     return withSessionDispatch(options.sessionUsability, projectId, sessions, session => session.id, (session, judged) => ({ ...session, ...judged }));
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id", async request => {
@@ -810,12 +890,20 @@ export async function buildServer(options: {
     if (!options.usage) throw new DomainError("USAGE_UNAVAILABLE", "Usage accounting is unavailable");
     const config = await options.usageBudget?.() ?? null;
     const contextConfig = await options.contextBudget?.() ?? null;
-    return options.usage.overview(who(request.principal), p.projectId!, query.from, query.to,
+    const principal = who(request.principal);
+    const overview = await options.usage.overview(principal, p.projectId!, query.from, query.to,
       config?.timeZone ?? "UTC", config, contextConfig);
+    // Somebody else's own Session is counted in the totals above, and not listed.
+    const hidden = new Set(await ownSessions?.hidden(p.projectId!, overview.sessions.map(session => session.sessionId), principal.actorId));
+    return hidden.size ? { ...overview, sessions: overview.sessions.filter(session => !hidden.has(session.sessionId)) } : overview;
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id/recovery", async request => {
-    const p=params(request.params);
-    return options.service.getSessionRecovery(who(request.principal),p.projectId!,p.id!);
+    const p=params(request.params), principal=who(request.principal);
+    const view=await options.service.getSessionRecovery(principal,p.projectId!,p.id!);
+    // Whether this reader's interrupt would be taken: the check the command itself passes. A client offers no stop to who would be refused.
+    // The reading itself never fails for it: what could not be told is left unsaid.
+    const mayInterrupt=await messageRecoverySession(principal,p.projectId!,p.id!,true).then(()=>true,error=>error instanceof DomainError?false:undefined);
+    return mayInterrupt===undefined?view:{...view,mayInterrupt};
   });
   app.post("/api/projects/:projectId/runtime/sessions/:id/compactions", async request => {
     const p=z.strictObject({projectId:z.uuid(),id:z.uuid()}).parse(request.params);
@@ -873,7 +961,12 @@ export async function buildServer(options: {
     ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
+  if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
+    ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
+    : undefined);
+  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
+  if (options.scene) registerSceneRoutes(app, options.scene);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
     options.canActivateConnectorRoute, options.connectorBlockage);
@@ -1111,13 +1204,21 @@ export async function buildServer(options: {
   if (options.collaboration) registerCollaborationRoutes(app, { ...options.collaboration, workflow: options.service });
   await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead);
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
+  if (options.projectEvents) registerProjectEventRoutes(app, { service: options.service, ...options.projectEvents });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
   if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
     options.workIndex, options.acceptanceRelayCredentials, options.acceptanceQueue);
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
+  if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
+  if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
+  if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
+  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
+  if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
+  if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);
+  if (options.capabilityTrials !== undefined) registerCapabilityRoutes(app, options.capabilityTrials);
   registerEvaluationRoutes(app, options.service, options.readEvaluationPacket);
   registerProjectConfigurationRoutes(app, options.service, options.projectConfiguration);
   if (options.knowledge) registerKnowledgeRoutes(app, { workflow: options.service, ...options.knowledge });
@@ -1168,6 +1269,11 @@ export async function buildServer(options: {
         return reply.code(200).header("Content-Type", "text/javascript; charset=utf-8").header("Cache-Control", "no-store").send(staleChunkModule);
       return notFound(request, reply);
     });
+  }
+  if (options.terminals) {
+    registerTerminalRoutes(app, options.terminals);
+    const detach = attachTerminalUpgrades(app.server, options.terminals);
+    app.addHook("onClose", async () => { detach(); });
   }
   return app;
 }

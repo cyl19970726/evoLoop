@@ -1,6 +1,6 @@
 import type { StageProjection, StageProjectionStage, StageProjectionTasks } from "@evoloop/contracts/stage-projection";
 import type { StatusTone } from "@evoloop/ui";
-import { dayNumber, milestoneName } from "./milestonePresentation";
+import { dayNumber, milestoneName, withoutCancelled } from "./milestonePresentation";
 import { isCurrent, statusTone } from "./stagesPresentation";
 
 export type ProgressGroup = "achieved" | "review" | "working" | "other";
@@ -55,7 +55,8 @@ const order: Record<ProgressGroup, number> = { working: 0, review: 1, other: 2, 
 /** A reading view of the stored projection. This neither writes nor reassigns a milestone's status or current id. */
 export function journeyMilestones(projection: StageProjection, deliverables: ReadonlyMap<string, string>): JourneyMilestone[] {
   const today = dayNumber(projection.today);
-  return projection.stages.map(stage => {
+  return projection.stages.map(read => {
+    const stage = withoutCancelled(read);
     const counts = taskCounts(stage.tasks);
     const group = progressGroup(stage, counts?.allClosed ?? false);
     const due = dayNumber(stage.dueOn);

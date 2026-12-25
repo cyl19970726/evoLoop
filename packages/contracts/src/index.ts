@@ -39,6 +39,8 @@ export type { UsageTotals, UsageDay, SessionUsage, UsageBudget, UsageOverview, U
 export type { ContextPressureState, ContextBudgetConfig, ContextObservation, ContextPressure, ContextHandoffSummaryInput } from "./context-budget.js";
 export * from "./stage-projection.js";
 import { acceptancePurposes } from "./task-opinion.js";
+import { capabilityNeedsSchema } from "./capabilities.js";
+import { acceptanceItemsSchema, liveUseCommands, liveUsePlanSchema, notPassSchema, taskSizeSchema } from "./live-use.js";
 export { type AcceptancePurpose, taskOpinionPrompt, taskOpinionReason, taskOpinionHandoff, type TaskReaderState } from "./task-opinion.js";
 export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, ConditionResult, ConditionReview, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
 export type { DiscussionRecord, DiscussionEvent, DiscussionTarget, DiscussionStatus } from "./discussions.js";
@@ -47,7 +49,7 @@ export type { ResidentQueue, ResidentQueueEntry, QueueClaim, QueueAttempt } from
 export const idSchema = z.uuid();
 const text = z.string().trim().min(1).max(4000);
 const declaredConsumer = text.optional().describe("Exact-match declared consumer identifier. For an Agent, use the actual principal.actorId that will personally sign the observation; do not use a roleId, display name, or explanation. Put explanation in evidence or reason.");
-export const completionBoundarySchema = z.enum(["delivered", "merged"]);
+export const completionBoundarySchema = z.enum(["delivered", "merged", "used"]);
 const completionBoundary = completionBoundarySchema.optional();
 const acceptanceTargetValues = ["human", "leader", "business_session", "named_agent"] as const;
 /**
@@ -59,7 +61,7 @@ const acceptanceTargetInput = ["human", "leader", "business_session", "named_age
 const acceptanceTargetText = "谁验收：human 指定真人本人使用（须写 consumer）；leader、business_session、named_agent 或不写是不同于作者的智能体使用；decision 只用于认知职责的研究任务，由负责者记录决定后关闭，不经验收";
 const acceptanceTarget = z.enum(acceptanceTargetInput).optional().describe(acceptanceTargetText);
 /** On update, null clears the declared target: like a create that names none, an Agent other than the author accepts. */
-const acceptanceTargetUpdate = z.enum(acceptanceTargetInput).nullable().optional().describe(acceptanceTargetText + "；null 清除声明的对象，等同新建时不写（不同于作者的智能体使用）；省略则不变");
+const acceptanceTargetUpdate = z.enum(acceptanceTargetInput).nullable().optional().describe(acceptanceTargetText + "；null 清除，等同不写；省略则不变");
 const acceptancePrecondition = acceptancePreconditionSchema.nullable().optional();
 const title = z.string().trim().min(1).max(240);
 const version = z.number().int().positive();
@@ -78,6 +80,11 @@ export interface TaskMethodInfo { name: string; title: string; maturity: "trial"
 export const documentKindSchema = z.enum(["task", "issue", "spec", "discussion", "report", "organization_review", "brief"]);
 export const documentStatusSchema = z.enum(["draft", "published", "archived"]);
 export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: idSchema.optional() });
+/** What `task.create` and `task.update` take in the same form. */
+const taskFields = { title, content: z.string().min(1).max(65536), acceptance: text.optional(), taskSize: taskSizeSchema.optional(), completionBoundary, owner: text,
+  kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"),
+  method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(),
+  documentIds: z.array(idSchema).max(20).optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional() };
 // Only the implemented command surface is exported; a missing integration is not a no-op command.
 export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("project.create"), title }),
@@ -89,14 +96,15 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("document.publish"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.archive"), documentId: idSchema, expectedVersion: version, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.restore"), documentId: idSchema, expectedVersion: version, reason: text }),
-  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional().describe("归属的阶段；不属于任何阶段时省略或写 null，并写 noStageReason"), noStageReason: text.optional().describe("不属于任何阶段的原因；与 stageId 二选一"), consumer: declaredConsumer, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), acceptancePrecondition, completionBoundary, evidence: text.optional(), stopCondition: text.optional(), timing: taskTimingSchema.optional() }),
-  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, expectedVersion: version, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
+  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, ...taskFields, acceptanceItems: acceptanceItemsSchema.optional(), notPass: notPassSchema.optional(), needs: capabilityNeedsSchema.optional(), liveUsePlan: liveUsePlanSchema.optional(), stageId: idSchema.nullable().optional().describe("归属的阶段；省略或 null 表示不属于阶段，须写 noStageReason"), noStageReason: text.optional().describe("不属于任何阶段的原因；与 stageId 二选一"), consumer: declaredConsumer, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), timing: taskTimingSchema.optional() }),
+  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, ...taskFields, expectedVersion: version, acceptanceItems: acceptanceItemsSchema.nullable().optional(), notPass: notPassSchema.nullable().optional(), needs: capabilityNeedsSchema.nullable().optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
     basis: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema })).max(19).optional(),
     retentions: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema,
       observedAdoptedRevisionId: idSchema, reason: text })).max(19).optional() }),
   z.strictObject({ ...common, type: z.literal("task.stage.set"), taskId: idSchema, stageId: idSchema.nullable().optional().describe("归属的阶段；null 表示不属于阶段，须写 noStageReason"), noStageReason: text.optional().describe("stageId 为 null 时的原因"), reason: text }),
   z.strictObject({ ...common, type: z.literal("task.reviewBasis"), taskId: idSchema, expectedVersion: version, impactId: idSchema, decision: z.enum(["adopt", "retain"]), reason: text, acceptance: text.optional() }),
   ...workflowCommands,
+  ...liveUseCommands,
   ...runtimeCommands,
   ...roleCommands,
   ...teamCommands,
@@ -259,10 +267,11 @@ export interface DocumentTaskReference extends Pick<Task, "projectId" | "id" | "
   /** content/link/basis: the Task's own text, a link, a fixed basis. delivery: a Delivery of the Task names this Document as its artifact. origin: the Document was created by this Task's Run. */
   relations: Array<"content" | "link" | "basis" | "delivery" | "origin">;
 }
-export interface TaskDetail { personalHandoff?: import("./team.js").Handoff | null; task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
+export interface TaskDetail { personalHandoff?: import("./team.js").Handoff | null; assignment?: import("./session-assignments.js").TaskSessionAssignment | null; task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
 export interface DocumentDetail { document: Document; current: DocumentRevision; adopted: DocumentRevision | null }
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;
 
 export * from "./host-disk-space.js";
+export type { TaskSize, AcceptanceItem, LiveUsePlan, LiveUseResult, LiveUseCommand, LiveUseStore, TaskHandover, LiveUseRecord, TaskLiveUseView, LiveUseRejectionCode, LiveUseWaiting, LiveUseWaitingView } from "./live-use.js";
 
 export { pullRequestBinding, pullRequestUrl } from "./pull-request.js";

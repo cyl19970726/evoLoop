@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { checkOf, innerCommand } from "../src/scene/checks.js";
+import { listServices, nameOf } from "../src/scene/processes.js";
+
+test("a check is known by the program or script it runs, not by a word somewhere in the line", () => {
+  for (const command of ["npm test", "npm run typecheck", "pnpm -s lint", "yarn build", "npx vitest run", "CI=1 npm test -- login", "cd web && npm test", "(cd web && npm test)", "make check", "cargo build --release",
+    "go test ./...", "python -m pytest -q", "node --test a.mjs", "./scripts/check.sh", "npm run lint && npm test > out.log 2>&1", "uv run pytest", "bundle exec rake test", "pnpm exec eslint .", "npm test 2>&1", "eslint .", "bash scripts/build.sh", "bash -e scripts/test.sh", "node test.js -p 3"])
+    assert.equal(checkOf(command, 0)?.passed, true, command);
+  for (const command of ["git checkout main", "cat login.test.ts", "rg 'npm test' docs", "test -f a", "[ -f build ]", "ls build", "npm install", "echo test", "git commit -m 'fix the build; npm test'", "rm -rf build", "node server.js"])
+    assert.equal(checkOf(command, 0), null, command);
+});
+test("the exit code counts only where it is the check's own", () => {
+  assert.deepEqual(["npm test", "cd web && npm test", "npm run build && npm test", "set -o pipefail; npm test | tail -5"].map(c => checkOf(c, 1)?.passed), [false, false, false, false]);
+  for (const command of ["npm test | tail -20", "npm test 2>&1 | grep fail", "npm test || true", "npm test; echo done", "npm test &", "npm test\necho done", "npm test |& tee out"])
+    for (const exit of [0, 1]) assert.equal(checkOf(command, exit)?.passed, null, command);
+  assert.equal(checkOf("git pull && npm test", 1)?.passed, null, "it may never have run");
+});
+const patch = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.md\n+it's done; run `npm test` | then \"this\n+npm test\n*** End Patch\nPATCH\n";
+test("a check in a long command has its own name, and its own result only where the exit code is its", () => {
+  const told = (command: string) => [0, 1].map(exit => { const found = checkOf(command, exit); return found && [found.name, found.passed]; });
+  const own = (name: string) => [[name, true], [name, false]], unsure = (name: string) => [[name, null], [name, null]], ended = (name: string) => [[name, true], [name, null]];
+  for (const [command, wanted] of [
+    [`${patch}npm test`, own("npm test")], [`cd web\n${patch}\n\nnpm test 2>&1\n`, own("npm test")], [`git status && npm test`, ended("npm test")], [`cd web && npm test`, own("npm test")],
+    [patch.replace("'PATCH'", "'PATCH' && npm test"), ended("npm test")], [patch.replace("<<'PATCH'", "<<-PATCH &&").replace("\nPATCH\n", "\n\tPATCH\n") + "npm test", ended("npm test")],
+    ["npm test; echo ok", unsure("npm test")], ["npm test | tail", unsure("npm test")], [`npm test && ${patch}`, unsure("npm test")], [`${patch}npm test\ngit status`, unsure("npm test")],
+    // Nothing in a text is a command.
+    [patch, [null, null]], [`cat > a.sh <<EOF\nnpm test\nEOF`, [null, null]], [`cat <<A <<'B'\nnpm test\nA\nnpm test\nB\ngit status`, [null, null]], [`echo 'a\nnpm test'`, [null, null]], ["git status # npm test", [null, null]],
+    [`git commit -m "$(cat <<'EOF'\nit's "fixed\nnpm test\nEOF\n)"`, [null, null]], ["echo $(git pull; npm test)", [null, null]], ["echo `git pull; npm test`", [null, null]], ["node -e 'test()'", [null, null]], ["cat <<< x\nnpm test", own("npm test")],
+    ["git status # it's fine\nnpm test # again; or not", own("npm test")],
+    // Several checks, each of which had to pass, are named together: any of them may be the one that failed.
+    ["npm run lint && npm test", own("npm run lint && npm test")], ["npm run lint && cd web && npm test > out.log 2>&1", own("npm run lint && npm test")], ["npm run lint; npm test", own("npm test")], ["npm run lint && git pull && npm test", ended("npm test")],
+    // It may never have run, or something before it may have ended the line.
+    ["git pull || npm test", [["npm test", null], ["npm test", false]]], ["git pull || npm run lint && npm test", ended("npm test")], ["git pull || exit 0; npm test", unsure("npm test")], ["git pull || exit 1\nnpm test", ended("npm test")],
+    ["set -e\ngit pull\nnpm test", ended("npm test")], ["set -euo pipefail\ncd web\nnpm test", own("npm test")], ["git pull && (cd web; npm test)", ended("npm test")], ["git pull || (cd web; npm test)", unsure("npm test")],
+    ["npm test 'and more", unsure("npm test 'and more")], ["if true; then\nnpm test\nfi", unsure("npm test")],
+    ["CI=1 npm test -- 'a b' >out.log", own("npm test -- 'a b'")], ["time npx vitest run", own("npx vitest run")], ["npm test>out.log", own("npm test")], ["sh -c 'npm test; echo ok'", [null, null]], ["bash -lc 'npm test; echo ok' && git status", [null, null]], ["npm test <<A -- x\ny\nA", own("npm test -- x")],
+  ] as const) assert.deepEqual(told(command), wanted, command);
+});
+test("a check that may never have run, or whose result something else may have turned round, is not said to have passed", () => {
+  const told = (command: string) => [0, 1].map(exit => { const found = checkOf(command, exit); return found && [found.name, found.passed]; });
+  const own = [["npm test", true], ["npm test", false]], unsure = [["npm test", null], ["npm test", null]], ended = [["npm test", true], ["npm test", null]], none = [null, null];
+  for (const [command, wanted] of [
+    // A line that goes on in the next one.
+    ["cd web && \\\n  npm test", own], ["cd web &&\\\nnpm test", own], ["git pull && \\\n  npm test", ended], ["npm \\\n  test", own], ["\\\nnpm te\\\nst", own], ["git pull &\\\n& npm test", unsure],
+    ["npm run lint && \\\n  npm test", [["npm run lint && npm test", true], ["npm run lint && npm test", false]]],
+    // Turned round, or ended before it.
+    ["! npm test", unsure], ["! (cd web; npm test)", unsure], ["!(cd web; npm test)", unsure], ["case $x in a) exit 0;; esac\nnpm test", unsure], ["eval 'exit 0'\nnpm test", unsure], ["trap 'exit 0' EXIT; npm test", unsure],
+    ["exec git pull\nnpm test", unsure], ["exec > out.log 2>&1\nnpm test", own], ["exec npm test", own], ["exec npm run lint; npm test", unsure], ["pnpm exec tsc && npm test", ended], ["case $x in a) ls;; b) exec ls;; esac\nnpm test", unsure], ["git pull || return\nnpm test", unsure], ["git pull || exit 256\nnpm test", unsure], ["[ ! -d web ] && npm test", ended],
+    // pipefail
+    ["set -o pipefail; npm test | tail", own], ["set -euo pipefail\ncd web\nnpm test | tail", own], ["cd web && set -o pipefail && npm test | tail", own], ["set -o pipefail; npm test | grep fail", ended], ["set -o pipefail\nset +o pipefail\nnpm test | tail", unsure],
+    ["(set -o pipefail); npm test | tail", unsure], ["false && set -o pipefail; npm test | tail", unsure], ["if false; then\nset -o pipefail\nfi\nnpm test | tail", unsure], ["set -- pipefail; npm test | tail", unsure], ["(set -o pipefail; git pull | npm test)", ended],
+    // A function is only told, a list only kept, and zsh has more ways to leave a command behind.
+    ["t() (\nnpm test\n)", unsure], ["function t {\nnpm test\n}", unsure], ["t () { npm test; }", none], ["args=(npm test)", none], ["args+=(\nnpm test\n)", none], ["npm test &|", unsure], ["npm test &!", unsure],
+    ["{ npm test; }", unsure], ["if npm test; then echo ok; fi", unsure], ["for i in 1 2; do npm test; done", unsure], ["[[ $x =~ ^(a|b)$ ]] && npm test", ended], ["echo $'it\\'s' && npm test", ended],
+  ] as const) assert.deepEqual(told(command), wanted, command);
+});
+test("a command of any length and depth is read soon, or not at all", () => {
+  const deep = `echo ${'"$('.repeat(5_000)}x${')"'.repeat(5_000)}`, began = Date.now();
+  assert.equal(checkOf(`${"uv run ".repeat(20_000)}pytest`, 0), null); assert.equal(checkOf("uv run uv run pytest", 0)?.passed, true);
+  assert.notEqual(checkOf(`${deep}; npm test`, 0)?.passed, true); assert.equal(checkOf(`${"npm test && ".repeat(20_000)}npm test`, 0)?.passed ?? null, null);
+  for (const text of ["(", "<<", "$(", "'", "\\\n", "npx ", "a=", "<<A\n", "\"`"]) checkOf(`${text.repeat(100_000)} npm test`, 0);
+  for (const text of ["'a'", "\\a", "a", "'a"]) innerCommand(`zsh -lc '${text.repeat(300_000)}' `);
+  assert.ok(Date.now() - began < 5_000);
+});
+test("the command inside a login shell", () => {
+  assert.equal(innerCommand("/bin/zsh -lc 'npm test -- '\\''a b'\\'''"), "npm test -- 'a b'");
+  assert.equal(innerCommand('bash -lc "echo \\"$HOME\\" && npm test"'), 'echo "$HOME" && npm test');
+  assert.equal(innerCommand("npm test"), "npm test");
+  assert.equal(innerCommand(`/bin/zsh -lc "cat <<'A'\n"'$x\nA\nnpm test'`), "cat <<'A'\n$x\nA\nnpm test", "quoted in pieces");
+  assert.equal(innerCommand("sh -c 'npm test' | tail"), "sh -c 'npm test' | tail");
+});
+test("a service's name says what runs, never its arguments", () => {
+  assert.deepEqual(["node /a/node_modules/.bin/vite --token abc", "/usr/bin/python3 -m http.server 80", "node server.js KEY=1", "/opt/x/postgres -D /d"].map(nameOf), ["vite", "http.server", "server", "postgres"]);
+});
+test("only what listens from inside this working tree is its own", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "scene-ports-"))), children: ReturnType<typeof spawn>[] = [];
+  t.after(() => { for (const child of children) child.kill("SIGKILL"); rmSync(root, { recursive: true, force: true }); });
+  for (const dir of ["wt/web", "wt-2", "wt/inner/.git"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, "serve.mjs"), "import{createServer}from'node:http';const s=createServer();s.listen(0,'127.0.0.1',()=>console.log(s.address().port));");
+  // Through a shell that goes away at once, as an engine's command does: the service's parent is then nobody it knows.
+  const serve = async (cwd: string, direct = false, script = "serve.mjs") => {
+    const child = direct ? spawn(process.execPath, [join(root, script)], { cwd, stdio: ["ignore", "pipe", "ignore"] }) : spawn("/bin/sh", ["-c", `"${process.execPath}" "${join(root, script)}" & wait`], { cwd, stdio: ["ignore", "pipe", "ignore"], detached: true });
+    if (!direct) t.after(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } });
+    children.push(child); return Number(String((await once(child.stdout!, "data"))[0]));
+  };
+  const [own] = await Promise.all([serve(join(root, "wt/web")), serve(join(root, "wt-2")), serve(join(root, "wt/inner")), serve(join(root, "wt"), true)]);
+  const found = await listServices(join(root, "wt"));
+  if (!found) return t.skip("no lsof here");
+  assert.deepEqual(found.map(s => [s.port, s.name, s.by]), [[own, "serve", "session"]]);
+  assert.ok(Math.abs(Date.now() - Date.parse(found[0]!.since)) < 60_000);
+  // As a service without LANG sees it: the directory's name must come back as it is, not as \xe5….
+  const saved = ["LANG", "LC_ALL", "LC_CTYPE"].map(name => [name, process.env[name]] as const); for (const [name] of saved) delete process.env[name];
+  t.after(() => { for (const [name, value] of saved) if (value !== undefined) process.env[name] = value; });
+  mkdirSync(join(root, "工作 树/网页"), { recursive: true }); writeFileSync(join(root, "预览.mjs"), readFileSync(join(root, "serve.mjs")));
+  const port = await serve(join(root, "工作 树/网页"), false, "预览.mjs");
+  assert.deepEqual((await listServices(join(root, "工作 树")))!.map(s => [s.port, s.name]), [[port, "预览"]]);
+});

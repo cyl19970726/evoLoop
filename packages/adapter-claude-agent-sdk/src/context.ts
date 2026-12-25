@@ -15,6 +15,21 @@ export interface TurnContext {
   /** The plan's skills as the CLI names them (`<plugin>:<skill>`); null when no plan was supplied. */
   allowedSkills: string[] | null;
   instructions: { file: "AGENTS.md" | "CLAUDE.md"; contentHash: string; truncated: boolean; text: string } | null;
+  /** The Session's own instructions for this Turn (ClaudeAgentSdkAdapterOptions.sessionInstructions); null when it has none. */
+  sessionInstructions?: string | null;
+}
+
+/**
+ * The system prompt option of a Turn, never recorded as a snapshot. Explicit mode appends the project instructions and then the
+ * Session's own to Claude Code's prompt. Project mode leaves the SDK's own default, an empty custom prompt, and only puts the
+ * Session's instructions in it: the prompt the model gets is otherwise the same as without them.
+ */
+export function systemPromptOf(context: Pick<TurnContext, "instructions" | "sessionInstructions">):
+  { systemPrompt?: { type: "preset"; preset: "claude_code"; append: string; snapshot: false } | { type: "custom"; prompt: string; snapshot: false } } {
+  if (context.instructions) return { systemPrompt: { type: "preset", preset: "claude_code", snapshot: false,
+    append: context.sessionInstructions ? `${context.instructions.text}\n\n${context.sessionInstructions}` : context.instructions.text } };
+  if (!context.sessionInstructions) return {};
+  return { systemPrompt: { type: "custom", prompt: context.sessionInstructions, snapshot: false } };
 }
 
 /** Bounded so one oversized instruction file cannot crowd out the Turn; the rest is reported as truncated. */

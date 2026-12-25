@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type BasisSet, type Command, type EvaluationFixedRef, type Principal, type RuntimeRunRecord,
   type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
-import type { ProviderProbeResult, RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
+import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ProviderProbeResult, RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { BlobStore } from "@evoloop/contracts/sources";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -89,7 +89,13 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   allowedReasoningEfforts?(binding:RuntimeBinding):readonly string[]|null;
   /** One smallest request to the provider, outside every Session (automatic recovery of a spent quota). */
   probeModel?(spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult>;
+  /** The engine version Turns run on. */
+  engineVersion?():Promise<string>;
+  /** One whole Turn outside every Session, to try what the engine can do. */
+  trialTurn?(spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult>;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
+  /** Writes a new native conversation so that it is still there after a restart, before any Turn. */
+  persistThread?(binding:RuntimeBinding):Promise<void>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
   inspectExecutionProfileActivation?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null>;
@@ -246,6 +252,15 @@ export class RuntimeRunner {
   async probeModelFor(provider:RuntimeProvider,spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult|null>{
     const native=runtimeForProvider(this.runtime,provider);
     return native?.probeModel ? native.probeModel(spec) : null;
+  }
+  /** The version one driven runtime runs on; null when this coordinator does not drive it or it cannot be tried. */
+  async engineVersionFor(provider:RuntimeProvider):Promise<string|null>{
+    const native=runtimeForProvider(this.runtime,provider);
+    return native?.trialTurn && native.engineVersion ? native.engineVersion() : null;
+  }
+  async trialTurnFor(provider:RuntimeProvider,spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult|null>{
+    const native=runtimeForProvider(this.runtime,provider);
+    return native?.trialTurn ? native.trialTurn(spec) : null;
   }
   /** One driven runtime's own skill, plugin and MCP lists for a directory; null when it cannot list them. */
   async listCapabilitiesFor(provider:RuntimeProvider, cwd:string):Promise<RuntimeCapabilityListing|null>{
@@ -849,6 +864,8 @@ export class RuntimeRunner {
     await this.deps.trusted.beginSessionCreate(session.projectId, session.id);
     try {
       const binding = await this.runtime.create(specOf(session));
+      // Before the Session counts as usable: words said into one that no restart can read back stay queued for ever.
+      await this.persist(binding);
       await this.deps.trusted.bindSession(session.projectId, session.id, binding);
       this.registered.add(session.id);
       this.clearFault(session.projectId,session.id);
@@ -856,6 +873,12 @@ export class RuntimeRunner {
       await this.deps.trusted.markSessionUnknown(session.projectId, session.id, "Thread creation acknowledgement unavailable; no automatic retry");
       this.recordFault(session.projectId,"session_create",error,session.id,undefined,"unknown_outcome");
     }
+  }
+  /** A failure leaves the Session as it was before this step existed; it is not a failure to create it. */
+  private async persist(binding: RuntimeBinding): Promise<void> {
+    if (runtimeForBinding(this.runtime, binding).capabilities?.().naming === false) return;
+    try { await this.runtime.persistThread?.(binding); }
+    catch (error) { console.warn(`A new native conversation could not be written to disk: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`); }
   }
   private async syncSessionName(principal: Principal, session: RuntimeSessionRecord): Promise<void> {
     const profile = await this.deps.profileForSession!(principal, session);

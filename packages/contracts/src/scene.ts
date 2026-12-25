@@ -1,0 +1,96 @@
+import { z } from "zod";
+import type { TurnDiffFile } from "./turn-diffs.js";
+
+/**
+ * The scene of a Session: what changed in its working directory, the tree of files, what it runs. Read by anyone who may read
+ * the Session; writes are for the project owner and only on the owner's own Sessions.
+ */
+const id = z.uuid();
+const tree = z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/);
+
+/** `turn` while the Turn runs: from its start to now. After it ended: from its start to its end, so later edits are not its own. */
+export const sceneRange = z.enum(["turn", "uncommitted", "branch"]);
+export type SceneRange = z.infer<typeof sceneRange>;
+
+/** `mixed`: changed during the Turn, but the engine did not report it and no command of the agent's ran then, or a terminal was used at the same time: it may be
+ * the owner's. Left alone unless the owner names it (`include`). `later`: changed again after the Turn ended.
+ * `unsaved`: there is no copy to go back to, or it cannot be proved that the file was not there before the Turn: too large, ignored then, from a repository
+ * inside, or changed by Git on the way in (a filter, line ends). Cannot be named. */
+export interface SceneKept { path: string; why: "mixed" | "later" | "unsaved" }
+/** Something a command of the agent's started that still runs. `port`: it is a service and listens there. */
+export interface SceneRunning { pid: number; name: string; since: string; port: number | null }
+export type SceneUndo =
+  | { available: true; turnId: string; files: number;
+      /** What goes back when it is pressed: everything that changed during the Turn and is taken for the agent's. A file the owner changed as well meanwhile,
+       * in an editor, goes back with it, so these names are shown first and it is said. */
+      paths: string[];
+      /** What an undo leaves as it is, said before it is pressed. */
+      kept: SceneKept[];
+      /** Services of the agent's that still run: they may write files again after an undo. Any other command that still runs makes the undo unavailable, with its name in `reason`. */
+      running: SceneRunning[];
+      /** Files that only got another name, both names among `paths`: shown as one line. When one of them is excluded, the other one stays as well. Left out when there is none. */
+      moved?: Array<{ from: string; to: string }>;
+      /** One sentence: why new and changed files are kept as `unsaved` this time (too many files to list before the Turn, a directory that cannot be read), and
+       * whether the next Turn will be the same. When nothing at all can go back it is in `reason`. */
+      unlisted?: string }
+  | { available: false; reason: string;
+      /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
+       * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
+      restore: { undoId: string; at: string; files: number } | null };
+
+export interface SceneChanges {
+  range: SceneRange; base: string | null; branch: string | null;
+  files: TurnDiffFile[]; truncated: boolean; asOf: string;
+  /** The working tree as read; an undo sends it back and is refused when the tree moved on. */
+  tree: string | null;
+  /** One sentence when this range cannot be given; `files` is then empty. */
+  unavailable: string | null;
+  /** Changed or new files that could not be read (no permission, a filter that fails), and directories that could not be entered before the latest Turn (with a `/` at the end): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
+  unread?: string[];
+  undo: SceneUndo;
+}
+
+export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
+/** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
+ * `truncated`: the level holds more than was returned. */
+export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean }
+
+/** `include`: paths among the `mixed` ones that the owner names to be undone as well. `exclude`: paths among `undo.paths` that stay as they are; anything else in
+ * it, a path that is also in `include`, and nothing left to undo are refused. */
+export const sceneUndoRequest = z.strictObject({ operationId: id, turnId: z.string().min(1).max(200), expectedTree: tree,
+  include: z.array(z.string().min(1).max(4096)).max(1000).optional(), exclude: z.array(z.string().min(1).max(4096)).max(5000).optional() });
+export const sceneRestoreRequest = z.strictObject({ operationId: id, expectedTree: tree });
+export type SceneUndoRequest = z.infer<typeof sceneUndoRequest>;
+export type SceneRestoreRequest = z.infer<typeof sceneRestoreRequest>;
+export interface SceneUndone { undoId: string; undone: string[]; kept: SceneKept[]; tree: string;
+  /** What stayed because of `exclude`, with the other half of a move. Not in `kept`. */
+  excluded?: string[] }
+export interface SceneRestored { restored: string[]; tree: string }
+
+export interface SceneCommand {
+  /** `turnId` and `nativeItemId` as the timeline entry has them. */
+  entryId: string; turnId: string | null; nativeItemId: string | null;
+  command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
+  startedAt: string | null; endedAt: string | null;
+}
+/** `terminal`: started from the owner's terminal, so not one of the agent's. */
+export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
+/** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
+export interface SceneCheck {
+  command: string;
+  /** Null when the exit code is not the check's own (piped on, or `|| true`). */
+  passed: boolean | null;
+  /** The working tree differs from what it was when the check ended. */
+  staleSinceChange: boolean;
+}
+export interface SceneProcesses {
+  commands: SceneCommand[];
+  services: SceneService[];
+  check: SceneCheck | null;
+  /** One sentence when who started what cannot be told; `services` is then empty. */
+  unavailable: string | null;
+  asOf: string;
+}
+
+/** A live frame only, never stored: read the named parts again. */
+export interface SceneChangedFrame { kind: "scene.changed"; at: string; sessionId: string; sessionKey: string; seatId: string | null; what: Array<"changes" | "files" | "processes"> }

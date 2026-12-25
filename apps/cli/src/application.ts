@@ -27,14 +27,17 @@ import { prepareSession } from "./session-preparation.js";
 import { MachineCommandError, machineCommand } from "./machine.js";
 import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message-send.js";
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
+import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
+import { FileGroupSendJournal, runGroupSendCommand } from "./group-send.js";
+import { seatCommand, seatHelp } from "./seats.js";
 
 type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only"];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -91,6 +94,10 @@ const help = {
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
     "list documents --project UUID [--kind brief|organization_review|delivery_report|other_report|task|spec|discussion|issue|report] [--status draft|published|archived|active] [--search TITLE_TEXT] [--limit 1..100 --cursor OPAQUE_CURSOR] (read only; newest current revision first)",
     "list discussions --project UUID [--kind allocation|direction|task_collaboration] [--limit 1..100 --cursor UUID] (read only)",
+    "capability show --project UUID (--role UUID | --session UUID | --task UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
+    "capability try [edit-code,run-commands,see-images,open-pages,ask-in-turn] --project UUID (--role UUID | --session UUID) [--task UUID] [--operation UUID] [--until-done] (project management; really tries on the engine, outside every Session, and spends its quota; without a list: what the Role and Task need; always possible again)",
+    "capability history --project UUID [--role UUID] [--limit 1..100] | capability trial TRIAL_UUID --project UUID (every trial with its results, newest first; nothing is overwritten)",
+    "goal map --project UUID [--time-zone IANA_NAME] (read only: goals, stages and where every Task stands, as the server sends it)",
     "allocations --project UUID (--role UUID | --session owned:UUID|external:UUID | --discussion UUID) [--limit 1..50 --cursor OPAQUE] (read only; does not assign a Task or Session)",
     "work list --project UUID [--limit 1..50 --cursor CURSOR --search TEXT --membership current|historical|unclassified|all]",
     "work snapshot|history|messages OWNED_OR_EXTERNAL_KEY --project UUID [--limit 1..50 --cursor CURSOR for history/messages]",
@@ -108,6 +115,7 @@ const help = {
     "work acceptance mine --project UUID (the caller's pending acceptance: human relays in items; deliveries it is the declared consumer of and has not signed, with precondition readiness, in direct)",
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
+    "work live-use --project UUID [--due] (used Tasks handed over and waiting for a good record of real use, earliest agreed date first; --due: only those whose date has come)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
     "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
     "request acceptance.assign --project UUID --id TASK_UUID --file BODY.json (persist one exact Delivery/recipient handoff)",
@@ -117,6 +125,7 @@ const help = {
     "work attention task TASK_UUID --project UUID (follow-up and Task attention history)",
     "work attention item ITEM_UUID --project UUID (one attention item and its events)",
     "work attention thresholds --project UUID [--stage STAGE_UUID --phase PHASE]",
+    ...groupHelp,
     "staffing check --project UUID (分工检查: the team in two layers, trial Roles past their review date, whether the last added business Session has an accepted delivery, ready Sessions idle for days, and why a new business Session would be refused now)",
     "work board --project UUID [--brief] (every Session's current work, line, health; ready Tasks in no line; what waits for the Leader; --brief: arranging fields only, at most 6 KB, what the Leader reads each round)",
     "work events --project UUID [--after SEQ --limit 1..500 --wait 0..30 | --from ISO --to ISO] [--category notice|task|message|acceptance] (scheduling events by sequence; --wait long-polls for the next one; resetRequired:true means read work board again; the browser stream is GET /api/projects/UUID/work-board/stream)",
@@ -124,6 +133,7 @@ const help = {
     "work leader changes --project UUID [--cursor CURSOR --limit 1..100] (monotonic Task/Document change feed)",
     "work leader notices --project UUID [--task TASK_UUID --cursor CURSOR --limit 1..100] (durable result notices and dispatch status)",
     "request leader.notice.recover --project UUID --id BLOCKED_PACKET_UUID --file BODY.json --receipt LOCAL_UUID (body {\"reason\":...}: recover a notice packet that stopped behind a closed recovery gate, after the Session itself was recovered; its items return to the next packet. A notice from before packets keeps the old body: BLOCKED_NOTICE_UUID with expectedOperationId, newNoticeId, newMessageId, newOperationId, reason)",
+    ...seatHelp,
     "session prepare --file PRIVATE_JSON (prepare or reuse one authorized owned Session; never assigns a Task)",
     "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] [--context-task UUID --context-revision UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
     "session input show OWNED_SESSION_UUID INPUT_UUID --project UUID (read only: read back one input by its ID: inserted, started, queued, queued after a Turn change, refused or unknown)",
@@ -135,8 +145,8 @@ const help = {
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
-    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
-    "role settings --project UUID (current skills, can and runtime of every Role that has them)",
+    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can, runtime and needs as role.settings.configure; --settings-only skips the Role text)",
+    "role settings --project UUID (current skills, can, runtime and needs of every Role that has them)",
     "project plan DIR --project UUID [--create-operation UUID] (role, team and flow files checked against each other and the project; one diff and one SHA-256; no writes)",
     "project apply DIR --project UUID --hash SHA256 [--create-operation UUID] (Roles and their settings, then the team, then flows; stops at the first refusal)",
     "team show --project UUID (current revision and exact names)",
@@ -144,13 +154,14 @@ const help = {
     "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
     "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
-    "work inbox [--limit N --cursor CURSOR] | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID (inbox: everything waiting for this identity: handoffs in items, decision requests in decisionRequests, deliveries it is to use in deliveriesToUse, human acceptance arrangements in acceptanceRelays; a leg that could not be read says state unread)",
+    "work inbox [--limit N --cursor CURSOR] | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID (inbox: everything waiting for this identity: handoffs in items, decision requests in decisionRequests, deliveries it is to use in deliveriesToUse, human acceptance arrangements in acceptanceRelays, real uses due for this identity in liveUses; a leg that could not be read says state unread)",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
     "work message MESSAGE_UUID --project UUID; work profile KEY|assignment TASK_UUID --project UUID [--history --limit 1..50 --cursor VERSION]",
-    "task UUID --project UUID [--revision UUID | --history]", "context TASK_UUID --project UUID [--revision UUID] (current todo includes observed planning pointers; use original for exact source bytes)",
+    "task UUID --project UUID [--revision UUID | --history]",
+    "origin TASK_UUID --project UUID [(--message MESSAGE_UUID | --session SESSION_UUID) --reason TEXT] (the group that raised a task, its earlier records and notices; with --message or --session, set it afterwards; a task created with command run --for-message MESSAGE_UUID records it at once)", "context TASK_UUID --project UUID [--revision UUID] (current todo includes observed planning pointers; use original for exact source bytes)",
     "materials TASK_UUID --project UUID --revision UUID (bounded fixed Task and sealed basis catalog)",
     "handoff RUN_UUID --project UUID --hash SHA256 (verified v2 goal, full acceptance, changes and fixed material catalog)",
     "run-input RUN_UUID --project UUID --hash SHA256 [--cursor BYTE --limit 1..8192 | --out NEW_FILE] (exact reserved Run instruction, including queue answers)",
@@ -244,7 +255,14 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new UsageError("EVOLOOP_TIMEOUT_MS must be 1..300000.");
   const apiUrl = env.EVOLOOP_API_URL || "http://127.0.0.1:4318", token = env.EVOLOOP_TOKEN;
   let client: ApiClient;
-  try { client = new ApiClient({ apiUrl, token, timeoutMs }); }
+  // A group assistant says which Session it runs in (its Codex thread, or the evoLoop Session the Claude adapter gives its commands): several
+  // group assistants may share one identity, and the server records a message's sender and a created task's group from it.
+  const uuidValue = (value: string | undefined) => value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim()) ? value.trim() : null;
+  const callerHeaders: Record<string, string> = {};
+  const thread = uuidValue(env.CODEX_THREAD_ID), ownSession = uuidValue(env.EVOLOOP_SESSION_ID);
+  if (thread) callerHeaders["x-evoloop-caller-thread"] = thread;
+  else if (ownSession) callerHeaders["x-evoloop-caller-session"] = ownSession;
+  try { client = new ApiClient({ apiUrl, token, timeoutMs, headers: callerHeaders }); }
   catch { throw new UsageError("EVOLOOP_API_URL must be an HTTP(S) origin without credentials, path, query or fragment."); }
   const origin = new URL(apiUrl).origin;
   const verifiedActor = async (): Promise<VerifiedActor> => {
@@ -284,7 +302,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     const settingsOnly = args.options.get("settings-only") === true;
-    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
+    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can, runtime or needs to apply.");
     // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
     const origin = option(args, "create-operation");
     const role = settingsOnly ? undefined : await issue(manifest.command(operation(),
@@ -390,6 +408,21 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       return client.post("/api/instance/drain", { action: mode, reason });
     }
     throw new UsageError("Use drain status | history | start --reason TEXT | release --reason TEXT.");
+  }
+  if(action==="seat"){
+    return seatCommand({words:args.words,client,projectId:project(),option:name=>option(args,name),
+      only:(count,allowed)=>check(args,count,allowed),uuid,usage:message=>new UsageError(message),
+      diagnostic:value=>io.stderr(JSON.stringify(value)+"\n"),
+      body:async(file,inline)=>{
+        const stdin=args.options.has("stdin");
+        if([!!file,!!inline,stdin].filter(Boolean).length!==1)
+          throw new UsageError("Give the text with exactly one of --content TEXT, --file TEXT_FILE or --stdin.");
+        let content:string;
+        try{content=inline!==undefined?inline.trim():await readMessageBody(file,io.stdin?.()??process.stdin);}
+        catch(error){if(error instanceof MessageBodyError)throw new UsageError(error.message);throw error;}
+        if(!content||content.length>16000)throw new UsageError("The text must be 1..16000 characters.");
+        return content;
+      }});
   }
   if(action==="session"&&args.words[1]==="prepare"){
     check(args,2,["file"]);
@@ -618,7 +651,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "get") { check(args, 2); return client.get(args.words[1]!); }
   if (action === "command") {
     const file = args.words[1] === "run" ? args.words[2] : args.words[1];
-    check(args, args.words[1] === "run" ? 3 : 2);
+    check(args, args.words[1] === "run" ? 3 : 2, ["for-message"]);
+    // A task created for a group's message: the group that sent it is recorded as the task's origin and told what becomes of it.
+    const forMessage = option(args, "for-message");
+    if (forMessage !== undefined && !uuidValue(forMessage)) throw new UsageError("--for-message takes the UUID of the message the task answers.");
+
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
     const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
@@ -632,6 +669,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     }
     const command = business.success ? business.data : orchestration?.success ? orchestration.data : null;
     if (!command) throw new UsageError("Input does not match a command schema.");
+    if (forMessage) {
+      if (command.type !== "task.create") throw new UsageError("--for-message goes with a task.create command.");
+      // Say at once when the message's group is not known, before the task exists without one.
+      try { await client.get(`/api/projects/${command.projectId}/messages/${forMessage.trim()}/origin-group`); }
+      catch (error) {
+        if (error instanceof CliApiError && error.status === 404)
+          throw new UsageError("No group is known for this message (its sender's Session was not recorded, or it is no group assistant's): create the task without --for-message, then set its origin with origin TASK --session SESSION --reason TEXT.");
+        throw error;
+      }
+      client = client.with({ "x-evoloop-origin-message": forMessage.trim() });
+    }
     const orchestrationRoute = !business.success;
     return dispatchMutation(client, store, origin, token, { id: command.operationId, operationId: command.operationId,
       projectId: command.projectId, kind: command.type, path: orchestrationRoute ? "/api/orchestration/commands" : "/api/commands", body: command, confirmation: "command",
@@ -760,9 +808,16 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       let handoffsPath: string;
       try { handoffsPath = sessionWorkPath(["inbox"], args.options); }
       catch (error) { throw new UsageError(error instanceof Error ? error.message : "Invalid Session work read parameters."); }
-      const [handoffs, decisions, deliveries] = await Promise.all([client.get(`${prefix}${handoffsPath}`),
-        readLeg(() => client.get(`${prefix}/decisions-for-me`)), readLeg(() => client.get(`${prefix}/acceptance-relay/mine?direct=1`))]);
-      return inboxView(handoffs, decisions, deliveries);
+      const [handoffs, decisions, deliveries, liveUses] = await Promise.all([client.get(`${prefix}${handoffsPath}`),
+        readLeg(() => client.get(`${prefix}/decisions-for-me`)), readLeg(() => client.get(`${prefix}/acceptance-relay/mine?direct=1`)),
+        readLeg(() => client.get(`${prefix}/live-use`))]);
+      return inboxView(handoffs, decisions, deliveries, liveUses);
+    }
+    // Everything handed over and waiting for real use; --due keeps those whose agreed date has come.
+    if (args.words[1] === "live-use") {
+      check(args, 2, ["project", "due"]);
+      const view = await client.get(`${prefix}/live-use`) as { items: { due: boolean }[] };
+      return args.options.has("due") ? { ...view, items: view.items.filter(item => item.due) } : view;
     }
     let path: string;
     try { path = sessionWorkPath(args.words.slice(1), args.options); }
@@ -775,10 +830,69 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const relays = await client.get(`${prefix}/tasks/${args.words[2]}/acceptance-relay`).catch(() => null);
     return briefTaskWithRelays(read as Record<string, any>, relays as Record<string, any> | null);
   }
+  if (action === "group") {
+    const sendIO = {
+      body: async () => {
+        const file = option(args, "file"), text = option(args, "text");
+        if ([file !== undefined, text !== undefined, args.options.has("stdin")].filter(Boolean).length !== 1) throw new UsageError("group send takes exactly one of --file BODY.txt, --stdin or --text TEXT.");
+        try { return text ?? await readMessageBody(file, io.stdin?.() ?? process.stdin); }
+        catch (error) { if (error instanceof MessageBodyError) throw new UsageError(error.message); throw error; }
+      },
+      command: env.EVOLOOP_GROUP_SEND_COMMAND, run: runGroupSendCommand, journal: new FileGroupSendJournal(env.EVOLOOP_STATE_DIR),
+      onGateError: env.EVOLOOP_GROUP_SEND_ON_GATE_ERROR,
+    };
+    try { return await groupCommand({ words: args.words, option: key => option(args, key), has: key => args.options.has(key) }, client, projectId, sendIO); }
+    catch (error) {
+      if (error instanceof GroupUsageError) throw new UsageError(error.message);
+      if (error instanceof GroupSendError) throw new MachineCommandError(error.code, error.message, error.data);
+      throw error;
+    }
+  }
   if (action === "staffing") {
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");
     check(args, 2, ["project"]);
     return client.get(`${prefix}/staffing-check`);
+  }
+  if (action === "capability") {
+    const mode = args.words[1];
+    const of = (): Record<string, string> => {
+      const role = option(args, "role"), session = option(args, "session"), task = option(args, "task");
+      if (role && session || !role && !session && !(mode === "show" && task)) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
+      return { ...(role ? { roleId: uuid(role, "Role") } : session ? { sessionId: uuid(session, "Session") } : {}), ...(task ? { taskId: uuid(task, "Task") } : {}) };
+    };
+    if (mode === "show") { check(args, 2, ["project", "role", "session", "task"]); return client.get(`${prefix}/capability-check?${new URLSearchParams(of())}`); }
+    if (mode === "trial") { check(args, 3, ["project"]); return client.get(`${prefix}/capability-trials/${uuid(args.words[2], "Trial")}`); }
+    if (mode === "history") {
+      check(args, 2, ["project", "role", "limit"]);
+      const role = option(args, "role"), limit = option(args, "limit");
+      return client.get(`${prefix}/capability-trials?${new URLSearchParams({ ...(role ? { roleId: uuid(role, "Role") } : {}), ...(limit ? { limit } : {}) })}`);
+    }
+    if (mode === "try") {
+      check(args, args.words.length === 3 ? 3 : 2, ["project", "role", "session", "task", "operation", "until-done"]);
+      const operationId = option(args, "operation") ? uuid(option(args, "operation"), "Operation") : randomUUID();
+      const wanted = args.words[2]?.split(",").map(item => item.trim()).filter(Boolean);
+      io.stderr(JSON.stringify({ operationId }) + "\n");
+      let trial = record(await client.post(`${prefix}/capability-trials`, { operationId, ...of(), ...(wanted ? { capabilities: wanted } : {}) }));
+      if (!args.options.has("until-done")) return trial;
+      const path = `${prefix}/capability-trials/${trial?.id}`, end = Date.now() + 20 * 60_000;
+      let said: unknown = null;
+      while (trial?.state !== "finished" && Date.now() < end) {
+        const now = trial?.waitingFor ?? trial?.state;
+        if (now !== said) io.stderr(JSON.stringify({ state: trial?.state, waitingFor: trial?.waitingFor ?? null }) + "\n");
+        said = now;
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+        trial = record(await client.get(path));
+      }
+      return trial;
+    }
+    throw new UsageError("Use capability show | try | history | trial.");
+  }
+  if (action === "goal") {
+    if (args.words[1] !== "map") throw new UsageError("Use: goal map --project UUID [--time-zone IANA_NAME]");
+    check(args, 2, ["project", "time-zone"]);
+    const timeZone = option(args, "time-zone");
+    if (args.options.has("time-zone") && !timeZone) throw new UsageError("--time-zone needs a value.");
+    return client.get(`${prefix}/goal-map${timeZone ? `?${new URLSearchParams({ timeZone })}` : ""}`);
   }
   if (action === "allocations") {
     check(args, 1, ["project", "role", "session", "discussion", "limit", "cursor"]);
@@ -830,6 +944,18 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "evaluation") {
     check(args, 2, ["project", "revision"]); const rev = revision();
     return client.get(`${prefix}/evaluations/${uuid(args.words[1], "Evaluation")}${rev ? `?revision=${rev}` : ""}`);
+  }
+  if (action === "origin") {
+    check(args, 2, ["project", "message", "session", "reason"]);
+    const task = uuid(args.words[1], "Task"), message = option(args, "message"), session = option(args, "session"), reason = option(args, "reason");
+    const path = `${prefix}/tasks/${task}/group-origin`;
+    if (message === undefined && session === undefined) {
+      if (reason !== undefined) throw new UsageError("--reason goes with --message or --session.");
+      return client.get(path);
+    }
+    if ((message === undefined) === (session === undefined)) throw new UsageError("origin takes one of --message or --session.");
+    if (!reason?.trim()) throw new UsageError("Setting an origin needs --reason TEXT: it is kept with the record.");
+    return client.put(path, { ...(message !== undefined ? { messageId: uuid(message, "Message") } : { sessionId: uuid(session, "Session") }), reason: reason.trim() });
   }
   if (action === "evaluation-source") {
     check(args, 2, ["project"]);

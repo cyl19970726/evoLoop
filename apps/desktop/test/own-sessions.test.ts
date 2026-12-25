@@ -1,0 +1,181 @@
+/** Whether sessions of one's own may be opened here is the service's set-up: no event says it changed, so it is asked again after every connection. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { requestHandler } from "../src/main/requests";
+import { client, see, seeChat, service, signedIn, tempDir } from "./fixture/setup";
+import { uuid, type FakeService } from "./fixture/service";
+
+/** What the service answers, changed as an instance is set up anew. */
+function setUp(from: FakeService): { allowed: boolean; down: boolean } {
+  const state = { allowed: false, down: false };
+  from.routes = (method, path) => method === "GET" && path === "/own-sessions/options"
+    ? state.down ? { status: 500, body: { code: "INTERNAL", message: "测试里让它失败。" } }
+      : { status: 200, body: { allowed: state.allowed, reason: null, repositories: [], models: [], terminal: false } }
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  return state;
+}
+const allowed = (item: { data: OwnSessionOptions | null }) => item.data?.allowed;
+
+test("allowed or no longer: taken up at the next connection, and words typed stay", async t => {
+  const from = await service(t), state = setUp(from), app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  const options = see<OwnSessionOptions>(app, spaceId, { name: "ownOptions" });
+  await options.until(item => item.freshness === "current" && allowed(item) === false);
+  state.allowed = true;
+  from.drop();
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+
+  const store = app.opened(spaceId)!.store;
+  store.typed("new-session", "还没发出去的话");
+  state.allowed = false;
+  from.drop();
+  await options.until(item => item.freshness === "current" && allowed(item) === false);
+  assert.equal(store.draft("new-session"), "还没发出去的话");
+});
+
+test("a reading that fails takes nothing away", async t => {
+  const from = await service(t), state = setUp(from);
+  state.allowed = true;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), options = see<OwnSessionOptions>(app, spaceId, { name: "ownOptions" });
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+  state.down = true;
+  from.drop();
+  await options.until(item => item.freshness === "failed");
+  assert.equal(allowed(options.last!), true);
+});
+
+test("opened again it is asked again; opened without the service, what was allowed last is still shown", async t => {
+  const dir = tempDir(t), from = await service(t), state = setUp(from), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<OwnSessionOptions>(first, spaceId, { name: "ownOptions" }).until(item => item.freshness === "current" && allowed(item) === false);
+  first.stop();
+
+  state.allowed = true;
+  const again = client(t, dir), options = see<OwnSessionOptions>(again, spaceId, { name: "ownOptions" });
+  await again.start();
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+  again.stop();
+
+  await from.close();
+  const offline = client(t, dir), shown = see<OwnSessionOptions>(offline, spaceId, { name: "ownOptions" });
+  await offline.start();
+  await shown.until(item => item.freshness === "saved");
+  assert.equal(allowed(shown.last!), true);
+});
+
+test("its conversation says whether it works or is held, though it is nobody of the team", async t => {
+  const from = await service(t), sessionId = uuid(800), seatId = uuid(700), sessionKey = `owned:${sessionId}` as const, state = { activity: "idle" };
+  from.routes = (method, path) => method !== "GET" ? null
+    : path === "/own-sessions/options" ? { status: 200, body: { allowed: true, reason: null, repositories: [], models: [], terminal: false } }
+    : path === "/own-sessions" ? { status: 200, body: [{ id: uuid(600), seatId, sessionId, sessionKey, title: "登录页修一下", activity: state.activity }] }
+    : path === `/seats/${seatId}` ? { status: 200, body: { seat: { seatId, name: "登录页修一下", current: { sessionId } }, segments: [{ seq: 1, sessionKey, from: null, to: null, againFrom: null, handover: null }], olderSeq: null } }
+    : path === `/seats/${seatId}/messages` ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  // As the sidebar does.
+  see(app, spaceId, { name: "ownSessions" });
+  const chat = seeChat(app, spaceId, { seatId }), now = () => chat.last?.data?.session;
+  await chat.until(() => now() === "idle");
+  const become = async (activity: "idle" | "working" | "blocked") => {
+    state.activity = activity;
+    from.emit({ kind: "session.state", sessionId, sessionKey, seatId, state: activity });
+    await chat.until(() => now() === activity);
+  };
+  await become("working");
+  await become("blocked");
+  await become("idle");
+  // A Turn begins: said at once, before the list is read again.
+  from.send({ kind: "chat.turn", at: "", sessionId, sessionKey, seatId, turn: { id: "t", state: "running", startedAt: null, completedAt: null, origin: null } });
+  await chat.until(() => now() === "working");
+});
+
+test("an answer not put together as agreed is taken as not read: what was read stays, and it is logged once", async t => {
+  const from = await service(t), state = { body: [] as unknown }, logged: unknown[][] = [];
+  from.routes = (method, path) => method === "GET" && path === "/own-sessions" ? { status: 200, body: state.body } : null;
+  t.mock.method(console, "warn", (...said: unknown[]) => { logged.push(said); });
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  state.body = { items: [] };
+  const list = see<unknown>(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "failed");
+  assert.equal(list.last!.data, null);
+  assert.equal(list.last!.error?.code, "SERVICE_SHAPE");
+  const one = { id: uuid(600), seatId: uuid(700), sessionId: uuid(800), title: "只留在内存的名字" };
+  state.body = [one];
+  from.drop();
+  await list.until(item => item.freshness === "current");
+  state.body = { items: [one] };
+  from.drop();
+  await list.until(item => item.freshness === "failed");
+  assert.deepEqual(list.last!.data, [one]);
+  assert.deepEqual(logged, [["服务回的内容和合同对不上：ownSessions"]]);
+  // And the rest of the project goes on.
+  await see(app, spaceId, { name: "team" }).until(item => item.freshness === "current");
+});
+
+test("a session is made once however often it is asked, and the list is read again while one is on the way", async t => {
+  const from = await service(t), made = { id: uuid(600), seatId: uuid(700), sessionId: uuid(800), state: "preparing" as string };
+  const sent: unknown[] = [], listed = { items: [] as unknown[] };
+  let answers = false;
+  from.routes = (method, path, body) => {
+    if (method === "GET" && path === "/own-sessions") return { status: 200, body: listed.items };
+    if (method === "GET" && path === "/own-sessions/branches") return { status: 200, body: [{ name: "fix/登录", lastAt: "2026-12-01T00:00:00Z", checkedOutAt: null }] };
+    if (method !== "POST" || !path.startsWith("/own-sessions")) return null;
+    sent.push([path, body]);
+    listed.items = [made];
+    return answers ? { status: 200, body: made } : { status: 200, body: { saved: true } };
+  };
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  const list = see<Array<{ state: string }>>(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "current");
+  const create = { operationId: uuid(1), id: made.id, messageId: uuid(2), text: "修一下", mode: "talk", model: "opus" };
+  const first = await ask("own.create", { spaceId, create }) as { ok: boolean; error?: { code: string } };
+  assert.equal(first.error?.code, "SERVICE_SHAPE");
+  answers = true;
+  assert.deepEqual(await ask("own.create", { spaceId, create }), { ok: true, value: made });
+  assert.deepEqual(sent, [["/own-sessions", create], ["/own-sessions", create]]);
+  await list.until(item => item.data?.[0]?.state === "preparing");
+  // No event says it is ready: it is read again all the same.
+  listed.items = [{ ...made, state: "open" }];
+  await list.until(item => item.data?.[0]?.state === "open");
+  const branches = await ask("own.branches", { spaceId, repository: "app", q: "" }) as { value: Array<{ name: string }> };
+  assert.equal(branches.value[0]!.name, "fix/登录");
+  // A request the contract does not allow never leaves.
+  assert.equal((await ask("own.create", { spaceId, create: { ...create, mode: "look" } }) as { ok: boolean }).ok, false);
+  assert.equal(sent.length, 2);
+});
+
+test("what stands before ending is read as it is now, and ending is sent as the person chose", async t => {
+  const from = await service(t), id = uuid(600), sent: unknown[] = [];
+  const stands = { changes: { files: 3, added: 24, removed: 9 }, unpushed: 0, checks: null, services: [], terminals: [], tree: "abc" };
+  const session = { id, seatId: uuid(700), sessionId: uuid(800), state: "kept" };
+  let answer: unknown = stands;
+  from.routes = (method, path, body) => method === "GET" && path === `/own-sessions/${id}/ending` ? { status: 200, body: answer }
+    : method === "POST" && path === `/own-sessions/${id}/end` ? (sent.push(body), { status: 200, body: session })
+      : method === "GET" && path === `/own-sessions/${id}` ? { status: 200, body: session }
+      : method === "GET" && path === `/own-sessions/${uuid(9)}` ? { status: 404, body: { code: "NOT_FOUND", message: "没有这个会话。" } }
+      : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
+  assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: stands });
+  // A service that lists the repositories inside the worktree, and one from before that says nothing of them.
+  answer = { ...stands, repositories: ["tools/inner"] };
+  assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: answer });
+  for (const bad of [{ ...stands, repositories: "tools/inner" }, { ...stands, moreRepositories: "3" }, { ...stands, submoduleCommits: "sub" }, { changes: null }]) {
+    answer = bad;
+    assert.equal((await ask("own.ending", { spaceId, id }) as { error: { code: string } }).error.code, "SERVICE_SHAPE");
+  }
+  const end = { operationId: uuid(1), expectedVersion: 2, expectedTree: "abc", how: "keep" };
+  assert.deepEqual(await ask("own.end", { spaceId, id, end }), { ok: true, value: session });
+  assert.equal((await ask("own.end", { spaceId, id, end: { ...end, how: "delete" } }) as { ok: boolean }).ok, false);
+  assert.deepEqual(sent, [end]);
+  const dropping = { ...end, operationId: uuid(2), how: "discard", dropUnsent: [uuid(3)] };
+  assert.equal((await ask("own.end", { spaceId, id, end: dropping }) as { ok: boolean }).ok, true);
+  assert.deepEqual(sent.at(-1), dropping);
+  // Asked whether it was made: a session, none under this ID, or not to be known.
+  assert.deepEqual(await ask("own.find", { spaceId, id }), { ok: true, value: session });
+  assert.deepEqual(await ask("own.find", { spaceId, id: uuid(9) }), { ok: true, value: null });
+  from.broken.set(`/own-sessions/${id}`, { status: 503, code: "UNAVAILABLE" });
+  assert.equal((await ask("own.find", { spaceId, id }) as { ok: boolean }).ok, false);
+  // The longest first words there can be are written down with their request, however JSON has to write them.
+  const text = JSON.stringify({ sent: { body: { text: "\u0001".repeat(16_000) } } });
+  assert.deepEqual(await ask("place.write", { spaceId, page: "new-session", text }), { ok: true, value: null });
+  assert.deepEqual(await ask("place.read", { spaceId, page: "new-session" }), { ok: true, value: { text } });
+});

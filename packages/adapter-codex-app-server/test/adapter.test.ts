@@ -1,3 +1,4 @@
+import { UNREADABLE_THREAD } from '@evoloop/contracts/runtime';
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -226,6 +227,20 @@ test('only an exact native resume writer rejection is a pre-Turn writer conflict
     assert.equal(error.preTurnWriterConflict,false);
     assert.notEqual(error.category,'writer_conflict');
   }
+});
+
+test('only the engine saying it has no such Thread makes it unreadable; a read that timed out says nothing about it',async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],expectedVersion:'codex-cli 0.166.0-alpha.6'});
+  t.after(()=>adapter.close());await adapter.open();
+  const binding=await adapter.create(fullSpec);
+  const host=adapter as unknown as {request:(method:string,...rest:unknown[])=>Promise<unknown>},real=host.request.bind(adapter);
+  const failing=(error:Error)=>{host.request=(method,...rest)=>method==='thread/read'?Promise.reject(error):real(method,...rest);};
+  failing(new RuntimeUnknownError('thread/read',1,'response timeout'));
+  const slow=await adapter.qualifyConversationThread(binding);
+  assert.equal(slow.available,false);assert.notEqual(slow.reason,UNREADABLE_THREAD);
+  failing(new RuntimeServerError('thread/read',2,-32600,`thread not loaded: ${binding.nativeThreadId}`));
+  assert.equal((await adapter.qualifyConversationThread(binding)).reason,UNREADABLE_THREAD);
+  host.request=real;
 });
 
 test('native resume writer rejection surfaces before any Turn start',async t=>{
@@ -1927,4 +1942,43 @@ test('defect 3d30f7ac: observeTurnEffort reads the Thread effort and model for a
   latest = 'turn-1'; failList = true;
   assert.deepEqual(await adapter.observeTurnEffort(binding, 'turn-1'), { reasoningEffort: null, model: null }, 'a failed read is not recorded, and does not throw');
   await assert.rejects(adapter.observeTurnEffort(binding, ''), /turn ID required/);
+});
+
+test('listItems returns items exactly as stored unless asked for command times; asked, a command item takes the times its page entry carries', async () => {
+  const adapter = new CodexAppServerAdapter({expectedVersion:'codex-cli 0.166.0-alpha.6'});
+  const internals=adapter as unknown as Record<string,unknown>;
+  internals.owned=()=>{};
+  const stored=[
+    {id:'read',type:'commandExecution',command:'wechat.py read',aggregatedOutput:'{}'},
+    {id:'null-inner',type:'commandExecution',command:'ls',startedAtMs:null,completedAtMs:null},
+    {id:'own-times',type:'commandExecution',command:'ls',startedAtMs:1700000005000},
+    {id:'no-times',type:'commandExecution',command:'ls'},
+    {id:'bad-times',type:'commandExecution',command:'ls'},
+    {id:'answer',type:'agentMessage',text:'ok'},
+  ];
+  const page=(times:boolean)=>({data:[
+    {turnId:'turn',...(times?{startedAtMs:1700000000000,completedAtMs:1700000002000}:{}),item:stored[0]},
+    {turnId:'turn',...(times?{startedAtMs:1700000003000,completedAtMs:1700000004000}:{}),item:stored[1]},
+    {turnId:'turn',...(times?{startedAtMs:1700000009000}:{}),item:stored[2]},
+    {turnId:'turn',item:stored[3]},
+    {turnId:'turn',...(times?{startedAtMs:'soon',completedAtMs:-1}:{}),item:stored[4]},
+    {turnId:'turn',...(times?{startedAtMs:1700000000000}:{}),item:stored[5]},
+  ],nextCursor:null});
+  let withTimes=true;
+  internals.request=async(method:string)=>{ assert.equal(method,'thread/items/list'); return structuredClone(page(withTimes)); };
+  const binding={nativeThreadId:'thread'} as Parameters<typeof adapter.listItems>[0];
+  const plain=(await adapter.listItems(binding,'turn')).data;
+  withTimes=false;
+  const untimed=(await adapter.listItems(binding,'turn')).data;
+  assert.equal(JSON.stringify(plain),JSON.stringify(untimed),'unasked: the same bytes whether or not the page entries carry times');
+  assert.equal(JSON.stringify(plain),JSON.stringify(stored),'unasked: the items as stored');
+  withTimes=true;
+  assert.deepEqual((await adapter.listItems(binding,'turn',undefined,{commandTimes:true})).data,[
+    {...stored[0],startedAtMs:1700000000000,completedAtMs:1700000002000},
+    {...stored[1],startedAtMs:1700000003000,completedAtMs:1700000004000},
+    {...stored[2],startedAtMs:1700000005000},
+    stored[3],
+    stored[4],
+    stored[5],
+  ],'null on the item takes the entry\'s time; a time the item has is kept; no or bad times add nothing; other items are left alone');
 });

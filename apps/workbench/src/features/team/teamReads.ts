@@ -2,9 +2,10 @@
 // documents with the first sentence of their current text that says a decision or a conclusion (复盘怎么说 / 统筹怎么回). Both are existing reads of the service; nothing is derived
 // from names: who wrote a review is the author of its current revision.
 import type { Document, DocumentRevision } from "@evoloop/contracts";
+import type { Team } from "@evoloop/contracts/team-spec";
 import type { RoleRecord, RoleRevision, RoleSessionBinding } from "@evoloop/contracts/roles";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { api } from "../../shared/api";
+import { api, requestNullable } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { laterWait } from "../../shared/taskGroups";
@@ -103,4 +104,9 @@ export function useMyHandoffs(projectId: string, actorId: string, active: boolea
     } while (cursor !== null);
     return [...items.values()];
   }, { enabled: active, retry: false });
+}
+
+/** The team.yml in force, or null when the project has not applied one. */
+export function useAppliedTeam(projectId: string) {
+  return useProjectQuery(projectId, ["team", "applied"], () => requestNullable<{ version: number; spec: Team | null }>("", `/api/projects/${encodeURIComponent(projectId)}/team`, 15000), { retry: false, keepPrevious: true });
 }

@@ -50,7 +50,7 @@ const previewText=(text:string):string=>{
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
 /** Credentials that must not reach a page: provider keys, bearer tokens and NAME=value pairs for token/secret/password/API-key names. */
-const redactSecrets=(text:string):string=>text
+export const redactSecrets=(text:string):string=>text
   .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
 function commandPreview(value:unknown):string{
   const command=str(value)?.trim()??'';

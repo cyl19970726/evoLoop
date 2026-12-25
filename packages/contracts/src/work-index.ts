@@ -56,6 +56,8 @@ export type LeaderWorkPhase =
    * a different, mutually exclusive wait: for the Task to be closed, for a release/publication, or for another open Task. A conclusion is not closure.
    */
   | "awaiting_close"
+  /** Handed over (accepted, and merged when it delivered a PR); waits for the named person to really use it. Not the executor's turn. */
+  | "awaiting_live_use"
   | "awaiting_release"
   | "awaiting_prerequisite"
   | "ready"
@@ -71,6 +73,8 @@ export interface LeaderWorkDependency {
   state: TaskState;
   currentRevisionId: string;
   acceptanceSatisfied: boolean;
+  /** The prerequisite was really used and found bad, and is not handed over again yet. */
+  liveUseFailed?: true;
   actorId?: string | null;
   reason?: string | null;
   createdAt?: string | null;
@@ -84,6 +88,7 @@ export interface LeaderWorkAssignment {
   /** The Task revision the assignment is fixed to. When it is not the Task's current revision the assignment must be
    * made again; older servers omit it, and then nothing is concluded. */
   taskRevisionId?: string;
+  notice?: import("./session-assignments.js").AssignmentNotice;
 }
 
 export interface LeaderWorkRunFact {
@@ -108,7 +113,7 @@ export interface LeaderWorkDeliveryFact {
 
 export type LeaderWorkTimingStage = "unassigned" | "awaiting_ack" | "awaiting_run" |
   "run_reserved" | "running" | "awaiting_submission" | "awaiting_delivery" |
-  "awaiting_acceptance" | "awaiting_publication" | "rework" | "blocked" | "closed" | "cancelled" | "unknown";
+  "awaiting_acceptance" | "awaiting_live_use" | "awaiting_publication" | "rework" | "blocked" | "closed" | "cancelled" | "unknown";
 export interface LeaderWorkTimingSource { kind: string; id: string }
 export interface LeaderWorkWaitingFor {
   kind: "session" | "consumer" | "leader" | "role" | "publisher" | "user" | "task" | "unknown";
@@ -171,6 +176,8 @@ export interface LeaderWorkTask {
   personalHandoff?: Pick<import("./team.js").Handoff, "state" | "recipientActorId" | "version" | "taskRevisionId"> & { reviewBy?: string };
   /** Current entry in a managed Session's line, including the wait before formal assignment. */
   sessionLine?: { sessionId: string; position?: number; state: "queued" | "starting" | "suspended" } | null;
+  /** For a `used` Task: who is to really use it, by when and where (task.liveUse.plan); absent when nothing is agreed. */
+  liveUse?: import("./live-use.js").LiveUsePlan;
   /** For `awaiting_prerequisite`: the open Task this one waits for and its current state; null in every other phase. */
   waitingTask?: { taskId: string; state: string } | null;
   /** For `rework` that comes from the declared consumer's latest answer for the current Delivery: that answer (`notUsed` or `failed`); null in every other case (defect a29100df). */

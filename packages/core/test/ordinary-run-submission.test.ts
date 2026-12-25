@@ -24,6 +24,7 @@ function fixture(state = "running") {
   const records = new Map<string, OrdinaryRunSubmissionRecord>();
   let recipient = "worker";
   let managed = false;
+  let awaits = true;
   const documents = new Map<string,string>();
   const workflowOperations = new Set<string>();
   const run = { id: runId, projectId, taskId, sessionId, taskRevisionId: revisionId,
@@ -36,10 +37,11 @@ function fixture(state = "running") {
     getFixedRecipient: async () => recipient,
     getDocumentRevisionHash: async (documentId, revisionId) => documents.get(`${documentId}@${revisionId}`) ?? null,
     hasManagedDispatch: async () => managed,
+    awaitsDelivery: async () => awaits,
     insert: async item => { records.set(item.runId, item); },
   };
   return { store, records, run, documents, workflowOperations, setRecipient: (value: string) => { recipient = value; },
-    setManaged: (value: boolean) => { managed = value; } };
+    setManaged: (value: boolean) => { managed = value; }, setAwaits: (value: boolean) => { awaits = value; } };
 }
 const now = "2026-10-29T00:00:00.000Z";
 const hasher = { hash: (value: string) => createHash("sha256").update(value).digest("hex") };
@@ -63,6 +65,30 @@ test("original operation replays after terminal, but changed text or a new ID ca
   await assert.rejects(submit(f.store, actor("worker"), changed), { code: "OPERATION_REUSED" });
   const replaced = command(); replaced.operationId = "99999999-9999-4999-8999-999999999999";
   await assert.rejects(submit(f.store, actor("worker"), replaced), { code: "SUBMISSION_EXISTS" });
+});
+
+test("a completed Run with no Delivery points its recipient to delivery.record instead of RUN_NOT_ACTIVE", async () => {
+  const f = fixture("completed");
+  await assert.rejects(submit(f.store, actor("worker"), command()), (error: Error & { code?: string }) => {
+    assert.equal(error.code, "RUN_COMPLETED_UNDELIVERED");
+    assert.match(error.message, /已完成、还没有交付记录/);
+    assert.match(error.message, new RegExp(`由原承担者 worker 用 delivery\\.record 补记：带 runId ${runId}`));
+    return true;
+  });
+  assert.equal(f.records.size, 0);
+  await assert.rejects(submit(f.store, actor("lead"), command()), (error: Error & { code?: string }) => {
+    assert.equal(error.code, "RUN_COMPLETED_UNDELIVERED");
+    assert.match(error.message, /由原承担者用 delivery\.record 补记/);
+    assert.doesNotMatch(error.message, /worker/, "the recipient is named only to the recipient");
+    return true;
+  });
+  f.setAwaits(false);
+  await assert.rejects(submit(f.store, actor("worker"), command()), { code: "RUN_NOT_ACTIVE" },
+    "once a Delivery exists (or the Task is closed) the old refusal stands");
+  f.setAwaits(true);
+  f.setRecipient(null as unknown as string);
+  await assert.rejects(submit(f.store, actor("worker"), command()), (error: Error) =>
+    /没有登记固定接收者/.test(error.message));
 });
 
 test("first intent needs exact active ordinary Run binding", async () => {

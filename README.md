@@ -6,7 +6,7 @@
 
 产品沿**认知演进、协作执行**两个维度展开，由三部分共同支撑：**认知循环、动态多 session、任务与状态机**。外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。认知循环产生有依据的下一步，协作机制将它落实，实际使用结果再修订认识。
 
-**人类与 Agent 使用不同入口，接续同一份工作。** 人从工作台观察进展、依据和结果，在既有 Agent 会话中沟通；Agent 按项目业务 skill＋CLI 读取固定依据、执行并核对，人再回看变化。人工直接操作按需保留，权限内工作不要求人逐步确认，也不要求 Agent 点击 GUI。入口与恢复见[日常接力](docs/product/core-scenarios.md#人和-agent-怎样在两类入口间接力)及[业务技能与 CLI](docs/development/agent-cli.md)。
+**人类与 Agent 使用不同入口，接续同一份工作。** 人从工作台观察进展、依据和结果，在既有 Agent 会话中沟通；Agent 按项目业务 skill＋CLI 读取固定依据、执行并核对，人再回看变化。人的主要入口换成 Mac 桌面客户端，第一版已合进主线，还没有真实使用记录，见[桌面客户端](docs/architecture/desktop-client.md)。人工直接操作按需保留，权限内工作不要求人逐步确认，也不要求 Agent 点击 GUI。入口与恢复见[日常接力](docs/product/core-scenarios.md#人和-agent-怎样在两类入口间接力)及[业务技能与 CLI](docs/development/agent-cli.md)。
 
 当前由一台常驻主机上的实例承接本项目的真实工作：PostgreSQL 保存目标、任务、过程文档、交付、使用观察、职责与日程，协调 API、CLI 和 React 工作台可操作，登记了九个试行 Role，Leader 是系统职责，其余是业务职责；2026-11-26 起各岗位由 GPT 会话承接，11-27 起这台主机进入排空、准备换机，现状见[当前组织](docs/roadmap.md#当前组织)。哪些能力已在新实例上用过、哪些做好了还没用过（例如即时输入、受管压缩、Task 每日复制），见[当前基线](docs/roadmap.md#当前基线)；真人整体体验与生产级可靠性未验。部署形态见[部署与迁移](docs/architecture/deployment.md)，运行方式见[本机运行](docs/development/local-run.md)。
 

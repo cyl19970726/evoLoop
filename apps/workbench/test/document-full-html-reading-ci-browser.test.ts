@@ -113,6 +113,61 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
   const reader = page.getByRole("region", { name: "文档完整正文" });
   const original = facts.getByText(/^原件信息、HTML 原文与配套资源/);
   const revise = facts.getByText("修订与发布", { exact: true });
+  // What the outer page saw, read back only when an anchor does not move it: whether it was still scrolling, where the press landed, and what
+  // the report sent. A press the report received is followed by its anchor message; a press on IFRAME never reached the report.
+  await page.evaluate(() => {
+    const scene = { moving: false, seen: [] as string[] };
+    (window as unknown as { scene: typeof scene }).scene = scene;
+    addEventListener("scroll", event => { if (event.target === document) scene.moving = true; }, true);
+    for (const type of ["scrollend", "pointerdown", "message"]) addEventListener(type, event => {
+      const { data, clientX, clientY } = event as MessageEvent & PointerEvent;
+      if (type === "scrollend" && event.target !== document || type === "message" && !String(data?.type).startsWith("evoloop-report-")) return;
+      if (type === "scrollend") scene.moving = false;
+      const what = type === "message" ? `${data.type} ${data.height ?? data.offset}`
+        : type === "pointerdown" ? `pointerdown on ${(event.target as Element).tagName} at ${Math.round(clientX)},${Math.round(clientY)}` : type;
+      scene.seen.push(`${Math.round(performance.now())}ms y=${Math.round(scrollY)} ${what}`);
+      if (scene.seen.length > 40) scene.seen.shift();
+    }, true);
+  });
+  // While the drawer is open nothing under it takes the pointer, the report's frame included.
+  const closeDrawer = async () => {
+    await page.getByRole("button", { name: "关闭右栏" }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+  };
+  // The report is another process, and the browser sends a press into it by what this page last drew: right after the page changed around the
+  // frame (a drawer closed, a scrollTo, a new frame height) the press lands on the iframe element and the report never gets it. Playwright waits
+  // for a still element inside the frame only, so it does not wait for that. So wait for the thing itself: move the pointer over the target until
+  // the report says the pointer is on it. Only the pointer is moved again; the press is made once, so a press the product drops still fails.
+  const pointerInReport = async (target: typeof frame, at: string) => {
+    await target.scrollIntoViewIfNeeded();
+    await target.evaluate((el: Element) => {
+      const report = window as unknown as { pointed: boolean };
+      report.pointed = false;
+      el.addEventListener("pointermove", () => { report.pointed = true; }, { once: true });
+    });
+    const giveUp = Date.now() + 30_000;
+    for (let nudge = 0; !await target.evaluate(() => (window as unknown as { pointed: boolean }).pointed); nudge ^= 1) {
+      assert.ok(Date.now() < giveUp, `the pointer never reached the report (${at})`);
+      const box = (await target.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2 + nudge, box.y + box.height / 2);
+    }
+  };
+  // Every press into the report goes through here.
+  const followAnchor = async (at: string) => {
+    const link = frame.getByRole("link", { name: "跳到末段" });
+    await pointerInReport(link, at);
+    const before = await page.evaluate(() => (window as unknown as { scene: { moving: boolean } }).scene.moving);
+    await link.click();
+    try { await page.waitForFunction(() => scrollY > 1000); }
+    catch (error) {
+      const scene = await page.evaluate(() => {
+        const box = document.querySelector<HTMLIFrameElement>("iframe[data-report-frame]");
+        return { scrollY, pageHeight: document.scrollingElement!.scrollHeight, frameTop: box?.getBoundingClientRect().top, frameHeight: box?.clientHeight,
+          ...(window as unknown as { scene: { moving: boolean; seen: string[] } }).scene };
+      });
+      throw new Error(`the anchor did not move the page (${at}); still scrolling when clicked: ${before}; ${JSON.stringify(scene, null, 1)}`, { cause: error });
+    }
+  };
   for (const [width, height] of [[1440, 900], [390, 844], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(expected => (document.querySelector<HTMLIFrameElement>("iframe[data-report-frame]")?.clientHeight ?? 0) >= expected,
@@ -131,6 +186,10 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
       await page.waitForFunction(previous => scrollY > previous, before);
     }
     await page.waitForFunction(() => scrollY >= document.scrollingElement!.scrollHeight - innerHeight - 1);
+    // The last line is in view before the wheel's smooth scroll is over. What is left of it goes on from wherever scrollTo puts the page, so the
+    // report would still be moving under the anchor click below. The report is another process: a click on it while the outer page moves can land
+    // on the iframe element instead, and Playwright, which looks for a still element inside the frame only, takes that for a click.
+    await page.waitForFunction(() => !(window as unknown as { scene: { moving: boolean } }).scene.moving);
     const end = await frame.locator("#end").boundingBox();
     assert.ok(end && end.y >= 0 && end.y + end.height <= height, `last line is visible at ${width}: ${JSON.stringify(end)}`);
     assert.deepEqual(await frame.locator("body").evaluate(() => ({
@@ -167,15 +226,20 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
     await revise.click();
     await facts.getByText("当前版已经发布；要更新，先保存新的修订。").waitFor();
     await revise.click();
-    if (width === 390) await page.getByRole("button", { name: "关闭右栏" }).click();
-    const fragment = frame.getByRole("link", { name: "跳到末段" });
-    await fragment.click();
-    await page.waitForFunction(() => scrollY > 1000);
+    if (width === 390) await closeDrawer();
+    await followAnchor(`${width} wide`);
     const landing = await frame.locator("#end").boundingBox();
     assert.ok(landing && landing.y < (width === 390 ? height - 70 : height) && landing.y + landing.height > 0, "a report anchor scrolls the outer page");
     assert.equal(await frame.locator("body").evaluate(() => scrollY), 0);
     assert.equal(await frame.locator("#end").evaluate(el => el === document.activeElement), true);
   }
+  // An anchor clicked while the frame's measured height is behind its content (the report has just reflowed and its new height is on the
+  // way) still moves the page: it is not dropped because it lies below the last measured height (CI run 51398917770, attempt 1).
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.evaluate(() => { const frame = document.querySelector<HTMLIFrameElement>("iframe[data-report-frame]")!; frame.style.height = `${frame.clientHeight - 120}px`; });
+  await followAnchor("frame 120 px short");
+  const reach = await iframe.boundingBox();
+  assert.ok(reach && reach.y + reach.height > 0 && reach.y + reach.height <= 900, `the page moves as far as the frame reaches: ${JSON.stringify(reach)}`);
   assert.ok(reads.includes(fixedId) && reads.includes(`${fixedId}:original`) && !reads.includes(`${currentId}:original`), `fixed revision reads: ${reads.join(", ")}`);
   assert.deepEqual(errors, []);
   const back = page.locator(".document-reading-backlinks").getByRole("link", { name: /^返回/ });

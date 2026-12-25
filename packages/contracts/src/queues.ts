@@ -28,7 +28,7 @@ export const queueCommandSchema=z.discriminatedUnion('type',[
 ]);
 export type QueueCommand=z.infer<typeof queueCommandSchema>;
 export type QueueEntryState='queued'|'held'|'claimed'|'released';
-export type QueueHoldCode='not_adopted'|'task_changed'|'task_unavailable'|'dependency'|'session_unready'|'binding_changed'|'grant_revoked'|'occupied'|'run_in_flight'|'unknown'|'awaiting_acceptance'|'budget_exhausted'|'manual_review';
+export type QueueHoldCode='not_adopted'|'task_changed'|'task_unavailable'|'dependency'|'handover_withdrawn'|'session_unready'|'binding_changed'|'grant_revoked'|'occupied'|'run_in_flight'|'unknown'|'awaiting_acceptance'|'budget_exhausted'|'manual_review';
 export type QueueReleaseRule='accepted'|'bounded_decision';
 export interface ResidentQueueEntry {projectId:string;queueId:string;id:string;taskId:string;taskRevisionId:string;sourceInputJson:string;sessionId:string;roleId:string;position:number;dependsOn:string[];consumerId:string;useRequired:boolean;releaseRule:QueueReleaseRule;state:QueueEntryState;holdCode:QueueHoldCode|null;holdReason:string|null;claimId:string|null;version:number}
 export interface ResidentQueue {projectId:string;id:string;version:number;adoptedVersion:number|null;maxRuns:number;reason:string;actorId:string;entries:ResidentQueueEntry[]}
@@ -61,6 +61,8 @@ export interface QueueTransaction extends QueueReader {
   holdResidentQueueEntry(queueId:string,entryId:string,code:QueueHoldCode,reason:string):Promise<void>;
   unholdResidentQueueEntry(queueId:string,entryId:string,expectedEntryVersion:number,decisionId:string,actorId:string,reason:string):Promise<void>;
   releaseResidentQueueAccepted(claimId:string):Promise<boolean>;
+  /** Whether every entry this one waits for is released: accepted, or handed over and still counting for this entry's Task. */
+  residentQueueDependencies(queueId:string,entryId:string):Promise<'met'|'handover_withdrawn'|'unmet'>;liftResidentQueueDependencyHold(queueId:string,entryId:string):Promise<void>;
   releaseResidentQueueBounded(claimId:string,decisionId:string,actorId:string,reason:string,nextResponsibility:string):Promise<boolean>;
   stopResidentQueueClaim(claimId:string,decisionId:string,actorId:string,expectedEntryVersion:number,expectedRunVersion:number,expectedGateVersion:number,sourceRunId:string,reason:string,nextResponsibility:string):Promise<boolean>;
 }

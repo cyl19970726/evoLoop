@@ -1,0 +1,255 @@
+/** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { shortDay } from "../../../shared/day";
+import { draftText, writeDraft } from "../../data/draft";
+import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { sessionsWaitingForYou } from "../../../shared/team";
+import { PageHead } from "../../shell/PageHead";
+import { ownState } from "../../shell/state";
+import { useChoices, type Body } from "./choices";
+import { justMade, notSent } from "./made";
+
+const draftKey = "new-session";
+/** The words were taken: they leave the box, unless something else is in it by now. Asked of the draft itself, which the page may not have read yet. */
+const taken = (spaceId: string, words: string) => void draftText(spaceId, draftKey).then(kept => { if (kept.trim() === words) writeDraft(spaceId, draftKey, ""); });
+const modeNames: Record<OwnSessionMode, string> = { branch_new: "另开一份代码改", branch_existing: "接着已有的分支改", look: "只看代码，不改", talk: "只聊，不带代码" };
+
+export function NewSessionPage({ onOpenSession }: { onOpenSession: (id: string) => void }) {
+  const options = useResource("ownOptions").data;
+  return (
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      <PageHead title="新会话" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[916px] flex-col gap-14 px-7 pb-10 pt-[min(13vh,104px)]">
+          {options && <Start options={options} onOpenSession={onOpenSession} />}
+          <GoOn onOpen={onOpenSession} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenSession: (id: string) => void }) {
+  const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions");
+  const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
+  const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true);
+  useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
+
+  const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
+  const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
+  const mode: OwnSessionMode = !repository ? "talk" : choices?.mode ?? "branch_new";
+  const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
+  const offline = link.state === "offline" || link.state === "stopped";
+
+  // Sent, not answered, and it is in the list all the same: it was made. Its words are not to be sent again.
+  const sent = choices?.sent ?? null, made = !!sent && !sending && !!list.data?.some(item => item.id === sent.ids.id);
+  useEffect(() => {
+    if (!made || !sent) return;
+    void draftText(spaceId, draftKey).then(kept => {
+      // Changed since: they are still to be sent, and sending them as they are would make a second one without a word.
+      if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
+      writeDraft(spaceId, draftKey, "");
+      void keep({ sent: null, branch: null });
+      setTrouble(null);
+    });
+  }, [made, sent, spaceId, keep]);
+
+  const send = async () => {
+    const words = text.trim();
+    if (going.current || !choices || !model || !words || offline) return;
+    if (words.length > 16_000) return setTrouble("太长了，删短一点");
+    if (mode === "branch_existing" && !branch) return setTrouble("先选一条分支");
+    const body: Body = { text: words, mode, model: model.model, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
+    going.current = true; setSending(true); setTrouble(null);
+    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); };
+    const open = (session: OwnSession) => {
+      going.current = false; setSending(false);
+      justMade.set(session.id, session);
+      void keep({ sent: null, branch: null });
+      // Gone to another page meanwhile: it is in the sidebar, and nobody is pulled away.
+      if (here.current) onOpenSession(session.id);
+    };
+    // The same request again goes under the same numbers: whatever became of the first, there is one session.
+    const again = sent && same(sent.body, body) ? sent.ids : null;
+    // Another one now, and the one before was never answered: if it was made all the same, this would be a second for the same work.
+    if (sent && !again) {
+      const before = await ask("own.find", { spaceId, id: sent.ids.id });
+      if (!before.ok) return stop("上一次建没建还查不到，先不发。");
+      if (before.value) {
+        if (sent.body.text !== words) {
+          // They go to its own box, after anything already there; one with no box leaves them where they are.
+          const box = before.value.state === "open" || before.value.state === "preparing";
+          if (box) {
+            const key = chatDraftKey({ seatId: before.value.seatId }), there = await draftText(spaceId, key);
+            writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
+            writeDraft(spaceId, draftKey, "");
+          }
+          notSent.set(before.value.id, box ? "box" : "new");
+        }
+        return open(before.value);
+      }
+    }
+    const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
+    // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
+    if (!await keep({ sent: { ids, body } })) return stop("这次请求没能记在这台电脑上，先不发。");
+    const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
+    if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话，不知道建没建。再按一次发送，不会建出两个。" : reply.error.message);
+    taken(spaceId, words);
+    open(reply.value);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    // 229 is the key the input method takes while a word is being chosen.
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    void send();
+  };
+
+  return (
+    <form onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2">
+      {offline && <p role="status" className="text-label text-warning">离线，写的话会留着，接上以后再发。</p>}
+      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+      <div className="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-3.5 transition-colors duration-150 focus-within:border-figure-rest">
+        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+          className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
+        <div className="flex min-w-0 items-center gap-2">
+          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
+            {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => keep({ repositoryId: item.id, branch: null })} />)}
+          </Pick>}
+          {repository && choices && <Modes spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
+          <span className="flex-1" />
+          {model && <Pick label={`模型：${model.name}`} align="end" shown={<span className="truncate">{model.name}</span>}>
+            {options.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === model.model} onSelect={() => keep({ model: item.model })} />)}
+          </Pick>}
+          <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices} title={offline ? "离线，草稿会留着" : "发送"}
+            className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
+            <ArrowUp size={16} aria-hidden="true" />
+          </button>
+        </div>
+        {sending && <p role="status" className="text-label text-text-secondary">正在建</p>}
+      </div>
+    </form>
+  );
+}
+
+const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
+
+function Pick({ label, shown, children, align = "start" }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end" }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
+          {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto">{children}</DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {
+  return (
+    <DropdownMenuItem onSelect={onSelect}>
+      <span className="flex w-4 flex-none justify-center">{chosen && <Check size={13} aria-label="已选" />}</span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      {side && <span className="flex-none text-caption text-muted-foreground">{side}</span>}
+    </DropdownMenuItem>
+  );
+}
+
+/** Where it works. Choosing an existing branch turns the menu into the list of them. */
+function Modes({ spaceId, repositoryId, mode, branch, onMode }: { spaceId: string; repositoryId: string; mode: OwnSessionMode; branch: string | null; onMode: (mode: OwnSessionMode, branch: string | null) => void }) {
+  const [open, setOpen] = useState(false), [branches, setBranches] = useState(false);
+  const change = (next: boolean) => { setOpen(next); if (!next) setBranches(false); };
+  const shown = mode === "branch_existing" && branch ? `接着 ${branch} 改` : modeNames[mode];
+  return (
+    <DropdownMenu open={open} onOpenChange={change}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={`怎么开：${shown}`} className="flex h-8 min-w-0 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">
+          <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[296px]">
+        {branches
+          ? <Branches spaceId={spaceId} repositoryId={repositoryId} chosen={branch} back={() => setBranches(false)} onPick={name => onMode("branch_existing", name)} />
+          : <>
+            <Choice name={modeNames.branch_new} side="建议" chosen={mode === "branch_new"} onSelect={() => onMode("branch_new", null)} />
+            <DropdownMenuItem onSelect={event => { event.preventDefault(); setBranches(true); }}>
+              <span className="flex w-4 flex-none justify-center">{mode === "branch_existing" && <Check size={13} aria-label="已选" />}</span>
+              <span className="min-w-0 flex-1">{modeNames.branch_existing}</span><ChevronRight size={13} aria-hidden="true" />
+            </DropdownMenuItem>
+            <Choice name={modeNames.look} chosen={mode === "look"} onSelect={() => onMode("look", null)} />
+            <Choice name={modeNames.talk} chosen={mode === "talk"} onSelect={() => onMode("talk", null)} />
+          </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: string; repositoryId: string; chosen: string | null; back: () => void; onPick: (name: string) => void }) {
+  const [q, setQ] = useState(""), [read, setRead] = useState<{ items: OwnSessionBranch[] } | { trouble: string } | null>(null), [tries, setTries] = useState(0);
+  const zone = useZone(), rows = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let gone = false;
+    void ask("own.branches", { spaceId, repository: repositoryId, q }).then(reply => { if (!gone) setRead(reply.ok ? { items: reply.value } : { trouble: reply.error.message }); });
+    return () => { gone = true; };
+  }, [spaceId, repositoryId, q, tries]);
+  return (
+    <>
+      <DropdownMenuItem onSelect={event => { event.preventDefault(); back(); }}><ChevronLeft size={13} aria-hidden="true" />{modeNames.branch_existing}</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {/* The menu takes letters for jumping between its rows; in this box they are what is searched for. */}
+      <input aria-label="找分支" placeholder="找分支" value={q} autoFocus onChange={event => setQ(event.target.value)} onKeyDown={event => {
+        if (event.key !== "Escape") event.stopPropagation();
+        // The menu moves between its rows only from one of them.
+        if (event.key === "ArrowDown") { event.preventDefault(); rows.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus(); }
+      }}
+        className="mx-1 mb-1 h-8 w-[calc(100%-8px)] rounded-md border border-line-strong bg-transparent px-2 text-small outline-none" />
+      <div ref={rows} className="max-h-[260px] overflow-y-auto">
+        {read && "items" in read && read.items.map(item => (
+          <DropdownMenuItem key={item.name} disabled={!!item.checkedOutAt} onSelect={() => onPick(item.name)}>
+            <span className="flex w-4 flex-none justify-center">{item.name === chosen && <Check size={13} aria-label="已选" />}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-label">{item.name}</span>
+            <span className="flex-none text-caption text-muted-foreground">{item.checkedOutAt ? "别处在用" : shortDay(item.lastAt, zone)}</span>
+          </DropdownMenuItem>
+        ))}
+        <p role="status" className="px-2.5 py-1 text-label text-text-secondary">
+          {!read ? "正在读" : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
+        </p>
+        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>再读一次</DropdownMenuItem>}
+      </div>
+    </>
+  );
+}
+
+/** Everything not ended, the ones put aside among them: this is where they are picked up. */
+function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
+  const list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone(), link = useLink();
+  const waiting = sessionsWaitingForYou(decisions.data), offline = link.state === "offline" || link.state === "stopped";
+  const items = list.data?.filter(item => item.state !== "ended") ?? [];
+  if (!items.length) return list.error && !list.data ? <p role="status" className="text-label text-warning">会话没读到</p> : null;
+  return (
+    <section aria-label="接着做" className="rounded-[10px] border border-border">
+      <h2 className="flex h-11 items-center border-b border-border px-3.5 font-semibold">接着做</h2>
+      {items.map(item => <Line key={item.id} item={item} state={ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
+    </section>
+  );
+}
+
+function Line({ item, state, onOpen }: { item: OwnSession; state: ReturnType<typeof ownState>; onOpen: (id: string) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(item.id)} className="flex h-[52px] w-full items-center gap-3 border-b border-border px-3.5 text-left last:rounded-b-[10px] last:border-b-0 hover:bg-selected">
+      <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />
+      <span className="min-w-0 flex-1 truncate">{item.title}</span>
+      <span className="w-[200px] flex-none truncate font-mono text-label text-text-secondary">{item.branch}</span>
+      <span className="flex w-[150px] flex-none items-center gap-2 text-label text-text-secondary">
+        {item.changes?.files ? <><span>{item.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{item.changes.added}</span><span className="text-destructive">−{item.changes.removed}</span></>
+          : item.mode === "look" ? "只看代码" : item.mode === "talk" ? "只聊" : ""}
+      </span>
+      <span className={`w-[64px] flex-none text-right text-label ${state.sideClass ?? "text-text-secondary"}`}>{state.side}</span>
+    </button>
+  );
+}

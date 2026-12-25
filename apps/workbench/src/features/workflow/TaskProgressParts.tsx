@@ -127,6 +127,7 @@ export function TaskProgressTimeline({ projectId, detail, leader, leaderState, a
   const events = progressEvents({
     revisions: revisions.data?.map(row => row.revision) ?? null, assignments: assignments.data?.items ?? null,
     deliveries: detail.deliveries ?? [], observations: detail.observations ?? [], closures: detail.closures ?? [], agentKey: assignmentKey,
+    uses: detail.completion?.liveUse?.records,
   });
   const who = (actor: ProgressActor) => actor.kind === "agent" ? <AgentNameText projectId={projectId} agentKey={actor.key} /> : actorText(actor.actorId, actorId);
   const items: TimelineItem[] = events.slice(-shown).map(event => ({

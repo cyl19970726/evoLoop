@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+/**
+ * A program that answers as `codex app-server` does and never asks a model anything: for trying the client against a real coordinator.
+ * How long a thread's history is comes from the name of its directory: `talk-20000` has 20,000 items, ten to a Turn; `steps-800` is Turns of 400 steps.
+ * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing.
+ *
+ * Words in a message that make a Turn do something else than the usual three steps:
+ *   慢慢说  a long Turn, to try saying more while it works.
+ *   发张图  an answer with two pictures, drawn here by the program.
+ *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
+ *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
+ *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
+ *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
+ * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { deflateSync } from "node:zlib";
+import { FEATURE_METHODS, USED_NOTIFICATIONS, USED_REQUESTS } from "../../../../packages/adapter-codex-app-server/dist/protocol-surface.js";
+import { note as writeDown } from "./pids.mjs";
+import { playScene, sceneOf } from "./scenes.mjs";
+
+const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args.includes("generate-json-schema")) {
+  // The real one is thousands of lines. The coordinator's `surface` check looks for the methods it uses, and this says it has them.
+  const names = [...new Set([...Object.keys(USED_REQUESTS), ...USED_NOTIFICATIONS, ...Object.values(FEATURE_METHODS).flat()])].filter(name => !["thread/compact/start", "thread/settings/update", "localImage"].includes(name));
+  mkdirSync(value("--out"), { recursive: true });
+  writeFileSync(join(value("--out"), "codex_app_server_protocol.v2.schemas.json"), JSON.stringify({ definitions: Object.fromEntries(names.map(name => [name, { properties: { method: { const: name }, params: { type: "object", properties: {} } } }])) }));
+  process.exit(0);
+}
+
+const state = process.env.EVOLOOP_STAND_STATE;
+writeDown(dirname(state), process.pid, "假引擎");
+const book = join(state, "threads.jsonl"), send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
+const words = "把这一段写长一点，读的人才看得出换行和间距。先说结论，再说依据，最后说接下来做什么。".repeat(8), firstTurnAt = Date.UTC(2026, 10, 1) / 1000;
+/** @type {Map<string, { id: string; cwd: string; model: string; name?: string; made: number; perTurn: number; turns: any[]; items: any[]; active: null | { id: string; stop: boolean } }>} */
+const threads = new Map();
+const note = record => appendFileSync(book, `${JSON.stringify(record)}\n`);
+const apply = record => {
+  if (record.kind === "thread") { const [, kind, count] = /^(talk|steps)-(\d+)/.exec(basename(record.cwd)) ?? []; threads.set(record.id, { ...record, made: Number(count ?? 0), perTurn: kind === "steps" ? 400 : 10, turns: [], items: [], active: null }); return; }
+  const thread = threads.get(record.threadId);
+  if (record.kind === "name") thread.name = record.name;
+  if (record.kind === "turn") { const at = thread.turns.findIndex(turn => turn.id === record.turn.id); if (at < 0) thread.turns.push(record.turn); else thread.turns[at] = record.turn; }
+  if (record.kind === "item") { const at = thread.items.findIndex(row => row.item.id === record.row.item.id); if (at < 0) thread.items.push(record.row); else thread.items[at] = record.row; }
+};
+if (existsSync(book)) for (const line of readFileSync(book, "utf8").split("\n")) if (line) apply(JSON.parse(line));
+// As Codex 0.170 does: a thread with no Turn and no name was never written to disk, so after a restart there is no such thread.
+for (const thread of [...threads.values()]) if (!thread.turns.length && !thread.made && !thread.name) threads.delete(thread.id);
+// Whatever was running when the program ended was cut off.
+for (const thread of threads.values()) for (const turn of thread.turns) if (turn.status === "inProgress") Object.assign(turn, { status: "interrupted", completedAt: turn.startedAt + 1 });
+const keep = record => { note(record); apply(record); };
+
+/** Item `n` of the history nobody had to say. */
+const madeItem = (thread, n) => {
+  const turnId = `made-${Math.floor(n / thread.perTurn)}`, place = n % thread.perTurn, id = `item-${n}`, startedAtMs = (firstTurnAt + n * 60) * 1000;
+  const command = () => ({ type: "commandExecution", id, command: `npm test -- --only ${n}`, cwd: thread.cwd, status: "completed", commandActions: [], aggregatedOutput: `ok ${n}\n`.repeat(n % 23), exitCode: n % 29 ? 0 : 1, durationMs: 300 + n % 900 });
+  const text = `第 ${n} 段。${words.slice(0, 20 + n * 37 % 300)}`;
+  let item;
+  if (thread.perTurn === 400) item = place === 0 ? { type: "userMessage", id, clientId: null, content: [{ type: "text", text: `请把第 ${turnId} 批都跑一遍。` }] }
+    : place === 399 ? { type: "agentMessage", id, phase: "final_answer", text: `${text}\n${words.repeat(60)}`.slice(0, 16_000) } : place % 40 === 39 ? { type: "agentMessage", id, phase: "commentary", text } : command();
+  else item = place === 0 ? { type: "userMessage", id, clientId: null, content: [{ type: "text", text: `第 ${n} 句：接着往下做。` }] } : place === 9 ? { type: "agentMessage", id, phase: "final_answer", text }
+    : place === 1 ? { type: "reasoning", id, summary: [`想一想第 ${n} 步`], content: [] } : place % 3 === 2 ? { type: "agentMessage", id, phase: "commentary", text } : command();
+  return { turnId, item, startedAtMs };
+};
+const madeTurns = thread => Math.ceil(thread.made / thread.perTurn);
+const madeTurn = (thread, n) => ({ id: `made-${n}`, status: "completed", startedAt: firstTurnAt + n * thread.perTurn * 60, completedAt: firstTurnAt + (n + 1) * thread.perTurn * 60 - 30, items: [], itemsView: "notLoaded" });
+/** Newest first, from a place counted from the oldest, so a place stays right while more is said. */
+const page = (count, at, { limit = 25, cursor }) => {
+  const end = cursor ? Number(cursor) : count, from = Math.max(0, end - limit);
+  return { data: Array.from({ length: end - from }, (_, n) => at(end - 1 - n)), nextCursor: from > 0 ? String(from) : null };
+};
+const itemAt = (thread, n) => n < thread.made ? madeItem(thread, n) : thread.items[n - thread.made];
+const turnAt = (thread, n) => n < madeTurns(thread) ? madeTurn(thread, n) : thread.turns[n - madeTurns(thread)];
+const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd, model: thread.model, source: "appServer", historyMode: "paginated", name: thread.name ?? null, status: thread.active ? { type: "active", activeFlags: [] } : { type: "idle" } });
+const settings = thread => ({ thread: shown(thread), model: thread.model, modelProvider: "openai", cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
+
+const pause = ms => new Promise(done => setTimeout(done, ms));
+
+/** A made-up sign-in screen of a phone, its button off the screen or on it, as a PNG. */
+const screen = cut => {
+  const width = 330, height = 470, raw = Buffer.alloc((width * 3 + 1) * height);
+  const paint = (x, y) => {
+    const inside = (a, b, c, d) => x >= a && x < c && y >= b && y < d;
+    if (inside(24, 30, 120, 40)) return [30, 32, 38];
+    if (inside(24, 90, 80, 112)) return [20, 22, 26];
+    for (const top of [150, 215]) if (inside(24, top, 306, top + 40)) return inside(26, top + 2, 304, top + 38) ? [255, 255, 255] : [207, 211, 218];
+    if (inside(24, 270, 90, 280)) return [47, 98, 201];
+    return (cut ? inside(110, 440, width, height) : inside(24, 400, 306, 438)) ? [27, 29, 33] : [255, 255, 255];
+  };
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) raw.set(paint(x, y), y * (width * 3 + 1) + 1 + x * 3);
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buffer => { let c = 0xffffffff; for (const byte of buffer) c = table[(c ^ byte) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4); head.writeUInt32BE(data.length); tail.writeUInt32BE(crc(body)); return Buffer.concat([head, body, tail]); };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+};
+/** Questions asked of the client, by request id, until it answers. */
+const asked = new Map();
+let lastAsked = 1000;
+const question = (threadId, turnId) => new Promise(done => {
+  const id = lastAsked += 1; asked.set(id, done);
+  send({ id, method: "item/tool/requestUserInput", params: { threadId, turnId, itemId: `ask-${randomUUID()}`, isBlocking: true, questions: [{ id: "where", header: "位置", question: "设置页的搜索框放在哪里", isOther: true,
+    options: [{ label: "页面顶部，始终可见 (Recommended)", description: "" }, { label: "页头右侧，点击后展开", description: "" }] }] } });
+});
+const answered = ["问题不在设置页。登录页的容器高度用了 `100vh`，手机地址栏展开时会溢出。", "", "改法：", "", "1. 容器高度改成 `100dvh`", "2. 按钮跟随内容，不固定在底部",
+  "", "| 宽度 | 改之前 | 改之后 |", "| --- | --- | --- |", "| 390 | 按钮超出屏幕 | 正常 |", "| 360 | 按钮超出屏幕 | 正常 |", "", "```css", ".login { min-height: 100dvh; }", "```"].join("\n");
+/** The Turns a keyword asks for. False when the message has none; an object with `error` when the Turn is to fail. */
+async function special(thread, turnId, text, item) {
+  const say = (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); };
+  const step = async (command, commandActions, durationMs, aggregatedOutput = "ok\n", exitCode = 0) => {
+    const value = { type: "commandExecution", id: `run-${randomUUID()}`, command, cwd: thread.cwd, status: "inProgress", commandActions, aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", value); await pause(60);
+    item("item/completed", { ...value, status: exitCode ? "failed" : "completed", aggregatedOutput, exitCode, durationMs });
+  };
+  if (text.includes("读几个文件")) {
+    for (const file of ["login.tsx", "login.css", "shell.tsx", "settings.tsx", "settings.css", "breakpoints.css"]) await step(`cat web/${file}`, [{ type: "read", path: join(thread.cwd, "web", file) }], 800);
+    await step("npm run check:layout", [], 41_000, "390  ok\n360  ok\n");
+    await step("npm test -- layout", [], 26_000, "42 passed\n");
+    say(answered);
+  } else if (text.includes("出错")) {
+    const failing = () => step("npm test -- --only layout", [], 9_000, "1 failed: 按钮超出 360 宽度\n", 1);
+    await failing();
+    say("测试在 360 宽度上没过，我再跑一次。", "commentary");
+    await failing();
+    return { error: { message: "stream disconnected before completion: the model service is unavailable", codexErrorInfo: "other" } };
+  } else if (text.includes("发张图")) {
+    writeFileSync(join(thread.cwd, "before.png"), screen(true)); writeFileSync(join(thread.cwd, "after.png"), screen(false));
+    say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
+  } else if (text.includes("让我选")) {
+    say("搜索框的位置会影响页头高度，需要你定：", "commentary");
+    const reply = await question(thread.id, turnId);
+    say(`好，按“${(reply?.answers?.where?.answers?.[0] ?? "没有选").replace(" (Recommended)", "")}”做。`);
+  } else return false;
+  return true;
+}
+/** One Turn: it reads, runs three steps, and answers in growing text. `慢慢说` in the message makes it a long one. */
+async function run(thread, turnId, input, clientId) {
+  const { id: threadId } = thread, now = () => Math.floor(Date.now() / 1000), startedAt = now(), active = thread.active;
+  const turn = more => { const value = { id: turnId, status: "inProgress", startedAt, completedAt: null, items: [], itemsView: "notLoaded", error: null, ...more }; keep({ kind: "turn", threadId, turn: value }); return value; };
+  const item = (method, value) => { keep({ kind: "item", threadId, row: { turnId, item: value, startedAtMs: Date.now() } }); send({ method, params: { threadId, turnId, item: value, startedAtMs: Date.now(), completedAtMs: Date.now() } }); };
+  active.say = (text, inputId) => { const value = { type: "userMessage", id: `in-${randomUUID()}`, clientId: inputId, content: text }; item("item/started", value); item("item/completed", value); };
+  send({ method: "turn/started", params: { threadId, turn: turn({}) } });
+  active.say(input, clientId);
+  const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
+  const scene = sceneOf(text), root = dirname(state);
+  // Only a stand made for this has the switches and the programs the scenes use.
+  const made = scene && existsSync(join(root, "switch"))
+    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, refuseStop: () => { active.refuses = true; }, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
+      say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
+      // A scene that goes wrong ends its Turn saying why, and the program stays.
+      .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
+    : await special(thread, turnId, text, item);
+  if (made) {
+    thread.active = null;
+    const ended = made.error ? { status: "failed", error: made.error } : { status: active.stop ? "interrupted" : "completed" };
+    send({ method: "turn/completed", params: { threadId, turn: turn({ ...ended, completedAt: now() }) } });
+    return;
+  }
+  for (let n = 0; n < (slow ? 12 : 3) && !active.stop; n += 1) {
+    const command = { type: "commandExecution", id: `run-${randomUUID()}`, command: `npm test -- --part ${n}`, cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", command); await pause(slow ? 500 : 60);
+    item("item/completed", { ...command, status: "completed", aggregatedOutput: "ok\n", exitCode: 0, durationMs: 60 });
+  }
+  const answer = { type: "agentMessage", id: `say-${randomUUID()}`, phase: "final_answer", text: "" }, whole = `收到。${words.repeat(slow ? 6 : 1)}`;
+  if (!active.stop) item("item/started", answer);
+  for (let at = 0; at < whole.length && !active.stop; at += 6) { answer.text += whole.slice(at, at + 6); send({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: answer.id, delta: whole.slice(at, at + 6) } }); await pause(slow ? 30 : 8); }
+  if (answer.text) item("item/completed", { ...answer });
+  thread.active = null;
+  send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
+}
+
+/** What a thread was told besides the user's words, as Codex takes it from the config: one line per thread/start and thread/resume. */
+const told = (method, threadId, config) => appendFileSync(join(state, "told.jsonl"), `${JSON.stringify({ method, threadId, cwd: threads.get(threadId)?.cwd ?? null,
+  developerInstructions: config?.developer_instructions ?? null })}\n`);
+const known = (threadId, missing) => { const thread = threads.get(threadId); if (!thread) throw { code: -32600, message: missing }; return thread; };
+
+const methods = {
+  "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
+  "thread/start": ({ cwd, model, config }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); told("thread/start", id, config); return settings(threads.get(id)); },
+  "thread/resume": ({ threadId, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); told("thread/resume", threadId, config); return settings(thread); },
+  "thread/read": ({ threadId }) => ({ thread: shown(known(threadId, `thread not loaded: ${threadId}`)) }),
+  "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
+  "thread/items/list": ({ threadId, turnId, ...where }) => {
+    const thread = threads.get(threadId);
+    if (!turnId) return page(thread.made + thread.items.length, n => itemAt(thread, n), where);
+    const made = /^made-(\d+)$/.exec(turnId), rows = made ? Array.from({ length: Math.min(thread.perTurn, thread.made - made[1] * thread.perTurn) }, (_, n) => madeItem(thread, made[1] * thread.perTurn + n)) : thread.items.filter(row => row.turnId === turnId);
+    return page(rows.length, n => rows[n], where);
+  },
+  "thread/items/read": ({ threadId, itemIds }) => { const thread = threads.get(threadId), made = /^item-(\d+)$/.exec(itemIds[0]); return { data: [made ? madeItem(thread, Number(made[1])) : thread.items.find(row => row.item.id === itemIds[0])].filter(Boolean) }; },
+  "thread/name/set": ({ threadId, name }) => { known(threadId, `thread not loaded: ${threadId}`); keep({ kind: "name", threadId, name }); return {}; },
+  "thread/archive": () => ({}),
+  "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
+  "turn/start": ({ threadId, input, clientUserMessageId }) => {
+    const thread = threads.get(threadId), id = randomUUID();
+    if (thread.active) throw { code: -32600, message: "a turn is active" };
+    thread.active = { id, stop: false };
+    setImmediate(() => void run(thread, id, input, clientUserMessageId ?? null));
+    return { turn: { id, status: "inProgress", items: [], itemsView: "notLoaded", startedAt: Math.floor(Date.now() / 1000), completedAt: null } };
+  },
+  "turn/steer": ({ threadId, expectedTurnId, input, clientUserMessageId }) => {
+    const { active } = threads.get(threadId);
+    if (active?.id !== expectedTurnId) throw { code: -32600, message: `expected active turn id ${expectedTurnId} but found ${active?.id ?? "none"}` };
+    active.say(input, clientUserMessageId);
+    return { turnId: active.id };
+  },
+  "turn/interrupt": ({ threadId }) => {
+    const { active } = threads.get(threadId);
+    if (active?.refuses) throw { code: -32603, message: "the Turn cannot be interrupted" };
+    if (active) active.stop = true;
+    return {};
+  },
+  "model/list": () => ({ data: [{ id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT", description: "", hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium" }], nextCursor: null }),
+  "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params, result } = JSON.parse(line);
+  if (!method && asked.has(id)) { asked.get(id)(result); asked.delete(id); }
+  if (id === undefined || !method) continue;
+  try { if (!methods[method]) throw { code: -32601, message: `unknown method ${method}` }; send({ id, result: methods[method](params ?? {}) }); }
+  catch (error) { send({ id, error: { code: error.code ?? -32603, message: String(error.message ?? error) } }); }
+}
+process.exit(0);

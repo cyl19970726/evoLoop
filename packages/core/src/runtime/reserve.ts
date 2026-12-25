@@ -1,3 +1,4 @@
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { mayAccessSession, type AppliedResult, type BasisSet, type Command, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { staffingReadLimitCode, type StaffingBypassCode } from "@evoloop/contracts/staffing";
@@ -180,6 +181,7 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
   }
 
   const session = required(await tx.getRuntimeSession(command.sessionId), "runtime session");
+  if (isOwnSessionScope(session.authorizationScope)) throw new DomainError("OWN_SESSION", "使用者自己开的会话不接任务。");
   if (session.state !== "ready" || !session.nativeThreadId) throw new DomainError("SESSION_NOT_READY", "only a bound project-owned session can run");
   if (session.sandbox !== "danger-full-access" || session.approvalPolicy !== "never")
     throw new DomainError("FULL_EXECUTION_REQUIRED", "Upgrade the Session execution profile before starting new work");
@@ -192,8 +194,8 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
           principal, sessionId: session.id, input: command.input,
         });
         throw new DomainError("ASSIGNMENT_STALE",
-          "分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。请重新 task.assignment.set。" +
-          "顺序：task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 接手确认 → runtime.run.reserve。");
+          "分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。" +
+          "要按 Run 做，用 line.append 把任务排进会话队伍：系统会请对方确认，再开 Run。手动预留仍按 task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 对方确认 → runtime.run.reserve；只直接 task.assignment.set 时，对方收到通知后在那一轮里自己做，不开 Run。");
       }
       : undefined);
   try { await tx.queue?.assertQueueVacant(task.id,session.id,queueClaim?.claimId,queueClaim?.runId,queueClaim?.operationId); }
@@ -221,8 +223,8 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
   const dependencyBlockers = await tx.listTaskDependencyBlockers?.(task.id) ?? [];
   if (dependencyBlockers.length)
     throw new DomainError("TASK_DEPENDENCY_BLOCKED",
-      `Task dependencies require current acceptance before dispatch: ${dependencyBlockers.slice(0, 3)
-        .map(item => `${item.title} (${item.currentRevisionId})`).join(", ")}`);
+      `前置任务还没到位，现在不能派发。一般的前置要验收通过并关闭；要真用过才算完成的前置，要先“交了”。还差：${dependencyBlockers.slice(0, 3)
+        .map(item => `${item.title} (${item.currentRevisionId})`).join("、")}`);
   // Keep queue/dependency failures in their existing order, then apply the shared delivery guard before any write.
   // Evaluation reserves are a controlled internal route: each attempt derives a fresh Task revision and a fresh Session.
   // An adopted resident-queue claim has its own reviewed gate. All other ordinary reserves must pass the guard, except

@@ -39,6 +39,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   /** Queue capability is optional for legacy in-memory adapters; commands reject its absence. */
   queue?: QueueReader;
   sessionMessages?: SessionMessageReader;
+  seats?: import("./seats.js").SeatReader;
+  ownSessions?: import("./own-session-store.js").OwnSessionReader;
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
@@ -48,7 +50,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   sessionAssignments?: SessionAssignmentReader;
   leaderNoticePackets?: LeaderNoticePacketReader;
   sessionLines?: SessionLineReader;
-  sessionObservation?(scope: string): SessionObservationReader;
+  /** `viewer`: whose own Sessions can also be read by their key. */
+  sessionObservation?(scope: string, viewer?: string): SessionObservationReader;
   allocationRelations?(scope: string): AllocationRelationsReader;
   /** Project-scoped, verified cognition decision and terminal outcome for explicit Task acceptance. */
   getCognitiveClosureFact?(decisionId: string): Promise<CognitiveClosureFact | null>;
@@ -91,6 +94,12 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   getSignedRunSubmitter?(runId: string, taskId: string, taskRevisionId: string,
     actorId: string, deliveryOperationId: string, expectedTaskVersion: number,
     intent: DeliveryIntent): Promise<string | null>;
+  /**
+   * What decides who may record the Delivery of a terminal Run: its fixed recipient (owned assignment or queue channel; null
+   * when none was fixed), the state of its signed ordinary submission or managed worker submission (null: none was saved),
+   * whether a managed Loop dispatched it, and a Delivery already recorded from it.
+   */
+  getRunDeliveryFacts?(runId: string): Promise<RunDeliveryFacts>;
   /** Fixed consumer and latest Run of an active Queue claim for this Task. */
   getClaimedQueueAcceptanceForTask?(taskId: string): Promise<{ consumerId: string; runId: string } | null>;
   /** Current Task dependencies that still lack closure or accepted Queue release on the prerequisite revision. */
@@ -104,6 +113,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   latestPreconditionMark(deliveryId: string): Promise<{ markId: string; generation: number; voided: boolean } | null>;
   listObservations(taskId: string): Promise<ConsumerObservation[]>;
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
+  /** Handovers, live-use plans and records (migration 200). */
+  liveUse?: import("./live-use.js").LiveUseStore;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
   /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
   /** `flowRole`: a checker a Flow queued on the current Delivery, or that Delivery's author; the two may talk outside team channels. */
@@ -174,6 +185,10 @@ export interface ChildHandoffFact {
 export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "getRuntimeSession">, ResidentTransaction, SchedulingTransaction, DocumentPayloadTransaction, ReferenceTransaction, EvaluationTransaction {
   readonly attention?: { getFollowUp(taskId: string): Promise<import("./task-attention.js").TaskAttentionFollowUp | null> };
   taskTiming?: TaskTimingQueries;
+  /** What the check of needed abilities said about this command, read before the transaction; null: nothing is needed, or nobody could be asked. */
+  capability?: import("./capabilities.js").CapabilityVerdict | null;
+  /** Line entries that wait to be tried again, so the entry behind them may begin. */
+  waitsForTrial?: ReadonlySet<string>;
   /** Lock the current coordinator generation until commit for an externally reviewed stop. */
   assertCoordinatorLeaseEpoch?(nonce: string): Promise<void>;
   /** Row lock before Session gate admission; never requires an empty Run queue. */
@@ -181,6 +196,8 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   recovery?: import('./session-recovery.js').SessionRecoveryTransaction;
   queue?: QueueTransaction;
   sessionMessages?: SessionMessageTransaction;
+  seats?: import("./seats.js").SeatTransaction;
+  ownSessions?: import("./own-session-store.js").OwnSessionStore;
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;
@@ -188,6 +205,11 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   flows?: import("./flow.js").FlowTransaction;
   roleSettings?: import("./role-settings.js").RoleSettingsTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
+  /**
+   * How many queued assignment notices this transaction has withdrawn so far (a new assignment version or a new Task revision
+   * withdraws them). A rolled-back savepoint takes its own back. The command entry reads it once, before journalling the result.
+   */
+  withdrawnAssignmentNotices?(): number;
   leaderNoticePackets?: LeaderNoticePacketTransaction;
   sessionLines?: SessionLineTransaction;
   scheduleDispatch?: import("./schedule-dispatch.js").ScheduleDispatchTransaction;
@@ -252,6 +274,15 @@ export interface UnitOfWork {
 export interface Clock { now(): string }
 export interface IdFactory { next(): string }
 export interface ContentHasher { hash(value: string): string }
+export interface RunDeliveryFacts {
+  fixedRecipient: string | null;
+  submissionState: string | null;
+  managed: boolean;
+  /** A Delivery that already names this Run (any Task revision); null: none. */
+  deliveryId: string | null;
+  /** Server time of the Run's last terminal `run.status` event (its Turn settled); null: no such event recorded. */
+  endedAt: string | null;
+}
 export class DomainError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) {
     super(message); this.name = "DomainError";

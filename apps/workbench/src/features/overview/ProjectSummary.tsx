@@ -11,6 +11,7 @@ import { LatestReviewLink } from "./OverviewTop";
 import { useBriefParam, useTodayKey } from "./briefReads";
 import { dotDate, weekdayOf } from "./todayPresentation";
 import type { ReceiptFacts } from "../settings";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 // The first key part (after the project) of the reads 重新读取 starts that this page shows: the briefs, the list 等你处理的 (not the 30 s poll of the
 // runtime holds), the latest review and the milestones ("journey", features/stages/stagesRead.ts).
@@ -85,9 +86,9 @@ export function ProjectSummary({ context, receipts, active, flowGlance }: { cont
     className={phone ? "-ml-3 compact:hidden" : "hidden compact:inline-flex"} variant={phone ? "ghost" : "secondary"}>
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
-  {/* As the drawing TodayE: 28px above, 44px to the sides and below, the content at most 920px wide and set at the left; 26px between blocks. A phone
+  {/* As the drawing TodayE: 28px above, 44px to the sides and below, the content on the common page column (`pageWidth`); 26px between blocks. A phone
       (MobileE) has 14px above and between blocks and 16px to the sides. */}
-  <div data-ui="" hidden={!!brief} className={cn("project-overview w-full max-w-[1008px] flex-col gap-3.5 px-4 pb-3 pt-3.5 compact:gap-6.5 compact:px-8 compact:pb-11 compact:pt-7 desktop:px-11", brief ? "hidden" : "flex")}>
+  <div data-ui="" hidden={!!brief} className={cn(pageWidth, "project-overview flex-col gap-3.5 px-4 pb-3 pt-3.5 compact:gap-6.5 compact:px-8 compact:pb-11 compact:pt-7 desktop:px-11", brief ? "hidden" : "flex")}>
     {/* The day leads: 今天, the date in the narrow numerals, the weekday, and 重新读取 at the right end; nothing else, as drawn. On a phone the top bar
         carries the day (今天 11.10 周二), so the page says it to a screen reader only. */}
     <header className="max-compact:sr-only compact:flex compact:items-end compact:justify-between compact:gap-4">

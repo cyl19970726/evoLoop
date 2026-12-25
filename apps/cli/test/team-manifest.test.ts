@@ -104,7 +104,7 @@ test("team apply, named dispatch, reply and inbox use the existing actor-bound r
   assert.equal(sent[1].to, "dev");
   assert.equal(sent[2].action, "return");
   // `work inbox` also reads the decision requests and the deliveries that wait for this identity (the paths 待我处理 uses), so they are not left to a database query.
-  assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/decisions-for-me", "/acceptance-relay/mine", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
+  assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/decisions-for-me", "/acceptance-relay/mine", "/live-use", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
   assert.equal((await run(["receipts", "show", sent[1].operationId], env)).data.state, "confirmed");
 });
 
@@ -128,10 +128,14 @@ test("role.yml skills, can and runtime plan as role.settings.configure apart fro
     await writeFile(file, bad);
     assert.equal((await run(["role", "plan", file])).code, 2, bad);
   }
+  await writeFile(file, plain + "settingsVersion: 0\nneeds: [see-images, edit-code]\n");
+  assert.deepEqual((await run(["role", "plan", file])).data.settingsIntent.spec, { needs: ["see-images", "edit-code"] }, "what the work needs");
+  await writeFile(file, plain + "needs: [fly]\n");
+  assert.equal((await run(["role", "plan", file])).code, 2);
   await writeFile(file, plain);
   const noSettings = await run(["role", "plan", file]);
   const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: plan.data.intent.projectId };
   const refused = await run(["role", "apply", file, "--hash", noSettings.data.hash, "--settings-only"], env);
   assert.equal(refused.code, 2);
-  assert.match(refused.err, /no skills, can or runtime/);
+  assert.match(refused.err, /no skills, can, runtime or needs/);
 });

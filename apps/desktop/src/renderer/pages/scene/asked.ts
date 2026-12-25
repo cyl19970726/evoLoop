@@ -1,0 +1,51 @@
+/** 提交并创建 PR, asked of the agent: remembered while the window lives, so that another tab does not offer it again. What counts is what the
+ * service says, a PR, a Turn under way, or that no PR was made: with none of them, a little after the press or after the last Turn seen, it can
+ * be asked again. */
+import { useEffect, useRef, useState } from "react";
+import type { OwnSession } from "@evoloop/contracts/own-sessions";
+
+/** When it was pressed, or a Turn that may be the one doing it was last seen. */
+const asked = new Map<string, number>();
+/** What the Session was at when it was pressed: a failure read at that version is from before the press. */
+const pressedAt = new Map<string, number>();
+/** For the Turn to show as running. */
+const grace = 30_000;
+/** Every place on the page that shows the button: a press in one is seen in all. */
+const shown = new Set<() => void>();
+
+/**
+ * What the button says. A pull request that was not made is told only by the service's words for it (own-sessions, `没建成 PR：…`); then it
+ * can be pressed again at once, though the files are all committed and the last press is still remembered.
+ */
+export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
+  const again = !own.pullRequest && !!own.problem?.startsWith("没建成 PR") && !(sent && own.version === pressed);
+  return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
+}
+
+/**
+ * Whether the files tab offers it: with something to commit; once it was asked for here, so that the button does not vanish while nothing says
+ * yet what became of it; or to ask again for one that was not made.
+ */
+export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, pressed: boolean, again: boolean): boolean =>
+  !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || pressed || again);
+
+/** Whether it was asked for and still stands as asked; how to ask; and, once it was ever asked here, the version the Session was at then. */
+export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void, number | undefined] {
+  const [, draw] = useState(0);
+  const was = useRef(working);
+  if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
+  was.current = working;
+  let at = asked.get(sessionId);
+  if (at !== undefined && !working && Date.now() - at >= grace) { asked.delete(sessionId); at = undefined; }
+  useEffect(() => {
+    const redraw = () => draw(count => count + 1);
+    shown.add(redraw);
+    return () => { shown.delete(redraw); };
+  }, []);
+  useEffect(() => {
+    if (at === undefined || working) return;
+    const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
+    return () => clearTimeout(timer);
+  }, [at, working]);
+  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)];
+}

@@ -44,7 +44,8 @@ async function readySession(): Promise<{ sessionId: string; threadId: string }> 
 /** Native Turn IDs are unique per project, so each Session's failed Turn has its own. */
 const failedTurn = (sessionId: string) => `turn-${sessionId}`;
 /** Block the gate with a failed message Turn, as compaction requires. */
-async function blockGate(sessionId: string): Promise<number> {
+/** A Turn of the Session that has failed. Recording it closes the gate by itself. */
+async function failedMessage(sessionId: string): Promise<string> {
   const messageId = randomUUID();
   await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,
     sender_actor_id,content,state,version,created_at,updated_at)
@@ -53,12 +54,21 @@ async function blockGate(sessionId: string): Promise<number> {
     operation_id,receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
     VALUES($1,$2,$3,$4,$5,'agent','failed',$7,$6,1,now(),now())`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64), failedTurn(sessionId)]);
+  return messageId;
+}
+async function closeGate(sessionId: string, causeMessageId: string): Promise<number> {
   await pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',cause_id=$3,
-    cause_state='failed',version=version+1 WHERE project_id=$1 AND session_id=$2`, [projectId, sessionId, messageId]);
+    cause_state='failed',version=version+1 WHERE project_id=$1 AND session_id=$2`, [projectId, sessionId, causeMessageId]);
   const gate = await pool.query(`SELECT version FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2`,
     [projectId, sessionId]);
   return gate.rows[0].version;
 }
+const blockGate = async (sessionId: string) => closeGate(sessionId, await failedMessage(sessionId));
+const directStart = (sessionId: string) => ({
+  command: { inputId: randomUUID(), operationId: randomUUID(), content: "Additional detail", expectedTurnId: null },
+  grant: { projectId, sessionId, senderActorId: "user", receiverRoleId: roleId, receiverActorId: "agent",
+    cwd: "/tmp/session-lock", maxTurns: 2, enabled: true, canSteer: true, canStart: true },
+});
 /** An active standard connector route to the Session, and a trusted admission for it. */
 async function connectorRoute(sessionId: string, threadId: string) {
   const routes = new PgConnectorRoutes(pool);
@@ -108,22 +118,31 @@ after(async () => {
 });
 
 test("owner compaction does not deadlock a direct input start on the same Session", async () => {
-  const { sessionId, threadId } = await readySession(), gateVersion = await blockGate(sessionId);
-  const command = { inputId: randomUUID(), operationId: randomUUID(), content: "Additional detail", expectedTurnId: null };
-  const grant = { projectId, sessionId, senderActorId: "user", receiverRoleId: roleId, receiverActorId: "agent",
-    cwd: "/tmp/session-lock", maxTurns: 2, enabled: true, canSteer: true, canStart: true };
-  // The direct input holds the Session row, before the processing insert that takes the slot lock and
-  // the gate. The gate stays blocked, so once it gets there the start is refused.
+  const { sessionId, threadId } = await readySession(), cause = await failedMessage(sessionId);
+  await pool.query(`UPDATE session_recovery_gate SET phase='open',cause_kind=NULL,cause_id=NULL,cause_state=NULL,
+    version=version+1 WHERE project_id=$1 AND session_id=$2`, [projectId, sessionId]);
+  const { command, grant } = directStart(sessionId);
+  // The gate is open when the direct input looks at it, and closes while it holds the Session row, before the processing
+  // insert that takes the slot lock and the gate. Once it gets there the start is refused.
   const [started, compacted] = await interleave({ connectionString: url!, options, observer: pool, otherApplication,
     projectId, labels: ["direct input start", "owner compaction"],
     stopBefore: text => /INSERT INTO session_message_processing\(/.test(text),
     stopped: gated => new PgDirectInputs(gated).reserve(projectId, sessionId, "user", command, grant, "a".repeat(64))
       .then(() => "started", (error: Error) => /gate blocks native startup/.test(error.message)
         ? "refused by the blocked gate" : Promise.reject(error)),
-    other: compact(sessionId, threadId, gateVersion) });
+    other: async () => compact(sessionId, threadId, await closeGate(sessionId, cause))() });
   assert.equal(started, "refused by the blocked gate");
   assert.equal(compacted.state, "accepted");
   assert.equal(compacted.nativeTurnId, "compact-turn");
+});
+
+test("a direct input start at an already closed gate is refused before anything is reserved", async () => {
+  const { sessionId } = await readySession();
+  await blockGate(sessionId);
+  const { command, grant } = directStart(sessionId);
+  await assert.rejects(new PgDirectInputs(pool).reserve(projectId, sessionId, "user", command, grant, "a".repeat(64)),
+    { code: "RECOVERY_BLOCKED" });
+  assert.equal((await pool.query("SELECT count(*)::int n FROM session_direct_input WHERE session_id=$1", [sessionId])).rows[0].n, 0);
 });
 
 test("owner compaction does not deadlock connector admission to the same Session", async () => {

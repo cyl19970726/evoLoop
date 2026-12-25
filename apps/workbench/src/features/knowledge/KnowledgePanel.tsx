@@ -31,6 +31,7 @@ import {
   capabilityFacts, emptyFilter, filterKnowledge, isFiltered, knowledgeDirectory, notConfiguredCode, proposeEntry, publishOutcome, receiptTitle,
   reconcileOutcome, sourceDocumentId, topicMembers, type KnowledgeFilter, type ListProblem, type Outcome,
 } from "./knowledgePresentation";
+import { readingWidth } from "../../shared/ui/pageBlocks";
 
 type Message = Outcome & { ids?: Array<[string, string]> };
 
@@ -334,7 +335,7 @@ export function KnowledgePanel({ context }: { context: MutationContext; refresh:
       <KnowledgeDirectory projectId={projectId} list={list} selectedId={null} compact />
     </section>
   </>;
-  return <div data-ui="" className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-4 py-5 compact:px-10 compact:py-7">
+  return <div data-ui="" className={cn(readingWidth, "flex flex-col gap-5 px-4 py-5 compact:px-10 compact:py-7")}>
     <KnowledgeRail projectId={projectId} filter={filter} update={patch => setFilter(previous => ({ ...previous, ...patch }))} list={list}
       selectedId={selectedId} reviewing={route.view === "review" && !composing} pendingCandidates={pendingCandidates} />
     {notices}

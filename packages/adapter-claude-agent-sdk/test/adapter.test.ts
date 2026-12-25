@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +28,7 @@ async function setup(mode = "ok", extra: Partial<ClaudeAgentSdkAdapterOptions> =
   const spec: RuntimeSessionSpec = { actorId: "maintainer", sessionId: randomUUID(), roleId: "builder", projectId: randomUUID(), cwd,
     authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" };
   const launches = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean)
-    .map(line => JSON.parse(line) as { pid: number; argv: string[]; envKeys: string[]; configDir: string; disableMemory: string | null;
+    .map(line => JSON.parse(line) as { pid: number; argv: string[]; envKeys: string[]; configDir: string; disableMemory: string | null; evoloopSessionId: string | null;
       clientApp: string | null; claudeAiConnectors: string | null });
   return { root, configDir, cwd, options, adapter, spec, launches,
     cleanup: async () => { await adapter.close(); await rm(root, { recursive: true, force: true }); } };
@@ -101,6 +101,7 @@ test("a Turn runs in its own process under the fixed session and settles from th
       assert.equal(launch.clientApp, "evoloop/0.1.0");
       for (const name of ["SECRET_TOKEN", "DATABASE_URL", "NODE_OPTIONS"]) assert.ok(!launch.envKeys.includes(name), `${name} must not reach Claude`);
       assert.ok(launch.envKeys.includes("CLAUDE_CODE_MAX_RETRIES"), "the operator retry bound reaches Claude");
+      assert.equal(launch.evoloopSessionId, h.spec.sessionId, "the commands of a Turn know their evoLoop Session (the CLI tells the server)");
     }
     await assert.rejects(h.adapter.startTurn(binding, `${marker(first)}\nAgain`, first), (error: Error) =>
       error instanceof RuntimeProtocolError && !(error instanceof RuntimeNotSentError) && /already attempted/.test(error.message));
@@ -537,7 +538,8 @@ const sha = (data: string | Buffer) => createHash("sha256").update(data).digest(
 const flagValues = (argv: string[], name: string) => argv.flatMap((arg, index) => arg === `--${name}` ? [argv[index + 1] ?? ""] :
   arg.startsWith(`--${name}=`) ? [arg.slice(name.length + 3)] : []);
 const initRequests = async (log: string) => (await readFile(`${log}.init`, "utf8").catch(() => "")).split("\n").filter(Boolean)
-  .map(line => JSON.parse(line) as { skills: string[] | null; appendSystemPrompt: string | null; systemPromptSnapshot: boolean | null });
+  .map(line => JSON.parse(line) as { skills: string[] | null; appendSystemPrompt: string | null; systemPromptSnapshot: boolean | null;
+    systemPrompt: string | string[] | null });
 
 async function writePlan(root: string, options: { off?: string[]; builtin?: boolean } = {}): Promise<RuntimeSkillPlan> {
   const source = join(root, "skill-source", "demo");
@@ -640,6 +642,48 @@ test("explicit mode reads no project settings and passes the cwd's AGENTS.md, el
     assert.equal(first.observedCapabilities?.contextMode, "explicit");
     assert.equal(first.observedCapabilities?.allowedSkills, null);
     assert.equal(first.observedCapabilities?.planHash, null);
+  } finally { await h.cleanup(); }
+});
+
+test("a Session's own instructions reach the model with every Turn as system prompt, never inside what was said", async () => {
+  const rule = "SESSION-RULE: look only";
+  for (const contextMode of ["project", "explicit"] as const) {
+    const told: string[] = [];
+    const h = await setup("ok", { contextMode, sessionInstructions: binding => { told.push(binding.sessionId); return rule; } });
+    try {
+      await writeFile(join(h.cwd, "AGENTS.md"), "# Agents\nAGENTS-MARKER\n");
+      const binding = await h.adapter.create(h.spec);
+      for (const text of ["first words", "later words"]) {
+        const operationId = randomUUID();
+        const started = await h.adapter.startTurn(binding, `${marker(operationId)}\n${text}`, operationId);
+        assert.equal((await settled(h.adapter, binding, started.id)).status, "completed");
+        const said = JSON.stringify((await h.adapter.listItems(binding, started.id)).data[0]);
+        assert.match(said, new RegExp(text));
+        assert.doesNotMatch(said, /SESSION-RULE/, `${contextMode}: the rule is not part of what was said`);
+      }
+      assert.deepEqual(told, [h.spec.sessionId, h.spec.sessionId], `${contextMode}: asked before each Turn`);
+      const inits = await initRequests(join(h.root, "fake.log"));
+      assert.equal(inits.length, 2);
+      for (const init of inits) {
+        assert.equal(init.systemPromptSnapshot, false, `${contextMode}: never recorded once for the conversation`);
+        if (contextMode === "explicit") {
+          assert.match(init.appendSystemPrompt ?? "", /AGENTS-MARKER[\s\S]*SESSION-RULE: look only$/, "after the project instructions");
+        } else {
+          // Project mode keeps the SDK's own (empty) custom prompt; only the rule is in it.
+          assert.deepEqual(init.systemPrompt, [rule]);
+          assert.equal(init.appendSystemPrompt, null);
+        }
+      }
+    } finally { await h.cleanup(); }
+  }
+  // Without instructions nothing changes.
+  const h = await setup("ok", { sessionInstructions: () => null });
+  try {
+    const binding = await h.adapter.create(h.spec);
+    const operationId = randomUUID();
+    await settled(h.adapter, binding, (await h.adapter.startTurn(binding, `${marker(operationId)}\nTask`, operationId)).id);
+    const [init] = await initRequests(join(h.root, "fake.log"));
+    assert.deepEqual([init!.systemPrompt, init!.appendSystemPrompt, init!.systemPromptSnapshot], [[""], null, null]);
   } finally { await h.cleanup(); }
 });
 
@@ -809,6 +853,55 @@ test("a running Turn reports its steps live: text, tool calls completed or faile
   } finally { await h.cleanup(); }
 });
 
+type Update = { kind: string; itemId?: string; delta?: string; source?: string; entry?: { id: string; nativeItemId: string; kind: string; state: string; body?: string; phase?: string; name?: string };
+  turn?: { state: string } };
+/** What a client shows after these updates: one row per entry ID, with the deltas added to it. */
+function screenOf(updates: Update[]): Map<string, NonNullable<Update["entry"]>> {
+  const rows = new Map<string, NonNullable<Update["entry"]>>();
+  for (const update of updates) {
+    if (update.entry) rows.set(update.entry.id, { ...update.entry });
+    const row = update.itemId && [...rows.values()].find(entry => entry.nativeItemId === update.itemId);
+    if (row) row.body += update.delta!;
+  }
+  return rows;
+}
+async function streamedTurn(mode: string) {
+  const h = await setup(mode);
+  try {
+    const binding = await h.adapter.create(h.spec), updates: Update[] = [], operation = randomUUID();
+    h.adapter.onWorkspaceUpdate(event => updates.push(event as unknown as Update));
+    const started = await h.adapter.startTurn(binding, `${marker(operation)}\nDo the task`, operation);
+    const turn = await settled(h.adapter, binding, started.id);
+    return { turn, updates, history: (await h.adapter.readWorkspaceHistory(binding)).entries.slice(1) as unknown as Array<NonNullable<Update["entry"]>> };
+  } finally { await h.cleanup(); }
+}
+
+test("text and thinking arrive as they are written, under the identity the finished step and the history keep", async () => {
+  const { turn, updates, history } = await streamedTurn("stream");
+  assert.equal(turn.status, "completed");
+  assert.deepEqual(updates.filter(u => u.itemId?.startsWith("msg_a")).map(u => [u.kind, u.itemId, u.delta, u.source]), [
+    ["reasoning-delta", "msg_a:0", "read.", "thinking"], ["text-delta", "msg_a:1", "the ", undefined], ["text-delta", "msg_a:1", "task", undefined]]);
+  const first = updates.find(u => u.entry?.nativeItemId === "msg_a:1")!.entry!;
+  assert.deepEqual([first.state, first.body], ["running", "Reading "], "a step appears with its first words");
+  // The whole screen, in order: nothing twice, nothing left running; the answer that broke off is marked and is not in the history.
+  const screen = screenOf(updates);
+  assert.deepEqual([...screen.values()].map(e => [e.nativeItemId.replace(/^toolu_.*/, "tool"), e.state, e.body ?? e.name]), [
+    ["msg_a:0", "completed", "Plan: read."], ["msg_a:1", "completed", "Reading the task"], ["tool", "completed", "Read"],
+    ["msg_b:0", "interrupted", "All is "], ["msg_c:0", "completed", "All is done."]]);
+  assert.deepEqual(history.map(e => [e.id, e.body]), [...screen.values()].filter(e => e.state === "completed").map(e => [e.id, e.body]));
+  assert.equal(history.at(-1)!.phase, "final_answer", "the final answer is the text that was streamed, not a second one");
+  assert.equal(updates.filter(u => u.entry?.nativeItemId === "msg_c:0").length, 2, "its start and its end; a repeat would cut a long answer on the screen back to the 4 KB preview");
+  assert.doesNotMatch(JSON.stringify(updates), /SECRET|secret\.txt|file_path|SUBAGENT|sig-private/, "no tool input, tool result, subagent text or signature");
+});
+
+test("a process that dies in the middle of a sentence leaves nothing running", async () => {
+  const { turn, updates, history } = await streamedTurn("stream-crash");
+  assert.equal(turn.status, "failed");
+  assert.deepEqual([...screenOf(updates).values()].map(e => [e.nativeItemId, e.state, e.body]), [["msg_a:0", "interrupted", "Half a"]]);
+  assert.ok(updates.at(-1)!.turn, "the Turn's end is the last thing reported");
+  assert.deepEqual(history, []);
+});
+
 test("a model probe is one process of its own: answered, refused with its category, or given up, and never a Session", async () => {
   for (const [mode, expected] of [["ok", "passed"], ["auth", "refused"], ["hang", "error"], ["crash", "error"]] as const) {
     const h = await setup(mode);
@@ -825,6 +918,77 @@ test("a model probe is one process of its own: answered, refused with its catego
       assert.equal(running(launch!.pid), false, "its process does not outlive it");
     } finally { await h.cleanup(); }
   }
+});
+
+test("a trial Turn is one process of its own with a Session's tools and rights, and only a finished answer is an answer", async () => {
+  for (const [mode, expected] of [["ok", "answered"], ["auth", "refused"], ["hang", "error"], ["crash", "error"]] as const) {
+    const h = await setup(mode);
+    try {
+      const result = await h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "see-images=?", questionReply: null, skills: {} }, mode === "hang" ? 1_500 : 15_000);
+      assert.equal(result.outcome, expected, `${mode}: ${JSON.stringify(result)}`);
+      if (result.outcome === "answered") { assert.ok(result.text); assert.equal(result.asked, false); assert.deepEqual([result.usage?.inputTokens, result.usage?.outputTokens, result.usage?.cacheReadInputTokens], [10, 5, 2]); }
+      if (result.outcome === "refused") assert.equal(result.failure.category, "authentication_failed");
+      const [launch, ...more] = await h.launches();
+      assert.equal(more.length, 0);
+      assert.ok(launch!.argv.includes("--no-session-persistence"), "nothing of the trial is kept");
+      assert.ok(launch!.argv.includes("bypassPermissions") || launch!.argv.includes("--permission-mode=bypassPermissions"), "the rights of a Session");
+      assert.ok(launch!.argv.some(arg => arg.includes("AskUserQuestion")), "the tools of a Session: no question of its own");
+      assert.ok(!launch!.envKeys.includes("SECRET_TOKEN"));
+      const deadline = Date.now() + 5_000;
+      while (running(launch!.pid) && Date.now() < deadline) await new Promise(resolveWait => setTimeout(resolveWait, 25));
+      assert.equal(running(launch!.pid), false, "its process does not outlive it");
+    } finally { await h.cleanup(); }
+  }
+});
+
+test("a trial under way ends with the service: its process is gone before the stop returns", async () => {
+  for (const way of ["signal", "close"] as const) {
+    const h = await setup("hang"), halt = new AbortController();
+    try {
+      const waiting = h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "see-images=?", questionReply: null, skills: {}, signal: halt.signal });
+      const deadline = Date.now() + 15_000;
+      let launched = await h.launches().catch(() => []);
+      while (!launched.length && Date.now() < deadline) { await new Promise(done => setTimeout(done, 25)); launched = await h.launches().catch(() => []); }
+      const { pid } = launched[0]!;
+      assert.equal(running(pid), true);
+      if (way === "close") { await h.adapter.close(); assert.equal(running(pid), false, "close waits for it"); }
+      else halt.abort();
+      const result = await waiting;
+      assert.match(result.outcome === "error" ? result.detail : "", /stopped/);
+      assert.equal(running(pid), false, way);
+    } finally { await h.cleanup(); }
+  }
+});
+
+test("a trial whose process would not end is over all the same, and closing says so until the process is gone", async t => {
+  const h = await setup("hang"), halt = new AbortController(), kill = process.kill.bind(process);
+  let pid = 0;
+  try {
+    const waiting = h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "see-images=?", questionReply: null, skills: {}, signal: halt.signal });
+    while (!pid) { await new Promise(done => setTimeout(done, 25)); pid = (await h.launches().catch(() => []))[0]?.pid ?? 0; }
+    kill(pid, "SIGSTOP"); // nor does it end by itself; signals to it are lost from here on
+    t.mock.method(process, "kill", (target: number, signal?: NodeJS.Signals | 0) => target < 0 ? true : kill(target, signal));
+    t.mock.method(ChildProcess.prototype, "kill", () => true);
+    const began = Date.now();
+    halt.abort();
+    const result = await waiting;
+    assert.match(result.outcome === "error" ? result.detail : "", /stopped/);
+    assert.ok(Date.now() - began < 10_000, "it is not waited for without end");
+    assert.equal(running(pid), true);
+    await assert.rejects(h.adapter.close(), /did not exit/);
+    t.mock.restoreAll();
+    kill(-pid, "SIGKILL");
+    while (running(pid)) await new Promise(done => setTimeout(done, 25));
+    await h.adapter.close();
+  } finally { t.mock.restoreAll(); if (pid && running(pid)) kill(-pid, "SIGKILL"); await h.cleanup(); }
+});
+
+test("the engine version is the bundled one's, or what the configured executable says", async () => {
+  const h = await setup();
+  try {
+    assert.equal(await h.adapter.engineVersion(), "claude 9.8.7-fake");
+    assert.match(await new ClaudeAgentSdkAdapter({ configDir: h.root }).engineVersion(), /^claude \d+\.\d+\.\d+$/);
+  } finally { await h.cleanup(); }
 });
 
 test("pictures are refused as not sent before anything starts; the same Turn without them runs", async () => {

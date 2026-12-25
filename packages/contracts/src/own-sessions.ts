@@ -1,0 +1,118 @@
+import { z } from "zod";
+import type { ProjectSessionState } from "./project-events.js";
+import type { RuntimeProvider } from "./runtime.js";
+import type { SceneCheck, SceneService } from "./scene.js";
+import type { SessionKey } from "./session-work.js";
+
+/**
+ * Sessions the project owner opens for themselves. Each is a seat of kind `own`: talking to it reuses the seat messages and
+ * timeline, and it is not a team member. The service chooses the working directory; no request carries a path.
+ */
+const id = z.uuid();
+const branch = z.string().trim().min(1).max(250);
+
+/** `branch_new`: a new branch off the default one. `branch_existing`: continue a branch. `look`: a detached checkout.
+ * `talk`: an empty directory. The first two and `look` each get their own worktree. */
+export const ownSessionMode = z.enum(["branch_new", "branch_existing", "look", "talk"]);
+export type OwnSessionMode = z.infer<typeof ownSessionMode>;
+export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
+
+export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
+export interface OwnSessionChanges { files: number; added: number; removed: number }
+export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
+
+export interface OwnSession {
+  projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
+  /** The first words, cut short, until renamed. */
+  title: string;
+  mode: OwnSessionMode; repository: { id: string; name: string } | null; branch: string | null;
+  model: OwnSessionModel;
+  state: OwnSessionState;
+  /** One sentence in plain words, as seats write theirs. */
+  problem: string | null;
+  /** The first words while they are not yet in the Session, so the page can show them as said. */
+  firstMessage: { messageId: string; text: string } | null;
+  activity: ProjectSessionState; waitingYou: boolean;
+  /** Not committed; null without a worktree. */
+  changes: OwnSessionChanges | null;
+  pullRequest: OwnSessionPullRequest | null;
+  createdAt: string; lastAt: string; version: number;
+}
+
+export interface OwnSessionOptions {
+  allowed: boolean;
+  /** Why not, when not allowed. */
+  reason: string | null;
+  repositories: Array<{ id: string; name: string; defaultBranch: string }>;
+  models: Array<OwnSessionModel & { default: boolean }>;
+  terminal: boolean;
+}
+/** Most recent first. One with `checkedOutAt` cannot be chosen. */
+export interface OwnSessionBranch { name: string; lastAt: string; checkedOutAt: string | null }
+
+export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, messageId: id,
+  text: z.string().trim().min(1).max(16000), mode: ownSessionMode,
+  repositoryId: z.string().min(1).max(100).optional(), branch: branch.optional(), model: z.string().min(1).max(200) })
+  .superRefine((value, context) => {
+    const issue = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
+    if (value.mode === "talk" && value.repositoryId !== undefined) issue("repositoryId", "talk takes no repository");
+    if (value.mode !== "talk" && value.repositoryId === undefined) issue("repositoryId", "this mode needs a repository");
+    if (value.mode === "branch_existing" && value.branch === undefined) issue("branch", "name the branch to continue");
+    if ((value.mode === "talk" || value.mode === "branch_new") && value.branch !== undefined)
+      issue("branch", "this mode takes no branch");
+  });
+/** `retry`, `resume` and `pull-request`. */
+export const ownSessionActionRequest = z.strictObject({ operationId: id });
+export const ownSessionRenameRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
+  title: z.string().trim().min(1).max(100) });
+/** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):
+ * edits made since then refuse the request, so the owner looks again. Edits made after it was accepted, while the Session
+ * stops, put it back to `open` with a `problem`. With `discard` and `plain`, `dropUnsent` names the words `ending` listed
+ * as not sent, which are then taken back; a different list refuses the request. With `pull_request` they are said first. */
+export const ownSessionEndRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
+  expectedTree: z.string().min(1).max(64).nullable(), how: z.enum(["pull_request", "keep", "discard", "plain"]),
+  dropUnsent: z.array(id).max(500).optional() });
+export type OwnSessionCreateRequest = z.infer<typeof ownSessionCreateRequest>;
+export type OwnSessionActionRequest = z.infer<typeof ownSessionActionRequest>;
+export type OwnSessionRenameRequest = z.infer<typeof ownSessionRenameRequest>;
+export type OwnSessionEndRequest = z.infer<typeof ownSessionEndRequest>;
+
+/** What the dialog before ending shows. */
+export interface OwnSessionEnding {
+  changes: OwnSessionChanges | null;
+  /** Commits the remote does not have: on the branch, or for a detached checkout those on no branch at all. */
+  unpushed: number;
+  /** Commits on no branch: the worktree was what pointed at them. They are kept under `refs/evoloop/commits/`. */
+  unbranched: number;
+  /** Words said that no Turn has taken yet. Ending takes them back (see `dropUnsent`). */
+  unsent: Array<{ messageId: string; text: string }>;
+  /** Ignored files and directories that appeared or changed since the worktree was made. They go with it and are not saved.
+   * A directory ends in `/` and stands for what is in it. `more` counts those not listed. `partial` names, instead of in
+   * `names`, directories that were already there and hold more changes than are named one by one: say
+   * `ownSessionPartialDirectory` of each. A repository inside the worktree too large to keep comes first in `names`, with
+   * `ownSessionUnsaved` said of it.
+   * `tree` covers these names and these files' size and times too, so one that appears or changes after the look refuses the ending. */
+  ignored: { names: string[]; more: number; partial: string[] };
+  /** Repositories inside the worktree that are not its submodules, ignored ones aside: git saves at most a pointer to one, so
+   * each is packed whole, uncommitted files and history, before the worktree goes. One that cannot be is in `ignored.names`.
+   * `moreRepositories` counts those not listed; they are packed all the same. */
+  repositories: string[];
+  moreRepositories: number;
+  /** Submodules, checked out or not, with commits their remote does not have (on a branch, at HEAD, stashed or pointed at): the
+   * worktree's copy of their history goes with it, so each is bundled whole first. */
+  submoduleCommits: string[];
+  checks: SceneCheck | null;
+  services: Array<Pick<SceneService, "pid" | "name" | "port">>;
+  terminals: Array<{ id: string; title: string }>;
+  /** Which of the three above were not read: nothing connected, or the read failed. Their value then says nothing. */
+  unread: Array<"checks" | "services" | "terminals">;
+  tree: string | null;
+}
+
+export const ownSessionPartialDirectory = "这个目录里还有别的改动，没一一列出";
+/** Said of a repository inside the worktree that is too large to keep: it stands in `ignored.names` with these words. */
+export const ownSessionUnsaved = "这里面的文件不会存";
+
+/** What "commit and open a pull request" says to the agent. Whether it happened is read from git and `gh`, never from its answer. */
+export const ownSessionPullRequestText =
+  "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";

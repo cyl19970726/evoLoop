@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { closeConnectionsPromptly } from "../prompt-close.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -91,6 +92,7 @@ export const toRef = (p: PageRow): PublishedPageRef => ({ id: p.id, title: p.tit
  */
 export function buildPagesServer(service: PublishedPagesService, frameAncestors = "*"): FastifyInstance {
   const app = Fastify({ logger: false, disableRequestLogging: true });
+  closeConnectionsPromptly(app);
   app.get("/p/:token", async (request, reply) => {
     const { token } = request.params as { token: string };
     const html = await service.render(token);

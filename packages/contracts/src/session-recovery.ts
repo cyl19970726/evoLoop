@@ -60,7 +60,11 @@ export interface SessionRecoveryView {
   queues:Array<{queueId:string;version:number;adoptedVersion:number|null;maxRuns:number;attemptsUsed:number;attemptsRemaining:number}>;
   nextAction:'reconcile_original_operation'|'review_recovery_decision'|'await_authorized_retry'|'await_authorized_rework'|
     'await_original_message'|'record_delivery_use_and_accepted_release'|'dispatch_authorized_business_attempt'|'normal_work';
+  /** The one asking stopped it themselves: what they say to it next releases it (core/session-recovery.ts). */
+  resumesOnYourWords?:boolean;
   partial:boolean;observedAtUtc:string;
+  /** Whether the reader may interrupt what this Session is doing. Added by the server; an older one does not say. */
+  mayInterrupt?:boolean;
 }
 export interface SessionRecoveryReader {
   /** Persisted native origin, checked on the transaction's existing connection. */
@@ -71,7 +75,7 @@ export interface SessionRecoveryReader {
   /** The held provider decision that currently stops new Turns, or null. */
   getActiveProviderHold(provider:'codex'|'claude'):Promise<ProviderHold|null>;
   listProviderHolds(limit:number):Promise<ProviderHold[]>;
-  providerHoldImpact(provider:'codex'|'claude'):Promise<ProviderHoldImpact[]>;
+  providerHoldImpact(provider:'codex'|'claude',options?:{teamOnly?:boolean}):Promise<ProviderHoldImpact[]>;
 }
 export interface SessionRecoveryTransaction extends SessionRecoveryReader {
   lockRecoveryGate(sessionId:string):Promise<SessionRecoveryGate>;

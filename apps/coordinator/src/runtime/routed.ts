@@ -1,11 +1,11 @@
 import { DomainError } from "@evoloop/contracts/ports";
-import { providerOfOwner, type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeBinding, type RuntimeCapabilities, type RuntimeModelList,
+import { providerOfOwner, type ListItemsOptions, type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeBinding, type RuntimeCapabilities, type RuntimeModelList,
   type RuntimeProvider, type RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import type { ManagedRuntime } from "./runner.js";
 
 /** Binding-scoped optional methods: present when any runtime has them, unsupported for a binding whose runtime lacks them. */
 const routedOptional = ["compactThread", "observeCompaction", "readThreadName", "setThreadName", "readWorkPage", "readWorkspaceHistory",
-  "archiveThread", "isThreadArchived", "isThreadListed", "startConversationTurn", "qualifyConversationThread", "activateExecutionProfile",
+  "persistThread", "archiveThread", "isThreadArchived", "isThreadListed", "startConversationTurn", "qualifyConversationThread", "activateExecutionProfile",
   "inspectExecutionProfileActivation", "reapplyExecutionProfile", "steerTurn", "qualifyConnectorReceiver", "startConnectorTurn", "observeTurnEffort"] as const;
 type Subscription = { subscribe: (child: ManagedRuntime) => (() => void) | undefined; codexOnly: boolean;
   active: Map<RuntimeProvider, () => void> };
@@ -25,6 +25,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   readonly observeCompaction?: NonNullable<ManagedRuntime["observeCompaction"]>;
   readonly readThreadName?: NonNullable<ManagedRuntime["readThreadName"]>;
   readonly setThreadName?: NonNullable<ManagedRuntime["setThreadName"]>;
+  readonly persistThread?: NonNullable<ManagedRuntime["persistThread"]>;
   readonly readWorkPage?: NonNullable<ManagedRuntime["readWorkPage"]>;
   readonly readWorkspaceHistory?: NonNullable<ManagedRuntime["readWorkspaceHistory"]>;
   readonly archiveThread?: NonNullable<ManagedRuntime["archiveThread"]>;
@@ -179,7 +180,9 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   resume(binding: RuntimeBinding, spec: RuntimeSessionSpec) { return this.forBinding(binding).resume(binding, spec); }
   inspect(binding: RuntimeBinding) { return this.forBinding(binding).inspect(binding); }
   listTurns(binding: RuntimeBinding, cursor?: string) { return this.forBinding(binding).listTurns(binding, cursor); }
-  listItems(binding: RuntimeBinding, turnId: string, cursor?: string) { return this.forBinding(binding).listItems(binding, turnId, cursor); }
+  listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options?: ListItemsOptions) {
+    return options ? this.forBinding(binding).listItems(binding, turnId, cursor, options) : this.forBinding(binding).listItems(binding, turnId, cursor);
+  }
   startTurn(...args: Parameters<ManagedRuntime["startTurn"]>) { return this.forBinding(args[0]).startTurn(...args); }
   interruptTurn(binding: RuntimeBinding, turnId: string) { return this.forBinding(binding).interruptTurn(binding, turnId); }
   registerBinding(binding: RuntimeBinding) { return this.forBinding(binding).registerBinding(binding); }

@@ -1,0 +1,128 @@
+// Where each Task stands (docs/architecture/goal-map.md). Pure over what was read: the phase and the responsible party are the task list's.
+import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
+import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
+import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+import { pullRequestUrl } from "@evoloop/contracts";
+import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
+
+/** `canAccept` and `human` are what `work acceptance mine` asks of a reader before it lists a delivery for them. */
+export interface GoalMapReader { actorId: string; canReview: boolean; canAccept: boolean; human: boolean }
+
+const personPhases = new Set(["awaiting_acceptance", "awaiting_close"]);
+const stuckPhases = new Set(["awaiting_prerequisite", "awaiting_release", "blocked", "unknown"]);
+const personKinds = new Set(["user", "consumer", "leader", "publisher"]);
+/** Why the declared consumer is not asked to use the current delivery yet, or any more. */
+const notDueReasons = new Set(["waiting-on-task", "handled", "not-passed", "old-revision"]);
+
+/** The delivery is not up for acceptance: its declared precondition is unmarked, or `judgeMyDelivery` holds it back from its own consumer. */
+function notDue(task: GoalMapTaskFacts["task"]): boolean {
+  // The mark is asked for whoever accepts; `judgeMyDelivery` only hears of it where a person does.
+  if (task.acceptanceConvention?.readiness === "waiting_precondition") return true;
+  const judged = judgeMyDelivery(task, task.delivery?.consumer ?? "");
+  return judged.kind === "none" && notDueReasons.has(judged.reason);
+}
+
+export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, lookup: {
+  name: (id: string) => string; role: (id: string) => string | null; session: (id: string) => string | null; title: (id: string) => string | null;
+}, asOf: string): GoalMapTask {
+  const task = facts.task, { phase, responsible } = task;
+  const closed = task.taskState === "done" || phase === "closed";
+  const personal = task.personalHandoff !== undefined && (task.personalHandoff.reviewBy !== undefined ||
+    ["assigned", "accepted"].includes(task.personalHandoff.state) && ["awaiting_assignment", "ready"].includes(phase));
+  const personPhase = personPhases.has(phase) || personal;
+
+  // Whether what the Task waits for is this reader.
+  const named = personKinds.has(responsible.kind) && responsible.id === reader.actorId;
+  const held = phase === "awaiting_acceptance" && notDue(task);
+  let mine = named;
+  if (phase === "awaiting_acceptance") {
+    const judged = judgeMyDelivery(task, reader.actorId), spoken = facts.myResult === "used" || facts.myResult === "failed";
+    const settled = judged.kind === "used" || judged.kind === "failed" || judged.kind === "check-own" && spoken;
+    const mayAnswer = reader.canAccept && (task.acceptanceConvention?.acceptanceTarget !== "human" || reader.human);
+    // A signature the service asks for again (`work acceptance mine` lists it too).
+    const resign = task.delivery?.resignConsumer === reader.actorId;
+    mine = !held && mayAnswer && (resign || !settled && (judged.kind !== "none" || named));
+  }
+  if (facts.ask?.mine) mine = true;
+
+  let place: TaskPlace;
+  if (phase === "cancelled" || task.taskState === "cancelled") place = "cancelled";
+  else if (facts.usedForReal) place = "used";
+  else if (closed || phase === "awaiting_live_use") place = "handed_over";
+  else if (phase === "rework") place = "rework";
+  else if (personPhase || facts.ask) place = mine ? "waiting_you" : "waiting_other";
+  else if (stuckPhases.has(phase)) place = "waiting_other";
+  else place = task.taskState === "todo" ? "not_started" : "doing";
+
+  const waiting = place === "waiting_you" || place === "waiting_other";
+  // The question is what holds it when the phase alone would not be waiting for a person, or when the question is mine.
+  const byAsk = waiting && facts.ask !== null && (!personPhase || facts.ask.mine);
+  const unmet = phase === "blocked" ? task.dependencies.find(dependency => !dependency.acceptanceSatisfied)?.taskId : undefined;
+  const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
+  const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
+
+  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "Leader" : null;
+  let waitingOn: string | null = null;
+  if (place === "used" || place === "cancelled") waitingOn = null;
+  else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
+  else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
+  else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
+  // Nothing says who will mark the precondition or put the delivery right: the Task's owner, not the consumer the list names.
+  else if (held) waitingOn = task.owner ? lookup.role(task.owner) : null;
+  else if (responsible.kind === "role") waitingOn = responsible.id ? lookup.role(responsible.id) : null;
+  else if (responsible.kind === "session") waitingOn = responsible.id ? lookup.session(responsible.id) : null;
+  else if (personKinds.has(responsible.kind)) waitingOn = person(responsible.id, responsible.kind);
+
+  const since = place === "cancelled" ? null
+    : place === "used" ? facts.usedAt ?? task.dates.completedAt
+    : place === "handed_over" ? facts.handedAt ?? task.dates.completedAt
+    : byAsk && !personPhase ? facts.ask!.at
+    : task.timing.current.startedAt;
+
+  const open = place !== "cancelled" && !closed;
+  return {
+    id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
+    place, since, waitingOn, waitingTaskId, owner: task.owner ?? null,
+    forYou: place === "waiting_you" ||
+      place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf),
+    closed: task.taskState === "done" || task.taskState === "cancelled" || closed,
+    useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,
+    sessionId: !open ? null : task.sessionLine?.sessionId ??
+      (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
+    pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
+  };
+}
+
+export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: string, timeZone: string): GoalMap {
+  const titles = new Map(facts.tasks.map(item => [item.task.taskId, item.task.title]));
+  const role = (id: string) => facts.roleTitles.get(id) ?? null;
+  const lookup = {
+    name: (id: string) => facts.names.get(id) ?? role(id) ?? id,
+    role,
+    session: (id: string) => role(facts.sessionRoles.get(id) ?? ""),
+    title: (id: string) => titles.get(id) ?? null,
+  };
+
+  const stageTasks: StageProjectionTask[] = facts.tasks.map(({ task, usedForReal }) => ({
+    taskId: task.taskId, phase: task.phase, state: task.taskState, usedForReal,
+    link: task.stage ? { stageId: task.stage.stageId } : null,
+  }));
+  const project = (stages: typeof facts.stages) =>
+    deriveStageProjection({ asOf, timeZone, stages, milestones: facts.milestones, reviews: facts.reviews, tasks: stageTasks });
+  const current = new Set(facts.goals.flatMap(goal => project(facts.stages.filter(stage => stage.goalId === goal.id)).currentStageId ?? []));
+  const deliverables = new Map(facts.stages.map(stage => [stage.id, stage.deliverable]));
+
+  return {
+    asOf, today: dayIn(asOf, timeZone), timeZone,
+    goals: facts.goals.map(goal => ({ id: goal.id, outcome: goal.outcome, measure: null })),
+    stages: project(facts.stages).stages.map(stage => ({
+      id: stage.id, goalId: stage.goalId,
+      name: stage.shortName?.trim() || deliverables.get(stage.id)?.split("\n").map(line => line.trim()).find(Boolean) || "未命名阶段",
+      dueOn: stage.dueOn, status: stage.status, statusLabel: stage.statusLabel,
+      current: current.has(stage.id),
+      reviewForYou: reader.canReview && stage.status === "overdue_awaiting_review",
+    })),
+    tasks: facts.tasks.map(item => goalMapTask(item, reader, lookup, asOf)),
+    truncated: facts.truncated,
+  };
+}

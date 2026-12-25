@@ -53,6 +53,8 @@ export const commandPermissionPolicy = {
   "stage.review.correct": task(true),
   "task.acceptancePrecondition.mark": task(true),
   "task.acceptancePrecondition.void": task(true),
+  "task.liveUse.plan": task(true),
+  "task.liveUse.record": task(),
   "task.timing.set": task(),
   "task.timing.stop": task(true),
 

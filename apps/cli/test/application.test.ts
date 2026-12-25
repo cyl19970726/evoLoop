@@ -53,6 +53,36 @@ test("work attention CLI entry forwards filters and cursor while rejecting inval
     assert.equal(urls.length, commands.length, "invalid filters must not reach the API");
   } finally { fetch.mock.restore(); }
 });
+test("capability CLI names a Role or a Session, asks for a trial once and waits for its end only when told to", async () => {
+  const project = "00000000-0000-4000-8000-000000000001", role = "00000000-0000-4000-8000-000000000002", session = "00000000-0000-4000-8000-000000000003",
+    task = "00000000-0000-4000-8000-000000000004", trial = "00000000-0000-4000-8000-000000000005";
+  const sent: Array<{ path: string; body: unknown }> = [];
+  let state = "finished";
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const { pathname, search } = new URL(String(url));
+    sent.push({ path: pathname + search, body: init?.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify({ id: trial, state }), { status: 200 });
+  });
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project }, root = `/api/projects/${project}`;
+  try {
+    for (const command of [["show", "--session", session, "--task", task], ["history", "--role", role, "--limit", "5"], ["trial", trial],
+      ["try", "see-images,run-commands", "--role", role, "--operation", trial]]) {
+      const result = await run(["capability", ...command], env);
+      assert.equal(result.code, 0, result.stderr);
+    }
+    state = "waiting";
+    assert.equal((await run(["capability", "try", "--session", session, "--task", task, "--operation", trial], env)).code, 0, "without --until-done it comes back at once");
+    assert.deepEqual(sent, [{ path: `${root}/capability-check?sessionId=${session}&taskId=${task}`, body: null },
+      { path: `${root}/capability-trials?roleId=${role}&limit=5`, body: null }, { path: `${root}/capability-trials/${trial}`, body: null },
+      { path: `${root}/capability-trials`, body: { operationId: trial, roleId: role, capabilities: ["see-images", "run-commands"] } },
+      { path: `${root}/capability-trials`, body: { operationId: trial, sessionId: session, taskId: task } }]);
+    for (const command of [["show"], ["show", "--role", role, "--session", session], ["try", "--role", "nobody"], ["fly"]])
+      assert.equal((await run(["capability", ...command], env)).code, 2, command.join(" "));
+    assert.equal(sent.length, 5, "a mistake reaches nobody");
+    assert.equal((await run(["capability", "show", "--task", task], env)).code, 0);
+    assert.equal(sent[5]!.path, `${root}/capability-check?taskId=${task}`, "a Task alone: whoever has it now");
+  } finally { fetch.mock.restore(); }
+});
 test("connector status CLI reads the fixed route and bounded page without creating a subscription", async () => {
   const project = "00000000-0000-4000-8000-000000000001";
   const binding = "00000000-0000-4000-8000-000000000002";
@@ -81,7 +111,9 @@ test("an unauthenticated fresh Agent can discover help, IDs, exact command schem
   const schema = await run(["command", "schema", "task.create"]); assert.equal(schema.code, 0);
   const create = JSON.parse(schema.stdout);
   assert.ok(create.required.includes("content"));
-  assert.ok(create.required.includes("acceptance"));
+  // A Task states its acceptance as text or as items, one of the two (ACCEPTANCE_ITEMS_CONFLICT), so neither is required alone.
+  assert.equal(create.required.includes("acceptance"), false);
+  assert.ok(create.properties.acceptance && create.properties.acceptanceItems && create.properties.notPass && create.properties.taskSize);
   assert.equal(create.properties.goal, undefined);
   const update = await run(["command", "schema", "task.update"]);
   const updateShape = JSON.parse(update.stdout);
@@ -926,5 +958,25 @@ test("staffing check reads the project's staffing check and takes no other optio
     assert.notEqual((await run(["staffing"], env)).code, 0, "the only staffing read is check");
     assert.notEqual((await run(["staffing", "check", "--limit", "5"], env)).code, 0, "an option the command does not take is refused");
     assert.equal(urls.length, 1);
+  } finally { fetch.mock.restore(); }
+});
+
+test("goal map reads the project's goal map and passes the time zone on", async () => {
+  const project = "00000000-0000-4000-8000-000000000001";
+  const urls: string[] = [];
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request) => {
+    urls.push(String(url)); return new Response(JSON.stringify({ goals: [] }), { status: 200 });
+  });
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project };
+  try {
+    const read = await run(["goal", "map"], env);
+    assert.equal(read.code, 0, read.stderr);
+    assert.deepEqual(JSON.parse(read.stdout), { goals: [] });
+    assert.equal((await run(["goal", "map", "--time-zone", "Asia/Shanghai"], env)).code, 0);
+    assert.deepEqual(urls.map(value => new URL(value).pathname + new URL(value).search),
+      [`/api/projects/${project}/goal-map`, `/api/projects/${project}/goal-map?timeZone=Asia%2FShanghai`]);
+    assert.notEqual((await run(["goal"], env)).code, 0, "the only goal reading is map");
+    assert.notEqual((await run(["goal", "map", "--limit", "5"], env)).code, 0, "an option the command does not take is refused");
+    assert.equal(urls.length, 2);
   } finally { fetch.mock.restore(); }
 });

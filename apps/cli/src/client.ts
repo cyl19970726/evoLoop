@@ -4,6 +4,8 @@ export interface ApiClientOptions {
   timeoutMs?: number;
   /** An injected transport keeps failure and lost-response tests deterministic. */
   fetch?: typeof globalThis.fetch;
+  /** Sent with every request: which Session the caller runs in, and which message a created task answers (header name to value). */
+  headers?: Readonly<Record<string, string>>;
 }
 
 /** Transport outcome, not a business-command result. An unconfirmed write must never be replayed blindly. */
@@ -33,8 +35,9 @@ export class ApiClient {
   private readonly token: string;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof globalThis.fetch;
+  private readonly headers: Readonly<Record<string, string>>;
 
-  constructor(options: ApiClientOptions) {
+  constructor(private readonly options: ApiClientOptions) {
     let base: URL;
     try { base = new URL(options.apiUrl); }
     catch { throw new Error("EVOLOOP_API_URL must be an absolute HTTP(S) origin"); }
@@ -48,7 +51,10 @@ export class ApiClient {
     this.token = options.token;
     this.timeoutMs = timeoutMs;
     this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.headers = options.headers ?? {};
   }
+  /** The same client with more headers on every request. */
+  with(headers: Readonly<Record<string, string>>): ApiClient { return new ApiClient({ ...this.options, headers: { ...this.headers, ...headers } }); }
 
   /** A long-poll read may widen its own deadline; writes keep the configured deadline. */
   get(path: string, timeoutMs?: number): Promise<unknown> { return this.request("GET", path, undefined, timeoutMs); }
@@ -86,7 +92,7 @@ export class ApiClient {
     });
     try {
       const init: RequestInit = { method, redirect: "manual", signal: controller.signal,
-        headers: { Authorization: `Bearer ${this.token}`, ...(method !== "GET" ? { "Content-Type": "application/json" } : {}) } };
+        headers: { ...this.headers, Authorization: `Bearer ${this.token}`, ...(method !== "GET" ? { "Content-Type": "application/json" } : {}) } };
       if (method !== "GET") init.body = serialized!;
       const response = await Promise.race([
         this.fetchFn(url, init),

@@ -50,6 +50,13 @@ export interface WorkspaceEntryBase {
   author: WorkspaceAuthor;
   origin: WorkspaceOrigin | null;
   occurredAt: string | null;
+  /**
+   * When saved words entered the Session (service clock, milliseconds). On the words themselves, their own time; on the steps
+   * and reply of a Turn, the time of the message that started it or of the words a seat later said into it. Absent when no
+   * saved words are behind it, and on live frames. A seat's chat places entries by it (`seatEntryTime`), not by the Turn's
+   * start, which some runtimes report to the second only.
+   */
+  sentAt?: string;
   observedAt: string;
   freshness: 'persisted' | 'live' | 'stale';
   truncated: boolean;
@@ -201,6 +208,8 @@ export interface WorkspaceTurn {
   id: string;
   state: WorkspaceState;
   startedAt: string | null;
+  /** As on an entry: when the words this Turn answers entered the Session. */
+  sentAt?: string;
   completedAt: string | null;
   origin: WorkspaceOrigin | null;
   order?: WorkspaceOrderAnchor;
@@ -244,8 +253,8 @@ export type WorkspaceRuntimeUpdate = {
   { kind: 'text-delta'; itemId: string; delta: string; truncated?: boolean } |
   /** More output of a running command. The coordinator keeps only the end of it and removes credentials before any reader sees it. */
   { kind: 'output-delta'; itemId: string; delta: string; truncated?: boolean } |
-  /** More readable reasoning text: `summary` is the provider's summary text, `raw` the native reasoning text. */
-  { kind: 'reasoning-delta'; itemId: string; delta: string; source: 'summary' | 'raw'; truncated?: boolean } |
+  /** More readable reasoning text: `summary` is the provider's summary text, `raw` the native reasoning text, `thinking` Claude's. */
+  { kind: 'reasoning-delta'; itemId: string; delta: string; source: 'summary' | 'raw' | 'thinking'; truncated?: boolean } |
   { kind: 'turn'; turn: WorkspaceTurn } |
   { kind: 'reset'; reason: string });
 export interface WorkspaceLiveRead {
@@ -270,6 +279,10 @@ export interface SessionTimelinePage {
   observedAt: string;
   partial: boolean;
   limitations: string[];
+  /** Present only when the native record cannot be opened and waiting will not change that: the Session's work directory was
+   * removed. A read that failed for now (connection, runtime) does not carry it; neither does a closed Session. A client keys
+   * on this, never on the words in `limitations`. */
+  recordGone?: true;
   unsupportedKinds: string[];
   live: WorkspaceLiveRead;
   capabilities: { history: boolean; live: boolean; originalToolDetail: boolean; reason: string | null };

@@ -42,6 +42,8 @@ export interface SessionLineEntry {
   source: "leader" | "schedule" | "rework" | "task_timing"; sourceActorId: string; scheduleId: string | null;
   /** Internal rework entries cite the exact failed/unused observation and Delivery that created them. */
   reworkObservationId: string | null; reworkDeliveryId: string | null; releaseRule: "run_end";
+  /** Set instead of `reworkObservationId` when a `bad` record of real use sent the Delivery back (migration 200). */
+  reworkLiveUseId?: string | null;
   runId: string | null; runEndedAt: string | null; version: number; appendedAt: string; updatedAt: string;
 }
 export interface SessionLineEvent {
@@ -62,6 +64,8 @@ export interface SessionLineReader {
   listSessionLineEvents(afterSeq: number, limit: number, sessionId?: string): Promise<SessionLineEvent[]>;
   /** The live entry (queued, suspended or starting) holding this Task, if any. */
   getLiveSessionLineEntryForTask(taskId: string): Promise<SessionLineEntry | null>;
+  /** The message is the confirmation request, of any attempt, of an entry of this Task that has left this Session's line. */
+  isWithdrawnEntryRequest(sessionId: string, taskId: string, messageId: string): Promise<boolean>;
   /** How each of these Runs was taken into a line, by run id; a Run no entry names is absent. */
   listRunDispatches?(runIds: string[]): Promise<Map<string, import("./session-timeline.js").RunDispatch>>;
 }

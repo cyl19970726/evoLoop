@@ -32,16 +32,6 @@ import { formatScheduled } from "./taskTimingPresentation";
 
 const link = pageLink;
 
-/** The paragraph the text gives as its reason: a “为什么做” paragraph, else the first paragraph that is more than a title line. */
-export function whyParagraph(content: string) {
-  const paragraphs = content.trim().split(/\n\s*\n/).map(item => item.replace(/^#{1,6}\s+[^\n]*(?:\n|$)/, "").trim()).filter(Boolean);
-  const titleLine = (item: string) => !item.includes("\n") && (/^(?:\*\*|__).+(?:\*\*|__)$/.test(item) || item.length < 40 && !/[。！？]/u.test(item));
-  // A paragraph that starts from the person the work is for (使用者…, 你…) says why before one that records a decision or a sample.
-  const why = paragraphs.find(item => /^(?:\*\*)?为什么做/.test(item)) ?? paragraphs.find(item => /^(?:使用者|你)/u.test(item))
-    ?? paragraphs.find(item => !titleLine(item)) ?? paragraphs[0];
-  return why?.replace(/^(?:\*\*)?为什么做[。:：]?\s*(?:\*\*)?\s*/, "") || "正文没有写明缘由";
-}
-
 /** An acceptance report the use names (a fixed document revision of this project), else null. */
 export function reportHref(projectId: string, evidence: string) {
   const path = evidence.match(/\/p\/([\da-f-]+)\/documents\/([\da-f-]+)\?revision=([\da-f-]+)/i);
@@ -95,6 +85,7 @@ function LastStep({ projectId, detail, me, phase }: { projectId: string; detail:
   const events = progressEvents({
     revisions: revisions.data?.map(row => row.revision) ?? null, assignments: assignments.data?.items ?? null,
     deliveries: detail.deliveries ?? [], observations: detail.observations ?? [], closures: detail.closures ?? [], agentKey: assignmentKey,
+    uses: detail.completion?.liveUse?.records,
   });
   // While a returned round is being reworked, the return is the step that put it there: its reason and report stay in view until the next delivery.
   const returned = phase === "rework" ? latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []).use : null;

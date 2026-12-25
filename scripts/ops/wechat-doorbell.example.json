@@ -7,6 +7,7 @@
   "sessionId": "00000000-0000-4000-8000-000000000002",
   "owner": "owner",
   "internalSenderIds": ["wxid_example_internal_member"],
+  "noReplyLog": "/absolute/path/to/group-workspace/state/no-reply.jsonl",
   "wechatPath": "/absolute/path/to/wechat-group-agent/scripts/wechat.py",
   "cliPath": "/absolute/path/to/wechat-doorbell/evoloop",
   "stateDir": "/absolute/private/path/to/doorbell-state",

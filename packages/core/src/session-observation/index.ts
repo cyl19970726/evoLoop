@@ -2,6 +2,7 @@ import { isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { SessionActivityPage, SessionChanges, SessionDirectory, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionAssignmentPage, SessionProfileRecord, TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
+import { readTaskAssignment } from "../session-assignments/notice.js";
 
 type DirectoryOptions = { limit: number; cursor?: string; search?: string; membership?: string };
 type HistoryOptions = { limit: number; cursor?: string; taskId?: string; importance?: "important" | "all"; business?: boolean; since?: string };
@@ -25,7 +26,7 @@ export class SessionObservationService {
     });
   }
   private observer(reader: Reader, principal: Principal) {
-    const observer = reader.sessionObservation?.(scopeOf(principal));
+    const observer = reader.sessionObservation?.(scopeOf(principal), principal.actorId);
     if (!observer) throw new DomainError("CAPABILITY_UNAVAILABLE", "Session observation is unavailable");
     return observer;
   }
@@ -73,7 +74,8 @@ export class SessionObservationService {
     return this.read(principal, projectId, async reader => {
       const task = await reader.getTask(taskId);
       if (!task || task.projectId !== projectId) throw new DomainError("NOT_FOUND", "Task was not found");
-      return this.assignments(reader).getTaskSessionAssignment(taskId);
+      this.assignments(reader);
+      return readTaskAssignment(reader, task);
     });
   }
   async assignmentHistory(principal: Principal, projectId: string, taskId: string, limit: number,

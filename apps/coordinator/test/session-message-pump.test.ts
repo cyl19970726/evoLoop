@@ -1,3 +1,4 @@
+import { recoveryHold } from '@evoloop/contracts/session-messages';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
@@ -400,6 +401,21 @@ test('admission denial stops scheduling and native qualification before any proc
     // A missing grant leads with its code, which is how the queue knows not to wait behind it.
     if(typeof expectedReason==='string')assert.equal(blocked,expectedReason);else assert.match(blocked,expectedReason);
   }
+});
+
+test('an assignment notice that went stale is cancelled, not noted as waiting and not begun',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued');
+  const cancelled:string[]=[];let noted=0,scheduled=0,dispatched=0;
+  const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
+    preflightDispatch:async()=>{throw new DomainError('ASSIGNMENT_NOTICE_STALE','the assignment changed');},
+    cancelStaleAssignmentNotice:async(_project:string,id:string)=>{cancelled.push(id);return true;},
+    noteBlocked:async()=>{noted++;},beginDispatch:async()=>{dispatched++;throw new Error('must not dispatch');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},listTurns:async()=>({data:[],nextCursor:null}),
+    listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async()=>{scheduled++;return true;},canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  await pump.tick();
+  assert.deepEqual(cancelled,[m.id]);assert.equal(noted,0);assert.equal(scheduled,0);assert.equal(dispatched,0);
 });
 
 test('a retired notice clears the queued head before a revoked grant preflight',async()=>{
@@ -822,4 +838,23 @@ test('refused admissions are saved with their code first; a missing grant keeps 
   assert.equal(dispatchBlockedReason(new DomainError('COMMUNICATION_TASK_REQUIRED','a Task is required')),'MESSAGE_GRANT_MISSING: a Task is required');
   assert.match(dispatchBlockedReason(new DomainError('MESSAGE_BUDGET_EXHAUSTED','ordinary conversation grant is exhausted')),/^MESSAGE_BUDGET_EXHAUSTED: 此发送人与会话的普通回复额度已用完/);
   assert.equal(dispatchBlockedReason(new DomainError('PROVIDER_HELD','provider paused')),'PROVIDER_HELD: provider paused');
+});
+
+test('a message of a stopped Session says it waits for release, in place of an older reason',async()=>{
+  const target=randomUUID(),m={...message(randomUUID(),target,'queued'),blockedReason:'MESSAGE_GRANT_MISSING: an older refusal'};
+  const notes:Array<string|null>=[];const errors:unknown[]=[];
+  const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
+    noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason!;},
+    preflightDispatch:async()=>{},beginDispatch:async()=>{throw Object.assign(new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup'),
+      {held:recoveryHold({phase:'blocked'})});}
+  } as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
+    startConversationTurn:async()=>{throw new Error('nothing may start');},
+    listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
+  await pump.tick();await pump.tick();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行。放行这个会话，话会按先后顺序自动送过去。']);
 });

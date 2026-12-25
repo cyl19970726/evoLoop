@@ -1,0 +1,35 @@
+import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { ChatTarget } from "./bridge";
+
+/** One row of 团队 in the sidebar: one resident agent. */
+export interface TeamMember {
+  /** Stable for this list: the seat, or for a role without one, the role. */
+  id: string;
+  name: string;
+  roleId: string;
+  /** Null: there is nobody to talk to yet. */
+  chat: ChatTarget | null;
+  /** The Session the chat reaches now. */
+  sessionId: string | null;
+  /** Null: not known. */
+  state: ProjectSessionState | null;
+  /** All open Sessions of this row, the one above included. */
+  sessionIds: string[];
+}
+export interface TeamView { members: TeamMember[] }
+
+/** The Sessions that wait for this person: they asked something and it is not answered. */
+export function sessionsWaitingForYou(decisions: DecisionsForMe | null): Set<string> {
+  const waiting = new Set<string>();
+  for (const question of decisions?.sessionQuestions ?? []) waiting.add(question.sessionId);
+  for (const item of decisions?.items ?? []) if (item.kind === "decision_request" && item.sessionId) waiting.add(item.sessionId);
+  return waiting;
+}
+/** The questions of running Turns that have something to answer. */
+export const askedNow = (decisions: DecisionsForMe) => (decisions.sessionQuestions ?? []).filter(question => question.questions.length > 0);
+/** How many things wait for this person: the number beside 今天, and what 今天 draws under 等你. */
+export const waitingCount = (decisions: DecisionsForMe): number => decisions.items.length + askedNow(decisions).length;
+/** Without the requests whose time has passed: the service settles those by their default. */
+export const stillWaiting = (decisions: DecisionsForMe, now: Date): DecisionsForMe =>
+  ({ ...decisions, items: decisions.items.filter(item => item.kind !== "decision_request" || !item.expiresAt || Date.parse(item.expiresAt) > now.getTime()) });

@@ -2,3 +2,4 @@
 export { TaskCollaborationThread } from "./TaskCollaborationThread";
 export { AllocationBacklinks } from "./AllocationBacklinks";
 export { DiscussionPanel } from "./DiscussionPanel";
+export { actionTypeLabel } from "./taskCollaborationPresentation";

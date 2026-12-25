@@ -19,6 +19,12 @@
       "section": "入口"
     },
     {
+      "path": "docs/product/core-model.md",
+      "title": "核心模型",
+      "group": "产品与阶段",
+      "section": "入口"
+    },
+    {
       "path": "docs/product/core-scenarios.md",
       "title": "核心场景",
       "group": "产品与阶段",
@@ -245,6 +251,36 @@
       }
     },
     {
+      "path": "docs/architecture/desktop-client.md",
+      "title": "桌面客户端",
+      "group": "架构 · 整体"
+    },
+    {
+      "path": "docs/architecture/agent-seats.md",
+      "title": "席位和聊天",
+      "group": "架构 · 整体"
+    },
+    {
+      "path": "docs/architecture/own-sessions.md",
+      "title": "自己开的会话",
+      "group": "架构 · 整体"
+    },
+    {
+      "path": "docs/architecture/project-events.md",
+      "title": "项目事件流",
+      "group": "架构 · 整体"
+    },
+    {
+      "path": "docs/architecture/desktop-data-layer.md",
+      "title": "桌面客户端的数据层",
+      "group": "架构 · 整体"
+    },
+    {
+      "path": "docs/architecture/goal-map.md",
+      "title": "目标与任务的汇总读取",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",
@@ -349,8 +385,23 @@
       }
     },
     {
+      "path": "docs/architecture/group-assistant-harness.md",
+      "title": "群助手 harness",
+      "group": "架构 · 运行"
+    },
+    {
+      "path": "docs/architecture/session-scene.md",
+      "title": "会话现场：改动、目录、进程和检查",
+      "group": "架构 · 运行"
+    },
+    {
       "path": "docs/architecture/chat-media-diff-preview.md",
       "title": "对话里的图片、附件、改动、PR 与页面",
+      "group": "架构 · 运行"
+    },
+    {
+      "path": "docs/architecture/terminal-and-preview.md",
+      "title": "终端和预览隧道",
       "group": "架构 · 运行"
     },
     {

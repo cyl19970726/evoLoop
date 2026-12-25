@@ -72,6 +72,72 @@
 
 普通消息和业务 Run 共用同一个槽位，轮流启动。协调服务另有**每 Session 一把进程内短锁**，业务 Run 或普通消息开新一轮、人的即时输入和通知包都要先拿它，只覆盖准入与原生发送，不覆盖整个 Turn，详见[第 3 节](#3-即时输入执行中收到的消息怎样处理)。
 
+### 开工前试能力
+
+每个智能体开工前，先配能力，再真试一遍（[DEC-075](../decisions.md#用户已确定的方向)）。四步、缺了怎么选、哪些要使用者点头，规则见 [Leader · 开工前先配能力](../product/leader.md#开工前先配能力)。本节只讲运行时这一侧。
+
+**做到哪了。** 名单、试法、结果、手动试、缺能力不派、轮到时自动试都已实现。还没在带额度的真引擎上跑过；任务页的“开工前”一栏还没有这一项。
+
+**名单（固定五项）。** 合同在 `packages/contracts/src/capabilities.ts`。职责在 `role.yml` 顶层写 `needs`，任务在 `task.create`、`task.update` 写 `needs`，两边合起来算。没写就不查、不试。
+
+| 能力 | 当场出的题 | 怎么判 |
+| --- | --- | --- |
+| `edit-code` 读写代码 | 改好一个有错的小程序 | 系统用没给过它的数再算一遍 |
+| `run-commands` 跑命令 | 跑一个脚本 | 输出对得上 |
+| `see-images` 看图 | 图里几个色框，念出指定颜色框里的字 | 字对得上 |
+| `open-pages` 打开页面 | 一个只活到试完的本机页面，字要浏览器排过版才出来 | 字对得上，并且页面真的来取过 |
+| `ask-in-turn` 当场提问 | 停下来问，拿到答案再接着答 | 收到过提问，并且答案对得上 |
+
+- 题目每次现出，词和数都是随机的；答“我能”不算。
+- **当场提问**只指引擎自己的提问（在对话里停下来等答案）。经命令行提决定请求是另一条路，每个席位都有，不在名单里；这一项“没有”不等于这个席位不能问人。
+- 打开页面靠业务 skill `seat-browser`。职责没配它，或没给职责打开当场提问，不问引擎就能定，直接记“没有”，出路“补上”写明加哪个。Claude 在会话里没有自己的提问，也没有开关可开，所以这一项的出路没有“补上”，只有换引擎。
+
+**怎么试。** `apps/coordinator/src/capability-trial/`。
+
+- 一次试在正式 Session 之外开一个 Turn：Codex 用不落盘的 Thread，Claude 用 `persistSession: false`。不建 Session、Run、消息，不占任何席位，也不叫醒谁。
+- 模型、业务 skill、内置 skill 开关和完全访问都和正式会话一样，这样才试得出真话。工作目录是一个空的临时目录，每次清空；不给 evoLoop 的身份和令牌，也不带项目自己的说明文件。**不碰外面靠题目写明，没有技术封死。** 看图那道题同样：题目写明不许用程序读像素，没有技术拦住。
+- 几项一起试，一个 Turn 做完。只有答完了、答错了才算没做成；没做成的换一题再试一次，两次都答错才记“没有”。判代码题限 10 秒，没算完不算答错，记“暂时试不了”。
+- 没额度、没登录、限流、断线、超过 6 分钟没答完、服务停了或重启，都记“暂时试不了”，不记“没有”，也不盖掉以前试出来的结果。
+- 整个实例同一时间只试一个。实例停着（包括只放统筹一个的时候）或引擎因额度、登录暂停着，就等着，并写明在等什么。
+- 停服务时先停掉正在试的，等 Claude 的子进程真的退了才放开实例。强行结束后 2 秒还没退的，记一条日志就退出服务；这时实例跟着数据库连接一起放开，再启动前先看有没有剩下的引擎进程。Codex 没回 `turn/start` 的那一轮，等它的线程报出编号就停。
+- 结果没存上（数据库断了一下）先留在内存里，下一轮接着存，不重花额度。没人在做却还开着的那次，每轮开头都收掉，实例停着时也收；收掉之前读出来就是它的结局，不会一直写“正在试”。
+
+**派活时怎么查。** 职责和任务合起来要什么，就看接活的那个会话有没有。没写就不查，派法和以前一样。
+
+| 结果 | 排进会话队伍 | 直接派、开工、开 Run、批量队列领取 |
+| --- | --- | --- |
+| 样样都有 | 照常 | 照常 |
+| 缺一样 | 拒绝 `CAPABILITY_LACKING` | 拒绝 `CAPABILITY_LACKING` |
+| 还没试过，或暂时试不了 | 可以排，轮到时自动试 | 拒绝 `CAPABILITY_UNTRIED`，写明先试的命令；批量队列会自动试，缺的那项留在原位，只记进服务日志，不另通知统筹。批量队列里问过问题、得了回答要接着做的，缺能力时不接着做，这个会话排着的消息写明在等什么能力 |
+
+- 拒绝时写明缺什么、为什么、四条路、已经试过样样都有的别的会话，和再试一次的命令。这两种拒绝不记进操作账，补好后用同一个 `operationId` 再发就行。
+- 轮到时（会话空下来、前面没有别的）先试，试完才向会话要执行确认，会话这时还没收到任何东西。有，就开始；缺，这一项挂起（`CAPABILITY_LACKING`），统筹收到一次立即通知，后面的接着做。之后每分钟看一次：试出有了，或这份活不再要这项能力，就自己放回队伍；不想做了用 `line.remove` 撤下。急的话手动试出有，再用 `line.resume` 放回去。
+- 开始以后、开 Run 以前，引擎、实例版本、模型或 skill 换了，就再试一次才往下走；试的时候等着，没试成、又还没到再试的点，就挂起（`CAPABILITY_UNTRIED`，统筹收到一次立即通知），后面的接着做，试出有了自己放回队伍。挂起的原因写的是当时的情况，现在怎样看 `capability show`。已经在跑的 Run 不打断。
+- 到点的每日任务总能排进队伍，缺了也是轮到时挂起，这样统筹只被告诉一次。
+- 只查受管会话。派给外部会话、派给具名的人、职责下没有会话的，系统没法试，不查；很早的会话或任务，职责写的不是本项目的职责编号，也没法试，当作不需要。
+
+**“没有”只算一阵子。** 引擎前面有网关时，额度用完网关可能悄悄换别的模型来答，引擎报的仍是请求的那个；换没换只有网关自己的用量记录知道，走没走网关这里也判不准。所以凡是引擎答出来的“没有”，不论走不走网关，都有期限：先算 1 小时，到期自动再试又是“没有”就算 3 小时，连着第三次起一次算一天；手动试的不加长，随时可以试。期限写在 `result.countsUntil`，拒绝的话里也写明。
+
+- 过期后这一项回到“没试过”。有活在等，或有人再派，就自动再试；没有活要它，就不试，不花额度。
+- 没配 `seat-browser`、没打开当场提问这类“没有”是从设置里看出来的，不是引擎答的，不过期。
+- 只管“没有”。替身比原来的模型能干、试出了“有”，这里发现不了；活会派出去，做不成时按平常的失败处理。`capability show`、`try` 的输出（`note`）和拒绝的话里都写着这一句。
+
+**暂时试不了怎么办。** 这一项留在原位，隔 10、30 分钟再试，连着三次试不成以后一天一次；手动随时可以试；等着的时候，后面不用试的可以先做（`line.begin` 时服务自己核对前面的确实在等再试，否则 `NOT_AT_HEAD`）。没额度或没登录的，只要同一引擎的暂停被放行，或者有一轮正常做完（没额度的要同一个模型），马上再试；连着三次试不成以后，要是上一次就是因为有一轮正常做完才试、还是没成，再做完多少轮都不算数，只认暂停放行。正常停下再起的服务也马上再试；崩溃或被强杀时正在试的那次，重启后收成“暂时试不了”，从那时起重新等（头一次是 10 分钟）。引擎恢复了却没有这些迹象，就等到点，或手动试。同一件连着三次试不成，给统筹发一条消息；同一个引擎、同一个原因只发一次，不按任务和职责各发一遍，引擎好过以后再坏才再发。统筹的会话没准备好不算说过：先看，没好就不发、不留操作记录，下一轮再看，只记一次日志；刚好在发的那一刻关了的，换个操作号再发。消息号按统筹的会话定：同一个会话最多收到一条，服务重启后也一样；事情还没过去就换了统筹，新的那个也收到一条。告诉不成从不影响派活。引擎的版本读不到，就没法试也不计次数：有活在等、连着 10 分钟读不到，也给统筹发一条，读到过以后再坏才再发；服务重启后重新算，可能再说一次。
+
+**结果算谁的。** 按职责、引擎和它的版本、实例版本、模型、skill 与提问开关记住；同职责、同样配置的 Session 共用一份。任何一样变了就回到“没试过”，变回去又认得原来的结果（过期的“没有”除外）。结果只追加：判错了可以手动再试，历史里看得出哪次什么时候变的。
+
+**接口。**
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/projects/:projectId/capability-check?roleId=…` 或 `?sessionId=…`，可加 `taskId`，也可以只给 `taskId` | 五项各是 `untried`、`trying`、`has`、`lacks`、`unsure` 哪一种，谁要的，缺什么，四种出路，还有谁能做，试不了的话下次什么时候试（`retry`）。只给 `taskId` 时，看这项任务现在在谁手里：队伍、分派，都没有就看它的职责 |
+| `POST /api/projects/:projectId/capability-trials` | 手动试，要 `management` 决定权；同一个 `operationId` 重发不会多试 |
+| `GET /api/projects/:projectId/capability-trials`、`/:trialId` | 每次试的结果、轮数和实际用量，新的在前 |
+
+命令行是 `capability show`、`try`、`history`、`trial`，见 [Agent CLI](../development/agent-cli.md#试一试会不会)。表在迁移 203（`capability_trial`、`capability_result`）。要求试、开始试、试完各发一次这个职责的 `object.changed`（[项目事件](project-events.md)），客户端自己重读。
+
+**花费。** 估计一次 1–3 分钟、10–20 万输入 token（多数命中缓存）、1–2 千输出 token。**这是估数，没有在带额度的真引擎上量过**；每次的实际用量记在那次试上。
+
 ### Session 队伍
 
 每个常驻业务 Session 可以有一条队伍（`session_line`、`session_line_entry`、`session_line_event`），按 Leader 派发的先后顺序做完一项再接下一项（DEC-045）。它和旧的批量常驻队列（`resident_queue`）是两套机制，后者原样保留。队伍的对象、命令和通知种类见[领域合同 · Session 队伍](contracts.md#session-队伍)，调度板与事件流见[调度板与调度事件流](contracts.md#调度板与调度事件流)，定时直派见[定时直派](contracts.md#定时直派)。工作进入队伍有两条路：Leader 追加；日程到点后按 Leader 的直派名单直接追加（先选空闲的 Session，没有就选队伍最短的，再按名单顺序；只追加，不立即开始，引擎不新建 Session）。下面只写运行时一侧：轮到时做什么、什么时候停下。
@@ -80,7 +146,7 @@
 
 **项的状态。** 排队中 `queued`、挂起 `suspended`、启动中 `starting`、已开始 `started`、已撤下 `withdrawn`。前三种在 `(project_id, task_id)` 上有部分唯一索引，同一个 Task 不能同时排在两处；已开始的项不占索引，返工可以再排。`session_line.version` 随每次变更递增。
 
-**命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
+**命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下，还没送达的确认请求一并取消（见下文“确认的等待”）；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 
 **轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时，调度程序对排头一项依次做：
 
@@ -92,13 +158,17 @@
 
 **发给 Session 的文字。** 执行确认请求和 Run 指令由 `apps/coordinator/src/session-line/dispatch-text.ts` 生成，Claude 与 Codex 共用。两段文字都不写 Task 修订号：开 Run 时派发会生成一个新修订，Run 绑定的是它；确认请求让执行者读当前修订（`revision.id`）填 `expectedRevisionId`，Run 指令写“以本 Run 交接信息里的 `taskRevisionId` 为准”。**返工项**（`source=rework`）的两段文字都写明“返工”、针对的交付编号、观察编号、观察者与结果，并引用观察的 `evidence` 与 `reason` 原文；放不下时截断（Run 指令总长不超过 `runtime.run.reserve` 的 4000 字上限），并给出读全文的命令（`evoloop task TASK --project PROJECT`，在 `observations` 里找编号）；观察读不到时仍写“返工”和读法。普通项不出现返工字样。
 
+**直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，对方已经确认的，免“分派版本是不是通知那一版”这一条（确认会让版本加一），别的照查；没确认、版本又变了，说明中间重派过，由新的那条去问，旧的不送。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
+
 **确认的等待。** 等待确认时：
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
-- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY` 开头表示被另一次原生送入暂挂，会自行放开，队伍项继续等。
+- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY`、`RATE_LIMITED` 或 `RECOVERY_BLOCKED` 开头表示会自行放开（`RECOVERY_BLOCKED` 是放行或自动恢复后送出），队伍项继续等。
 - 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。
+- 队伍项撤下时（`line.remove`、`line.withdrawReturned`，以及经前者执行的 `schedule.directEntry.withdraw`），同一事务把它仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ENTRY_WITHDRAWN` 开头，并在 `entry.removed` 或 `entry.returned` 事件的 `cancelledMessage` 里记下该消息；已离开排队的请求不动，此时该字段为空。
+- 旧版本撤下队伍项时没有取消请求，留下的消息由消息泵收尾：收尾模式结束后、开始新轮次之前，准入检查认出这条消息是已撤下项的确认请求（含更早一次尝试的），就以同一原因取消，不送达，后面的消息照常按顺序送出。同一 Task 的其他消息不受影响。
 
 **重试与挂起。** 被拒的结果会记进操作记录，同一操作 ID 重放只会拿回同一个拒绝，所以：
 
@@ -113,9 +183,9 @@
 
 **防止绕过与重复开工。**
 
-- 排队、挂起或启动中的 Task，在 `task.start`、`runtime.run.reserve`、`task.assignment.set` 与 `task.assignment.release` 上被拒（`QUEUED_IN_SESSION_LINE`）。例外只有这一项自己登记的操作 ID（开始前的分派、开始 Task、开始后的分派、预留 Run），且只在“启动中”有效，在自己的步骤里豁免。要另行安排，先撤下。
+- 排队、挂起或启动中的 Task，在 `task.start`、`runtime.run.reserve`、`task.assignment.set` 与 `task.assignment.release` 上被拒（`QUEUED_IN_SESSION_LINE`）。直接分派以后再排进队伍：通知在送出前被取消，只等队伍的确认请求，对方只被叫醒一次。在常驻队列里排着的任务直接分派时不发通知，免得对方先动手、又被队列认领。例外只有这一项自己登记的操作 ID（开始前的分派、开始 Task、开始后的分派、预留 Run），且只在“启动中”有效，在自己的步骤里豁免。要另行安排，先撤下。
 - **控制者不排进自己的 Session。** 追加前按确认消息接收者的同一套解析取 Session 的业务身份（Session 自己的 `runtime.materialCli` 精确条目优先，Role 级只在唯一 Session 时使用），与队伍控制者比较；相等时拒绝为 `SELF_SESSION_LINE_FORBIDDEN`（“自己的 Task 直接执行，不经队伍”），不写队伍、分派、确认消息、assignment 或 Run。`runtime_session.actor_id`（创建者）不是业务身份：同一个身份可以创建别人的正常开发 Session，Leader 自己的 Session 也可能由 `target-owner` 创建。定时直派用同一判据，遇到这样的候选 Session 不追加，按现有规则退回 Leader，分发记录写 `NOT_AVAILABLE:CONTROLLER_SESSION`。
-- **交付后不再从外部开一轮。** 当前 Task 修订已有未取代的 Delivery，或已有 `requested`、`dispatching`、`running`、`unknown`、`completed` 的 Run 时，`line.append`、`task.assignment.set` 和外部的 `runtime.run.reserve` 都返回 `TASK_ALREADY_DELIVERED`，消息带 Task 修订及原 Delivery、Run 引用，不写队伍项、assignment、确认消息或 Run。`failed`、`interrupted` 且没有 Delivery 的 Run 仍可正常重试。声明的消费者对最新 Delivery 记录 `failed` 或 `notUsed` 后，服务端只为原 Delivery 建一条 `source=rework` 队伍项；只有该项登记的精确内部操作可继续，外部三个入口仍拒绝，完成后必须产生新 Delivery。冻结评价尝试和已核对固定答复的 Task 问答续轮保留各自的受控路径（迁移 113）。
+- **交付后不再从外部开一轮。** 当前 Task 修订已有未取代的 Delivery，或已有 `requested`、`dispatching`、`running`、`unknown`、`completed` 的 Run 时，`line.append`、`task.assignment.set` 和外部的 `runtime.run.reserve` 都被拒，不写队伍项、assignment、确认消息或 Run。有 Delivery 或 Run 还在进行时返回 `TASK_ALREADY_DELIVERED`，消息带 Task 修订及原 Delivery、Run 引用。进行中的 Task 只有一个 `completed` 的 Run、还没有 Delivery 时返回 `RUN_COMPLETED_UNDELIVERED`：消息写“Run 已完成、还没有交付记录”，并点名由原承担者（该 Run 的固定接收者）用 `delivery.record` 带这个 `runId` 补记；Run 有签名提交在封存、被挡下，或是受管 Run 时，消息改说这件事。Run 是按请求停下的（引用它的交付会被拒为 `RUN_STOPPED`）或是评价尝试的 Run 时，消息不指向补记，改说重做的路：有决定权的人 `task.reopen` 再 `task.start`，开新 Run 签名提交（评价尝试另可开下一次尝试）。此时迟到的 `ordinary.submit` 也返回同一个码和说法，不再是 `RUN_NOT_ACTIVE`。补记的来源核对见[合同](contracts.md)的 `delivery.record`。`failed`、`interrupted` 且没有 Delivery 的 Run 仍可正常重试。声明的消费者对最新 Delivery 记录 `failed` 或 `notUsed` 后，服务端只为原 Delivery 建一条 `source=rework` 队伍项；只有该项登记的精确内部操作可继续，外部三个入口仍拒绝，完成后必须产生新 Delivery。冻结评价尝试和已核对固定答复的 Task 问答续轮保留各自的受控路径（迁移 113）。
 
 **读取。** `GET /api/projects/:projectId/session-lines`（队伍与排队项）、`/session-lines/events?after=&limit=&sessionId=`（有序事件）。调度板（`work board`）的快照与事件流覆盖通知、任务、消息、验收四类，三项指标（进队等待、Session 空转、新情况纳入时间）由事件算出；只读测量脚本是 `scripts/scheduling-metrics.mjs`，用法见[调度测量](../development/scheduling-metrics.md)。
 
@@ -137,7 +207,7 @@
 
 ### 失败、恢复门与恢复
 
-任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开：
+任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开（系统自己开的只有两种：模型服务没有容量关的门，和 [Codex 子进程断开打断的那一轮](#被子进程断开打断的会话自动放开)关的门）：
 
 - 结果未知时，只按原 Run 或原消息的 ID 回读原生历史。查不到不等于没发生，保持 `unknown`，不换 ID 重发。通用的派发对账顺序见[领域合同 · Coordinator](contracts.md#coordinator派发对账与恢复)和[架构总览的恢复图](overview.md#派发结果未知先对账再决定)。
 - 已确认失败的 Run，只能由登记的队列控制者用 `queue.retryFailed` 重试一次，并消耗同一队列预算。重试完成后先放行故障时排在最前的那条消息（`message_pending`）；之后 Session 仍要等原 Task 验收通过、原占用被释放（`awaiting_acceptance`），才启动下一个 Turn，普通消息和队列下一项都在等，避免在没验收的结果上继续堆新工作。
@@ -174,6 +244,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **即时输入。** 暂停期间 Session 空闲时不能直启（能力查询答 `PROVIDER_HELD`，提交被拒），文字改存为普通排队消息，放行后按顺序处理；补入正在运行的 Turn 不受影响。
 - **自动试调。** 额度类暂停记下提供方给的恢复时间（`quota_reset_at`），到时间后再过 1 分钟，协调服务（`provider-recovery/pump.ts`）自己发一次最小请求：用触发暂停的那个 Session 的模型，在空目录里开一个临时只读会话，不属于任何 Session，也不留历史。通了就以 `system:provider-recovery` 提交下面那条普通放行；没通或问不到，暂停保留，按 5、10、20、30、60、60、120、120、240、240、240 分钟顺延，提供方给了更晚的恢复时间就等到那时。没给恢复时间的，30 分钟后试第一次；自动放行后一小时内又用完的，至少等 30 分钟；连续两次都这样，说明最小请求能通而真实工作不行，第三条暂停起不再自动试调，只等人放行，人放行后重新计数。一条暂停最多试 12 次，次数在发请求前就记上，用完后只等人。每次的时间、模型和结果在 `runtime_provider_hold_probe`，暂停列表带 `nextProbeAt`、`probeAttempts` 和 `lastProbe`。鉴权失败不试调；排空期间、没有写入租约或运行时未就绪时也不试。
 - **放行。** 人随时可以放行，不必等试调。额度恢复后，复核者提交一次 `runtime.providerHold.release`，必须带暂停编号 `holdId`；暂停被放行后又新开的暂停编号不同，旧命令被拒（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停。放行解除暂停，并把被该类失败（消息或 Run）关闭的各 Session 的恢复门逐个经审计过的恢复路径放行，每个 Session 各留一条恢复决定。每个 Session 的恢复在各自的保存点里执行，任何错误（含数据库错误）只记入该 Session 的 `release_summary.skipped` 并保持关闭，不让整次放行回滚；带未释放队列认领、必须显式重试的 Run 也记入 `skipped`，由各自的决定处理。列表读取之后才被该类失败关闭的门，放行前再读一次（最多三轮）补上。
+- **放行后仍被挡住的会话。** 记进 `skipped` 的会话恢复门还关着，消息照样排队，但暂停已经解除，暂停的告警也发了“已放行”。额度类失败关上的这种门由告警泵单独告诉运营值守，一段一条（门关上一次算一段），门打开后再发一条恢复（[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)，`session_quota_block`）。
 - **读取。** `GET /api/projects/:id/runtime/provider-holds`。工作台的“运行受阻”横幅列出受影响的会话，恢复面板对消息和 Run 失败都显示四类说明；读不到暂停列表时写“暂时读不到，这不表示没有暂停”，并把服务端 5xx 与连接中断分开说明。
 
 ### 宿主失联
@@ -192,8 +263,25 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **只在证据已证实时。** 断开的只是 Codex 运行时（只驱动 Claude，或 Claude 一方断开，不自动恢复），并且最近一条子进程诊断是 `exitObserved:true` 且不是 `adapter_closed`。断开后最多等 30 秒看退出是否被观察到；没观察到就不恢复（旧子进程可能还活着），`status().error` 写明“没有观察到旧子进程已退出”，`autoRecover.state` 为 `no_exit_evidence`，仍要有权者显式恢复。
 - **退避与上限。** 第 1、2、3 次分别在 5 秒、30 秒、2 分钟后尝试；30 分钟窗口内最多 3 次。第 3 次也失败（或新子进程起不来）就停止，`autoRecover.state` 为 `exhausted`，`status().error` 写“自动恢复已尝试 3 次仍未成功，已停止，需要检查后显式恢复”，`autoRecover.lastError` 留最后一次失败原因的前 200 个字符。有权者显式 `runtime.recover` 随时有效，并让还没到点的自动恢复让位。审批回执失败等其他不可用原因不触发自动恢复。
 - **开关。** 协调服务启动时默认打开；环境变量 `EVOLOOP_RUNTIME_AUTO_RECOVER=off` 关闭（`autoRecover.state` 为 `disabled`）。`RuntimeRunner` 自身默认关闭，只有协调服务的装配处（`apps/coordinator/src/main.ts`）打开，所以测试或工具里构造的 runner 不会自己拉起子进程。不需要改私有配置。
-- **在途消息与恢复门不变。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算；读不回或不明确就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。自动关门之后不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
+- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；读不回或不明确就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
 - **状态。** `GET /api/projects/{id}/runtime` 带 `autoRecover`：`state`（`disabled|idle|waiting_for_exit|scheduled|recovering|exhausted|no_exit_evidence`）、`attempts`、`maxAttempts`、`nextAttemptAtUtc`、`lastError`、`reason`。
+
+#### 被子进程断开打断的会话自动放开
+
+Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时，正在跑的每一轮都被打断；读回原轮次后结果明确是“中断”，门照常关上。下面说系统怎样自己把这些门放开，什么情况留给人，以及谁会被告知。
+
+- **断开原因分几类。** `process_exited`、`stdout_closed`、`stdin_error`：子进程或管道自己没了。`line_limit`：一行超过本侧上限（`maxLineBytes`），本侧切断连接并结束子进程；子进程没有违反协议，JSON-RPC 不限行长。`protocol_error`：子进程真的发错了东西（不是 JSON、不是对象、方法或回包编号不合法、回包缺结果），或本侧观察者拒绝（审批证据不可用等）。前四类系统自己恢复（`RECOVERABLE_CHILD_LOSSES`，视图里同一份名单，有测试核对）；`protocol_error` 不自动放开。
+- **记下谁在途。** 子进程首次丢失的诊断入库时，触发器给当时在途的每条消息和 Run 记一条执行中断关注（`session_attention`，`cause=connection_unavailable`，迁移 152）。迁移 214 起同时记下断开原因 `loss_reason` 和哪个子进程 `loss_start_id`。更早的记录没有原因，它们关的门照旧留给人。
+- **什么样的门系统自己开。** 视图 `child_loss_recoverable_gate` 列出：门关着，关它的正是断开时在途的那条消息或 Run；断开原因可恢复；被打断的是断开时的那一次处理（消息的处理开始不晚于断开，Run 的派发不晚于断开；因模型服务没有容量而以原编号重发的消息是新的一次，不算）；原生历史读回是中断（消息 `Native Turn interrupted` 或没有完成时间的中断，Run 为 `interrupted`），没有人叫停或中断（消息没有 `interrupt_operation_id`，Run 没有 `interrupt_requested`、`stop_requested_at`），没有失败类别；没有队伍认领（那要队伍控制者决定重试）、模型设置已确认、该提供方没有暂停；30 分钟内系统没为这个 Session 做过同样的放行（一个 Session 自己的活反复弄断子进程时，留给人）。读回结果不明的门不在其中：那等于替人判断“这条消息到底发出去没有”。所有者自己开的会话（own Session）也在其中，和模型服务没有容量时的自动放行一样。
+- **怎样开。** `ProviderRecoveryPump` 每 30 秒看一次，所以门关上 30 到 60 秒后、且运行时已就绪（`canStart`：有写入租约、运行时就绪、能开新 Turn、没有排空）时，由 `system:runtime-recovery` 提交普通的 `runtime.session.recovery.resume`，留一条恢复决定。去处和人放行一样：门里钉着排在最前的消息就进 `message_pending`，否则 `open`。被拒时日志只记一次。
+- **被打断的那一轮不重做。** 现有规则只有模型服务没有容量的消息会自动重发（`retriesAfterWait`），Task Run 不自动重跑。被打断的消息保持 `failed`，Run 保持 `interrupted`，Run 的 Leader 照常收到失败通知。恢复决定的 `reason` 写明断开原因和“原消息不重发、发送方需要时请重发”；`evidenceRef` 写断开原因、丢失时间和原消息或 Run。
+- **发送方会知道。** 被打断的消息若记着是从某个就绪的团队 Session 发出的（`session_message_sender`，迁移 204；经智能体席位发的按席位消息找），门自动放开后，系统用现有的通知发送身份（`leaderResultNotices` 的 `senderActorId`）给那个 Session 发一条普通消息：消息被打断、没有重发，需要的话请重发。不按“同一个身份的会话”去找：会话的身份是预留它的人，那个人可能以自己的名义发了这条消息。只有发送时说明了自己从哪个会话发（例如群助手的 CLI 带上自己的会话），并且发送身份限定在会话范围内，才会有这条记录；发送身份没有会话范围时不记，也就不发。没有这条记录（人或脚本发的）就不发，不会发给所有者。每条被打断的消息至多一条（消息编号由原消息算出）；发送失败 10 分钟后再试，被明确拒绝或没有通知发送身份时记一次日志后不再试，也不占批次。
+- **等待中的说明。** 门是系统会开的门、关上不到 3 分钟时，会话的 `RECOVERY_BLOCKED` 说明是“引擎接上后会话会自动恢复；被打断的那一轮不会重做”，`canRelease` 为 false。过了 3 分钟（自动放行被拒、运行时没回来）就回到普通的“要放行”，`canRelease` 为 true。
+- **不能自动恢复时，告诉运营值守。** 走告警出口（`ops_alert`，与额度挡住的会话 `session_quota_block` 同一套，见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)），不找需求 Session，也不找 Leader：它们可能跑在同一个坏掉的运行时上，Leader 还会把告警变成给所有者的决定请求。
+  - `child_loss_block`：一个没接回的会话每一段一条（键 `child-loss:<会话>:<原消息或 Run>:<段>`；段是原轮次关门的时刻（毫秒），原轮次还没读回时是 `in-flight`）。段结束时发一条收尾：门不再等那一轮时是恢复；原轮次读回后关门时说“门已关上，另起一段”；门因别的原因关着时只说这一条结束，不说“不再被挡住”。同一轮次后来再次关门是新的一段，另发告警。什么时候发：断开原因是 `protocol_error`、读回结果不明、有人叫停、属于队伍认领、提供方暂停、模型设置未确认、30 分钟内第二次断开时立即发；可恢复的断开先等系统自己恢复，原轮次还没读回时最多等 3 分钟（没有完成时间、要等线程安静 10 分钟才结算的那种，等 13 分钟），门是系统会开的门时从关门起最多等 3 分钟。正文写明系统为什么没放开。
+  - `child_loss`：每个断开的子进程一条记录（键 `child-loss-child:<startId>`），列出它打断的每个会话和每条消息或 Run、发送方、是否已自动接回。只发一条，没有恢复消息。这样相隔很久的反复断开也看得见。
+  - 当前这一段的告警确实送到（告警打开且 `open_delivered_at` 有值）后，同一件事不再发给需求 Session 或 Leader。没配出口、出口发不出去时，照旧用执行中断关注（`SessionAttentionPump`，发给需求 Session，没有时由 Leader 代收），正文同样写明原因。配了出口时，执行中断关注先给值守一点时间（两个告警轮询间隔，至少 1 分钟）：从这一段告警打开时算；还没有告警时，旧通道等告警打开；到通知该发的时刻（关门时刻，系统会开的门再加 3 分钟；还没读回的加上等待）再过 3 分钟加先手时间仍没有告警（告警泵没在跑或不看这个项目），才用旧通道。都不是从断开时算。
+  - 执行中断记录只说断开时正在跑的那一次处理：因没有容量以原编号重发的消息，后来的那一次再跑多久、再被普通地中断，都不算这次断开，不告警也不发通知。
 
 **Codex 拒绝恢复仍加载着的线程。** `thread/resume` 在 `turn/start` 之前，这个方法被拒本身就证明没有发出过任何 Turn，适配器也还没有消耗这次操作（`fullTurnAttempts` 在发出 `turn/start` 前才登记），所以同一个已保留的操作可以再试：
 
@@ -201,7 +289,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **处理。** 消息保持 `processing/dispatching` 与原操作 ID（不新开派发，不会重复），记一条 `RESUME_REJECTED_RETRY: …` 阻塞说明（只有方法、分类、错误码、第几次），恢复门不关；5 秒、30 秒、2 分钟后各再试一次，共 4 次。第 2 次失败后、第 2 次重试之前换一次 Codex 子进程：每条消息最多一次，且只在没有任何别的工作跑在 Codex 上时（没有其他 Codex 消息 Turn，没有 Run 在 `dispatching`、`running`、`unknown`，没有进行中的原生 Turn；Claude 的 Turn 不算也不受影响）；有别的工作就不换，说明里写 “not replaced”。4 次都被拒就 `failed` 并关恢复门，原因里写明 “after 4 attempts”，仍由有权者处理。每次明确拒绝按原处理号、派发操作、尝试序号、连接、请求号和输入摘要入账，重启沿用已登记的次数和退避截止时间。协调器在领取前取得项目和消息专属的 PostgreSQL 咨询锁，直至原生结果落库。接任者可以先读历史；若原持有者仍在登记结果，空历史或缺少 rollout 的观察跳过本次状态更新。连接断开会释放锁，后续扫描继续核对原操作。历史返回时消息或处理版本已变化，就丢弃这次过时的未启动判断。这条路径不调用 `thread/unsubscribe`：固定的协议面里没有它。
 - **私有诊断。** 每次拒绝，原生拒绝的方法、错误码、分类、原文与数据写进主机私有诊断目录的 `codex-refusal-<时间>-<消息前 8 位>-<第几次>.json`（文件 0600，目录 0700，每个文本最多 4000 字符，保留最新 50 个）；日志只有一行，写方法、分类、错误码和文件路径。原文不进数据库、API、阻塞说明、失败原因和日志正文：`RuntimeServerError.privateNative` 不可枚举，不在 `message`、JSON 或错误对象的任何拷贝里。
 
-**子进程退出时留下的私有诊断。** 子进程 stdio 关闭后，它的 stderr 末尾（最多 16 KiB）和退出前最后 40 条协议行（只有方向、种类、方法名和 ID，不含参数和结果）写成这台主机上的一个文件：`$EVOLOOP_DIAGNOSTICS_DIR`（默认 `~/.evoloop/diagnostics`，目录 0700）下的 `codex-child-<退出时间>-<startId 前 8 位>.json`，文件 0600，每行最多 600 字符，保留最新 20 个。服务日志只有一行：退出码或信号、首次丢失原因、stderr 字节数和这个文件的路径。stderr 不进数据库、不进任何 API 答复、不进 `nativeChildDiagnostics`、不进日志正文，因为它可能含私有路径或内容；读它要有这台主机上的文件权限。
+**子进程退出时留下的私有诊断。** 子进程 stdio 关闭后，它的 stderr 末尾（最多 16 KiB）和退出前最后 40 条协议行（只有方向、种类、方法名和 ID，不含参数和结果）写成这台主机上的一个文件：`$EVOLOOP_DIAGNOSTICS_DIR`（默认 `~/.evoloop/diagnostics`，目录 0700）下的 `codex-child-<退出时间>-<startId 前 8 位>.json`，文件 0600，每行最多 600 字符，保留最新 20 个。服务日志只有一行：退出码或信号、首次丢失原因、stderr 字节数和这个文件的路径。文件里的 `firstLossDetail` 是首次丢失的具体原因（例如 `stdout line exceeded limit`、`malformed JSON`）。stderr 不进数据库、不进任何 API 答复、不进 `nativeChildDiagnostics`、不进日志正文，因为它可能含私有路径或内容；读它要有这台主机上的文件权限。
 
 **影响范围。** Codex 的所有 Session 共用一个 App Server 子进程，连接断开会影响所有在途 Turn；Claude 每个 Turn 一个进程，一个 Turn 出问题不影响别的 Turn。同时驱动两种运行时时，恢复只替换失去就绪的那一种；但合成后的运行时只有在两者都就绪时才算就绪，所以 Codex 断开期间，Claude Session 的消息泵也会暂停，直到协调服务恢复，正在运行的 Claude Turn 不会被打断。
 
@@ -253,6 +341,29 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 ### 排队消息的等待原因和不能收消息的原因
 
+**停住的会话。** 恢复门没开时，空闲的 Session 不能直启：能力查询答 `available: false`，提交在写任何记录之前以同一代码拒绝（409），不会是“结果不明”；有轮次在跑时插话照常。代码和说给人看的原因由 `recoveryHold` 一处给出：
+
+| 情况 | 代码 | 原因里说什么 | `canRelease` |
+| --- | --- | --- | --- |
+| 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 | false |
+| 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false |
+| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复 | false |
+| 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做 | false |
+| 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false |
+| 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
+| 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |
+| 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 | false |
+| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复 | false |
+| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟 | false |
+
+最后一种这时会话仍算有轮次在跑，插话同样给不出去；能力答复答 `TURN_UNSETTLED`。核对规则不变：线程连续 10 分钟没有新事件才按失败结掉（`session-messages/pump.ts` 的 `reconcileUndatedFailure`）。
+
+**自己按的停，说一句就接着做。** 按停和别的停住一样关门，不自动放行。按停的本人再对这个会话说一句时（经命令入口的 `session.message.post`，或一句席位发话的首次保存），服务在收下这句话的同一个事务里放行，走放行命令的同一套检查和记录，原因写“所有者停下后又说了一句”。下面每条都成立才放行：说话和按停是同一个人，是人的身份且有放行权；门由这一轮引起，引擎按中断结束、没带别的故障，结果不是不明；没有队列认领、未确认的模型设置、别的在跑或不明的轮次、提供方暂停。别人或智能体的话、定时和通知、早先存着由服务补送的话，都不放行。停之前排着的话先照原顺序送。按停以后、那一轮还没结束时说的话不插进这一轮（`direct-input-capability` 答 `TURN_STOPPING`），照常排队；结束那一轮的事务里发现有这样的话，同样放行。发不进这个会话的话（发话人没有授权）什么也不放。读里另有 `mayInterrupt`：这个人发打断命令会不会被收。`GET …/runtime/sessions/:sessionId/recovery` 的 `resumesOnYourWords` 告诉读的人：他的下一句会不会放行。
+
+**给不给放行按钮只看 `canRelease`。** 原因来自停住或恢复时，即时输入的能力答复和席位的 `blocked`、`held`、`waiting` 都带它；别的原因不带。客户端只在它为 `true` 时给放行，不按代码值猜。它说的是这个会话的状态，能不能由当前这个人放行仍按权限判断。
+
+排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
+
 `session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
@@ -268,7 +379,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 **经使用者同意的放宽（2026-12-15，原话“同意，只给能看详情的人”）：** 搜索词和命令输出末尾以前不进入实时流和条目。现在先脱敏（密钥、令牌格式；拼接后再脱敏，跨两段的密钥也遮得住），且只给能打开这一步原始详情的读者——有 Session 类别并在 `sessionIds` 范围内。只有项目成员身份或范围之外的读者，条目里的摘要只剩“Web search”，看不到 `search`、`outputTail` 和预览。文件改动的 diff 原文仍然只走详情读取。
 
-Claude 适配器现在也推送实时步骤（Turn 开始、每段文字、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有逐字符的文字增量，也没有命令的流式输出，所以 Claude 一侧的 `outputTail` 为空。
+Claude 适配器现在也推送实时步骤（Turn 开始、正文和思考的逐字增量、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有命令的流式输出，所以 Claude 一侧的 `outputTail` 为空。
 
 ### 一个输入 ID 只表示一个意图
 
@@ -378,6 +489,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 归档 | 原生 `thread/archive` | 适配器账本登记，拒绝后续 Turn |
 | 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
 | 原生提问桥（`request_user_input`） | 默认关闭，可按配置打开 | 不支持；提问工具被禁用 |
+| 开工前试能力 | 不落盘的 Thread，同一个 App Server 进程 | 单独一个进程，不留会话记录；当场提问只能是“没有” |
 | 明确拒绝的启动结果 | 能区分“未发送”“被拒绝” | 只能区分“未发送”，其余为未知 |
 | 逐 Turn 用量与费用 | 不写入 Run（`usage: "unavailable"`）。Token 读数只在原生观察里，最近 24 个 Turn 的推理与输出 token 由 Thread 累计读数相减，显示在时间线。只有同一连接先看到该 Turn 的 `turn/started`、再看到它的第一个用量通知时才算确定读数；中途重启或重连看不到起点的 Turn 标“未知（读数不完整）”，不显示偏小的数字。投影超过 24 KiB 时先丢旧 Turn 的读数，再丢当前 Turn 的条目预览 | 写入 Run 的 `usage` 与 `cost_usd`（`usage: "per_turn"`、`cost: true`）；每轮思考 token 取 SDK `modelUsage.thinkingTokens` 的累计差，旧 CLI 不报时为未知 |
 | 浏览器只读桥 | 实验性，需单独配置 `browserRead` | 不支持 |

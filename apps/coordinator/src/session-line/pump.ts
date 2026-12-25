@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
+import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
+import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
@@ -41,13 +43,16 @@ export interface SessionLinePumpDeps {
   enabled(): Promise<boolean>;
   canWrite(): boolean;
   pollIntervalMs: number;
-  onError(error: unknown): void;
+  /** `projectId` is absent only when the round failed before it reached a project. */
+  onError(error: unknown, projectId?: string): void;
   /**
    * The Session's own business identity (the recipient of its assignments), null when none is configured, or `{ unresolved }` with
    * the reason when it cannot be told from the configuration (for example several Sessions share its Role).
    */
   recipientActorId(projectId: string, sessionId: string): Promise<string | null | { unresolved: string }>;
   messageBusy?(projectId: string, sessionId: string): Promise<boolean>;
+  /** The entry's turn has come: was its Session seen to have what the Task needs? What is not settled is tried now, outside the Session. */
+  capability?(projectId: string, sessionId: string, taskId: string, actorId: string): Promise<CapabilityVerdict | null>;
   /** How long the Session may take to answer the execution confirmation before the entry is suspended. */
   confirmationTimeoutMs?: number;
   /** Longest the request may stay undelivered (queued behind the Session's other input) before the entry is suspended (default 6 hours). */
@@ -58,6 +63,9 @@ export interface SessionLinePumpDeps {
   /** Wait before retry n (1-based); default doubles from {@link DEFAULT_RETRY_BACKOFF_BASE_MS} up to a minute. 0 retries at the next poll. */
   retryBackoffMs?(stepTry: number): number;
 }
+
+/** How often an entry that stopped for a missing ability is looked at again. */
+const LACKING_RECHECK_MS = 60_000;
 
 type Outcome = { kind: "ok" } | { kind: "wait" } | { kind: "stop" };
 
@@ -70,6 +78,7 @@ type Outcome = { kind: "ok" } | { kind: "wait" } | { kind: "stop" };
 export class SessionLinePump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
+  private readonly lackingSeen = new Map<string, number>();
   constructor(private readonly deps: SessionLinePumpDeps) {}
   start(): void {
     if (this.timer) return;
@@ -79,21 +88,25 @@ export class SessionLinePump {
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
   tick(): Promise<void> {
     if (this.busy) return this.busy;
-    this.busy = this.scan().catch(this.deps.onError).finally(() => { this.busy = null; });
+    this.busy = this.scan().catch(error => this.deps.onError(error)).finally(() => { this.busy = null; });
     return this.busy;
   }
   private async scan(): Promise<void> {
     if (!this.deps.canWrite() || !await this.deps.enabled()) return;
     const credentials = await this.deps.credentials();
     for (const projectId of new Set(credentials.flatMap(p => p.projectIds))) {
+      if (!this.deps.canWrite()) return;
       const reader = credentials.find(p => isProjectMember(p, projectId));
       if (!reader) continue;
-      for (const line of await this.deps.workflow.listSessionLines(reader, projectId)) {
-        const controller = credentials.find(p => p.actorId === line.controllerActorId &&
-          hasDecisionAuthority(p, projectId, "management"));
-        if (!controller) continue;
-        try { await this.advance(projectId, line.sessionId, controller); } catch (error) { this.deps.onError(error); }
-      }
+      // A project that cannot be read (the identity file may name one that does not exist) does not stop the projects after it.
+      try {
+        for (const line of await this.deps.workflow.listSessionLines(reader, projectId)) {
+          const controller = credentials.find(p => p.actorId === line.controllerActorId &&
+            hasDecisionAuthority(p, projectId, "management"));
+          if (!controller) continue;
+          try { await this.advance(projectId, line.sessionId, controller); } catch (error) { this.deps.onError(error, projectId); }
+        }
+      } catch (error) { this.deps.onError(error, projectId); }
     }
   }
   async advance(projectId: string, sessionId: string, lead: Principal): Promise<void> {
@@ -108,15 +121,28 @@ export class SessionLinePump {
           entryId: entry.id, expectedVersion: entry.version, runState: run.state as "completed" | "failed" | "interrupted" });
     }
     const live = entries.filter(e => e.state === "queued" || e.state === "suspended" || e.state === "starting");
+    await this.bringBack(projectId, live, lead);
     const starting = live.find(entry => entry.state === "starting");
     if (starting) return this.drive(projectId, starting, lead);
-    const head = live.find(entry => entry.state === "queued");
-    if (!head || !await this.sessionFree(projectId, sessionId, lead)) return;
-    if (await wf.hasOlderQueuedMessage(lead, projectId, sessionId, head.appendedAt)) return;
+    const queued = live.filter(entry => entry.state === "queued");
+    if (!queued.length || !await this.sessionFree(projectId, sessionId, lead)) return;
+    // The first whose needs are met. One that lacks something is suspended, one being tried holds its place, and one that cannot be tried
+    // just now lets those behind it go first.
+    const past: string[] = [];
+    let head: SessionLineEntry | undefined;
+    for (const entry of queued) {
+      if (await wf.hasOlderQueuedMessage(lead, projectId, sessionId, entry.appendedAt)) return;
+      const verdict = await this.deps.capability?.(projectId, sessionId, entry.taskId, lead.actorId);
+      if (verdict?.state === "lacks") return void await this.suspend(projectId, entry, lead, "CAPABILITY_LACKING", verdict.words);
+      if (verdict?.state !== "open") { head = entry; break; }
+      if (!verdict.later || past.length === 50) return;
+      past.push(entry.id);
+    }
+    if (!head) return;
     const attempt = head.attempt + 1;
     let result;
     try {
-      result = await wf.execute(lead, { type: "line.begin", projectId, operationId: lineIntentId("begin", head.id, String(attempt), String(head.version)),
+      result = await wf.execute(lead, { type: "line.begin", projectId, operationId: lineIntentId("begin", head.id, String(attempt), String(head.version), ...past),
         entryId: head.id, expectedVersion: head.version, ...operations(head.id, attempt, 0), messageId: lineIntentId("message", head.id, String(attempt)) });
     } catch (error) {
       // A held provider starts nothing; nothing was saved, so the head is simply tried again after the release.
@@ -124,7 +150,24 @@ export class SessionLinePump {
       throw error;
     }
     if (result.status === "rejected" && !["VERSION_CONFLICT", "SESSION_BUSY", "LINE_BUSY", "NOT_AT_HEAD"].includes(result.code))
-      this.deps.onError(new Error(`session line begin ${result.code}`));
+      this.deps.onError(new DomainError(result.code, `session line begin ${result.code}`), projectId);
+  }
+  /**
+   * What stopped because its Session lacked something goes on by itself once that is no longer so: found on another try (a "lacks" may have been
+   * another model's answer, so it is tried again when it no longer counts), put right, or not needed any more. It keeps its place in the line.
+   */
+  private async bringBack(projectId: string, live: SessionLineEntry[], lead: Principal): Promise<void> {
+    const now = this.deps.now?.() ?? Date.now();
+    for (const entry of live.filter(item => item.state === "suspended" && /^CAPABILITY_(LACKING|UNTRIED):/.test(item.suspendReason ?? ""))) {
+      if (!this.deps.capability || now - (this.lackingSeen.get(entry.id) ?? -Infinity) < LACKING_RECHECK_MS) continue;
+      this.lackingSeen.set(entry.id, now);
+      const verdict = await this.deps.capability(projectId, entry.sessionId, entry.taskId, lead.actorId);
+      if (verdict && verdict.state !== "ready") continue;
+      this.lackingSeen.delete(entry.id);
+      const result = await this.deps.workflow.execute(lead, { type: "line.resume", projectId, operationId: lineIntentId("resume-capable", entry.id, String(entry.version)),
+        entryId: entry.id, expectedVersion: entry.version, reason: verdict ? "试过了，要的能力都有" : "这份活现在不要能力了" });
+      if (result.status === "rejected" && result.code !== "VERSION_CONFLICT") this.deps.onError(new DomainError(result.code, `session line resume ${result.code}`), projectId);
+    }
   }
   private async sessionFree(projectId: string, sessionId: string, lead: Principal): Promise<boolean> {
     if (await this.deps.workflow.sessionHasLiveRun(lead, projectId, sessionId)) return false;
@@ -178,7 +221,7 @@ export class SessionLinePump {
         code = (error as { code?: string }).code ?? "STEP_FAILED"; message = error instanceof Error ? error.message : code;
       }
       // A held provider is a wait, not a failure of the step: no retry is written and the entry is not suspended.
-      if (code === "PROVIDER_HELD") return { kind: "wait" };
+      if (code === "PROVIDER_HELD" || code === "CAPABILITY_UNTRIED") return { kind: "wait" };
       return transient.has(code) ? this.retry(projectId, entry, lead, code, message) : this.suspend(projectId, entry, lead, code, message);
     };
     // A retried step waits out its backoff first; the confirmation wait has its own timeout.
@@ -190,8 +233,13 @@ export class SessionLinePump {
     const detail = await wf.getTask(lead, projectId, entry.taskId);
     const task = detail.task;
     // A rework entry carries the delivery and observation that sent the Task back; the texts to the Session quote them.
-    const rework = (d: typeof detail): ReworkSource | null => entry.source !== "rework" || !entry.reworkDeliveryId || !entry.reworkObservationId ? null
-      : { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId, observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null };
+    const rework = (d: typeof detail): ReworkSource | null => {
+      if (entry.source !== "rework" || !entry.reworkDeliveryId) return null;
+      if (entry.reworkLiveUseId) return { deliveryId: entry.reworkDeliveryId, observationId: null, observation: null,
+        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null } };
+      return entry.reworkObservationId ? { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId,
+        observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null } : null;
+    };
     const recipient = async () => {
       const actor = await this.deps.recipientActorId(projectId, entry.sessionId);
       return entry.pinnedActorId && actor !== entry.pinnedActorId
@@ -216,6 +264,14 @@ export class SessionLinePump {
     const fresh = (a: Awaited<ReturnType<WorkflowService["getTaskAssignment"]>>, revisionId: string) =>
       !!a && a.state !== "released" && a.target.kind === "owned" && a.target.sessionId === entry.sessionId && a.taskRevisionId === revisionId;
 
+    // The engine, the model or the Role's skills may have changed since the entry began: then it is tried again before the Session gets the work.
+    if (entry.step !== "confirm" && !(await wf.listRuntimeRuns(lead, projectId, entry.taskId)).some(r => r.id === lineIntentId("run", entry.id, String(entry.attempt)))) {
+      const verdict = await this.deps.capability?.(projectId, entry.sessionId, entry.taskId, lead.actorId);
+      // Being tried, it is waited for. When that failed and the next try is not due, it steps aside, or everything behind it would wait too.
+      if (verdict?.state === "open") return verdict.stuck ? void await this.suspend(projectId, entry, lead, "CAPABILITY_UNTRIED", verdict.words) : undefined;
+      if (verdict?.state === "lacks") return void await this.suspend(projectId, entry, lead, "CAPABILITY_LACKING", verdict.words);
+    }
+
     if (entry.step === "assign") {
       // Replays look first, so a step that already took effect is never sent again under changed parameters.
       if (!fresh(await wf.getTaskAssignment(lead, projectId, entry.taskId), task.currentRevisionId)) {
@@ -236,9 +292,10 @@ export class SessionLinePump {
     if (entry.step === "confirm") {
       const message = await wf.getSessionMessageRecord(lead, projectId, entry.messageId!);
       if (!message) return void await this.suspend(projectId, entry, lead, "MESSAGE_MISSING", "the confirmation request was never recorded");
-      // Two reasons clear by themselves, so the entry keeps waiting: the message pump parks the request behind another native send
-      // (SESSION_INPUT_BUSY), or the provider had no room and the same message is sent again at its retry time (RATE_LIMITED).
-      const parked = /^(SESSION_INPUT_BUSY|RATE_LIMITED)\b/.test(message.blockedReason ?? "");
+      // These reasons clear without the line, so the entry keeps waiting: the message pump parks the request behind another native send
+      // (SESSION_INPUT_BUSY), the provider had no room and the same message is sent again at its retry time (RATE_LIMITED), or the
+      // Session is stopped or recovering and the request goes out when it is released (RECOVERY_BLOCKED).
+      const parked = /^(SESSION_INPUT_BUSY|RATE_LIMITED|RECOVERY_BLOCKED)\b/.test(message.blockedReason ?? "");
       if (failedMessage.has(message.state) || (message.blockedReason && !parked))
         return void await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request ${message.state}${message.blockedReason ? `: ${message.blockedReason}` : ""}`);
       const assignment = await wf.getTaskAssignment(lead, projectId, entry.taskId);

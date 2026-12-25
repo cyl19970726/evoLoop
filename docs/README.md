@@ -6,17 +6,20 @@
 
 evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产品卫星图](product/definition.md#四张产品卫星图)给出共同模型（另两张是分工和任务改进，2026-12-08 增补）：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
 
+整套系统的关系（想要的效果、场景、班子、能力、底座）和能力今天走到哪，先看[核心模型](product/core-model.md)。
+
 ## 产品文档地图
 
 产品文档按四张卫星图组织，每页回答一个问题（DEC-063）。四张卫星图都在[产品定义](product/definition.md#四张产品卫星图)里，其余各页从其中一张展开。
 
-[![产品文档地图：入口是产品定义、核心场景和我的一天；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
+[![产品文档地图：入口是产品定义、核心场景、我的一天和核心模型；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
 
 [打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
 
 | 组 | 页 | 回答什么 |
 | --- | --- | --- |
 | 入口 | [产品定义](product/definition.md) | 这是什么，四张卫星图 |
+| 入口 | [核心模型](product/core-model.md) | 效果到底座怎样倒推，能力怎样拼，今天到哪 |
 | 入口 | [核心场景](product/core-scenarios.md) | 八条场景，从使用者的位置看 |
 | 入口 | [我的一天](product/my-day.md) | 使用者每天看什么、做什么 |
 | 经营交付 | [任务与过程文档](product/tasks-and-documents.md) | 一件事怎样交代清楚并做完 |
@@ -70,7 +73,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-系统由什么组成)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。
 
-随后按问题深入，架构页分四组：**整体**（总览）、**对象与数据**（项目数据、接口合同、存储）、**运行**（Session 运行时、Codex 接入、消息 Connector、Hub、部署与迁移）、**实现**（包架构、技术选型）。每页开头都写明它回答什么问题；不要把所有技术参考当作首读前置条件。
+随后按问题深入，架构页分四组：**整体**（总览、桌面客户端）、**对象与数据**（项目数据、接口合同、存储）、**运行**（Session 运行时、Codex 接入、消息 Connector、Hub、部署与迁移）、**实现**（包架构、技术选型）。每页开头都写明它回答什么问题；不要把所有技术参考当作首读前置条件。
 
 需要先了解用户目标时读[产品定义](product/definition.md)；需要判断当前能做什么时读[阶段路线](roadmap.md)。理解系统后，贡献者仍按具体任务查所属正文。
 
@@ -83,6 +86,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
 | [产品定义](product/definition.md) | 用户要去哪里，哪些场景值得做，什么体验算成功 | 负责该产品变化的 session |
+| [核心模型](product/core-model.md) | 效果、场景、班子、能力、底座的关系，能力怎样拼，各走到哪一步 | 负责该产品变化的 session |
 | [核心场景](product/core-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
 | [三部分支撑机制](product/definition.md#两个维度四个组成部分) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
 | [每天的需求从哪来](product/daily-requirements.md) | 发现如何进入任务、需求谁判断 | 对应领域与整体协调责任者 |
@@ -111,6 +115,11 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | --- | --- | --- |
 | **整体** | | |
 | [架构总览](architecture/overview.md) | 系统由什么组成，一轮工作怎样走，数据和责任归谁，变化和失败怎样处理 | 负责架构或接口变化的 session |
+| [桌面客户端](architecture/desktop-client.md) | 新的主要入口怎样连服务：推送、本机一份、终端和文件谁能动、旧网页怎么停（第一版已合进主线，[做到哪了](roadmap.md#当前基线)） | 客户端与服务端开发者 |
+| [席位和聊天](architecture/agent-seats.md) | 跟一个智能体聊天时服务记什么、给哪些接口，换主会话后怎样连着 | 客户端与服务端开发者 |
+| [项目事件流](architecture/project-events.md) | 客户端怎样连项目事件流，每种帧怎么处理，断了怎样续，谁看得到什么，加新表时要做什么 | 写客户端的人，和在服务里加新表的人 |
+| [桌面客户端的数据层](architecture/desktop-data-layer.md) | 在新客户端里写页面怎样取数、发话，断网时拿到什么，本机存什么（接口草案，部分实现） | 写客户端页面的人 |
+| [目标与任务的汇总读取](architecture/goal-map.md) | “目标与任务”页一次读到什么，任务停在哪按什么次序判 | 写客户端页面和服务端的人 |
 | **对象与数据** | | |
 | [项目数据](architecture/project-data.md) | 有哪些核心对象，怎样形成闭环，正文和关系存在哪、谁是权威 | 产品、架构与集成责任者 |
 | [接口与协作合同](architecture/contracts.md) | 各合同有哪些对象和状态，谁能改什么，命令返回什么，失败时保证什么 | 接口双方与整体验收负责人 |
@@ -119,7 +128,10 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | [Session 运行时](architecture/session-runtime.md) | Session 怎样创建、停止和恢复，执行中收到的消息与压缩怎样处理，Codex 与 Claude 能力有何不同 | 运行时适配责任者 |
 | [Codex 接入](architecture/codex-integration.md) | 一次派发怎样经 Codex App Server 启动、回读和对账，协议版本与历史读取 | 运行时适配责任者 |
 | [消息 Connector](architecture/message-connectors.md) | 外部平台的一条消息怎样进来、路由到哪个 Session、怎样回复和恢复 | 消息集成与运行时责任者 |
+| [群助手 harness](architecture/group-assistant-harness.md) | 群助手出错时哪些事由机器记下、交出去并在下一轮生效：问题卡、补位、做法本、单子提醒、发送闸、每轮账（设计） | 消息集成与运行时责任者 |
+| [会话现场](architecture/session-scene.md) | 一个会话的工作目录改了什么、有哪些文件、开着什么端口、检查过没过，以及怎样撤销最近一轮 | 客户端与服务端开发者 |
 | [对话里的图片、附件、改动、PR 与页面](architecture/chat-media-diff-preview.md) | Agent 看过的图和上传的文件存在哪，怎样读工作目录文件，每轮改了什么，PR 状态与 Agent 发布的页面怎样安全显示 | 运行时与页面责任者 |
+| [终端和预览隧道](architecture/terminal-and-preview.md) | 所有者自己开的会话里的终端和预览、团队席位主会话的预览，怎样在服务那台机器上跑：谁能连、在哪一步被拒，环境、进程怎样收，隧道只转哪些端口 | 运行时与安全责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
 | [Hub 账号、邀请与项目成员](architecture/hub.md) | Hub 怎样管理账号、登录、令牌与成员，机器怎样加入并经 Hub 转发，工作台怎样经 Hub 登录 | 账号、成员与多机器接入责任者 |
 | [部署与迁移](architecture/deployment.md) | 常驻实例由什么组成，怎样发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |

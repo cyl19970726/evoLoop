@@ -7,17 +7,22 @@ import { fileURLToPath } from "node:url";
 import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
+import { PgOrdinaryRunSubmissionStore } from "./ordinary-run-submission.js";
 import { PgSessionRecovery } from "./session-recovery.js";
 import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
+import { PgSeats } from "./seats.js";
+import { PgOwnSessions } from "./own-sessions.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
 import { PgFlows } from "./flow.js";
 import { PgRoleSettings } from "./role-settings.js";
+import { cancelAssignmentNotices, NOTICE_WITHDRAWN_TASK } from "./assignment-notices.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
+import { PgLiveUse } from "./live-use.js";
 import { PgSessionLine } from "./session-line.js";
 import { PgDecisionRequests } from "./decision-requests.js";
 import { PgMessageGroups } from "./message-groups.js";
@@ -51,7 +56,7 @@ import type {
 } from "@evoloop/contracts";
 import type { ConsumerObservation, Delivery, Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageReview, TaskJudgement, TaskProposal, StageRevision, TaskClosure } from "@evoloop/contracts";
 import type { DeliveryIntent } from "@evoloop/contracts/orchestration";
-import { DomainError, PersistenceRejectedError, type CognitiveClosureFact, type WaitingHandoffFact, type ChildHandoffFact, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import { DomainError, PersistenceRejectedError, type CognitiveClosureFact, type RunDeliveryFacts, type WaitingHandoffFact, type ChildHandoffFact, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { PreTurnReviewDecision } from "@evoloop/contracts/ports";
 
 const { Pool } = pg;
@@ -142,9 +147,11 @@ const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}),...(r.flow_adopted_from ? {flowAdoptedFrom:{consumer:r.flow_adopted_from.consumer,acceptanceTarget:r.flow_adopted_from.acceptanceTarget??null}} : {}),
   ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
-  ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}) });
+  ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}),
+  ...(r.acceptance_items ? {acceptanceItems:r.acceptance_items} : {}), ...(r.not_pass ? {notPass:r.not_pass} : {}),
+  ...(r.task_size ? {taskSize:r.task_size} : {}), ...(r.needs ? {needs:r.needs} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
-const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
+const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,...(r.recorded_after_run?{recordedAfterRun:true}:{}),artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
   observer:r.observer,observerKind:r.observer_kind,result:r.result,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at),
   ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict, verdict: r.review_verdict } : {}) });
@@ -173,14 +180,17 @@ function page<T>(rows: Row[], limit: number, map: (row: Row) => T, id: (row: Row
   return { items: chosen.map(map), nextCursor: hasMore ? id(chosen[chosen.length - 1]!) : null };
 }
 
-class PgReader implements Reader {
+/** Exported for work-index, which compares revisions inside its own snapshot. */
+export class PgReader implements Reader {
   getPreTurnReviewDecision(id:string){return this.runtime.getPreTurnReviewDecision(id);}
   readonly taskTiming: PgTaskTimingQueries;
   readonly attention: PgTaskAttention;
-  sessionObservation(scope: string) { return new PgSessionObservation(this.client, this.projectId, scope); }
+  sessionObservation(scope: string, viewer?: string) { return new PgSessionObservation(this.client, this.projectId, scope, viewer); }
   allocationRelations(scope: string) { return new PgAllocationRelations(this.client, this.projectId, scope); }
   readonly queue: PgResidentQueue;
   readonly sessionMessages: PgSessionMessages;
+  readonly seats: PgSeats;
+  readonly ownSessions: PgOwnSessions;
   readonly nativeInputs: PgNativeInputs;
   readonly nativeObservation: PgNativeObservation;
   readonly usage: PgUsage;
@@ -191,6 +201,7 @@ class PgReader implements Reader {
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
+  readonly liveUse: PgLiveUse;
   readonly scheduleDispatch: PgScheduleDispatch;
   readonly scheduleHealth: PgRoutineHealth;
   readonly staffing: PgStaffing;
@@ -211,6 +222,8 @@ class PgReader implements Reader {
     this.runtime = new PgRuntimeStore(client, projectId);
     this.recovery = new PgSessionRecovery(client, projectId);
     this.sessionMessages = new PgSessionMessages(client, projectId);
+    this.seats = new PgSeats(client, projectId);
+    this.ownSessions = new PgOwnSessions(client, projectId);
     this.nativeInputs = new PgNativeInputs(client, projectId);
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
@@ -220,6 +233,7 @@ class PgReader implements Reader {
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);
+    this.liveUse = new PgLiveUse(client, projectId);
     this.scheduleDispatch = new PgScheduleDispatch(client, projectId);
     this.scheduleHealth = new PgRoutineHealth(client, projectId);
     this.staffing = new PgStaffing(client, projectId);
@@ -295,7 +309,8 @@ class PgReader implements Reader {
         OR EXISTS(SELECT 1 FROM resident_queue_claim q
           JOIN resident_queue_attempt a ON a.project_id=q.project_id AND a.claim_id=q.claim_id
           WHERE q.project_id=d.project_id AND q.task_id=d.depends_on_task_id
-            AND q.release_kind='accepted' AND a.task_revision_id=dt.current_revision_id))
+            AND q.release_kind='accepted' AND a.task_revision_id=dt.current_revision_id)
+        OR task_prerequisite_handed_over(d.project_id,d.task_id,d.depends_on_task_id))
       ORDER BY dt.title,d.depends_on_task_id LIMIT 101`,[this.projectId,taskId]);
     if(result.rows.length>100)throw new DomainError("RESULT_TOO_LARGE","Task dependency gate exceeds 100 prerequisites");
     return result.rows.map(row=>({taskId:row.depends_on_task_id,title:row.title,state:row.state,
@@ -413,6 +428,23 @@ class PgReader implements Reader {
         AND expected_task_version=$8 AND s.terminal_run_version=r.version
         AND s.state IN ('sealing','unknown','sealed') LIMIT 1`,args);
     return ordinary.rows[0]?.actor_id??null;
+  }
+  async getRunDeliveryFacts(runId:string):Promise<RunDeliveryFacts> {
+    const store=new PgOrdinaryRunSubmissionStore(this.client,this.projectId);
+    let fixedRecipient:string|null=null;
+    // An unreadable queue handoff has no recipient fact; the caller then names nobody instead of failing differently.
+    try { fixedRecipient=await store.getFixedRecipient(runId); }
+    catch(error){ if(!(error instanceof DomainError))throw error; }
+    const ordinary=await store.get(runId);
+    const worker=ordinary?null:await this.client.query(`SELECT state FROM orchestration_submission
+      WHERE project_id=$1 AND data->>'runId'=$2::text LIMIT 1`,[this.projectId,runId]);
+    const delivered=await this.client.query(`SELECT delivery_id FROM delivery WHERE project_id=$1 AND run_id=$2
+      ORDER BY created_at,delivery_id LIMIT 1`,[this.projectId,runId]);
+    const ended=await this.client.query(`SELECT created_at FROM runtime_record_event WHERE project_id=$1 AND run_id=$2
+      AND kind='run.status' AND detail ~ '^(completed|failed|interrupted)(;|:|$)' ORDER BY sequence DESC LIMIT 1`,[this.projectId,runId]);
+    return {fixedRecipient,submissionState:ordinary?.state??worker?.rows[0]?.state??null,
+      managed:await store.hasManagedDispatch(runId),deliveryId:delivered.rows[0]?.delivery_id??null,
+      endedAt:ended.rows[0]?iso(ended.rows[0].created_at):null};
   }
   async listTaskJudgements(taskId:string):Promise<TaskJudgement[]> {const r=await this.client.query("SELECT j.* FROM task_judgement j JOIN task_revision r ON r.project_id=j.project_id AND r.task_id=j.task_id AND r.revision_id=j.task_revision_id WHERE j.project_id=$1 AND j.task_id=$2 ORDER BY r.version,j.created_at,j.judgement_id LIMIT $3",[this.projectId,taskId,maxDetailRows+1]);return bounded(r.rows.map(rowJudgement),"task judgements");}
   async getDelivery(id:string):Promise<Delivery|null> {const r=await this.client.query("SELECT * FROM delivery WHERE project_id=$1 AND delivery_id=$2",[this.projectId,id]);return r.rows[0]?rowDelivery(r.rows[0]):null;}
@@ -897,6 +929,12 @@ class PgTransaction extends PgReader implements Transaction {
       columns.push("acceptance_purpose");
       values.push(p.acceptancePurpose);
     }
+    for (const [column, value] of [["acceptance_items", p.acceptanceItems && JSON.stringify(p.acceptanceItems)], ["not_pass", p.notPass],
+      ["task_size", p.taskSize], ["needs", p.needs && JSON.stringify(p.needs)]] as const) {
+      if (!value) continue;
+      columns.push(column);
+      values.push(value);
+    }
     if (p.flowName) {
       columns.push("flow_name", "flow_version");
       values.push(p.flowName, p.flowVersion ?? null);
@@ -918,7 +956,7 @@ class PgTransaction extends PgReader implements Transaction {
   async insertPreconditionMark(m:{projectId:string;markId:string;taskId:string;deliveryId:string;actorId:string;evidence:string;satisfiedAt:string;generation:number;createdAt:string}):Promise<void> {this.assertScope(m.projectId);await this.client.query("INSERT INTO task_acceptance_precondition_mark(project_id,mark_id,task_id,delivery_id,actor_id,evidence,satisfied_at,generation,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[m.projectId,m.markId,m.taskId,m.deliveryId,m.actorId,m.evidence,m.satisfiedAt,m.generation,m.createdAt]);}
   async insertPreconditionVoid(v:{projectId:string;markId:string;taskId:string;deliveryId:string;actorId:string;reason:string;createdAt:string}):Promise<void> {this.assertScope(v.projectId);await this.client.query("INSERT INTO task_acceptance_precondition_mark_void(project_id,mark_id,task_id,delivery_id,actor_id,reason,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[v.projectId,v.markId,v.taskId,v.deliveryId,v.actorId,v.reason,v.createdAt]);}
   async insertTaskJudgement(j:TaskJudgement):Promise<void> {this.assertScope(j.projectId);await this.client.query("INSERT INTO task_judgement(project_id,judgement_id,task_id,task_revision_id,decision,reason,evidence,relook_condition,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[j.projectId,j.id,j.taskId,j.taskRevisionId,j.decision,j.reason,j.evidence,j.relookCondition,j.actorId,j.createdAt]);}
-  async insertDelivery(d:Delivery):Promise<void> {this.assertScope(d.projectId);await this.client.query("INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,source_run_version,submitted_by_actor_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",[d.projectId,d.id,d.taskId,d.taskRevisionId,d.runId??null,d.sourceRunVersion??null,d.submittedByActorId??null,d.artifactRef,d.artifactRevision,d.contentHash,d.technicalResult,d.technicalEvidence,d.reason,d.actorId,d.createdAt]);}
+  async insertDelivery(d:Delivery):Promise<void> {this.assertScope(d.projectId);await this.client.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,source_run_version,submitted_by_actor_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at${d.recordedAfterRun?",recorded_after_run":""}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${d.recordedAfterRun?",true":""})`,[d.projectId,d.id,d.taskId,d.taskRevisionId,d.runId??null,d.sourceRunVersion??null,d.submittedByActorId??null,d.artifactRef,d.artifactRevision,d.contentHash,d.technicalResult,d.technicalEvidence,d.reason,d.actorId,d.createdAt]);}
   async insertObservation(o:ConsumerObservation):Promise<void> {
     this.assertScope(o.projectId);
     await this.client.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at,condition_review${o.reviewVerdict ? ",review_verdict" : ""})
@@ -927,8 +965,13 @@ class PgTransaction extends PgReader implements Transaction {
       o.conditionReview ? JSON.stringify(o.conditionReview) : null, ...(o.reviewVerdict ? [o.reviewVerdict] : [])]);
   }
   async insertTaskClosure(c:TaskClosure):Promise<void> {this.assertScope(c.projectId);await this.client.query("INSERT INTO task_closure(project_id,closure_id,task_id,task_revision_id,delivery_id,decision_id,source_inbox_id,source_event_id,source_task_id,waiting_inbox_id,handoff_dispatch_id,handoff_task_id,acceptance_result,acceptance_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",[c.projectId,c.id,c.taskId,c.taskRevisionId,c.deliveryId,c.decisionId,c.sourceInboxId,c.sourceEventId,c.sourceTaskId,c.waitingInboxId,c.handoffDispatchId,c.handoffTaskId,c.acceptanceResult,c.acceptanceEvidence,c.reason,c.actorId,c.createdAt]);}
+  /** Notices withdrawn by a Task revision; those withdrawn by an assignment version are counted by the assignment store. */
+  private revisionWithdrawnNotices = 0;
+  private messageTable: boolean | undefined;
+  withdrawnAssignmentNotices(): number { return this.revisionWithdrawnNotices + (this.sessionAssignments?.withdrawnNotices ?? 0); }
   async savepoint<T>(action: () => Promise<T>): Promise<T> {
     const name = `effect_${++this.savepointNumber}`;
+    const withdrawn = [this.revisionWithdrawnNotices, this.sessionAssignments?.withdrawnNotices ?? 0] as const;
     await this.client.query(`SAVEPOINT ${name}`);
     try {
       const result = await action();
@@ -937,6 +980,9 @@ class PgTransaction extends PgReader implements Transaction {
     } catch (error) {
       await this.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
       await this.client.query(`RELEASE SAVEPOINT ${name}`);
+      // What the rolled-back writes withdrew is back in the queue.
+      this.revisionWithdrawnNotices = withdrawn[0];
+      if (this.sessionAssignments) this.sessionAssignments.withdrawnNotices = withdrawn[1];
       // SQLSTATE classes 22 and 23 are statement/data or integrity rejections. Their savepoint
       // rollback succeeded, so the write is known not to have committed and the cause is safe to
       // expose in the command journal. Connection and transaction-state failures stay unknown.
@@ -988,6 +1034,13 @@ class PgTransaction extends PgReader implements Transaction {
       owner,state,kind,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,
       domain_id${withEvidence ? ",visual_evidence" : ""}${r.method ? ",method" : ""})
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16${withEvidence ? ",$17::jsonb" : ""}${methodAt})`, values);
+    // Every reachable Task change and ending writes its revision here. A queued assignment notice asks to confirm the old
+    // content, which is refused, so it goes, retry_at or not: a retry only says a Turn was begun, not that it was read, and a
+    // Run opened meanwhile wakes the Session by itself.
+    // A historical schema being upgraded (before 031) has no messages to withdraw.
+    this.messageTable ??= !!(await this.client.query("SELECT to_regclass('session_message') AS t")).rows[0]?.t;
+    if (this.messageTable) this.revisionWithdrawnNotices += await cancelAssignmentNotices(this.client, this.projectId, r.taskId,
+      NOTICE_WITHDRAWN_TASK, r.createdAt);
   }
   async insertSealedBasisSet(b: BasisSet): Promise<void> {
     this.assertScope(b.projectId);
@@ -1106,6 +1159,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
   }
 }
 
+export { heldSeatProjects, seatMainSession } from "./seats.js";
 export function createPool(connectionString: string): pg.Pool { return new Pool({ connectionString }); }
 export async function migrate(connectionString: string, schema = "public"): Promise<void> {
   await runner({

@@ -1,0 +1,92 @@
+import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN } from "@evoloop/contracts/session-messages";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
+
+const id = "00000000-0000-4000-8000-000000000001";
+
+test("a segment keeps what started inside its window", () => {
+  const segment = { from: "2026-01-02T00:00:00.000Z", to: "2026-01-03T00:00:00.000Z", againFrom: null };
+  assert.equal(inSeatSegment(segment, "2026-01-01T23:59:59.000Z"), false);
+  assert.equal(inSeatSegment(segment, segment.from), true);
+  assert.equal(inSeatSegment(segment, segment.to), false);
+  assert.equal(inSeatSegment(segment, null), true);
+  assert.equal(inSeatSegment({ from: null, to: null, againFrom: null }, "2020-01-01T00:00:00.000Z"), true);
+});
+
+test("a time cut to the second is kept by the stretch its second touches, and by the later of two visits", () => {
+  const change = "2026-01-02T00:00:05.700Z", before = { from: null, to: change, againFrom: null }, since = { from: change, to: null, againFrom: null };
+  // Another Session on each side: each timeline holds its own Turns, so both keep their own from that second.
+  assert.equal(inSeatSegment(since, "2026-01-02T00:00:05.000Z"), true);
+  assert.equal(inSeatSegment(before, "2026-01-02T00:00:05.000Z"), true);
+  assert.equal(inSeatSegment(since, "2026-01-02T00:00:04.000Z"), false);
+  assert.equal(inSeatSegment(before, "2026-01-02T00:00:06.000Z"), false);
+  // A time with a fraction is exact.
+  assert.equal(inSeatSegment(since, "2026-01-02T00:00:05.600Z"), false);
+  assert.equal(inSeatSegment(before, "2026-01-02T00:00:05.800Z"), false);
+  // Left and taken back within one second: one timeline, so exactly one of the two keeps it.
+  const first = { from: null, to: "2026-01-02T00:00:05.200Z", againFrom: change };
+  const shown = [first, since].map(segment => inSeatSegment(segment, "2026-01-02T00:00:05.000Z"));
+  assert.deepEqual(shown, [false, true]);
+  assert.equal(inSeatSegment(first, "2026-01-02T00:00:04.000Z"), true);
+});
+
+test("an entry counts from when its words were sent, then from its Turn, then from itself", () => {
+  const at = (second: number) => `2026-01-02T00:00:0${second}.500Z`;
+  assert.equal(seatEntryTime({ sentAt: at(1), occurredAt: at(4) }, { sentAt: at(2), startedAt: at(3) }), at(1));
+  assert.equal(seatEntryTime({ occurredAt: at(4) }, { sentAt: at(2), startedAt: at(3) }), at(2));
+  assert.equal(seatEntryTime({ occurredAt: at(4) }, { startedAt: at(3) }), at(3));
+  assert.equal(seatEntryTime({ occurredAt: at(4) }), at(4));
+});
+
+test("words for a seat interject unless the sender asks to queue", () => {
+  assert.equal(seatSendRequest.parse({ operationId: id, messageId: id, content: " 你好 " }).whenBusy, "interject");
+  assert.equal(seatSendRequest.safeParse({ operationId: id, messageId: id, content: "  " }).success, false);
+});
+
+test("a change of main Session names the tenure it replaces", () => {
+  assert.equal(seatAssignRequest.safeParse({ operationId: id, sessionId: id, reason: "换" }).success, false);
+});
+
+test("a segment from a service that does not send againFrom still shows its entries", () => {
+  const segment = { from: null, to: "2026-01-03T00:00:00.000Z" } as Parameters<typeof inSeatSegment>[0];
+  assert.equal(inSeatSegment(segment, "2026-01-02T00:00:00.000Z"), true);
+});
+
+test("a stopped Session is described by what stopped it, and a release is asked for only when it would help", () => {
+  const say = (value: Parameters<typeof recoveryHold>[0]) => { const held = recoveryHold(value); return held && [held.code, held.reason]; };
+  assert.equal(recoveryHold({ phase: "open" }), null);
+  assert.equal(recoveryHold({ phase: null }), null);
+  assert.deepEqual(say({ phase: "blocked" }), ["RECOVERY_BLOCKED", "会话停住了，要放行。"]);
+  assert.deepEqual(say({ phase: "blocked", providerHold: "authentication_failed" }), ["PROVIDER_HELD", "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。"]);
+  assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
+  assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
+  assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
+  for (const phase of ["retrying", "reworking", "message_pending"])
+    assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
+});
+
+test("a release is offered only when it would do something", () => {
+  const can = (value: Parameters<typeof recoveryHold>[0]) => recoveryHold(value)!.canRelease;
+  assert.equal(can({ phase: "blocked" }), true);
+  assert.equal(can({ phase: "blocked", failureCategory: "quota_exhausted" }), true);
+  assert.equal(can({ phase: "blocked", providerHold: "quota_exhausted" }), false);
+  assert.equal(can({ phase: "blocked", providerHold: "authentication_failed" }), false);
+  assert.equal(can({ phase: "blocked", selfReleasing: true }), false);
+  assert.equal(can({ phase: "blocked", causeState: "unknown" }), false);
+  assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
+  assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);
+  for (const phase of ["retrying", "reworking", "message_pending", "awaiting_acceptance"]) assert.equal(can({ phase }), false);
+});
+
+test("only a note about a Turn that ended without a completion time is told to people", () => {
+  const note = (rest: string) => unsettledTurn(`${WAIT_FOR_UNDATED_TURN}：${rest}`);
+  assert.match(note("原轮次已中断，没有完成时间；等待线程连续 10 分钟没有新事件")!.reason, /中断了.*约 10 分钟/);
+  assert.match(note("原轮次已失败，没有完成时间；等待线程连续 10 分钟没有新事件")!.reason, /出错停了/);
+  // The thread is not quiet yet, so no time is promised.
+  for (const rest of ["原生线程仍在活动", "无法确认原生线程空闲或未加载"]) assert.doesNotMatch(note(rest)!.reason, /分钟/);
+  assert.equal(note("原轮次尚未确认结束"), null);
+  assert.equal(unsettledTurn("SESSION_BUSY: a turn is running"), null);
+  assert.equal(unsettledTurn(null), null);
+});

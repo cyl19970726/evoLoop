@@ -5,6 +5,7 @@
 // next to documents and the regular expression is only built from digits).
 import type { Pool } from "pg";
 import { jumpBatchLimit, jumpPrefixRange, jumpResultLimit, parseJumpInput, type JumpTitleResult, type JumpTitleMatch, type JumpBatchResult, type JumpMatch, type JumpObjectKind, type JumpResult } from "@evoloop/contracts/object-jump";
+import { openedBySql, teamSessionSql } from "./own-sessions.js";
 
 type Row = { id: string; title: string | null; task_id?: string };
 const kindOrder: JumpObjectKind[] = ["task", "document", "session", "stage", "schedule", "delivery"];
@@ -14,7 +15,9 @@ const sql = {
   document: `SELECT document_id AS id, title FROM process_document WHERE project_id=$1 AND document_id BETWEEN $2::uuid AND $3::uuid ORDER BY document_id LIMIT $4`,
   session: `SELECT s.session_id AS id, COALESCE(p.display_name, s.role_id) AS title FROM runtime_session s
     LEFT JOIN session_profile p ON p.project_id=s.project_id AND p.target_kind='owned' AND p.target_id=s.session_id
-    WHERE s.project_id=$1 AND s.session_id BETWEEN $2::uuid AND $3::uuid ORDER BY s.session_id LIMIT $4`,
+    WHERE s.project_id=$1 AND s.session_id BETWEEN $2::uuid AND $3::uuid
+      AND (${teamSessionSql("s.project_id", "s.session_id")} OR ${openedBySql("s.project_id", "s.session_id", "$5")})
+    ORDER BY s.session_id LIMIT $4`,
   stage: `SELECT stage_id AS id, deliverable AS title FROM project_stage WHERE project_id=$1 AND stage_id BETWEEN $2::uuid AND $3::uuid ORDER BY stage_id LIMIT $4`,
   schedule: `SELECT d.schedule_id AS id, r.task_template->>'title' AS title FROM schedule_definition d
     JOIN schedule_revision r ON r.project_id=d.project_id AND r.schedule_id=d.schedule_id AND r.revision_id=d.current_revision_id
@@ -40,8 +43,12 @@ function match(projectId: string, kind: JumpObjectKind, row: Row): JumpMatch {
   return { kind, id: row.id, title, href, ...(kind === "delivery" ? { taskId: row.task_id! } : {}) };
 }
 
-/** The matches for `input` in `projectId` only: another project's objects are never read. At most `jumpResultLimit`. */
-export async function findJumpObjects(pool: Pick<Pool, "query">, projectId: string, input: string, limit = jumpResultLimit): Promise<JumpResult> {
+/**
+ * The matches for `input` in `projectId` only: another project's objects are never read. At most `jumpResultLimit`. A Session
+ * somebody opened for themselves is found by nobody but them (`actorId`).
+ */
+export async function findJumpObjects(pool: Pick<Pool, "query">, projectId: string, actorId: string, input: string,
+  limit = jumpResultLimit): Promise<JumpResult> {
   const parsed = parseJumpInput(input);
   const query = input.trim();
   if (parsed.kind === "short" || parsed.kind === "invalid") return { query, matches: [], truncated: false };
@@ -54,7 +61,8 @@ export async function findJumpObjects(pool: Pick<Pool, "query">, projectId: stri
   } else {
     const { low, high } = jumpPrefixRange(parsed.prefix);
     const lists = await Promise.all(kindOrder.map(async kind =>
-      (await pool.query<Row>(sql[kind], [projectId, low, high, fetchLimit])).rows.map(row => match(projectId, kind, row))));
+      (await pool.query<Row>(sql[kind], [projectId, low, high, fetchLimit, ...kind === "session" ? [actorId] : []])).rows
+        .map(row => match(projectId, kind, row))));
     found = lists.flat();
   }
   return { query, matches: found.slice(0, limit), truncated: found.length > limit };
@@ -65,12 +73,13 @@ export async function findJumpObjects(pool: Pick<Pool, "query">, projectId: stri
  * inside `projectId` only. A candidate that is not usable (too short, not an id or PR number) is answered with no match.
  * Lookups run a few at a time so one page never holds the pool.
  */
-export async function findJumpObjectsBatch(pool: Pick<Pool, "query">, projectId: string, candidates: readonly string[]): Promise<JumpBatchResult> {
+export async function findJumpObjectsBatch(pool: Pick<Pool, "query">, projectId: string, actorId: string,
+  candidates: readonly string[]): Promise<JumpBatchResult> {
   const unique = [...new Set(candidates)].slice(0, jumpBatchLimit);
   const results: JumpBatchResult["results"] = {};
   for (let index = 0; index < unique.length; index += 5) {
     await Promise.all(unique.slice(index, index + 5).map(async candidate => {
-      const { matches, truncated } = await findJumpObjects(pool, projectId, candidate, 2);
+      const { matches, truncated } = await findJumpObjects(pool, projectId, actorId, candidate, 2);
       results[candidate] = { matches, truncated };
     }));
   }

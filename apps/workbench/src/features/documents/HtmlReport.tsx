@@ -34,6 +34,20 @@ export function HtmlReport({ query, prepared }: { query: OriginalQuery; prepared
 function FullPageFrame({ html, channel }: { html: string; channel: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
+  // An anchor below the frame's last measured height: the report has just grown (a reflow after the page or a side column changed width)
+  // and its new height is on the way. It is never dropped: the page moves as far as the frame reaches now, and to the anchor itself once
+  // the frame is that tall, if that is within a moment (a later resize never moves a page the reader has moved on from).
+  const pending = useRef<{ offset: number; at: number } | null>(null);
+  const toAnchor = (element: HTMLIFrameElement, offset: number) =>
+    window.scrollBy(0, element.getBoundingClientRect().top + Math.min(offset, element.clientHeight) - window.innerHeight / 4);
+  useLayoutEffect(() => {
+    const element = frame.current, waiting = pending.current;
+    if (!element || !waiting) return;
+    if (performance.now() - waiting.at > 2000) { pending.current = null; return; }
+    if (waiting.offset > element.clientHeight) return;
+    pending.current = null;
+    toAnchor(element, waiting.offset);
+  }, [height]);
   useLayoutEffect(() => {
     const receive = (event: MessageEvent) => {
       const element = frame.current;
@@ -44,8 +58,10 @@ function FullPageFrame({ html, channel }: { html: string; channel: string }) {
         // Stay within the browser's maximum layout dimension.
         setHeight(Math.min(data.height, 16_000_000));
       }
-      if (data.type === "evoloop-report-anchor" && Number.isFinite(data.offset) && data.offset >= 0 && data.offset <= element.clientHeight) {
-        window.scrollBy(0, element.getBoundingClientRect().top + data.offset - window.innerHeight / 4);
+      // The offset is the frame's own word: only a place inside the frame is taken, so the page never moves past the report.
+      if (data.type === "evoloop-report-anchor" && Number.isFinite(data.offset) && data.offset >= 0 && data.offset <= 16_000_000) {
+        pending.current = data.offset > element.clientHeight ? { offset: data.offset, at: performance.now() } : null;
+        toAnchor(element, data.offset);
       }
     };
     window.addEventListener("message", receive);

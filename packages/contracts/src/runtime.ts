@@ -146,11 +146,15 @@ export interface RuntimeRecordEvent {
   actorId: string; createdAt: string;
 }
 
-/** Only bounded transport facts may cross the native child diagnostic boundary. */
-const nativeDiagnosticUtc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+/**
+ * Only bounded transport facts may cross the native child diagnostic boundary. Server-side only: marked pure so that a bundle which does not
+ * use them (the workbench's first load) leaves them out.
+ */
+const nativeDiagnosticUtc = /* @__PURE__ */ z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   .refine(value => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
-const nativeStopReason = z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "protocol_error"]);
-export const nativeChildDiagnosticSchema = z.strictObject({
+/** `line_limit`: a native line passed our own size bound and this side cut the connection; `protocol_error`: the child sent something invalid. */
+const nativeStopReason = /* @__PURE__ */ z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
+export const nativeChildDiagnosticSchema = /* @__PURE__ */ z.strictObject({
   startId: z.uuid(), pid: z.number().int().positive().refine(Number.isSafeInteger).nullable(),
   startedAtUtc: nativeDiagnosticUtc, observedAtUtc: nativeDiagnosticUtc,
   firstLossAtUtc: nativeDiagnosticUtc, firstLossReason: nativeStopReason,
@@ -160,6 +164,9 @@ export const nativeChildDiagnosticSchema = z.strictObject({
 }).refine(value => value.exitObserved ? value.exitedAtUtc !== null :
   value.exitedAtUtc === null && value.exitCode === null && value.exitSignal === null);
 export type NativeChildDiagnosticRecord = z.infer<typeof nativeChildDiagnosticSchema>;
+
+/** Why a message waits when the native conversation cannot be read back. Own Sessions act on it. */
+export const UNREADABLE_THREAD = "Owned native Thread could not be read";
 
 /** A runtime session is a project-owned binding, never an arbitrary native thread ID. */
 export interface RuntimeBinding {
@@ -311,6 +318,26 @@ export interface RuntimeTurnFailure {
 
 /** Outcome of one smallest request to a provider outside every Session: it answered, it refused (why), or the try itself did not finish. */
 export type ProviderProbeResult = { outcome: "passed" } | { outcome: "refused"; failure: RuntimeTurnFailure } | { outcome: "error"; detail: string };
+
+/**
+ * One Turn outside every Session, to see what the engine can do (DEC-075). Same model and same rights as a Session of the Role; `cwd` is an
+ * empty directory made for it. `skills` is what the Role's Sessions load, in the form this engine takes it.
+ */
+export interface CapabilityTrialTurn {
+  model: string | null;
+  cwd: string;
+  prompt: string;
+  /** What the engine's own question is answered with, at once and by the system. Null: a question gets no answer. */
+  questionReply: string | null;
+  skills: { codexConfig?: Record<string, unknown>; claudePlan?: RuntimeSkillPlan };
+  /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */
+  signal?: AbortSignal;
+}
+/** Only `answered` says something about the engine; `refused` and `error` are about the account, the service or the try itself. */
+export type CapabilityTrialTurnResult =
+  | { outcome: "answered"; text: string; asked: boolean; usage: RuntimeUsage | null }
+  | { outcome: "refused"; failure: RuntimeTurnFailure; usage: RuntimeUsage | null }
+  | { outcome: "error"; detail: string; usage: RuntimeUsage | null };
 
 /** Bounded native evidence for one maintenance compaction on an owned Thread. */
 export interface RuntimeCompactionObservation {
@@ -467,6 +494,8 @@ export interface RuntimeCapabilities {
   cost: boolean;
 }
 
+/** What `listItems` adds to the items, only when asked. */
+export interface ListItemsOptions { commandTimes?: boolean }
 export interface RuntimePort {
   /** Declared adapter capabilities. Optional only for legacy test doubles; real adapters declare them. */
   capabilities?(): RuntimeCapabilities;
@@ -498,7 +527,11 @@ export interface RuntimePort {
    * readback was missed (the history store was not yet attached): null for either value means "could not be read", never a guess. Read only.
    */
   observeTurnEffort?(binding: RuntimeBinding, turnId: string): Promise<{ reasoningEffort: string | null; model: string | null }>;
-  listItems(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimePage<unknown>>;
+  /**
+   * The Turn's items as the runtime gives them. `commandTimes` asks for each command item's start and end where the runtime records them
+   * (`startedAtMs`, `completedAtMs`); without it the items are exactly as stored, so digests over them stay the same across versions.
+   */
+  listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options?: ListItemsOptions): Promise<RuntimePage<unknown>>;
   /** Optional classified trace capability. Absence means unsupported, never an empty complete trace. */
   readWorkPage?(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimeWorkPage>;
   /** Source-ordered, permission-neutral display facts. Never resumes or starts work. */

@@ -2,7 +2,8 @@
 // the workspace and project-list chunks register it when they load (registerErrorCodes). Before that, a failure is
 // said by its HTTP status. Codes whose every message the service already writes in Chinese are left out (the message
 // is shown as it is): KNOWLEDGE_NOT_CONFIGURED, WORK_INDEX_CHANGED, RUNTIME_UNAVAILABLE, RUNTIME_READ_UNAVAILABLE,
-// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED.
+// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED, RUN_COMPLETED_UNDELIVERED, DELIVERY_RUN_ALREADY_RECORDED,
+// DELIVERY_ARTIFACT_AFTER_RUN, DELIVERY_EVALUATION_RUN_UNSIGNED.
 import type { ErrorCodeTable } from "./errorPresentation";
 
 const known: Record<string, string> = {
@@ -60,6 +61,9 @@ const known: Record<string, string> = {
   SESSION_UNAVAILABLE: "智能体暂时不可用",
   SESSION_NOT_READY: "智能体还没有准备好",
   SESSION_BUSY: "智能体正在处理别的请求",
+  RECOVERY_BLOCKED: "会话停住了，要放行",
+  RECOVERY_IN_PROGRESS: "会话放行后还在恢复中",
+  TURN_UNSETTLED: "上一轮中断了，正在核对",
   ROLE_UNAVAILABLE: "职责暂时不可用",
   MIGRATION_REQUIRED: "服务需要先完成数据升级",
   // Behind the Hub (#219): where a project runs and whether that machine is reachable. None of these says anything about a Run or a delivery.
@@ -107,6 +111,8 @@ const known: Record<string, string> = {
   TASK_BUSY: "任务正在处理别的请求",
   SELF_SESSION_LINE_FORBIDDEN: "不能把任务排给控制者自己的智能体；这项任务应直接执行，不进智能体队伍",
   TASK_DEPENDENCY_BLOCKED: "前置任务还没有放行",
+  CAPABILITY_LACKING: "接活的缺能力，不派",
+  CAPABILITY_UNTRIED: "要的能力还没试过",
   TASK_REOPEN_REQUIRED: "需要先重新打开任务",
   REOPEN_REQUIRED: "需要先重新打开",
   PARENT_NOT_READY: "上级记录还没有准备好",

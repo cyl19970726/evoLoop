@@ -11,6 +11,7 @@ import { RuntimeWorkflowService, WorkflowService, communicationRule, type Commun
 import type { Principal } from "@evoloop/contracts";
 import type { Team } from "@evoloop/contracts/team";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { SessionMessagePump } from "../../../apps/coordinator/src/session-messages/pump.ts";
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
 import { PgSessionMessages } from "../src/session-messages.ts";
@@ -510,6 +511,145 @@ async function finishQueuedMessage(messageId: string) {
   await queueMessages.settle(p, messageId, { id, status: "completed", completedAtUtc: deps.clock.now() }, null);
 }
 
+// ---- an entry that leaves the line takes its undelivered confirmation request with it ----------------------------------------------
+const messageRow = async (messageId: string) => (await pool.query(
+  "SELECT state,version,blocked_reason FROM session_message WHERE project_id=$1 AND message_id=$2", [p, messageId])).rows[0]!;
+const lineEvent = async (entryId: string, kind: string) =>
+  (await workflow.listSessionLineEvents(lead, p, 0, 500, session)).filter(e => e.entryId === entryId && e.kind === kind).at(-1)!;
+const remove = async (taskId: string) => {
+  const entry = await entryOf(taskId);
+  await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: entry.id, expectedVersion: entry.version, reason: "not now" });
+};
+/** An entry at its confirm step; its request is queued and undelivered. */
+const askedEntry = async (title: string) => {
+  const taskId = await newTask(title);
+  await append(taskId);
+  await ticks(makePump(), 2);
+  const entry = await entryOf(taskId);
+  assert.equal(entry.step, "confirm");
+  assert.equal((await messageRow(entry.messageId!)).state, "queued");
+  return { taskId, entry, messageId: entry.messageId! };
+};
+/** What line.remove left behind before it cancelled the request: the entry is withdrawn, the message still queued. */
+const strand = (entryId: string) => pool.query(`UPDATE session_line_entry SET state='withdrawn',step=NULL,withdrawn_reason='removed: earlier version',
+  version=version+1 WHERE project_id=$1 AND entry_id=$2`, [p, entryId]);
+/** The real message pump over a scripted native runtime; `started` lists the texts that began a Turn. */
+const messagePump = (held: () => boolean = () => false) => {
+  const started: string[] = [];
+  const runtime = { isReady: () => true, registerBinding: async () => {}, listTurns: async () => ({ data: [], nextCursor: null }),
+    listItems: async () => ({ data: [], nextCursor: null }),
+    qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    startConversationTurn: async (_binding: unknown, input: string) => { started.push(input); return { id: `turn-${randomUUID()}`, status: "inProgress" as const }; } };
+  const messages = new SessionMessagePump({ service: queueMessages, runtime: () => runtime as never, projects: async () => [p], holdNewStarts: async () => held(),
+    canStart: async () => true, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
+  return { started, tick: () => messages.tick() };
+};
+const finishTurn = async (messageId: string) => queueMessages.settle(p, messageId, { id: (await queueMessages.processing(p, messageId))!.nativeTurnId!,
+  status: "completed", completedAtUtc: deps.clock.now() }, null);
+
+test("removing a starting entry cancels its undelivered confirmation request, and the Session is never woken for it", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Removed before delivery");
+  await remove(taskId);
+  const cancelled = await messageRow(messageId);
+  assert.equal(cancelled.state, "cancelled");
+  assert.match(cancelled.blocked_reason, /^SESSION_LINE_ENTRY_WITHDRAWN/);
+  assert.deepEqual((await lineEvent(entry.id, "entry.removed")).detail,
+    { reason: "not now", cancelledMessage: { messageId, reason: cancelled.blocked_reason } });
+  const native = messagePump();
+  await native.tick();
+  assert.deepEqual(native.started, []);
+  // A suspended entry keeps its request until it leaves the line.
+  const held = await askedEntry("Suspended, then removed");
+  await apply({ type: "line.suspend", projectId: p, operationId: randomUUID(), entryId: held.entry.id, expectedVersion: held.entry.version, code: "TEST_SUSPEND", reason: "pause" });
+  assert.equal((await messageRow(held.messageId)).state, "queued");
+  await remove(held.taskId);
+  assert.equal((await messageRow(held.messageId)).state, "cancelled");
+});
+
+test("taking a scheduled entry out of the line cancels its undelivered request too", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Scheduled, then withdrawn");
+  await pool.query("UPDATE session_line_entry SET source='schedule',schedule_id=$3 WHERE project_id=$1 AND entry_id=$2", [p, entry.id, randomUUID()]);
+  await apply({ type: "schedule.directEntry.withdraw", projectId: p, operationId: randomUUID(), entryId: entry.id, expectedVersion: entry.version,
+    choice: "cancel", reason: "not needed" });
+  assert.equal((await entryOf(taskId)).state, "withdrawn");
+  assert.equal((await messageRow(messageId)).state, "cancelled");
+});
+
+test("a returned entry's request that never left the queue is cancelled with it", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Returned before delivery");
+  const assignment = (await workflow.getTaskAssignment(lead, p, taskId))!, current = await task(taskId);
+  await apply({ type: "task.assignment.acknowledge", projectId: p, operationId: randomUUID(), taskId, expectedVersion: assignment.version,
+    expectedTaskVersion: current.version, evidence: "read", verdict: "return", missing: ["the input"], expectedRevisionId: current.currentRevisionId }, worker);
+  await makePump().tick();
+  assert.equal((await entryOf(taskId)).state, "withdrawn");
+  assert.equal((await messageRow(messageId)).state, "cancelled");
+  assert.equal(((await lineEvent(entry.id, "entry.returned")).detail.cancelledMessage as { messageId: string }).messageId, messageId);
+});
+
+test("removing an entry leaves a request that was already delivered alone", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Removed after delivery");
+  const native = messagePump();
+  await native.tick();
+  assert.equal(native.started.length, 1);
+  const delivered = await messageRow(messageId);
+  assert.equal(delivered.state, "processing");
+  await remove(taskId);
+  assert.deepEqual(await messageRow(messageId), delivered);
+  assert.equal((await lineEvent(entry.id, "entry.removed")).detail.cancelledMessage, null);
+  assert.equal(await queueMessages.cancelWithdrawnLineRequest(p, messageId), false, "the pump's cancellation does not touch it either");
+  assert.deepEqual(await messageRow(messageId), delivered);
+  await finishTurn(messageId);
+});
+
+test("a request an earlier version left queued is cancelled by the message pump after drain, and the next message goes on", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Stranded by an earlier version");
+  assert.equal(await queueMessages.cancelWithdrawnLineRequest(p, messageId), false, "a live entry's request is kept");
+  assert.equal((await messageRow(messageId)).state, "queued");
+  await strand(entry.id);
+  // An ordinary message about the same Task is not the entry's request.
+  const ordinary = randomUUID();
+  await apply({ type: "session.message.post", projectId: p, operationId: randomUUID(), messageId: ordinary, target: { kind: "owned", sessionId: session },
+    context: { taskId, taskRevisionId: (await task(taskId)).currentRevisionId }, content: "A question about this Task" });
+  let draining = true;
+  const native = messagePump(() => draining);
+  await native.tick();
+  assert.equal((await messageRow(messageId)).state, "queued", "drain mode drops nothing");
+  draining = false;
+  await native.tick(); await native.tick();
+  const cancelled = await messageRow(messageId);
+  assert.equal(cancelled.state, "cancelled");
+  assert.match(cancelled.blocked_reason, /^SESSION_LINE_ENTRY_WITHDRAWN/);
+  assert.equal(await queueMessages.processing(p, messageId), null, "no Turn was reserved for it");
+  assert.equal((await messageRow(ordinary)).state, "processing");
+  assert.equal(native.started.length, 1);
+  assert.match(native.started[0]!, /A question about this Task/);
+  await finishTurn(ordinary);
+});
+
+test("a stranded request of an earlier attempt is recognised once its entry is withdrawn", async () => {
+  await cleanLine();
+  const { taskId, entry, messageId } = await askedEntry("Two attempts");
+  await apply({ type: "line.suspend", projectId: p, operationId: randomUUID(), entryId: entry.id, expectedVersion: entry.version, code: "TEST_SUSPEND", reason: "pause" });
+  // An earlier version resumed the entry without cancelling the first request.
+  await pool.query("UPDATE session_line_entry SET state='queued',suspend_reason=NULL,version=version+1 WHERE project_id=$1 AND entry_id=$2", [p, entry.id]);
+  await ticks(makePump(), 2);
+  const second = await entryOf(taskId);
+  assert.equal(second.attempt, 2);
+  assert.notEqual(second.messageId, messageId);
+  await remove(taskId);
+  assert.equal((await messageRow(second.messageId!)).state, "cancelled");
+  assert.equal((await messageRow(messageId)).state, "queued", "the entry names only its last request");
+  const native = messagePump();
+  await native.tick();
+  assert.equal((await messageRow(messageId)).state, "cancelled");
+  assert.deepEqual(native.started, []);
+});
+
 for (const direction of ["forward", "back"] as const) {
   test(`an ordinary message between two entries goes first after a line entry moves ${direction}`, async () => {
     await cleanLine();
@@ -880,6 +1020,19 @@ test("a confirmation request the provider had no room for keeps the entry waitin
   await ticks(makePump({ workflow: view({ state: "failed", blockedReason: waiting.blockedReason }) }), 1);
   const e = await entryOf(t);
   assert.equal(e.state, "suspended"); assert.match(e.suspendReason!, /^MESSAGE_UNDELIVERED/, "out of tries: the Leader hears");
+  await cleanLine();
+});
+
+test("a confirmation request held because the Session is stopped keeps the entry waiting, not suspended", async () => {
+  await cleanLine();
+  const t = await newTask("Stopped Session request"); await append(t);
+  await ticks(makePump(), 2);
+  const view = new Proxy(workflow, { get: (target, key) => key === "getSessionMessageRecord"
+    ? async (...args: unknown[]) => { const record = await (target.getSessionMessageRecord as (...a: unknown[]) => Promise<Record<string, unknown> | null>)(...args);
+      return record ? { ...record, state: "queued", blockedReason: "RECOVERY_BLOCKED: 会话停住了，要放行。" } : record; }
+    : (target as never)[key] }) as WorkflowService;
+  await ticks(makePump({ workflow: view }), 3);
+  assert.equal((await entryOf(t)).state, "starting", "it goes out when the Session is released");
   await cleanLine();
 });
 
@@ -1371,4 +1524,21 @@ test("a task-scoped message is saved with its basis and the dispatcher refuses i
   assert.equal(decision.status,"applied",JSON.stringify(decision));
   const saved = await uow.read(p, reader => reader.decisionRequests?.getDecisionRequest(requestId));
   assert.deepEqual(saved?.recipientSubjects, [decisionPrincipals[1]!.decisionSubject]);
+});
+
+test("a project in the identity file that the database does not have is reported, and the next project's line and queues are still read", async () => {
+  const { ResidentQueuePump } = await import("../../../apps/coordinator/src/resident-queue/pump.ts");
+  const missing = randomUUID(), read: string[] = [], errors: Array<[string, string | undefined]> = [];
+  const watched = new Proxy(workflow, { get(target, key) {
+    const value = Reflect.get(target, key);
+    if (typeof value !== "function") return value;
+    return (...args: unknown[]) => { if (key === "listSessionLines" || key === "listResidentQueues") read.push(`${key} ${args[1] === p ? "present" : "missing"}`);
+      return value.apply(target, args); };
+  } });
+  const deps = { workflow: watched, credentials: async () => [{ ...lead, projectIds: [missing, p] }], enabled: async () => true, canWrite: () => true, pollIntervalMs: 1000,
+    onError: (error: unknown, projectId?: string) => { errors.push([(error as { code: string }).code, projectId]); } };
+  await new SessionLinePump({ ...deps, recipientActorId: async () => "worker" }).tick();
+  await new ResidentQueuePump(deps).tick();
+  assert.deepEqual(read, ["listSessionLines missing", "listSessionLines present", "listResidentQueues missing", "listResidentQueues present"]);
+  assert.deepEqual(errors, [["NOT_FOUND", missing], ["NOT_FOUND", missing]]);
 });

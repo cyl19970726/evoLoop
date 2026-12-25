@@ -36,6 +36,7 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
     "@evoloop/adapter-wiki-openviking", "@evoloop/connector-feishu", "@evoloop/connector-wechat",
   ],
   "@evoloop/workbench": ["@evoloop/contracts", "@evoloop/ui"],
+  "@evoloop/desktop": ["@evoloop/contracts", "@evoloop/ui"],
   "@evoloop/cli": ["@evoloop/contracts"],
   "@evoloop/hub": [],
 };

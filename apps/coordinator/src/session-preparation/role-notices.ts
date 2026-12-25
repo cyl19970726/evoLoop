@@ -1,3 +1,4 @@
+import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
@@ -56,6 +57,7 @@ export async function postRoleNotices(pool: Pool, workflow: Pick<WorkflowService
     JOIN runtime_session s ON s.project_id=n.project_id AND s.session_id=n.session_id
     LEFT JOIN role_revision prev ON prev.project_id=r.project_id AND prev.role_id=r.role_id AND prev.version=r.version-1
     WHERE n.project_id=$1 AND ($2::uuid[] IS NULL OR n.session_id=ANY($2::uuid[])) AND n.eligible AND s.state='ready'
+      AND ${teamRoleSql("$1", "n.role_id")}
       AND NOT EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=n.project_id AND m.message_id=n.message_id)
     ORDER BY n.session_id,r.version`, [projectId, routeCheck ? null : authorized]);
   for (const notice of rows) {

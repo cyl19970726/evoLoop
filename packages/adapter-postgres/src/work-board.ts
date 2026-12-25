@@ -1,3 +1,4 @@
+import { teamRoleSql, teamSessionSql } from "./own-sessions.js";
 import { pendingPersonalReviewSql } from "./team.js";
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -51,7 +52,8 @@ export async function readSchedEvents(db: Db, projectId: string, query: SchedEve
   }
   if (resetRequired) return { items: [], cursor: head, head, resetRequired: true, more: false };
   const params: unknown[] = [projectId, query.limit + 1];
-  let where = "project_id=$1";
+  // Own Sessions are not the team's: their events are neither listed nor measured.
+  let where = `project_id=$1 AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}`;
   if (timed) {
     if (query.from) { params.push(query.from); where += ` AND at>=$${params.length}`; }
     if (query.to) { params.push(query.to); where += ` AND at<$${params.length}`; }
@@ -82,7 +84,7 @@ export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cu
       SELECT DISTINCT ON (subject_id) subject_id,seq,at
       FROM sched_event
       WHERE project_id=$1 AND at<$2 AND subject_kind='message'
-        AND kind='message.queued' AND new_state='queued'
+        AND kind='message.queued' AND new_state='queued' AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}
       ORDER BY subject_id,seq
     ), waiting AS (
       SELECT q.seq,q.at,
@@ -129,7 +131,7 @@ export async function readWorkBoardFirstProcessedMessages(db: Db, projectId: str
       SELECT DISTINCT ON (subject_id) subject_id,seq,at,kind
       FROM sched_event
       WHERE project_id=$1 AND at<$3 AND subject_kind='message' AND prior_state='queued'
-        AND kind IN ('message.processing','message.cancelled')
+        AND kind IN ('message.processing','message.cancelled') AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}
       ORDER BY subject_id,seq
     ), samples AS (
       SELECT DISTINCT ON (e.subject_id) e.kind,e.seq AS processing_seq,e.at AS processing_at,
@@ -185,7 +187,8 @@ function recoveryDecision(projectId: string, row: RecoveryDecisionRow): WorkBoar
 
 export async function readWorkBoardRecoveryDecision(db: Db, projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null> {
   const { rows: [row] } = await db.query<RecoveryDecisionRow>(`SELECT decision_id,session_id,cause_id,kind,actor_id,created_at
-    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2`, [projectId, id]);
+    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2
+      AND ${teamSessionSql("session_recovery_decision.project_id", "session_recovery_decision.session_id")}`, [projectId, id]);
   return row ? recoveryDecision(projectId, row) : null;
 }
 
@@ -229,6 +232,7 @@ export async function readWorkBoardRecovery(db: Db, projectId: string, from: str
       COALESCE(s.close_verified_at,c.created_at) AS closed_at,c.event_id AS close_event_id
     FROM matched m
     JOIN runtime_session s ON s.project_id=$1 AND s.session_id=m.session_id
+      AND ${teamSessionSql("s.project_id", "s.session_id")}
     LEFT JOIN LATERAL (
       SELECT e.created_at,e.event_id FROM runtime_record_event e
       WHERE e.project_id=s.project_id AND e.session_id=s.session_id AND e.kind='session.closed'
@@ -277,7 +281,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       LEFT JOIN LATERAL (SELECT count(*) OVER ()::int AS total,m.message_id,m.created_at
         FROM session_message m WHERE m.project_id=s.project_id AND m.session_id=s.session_id AND m.state='queued'
         ORDER BY m.created_at,m.message_id LIMIT 1) oldest ON true
-      WHERE s.project_id=$1 AND s.state<>'closed' ORDER BY s.created_at, s.session_id LIMIT ${LIMITS.sessions}`);
+      WHERE s.project_id=$1 AND s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")} ORDER BY s.created_at, s.session_id LIMIT ${LIMITS.sessions}`);
     const runs = await q(`SELECT run_id,session_id,task_id,state,created_at,EXTRACT(EPOCH FROM (now()-created_at))::float AS elapsed,
         (SELECT title FROM task t WHERE t.project_id=r.project_id AND t.task_id=r.task_id) AS title
       FROM runtime_run r WHERE project_id=$1 AND state IN ('requested','dispatching','running','unknown')`);
@@ -318,7 +322,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
         AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))
         AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','suspended','starting'))
         AND COALESCE(personal.state,'') NOT IN ('assigned','accepted') AND NOT COALESCE((${pendingPersonalReviewSql}),false)
-        AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.state IN ('assigned','accepted'))
+        AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.task_revision_id=t.current_revision_id AND a.state IN ('assigned','accepted'))
       ORDER BY since LIMIT ${LIMITS.ready}`);
     const readyNotQueued: WorkBoardWaitingTask[] = ready.map(r => ({ taskId: r.task_id, title: r.title, state: r.state, since: iso(r.since)! }));
     const awaiting: WorkBoardLeaderItem[] = [];
@@ -345,7 +349,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       FROM session_recovery_gate g
       LEFT JOIN LATERAL (SELECT a.attention_id,a.created_at FROM active_execution_loss_attention a
         WHERE a.project_id=g.project_id AND a.session_id=g.session_id ORDER BY a.created_at,a.attention_id LIMIT 1) loss ON true
-      WHERE g.project_id=$1 AND (loss.attention_id IS NOT NULL OR (
+      WHERE g.project_id=$1 AND ${teamSessionSql("g.project_id", "g.session_id")} AND (loss.attention_id IS NOT NULL OR (
         g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
         AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')))
       ORDER BY (loss.attention_id IS NOT NULL) DESC,since LIMIT 20`))

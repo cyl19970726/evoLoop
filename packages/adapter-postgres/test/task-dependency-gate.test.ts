@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
+import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { canonicalTaskInputJson, taskInputSignature } from "../../core/src/task-input.ts";
@@ -21,7 +22,10 @@ const uow = new PostgresUnitOfWork(pool, {
 });
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const clock = { now: () => new Date().toISOString() }, ids = { next: randomUUID };
+let capable: CapabilityVerdict | null = null;
+const asked: unknown[] = [];
 const workflow = new WorkflowService({ uow, clock, ids, hasher: { hash },
+  capabilityGate: async (_projectId, what) => { asked.push(what); return capable; },
   collaborationAuthority: {
     actorForRole: async () => "worker", isAuthorizedRoleActor: async () => true,
     isProjectActor: async () => true, hasEngineeringActionGrant: async () => false,
@@ -129,6 +133,16 @@ test("queue claim reaches the same current-acceptance dependency gate as static 
     acceptanceResult: "met", acceptanceEvidence: "Current delivery used", reason: "Accept prerequisite" });
 
   const secondOperation = randomUUID(), runId = randomUUID();
+  // Its Session lacks what the Task needs, or was never tried (DEC-075): the entry stays, and the refusal is not kept against the operation.
+  for (const [verdict, code] of [[{ state: "lacks", words: "看图没有" }, "CAPABILITY_LACKING"],
+    [{ state: "open", later: false, words: "看图没试过" }, "CAPABILITY_UNTRIED"]] as const) {
+    capable = verdict;
+    await assert.rejects(workflow.execute(lead, { type: "queue.claim", projectId, operationId: secondOperation, queueId, entryId, expectedVersion: 1,
+      claimId: randomUUID(), runId, runOperationId: secondOperation }), { code, message: verdict.words });
+    assert.deepEqual(asked.at(-1), { queueEntryId: entryId });
+    assert.equal((await workflow.getResidentQueue(lead, projectId, queueId)).entries[0]!.state, "queued");
+  }
+  capable = null;
   const claimed = await workflow.execute(lead, { type: "queue.claim", projectId, operationId: secondOperation,
     queueId, entryId, expectedVersion: 1, claimId: randomUUID(), runId, runOperationId: secondOperation });
   assert.equal(claimed.status, "applied", JSON.stringify(claimed));

@@ -1,14 +1,14 @@
-// The sidebar's list on 团队 (canvas board ShellTeam): the people by duty, business duties first, each with its state dot and, when something is wrong,
-// a few words in the waiting colour (闲了 2 天, 停住了). Past eight people it lists the duties only (人多了: 侧栏不列全部的人), each with how many people
-// it has. It reads the same agent directory, duties and usage keys as the page, so the two never disagree.
-import { AgentAvatar, IdentityAvatar, cn, type AgentPresence } from "@evoloop/ui";
+// The sidebar's list on 团队 (canvas board ShellTeam): every agent, business duties first, each with its state dot and, when something is wrong,
+// a few words in the waiting colour (闲了 2 天, 停住了). It lists people however many there are and scrolls: it is the way from 团队 to an agent's page
+// (使用者 12-23: with ten agents the duties-only list left the five 群助手 with no way in). Duties are reached from the page's own rows.
+// It reads the same agent directory, duties and usage keys as the page, so the two never disagree.
+import { IdentityAvatar, cn, type AgentPresence } from "@evoloop/ui";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useDuties } from "../../shared/duties";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
-import { href } from "../../shared/routes";
 import { identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, useAgentStatusOf, useUsageRead } from "../sessions";
-import { groupPeople, idleFlagMs, openAllUpTo, personState, spanText, usedUntil, type PersonState } from "./teamModel";
+import { groupPeople, idleFlagMs, personState, spanText, usedUntil, type PersonState } from "./teamModel";
 
 const presence: Record<PersonState, AgentPresence | undefined> = { doing: "running", idle: "idle", stopped: "stopped", waiting: "waiting", unknown: undefined };
 const groupTitle = "m-0 flex h-6 items-center px-2.5 text-caption font-medium tracking-[0.04em] text-muted-foreground";
@@ -28,24 +28,17 @@ export function TeamRail({ projectId, token, onNavigate }: { projectId: string; 
     usedToday: new Map(), usedUntil: usage.data ? usedUntil(usage.data) : undefined, isLeader: isLeaderSession, nameOf: session => agentDisplayName(session), now })
     .filter(group => group.people.length);
   const people = groups.flatMap(group => group.people);
-  const dutiesOnly = people.length > openAllUpTo;
   return <nav aria-label="团队里的人" data-team-rail="" className="flex min-w-0 flex-col gap-0.5">
     {(["business", "system"] as const).map(layer => { const inLayer = groups.filter(group => group.layer === layer); if (!inLayer.length) return null;
       return <div key={layer} className="flex flex-col gap-0.5">
         <p className={groupTitle}>{layer === "business" ? "业务职责" : "系统职责"}</p>
-        {dutiesOnly ? inLayer.map(group => { const look = duties.lookOf(group.id); const wrong = group.people.filter(person => person.flagged).length; const own = group.people[0] ? identityLook(group.people[0].session) : null;
-          return <a key={group.id ?? group.name} href={group.id ? `${href(projectId, "roles")}?role=${encodeURIComponent(group.id)}` : href(projectId, "team")} onClick={onNavigate} className={row}>
-            {own ? <IdentityAvatar color={own.color} mark={own.mark} ground="shell" size={22} /> : <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={22} />}
-            <span className="min-w-0 flex-1 truncate">{group.name}</span>
-            <span className={cn("shrink-0 text-caption", wrong ? "text-warning" : "text-muted-foreground")}>{wrong ? `${wrong} 个出状况` : `${group.people.length} 人`}</span>
-          </a>; })
-          : inLayer.flatMap(group => group.people).map(person => { const look = identityLook(person.session); const state = personState(status.statusOf(person.session).kind);
-            const note = state === "stopped" ? "停住了" : person.idleMs !== null && person.idleMs > idleFlagMs ? idleNote(person.idleMs) : null;
-            return <a key={person.key} href={sessionHref(projectId, person.key)} onClick={onNavigate} className={row} data-team-rail-person={person.name}>
-              <IdentityAvatar color={look.color} mark={look.mark} presence={presence[state]} ground="shell" size={22} />
-              <span className="min-w-0 flex-1 truncate">{person.name}</span>
-              {note && <span className={cn("shrink-0 text-caption", state === "stopped" ? "text-destructive" : "text-warning")}>{note}</span>}
-            </a>; })}
+        {inLayer.flatMap(group => group.people).map(person => { const look = identityLook(person.session); const state = personState(status.statusOf(person.session).kind);
+          const note = state === "stopped" ? "停住了" : person.idleMs !== null && person.idleMs > idleFlagMs ? idleNote(person.idleMs) : null;
+          return <a key={person.key} href={sessionHref(projectId, person.key)} onClick={onNavigate} className={row} data-team-rail-person={person.name}>
+            <IdentityAvatar color={look.color} mark={look.mark} presence={presence[state]} ground="shell" size={22} />
+            <span className="min-w-0 flex-1 truncate">{person.name}</span>
+            {note && <span className={cn("shrink-0 text-caption", state === "stopped" ? "text-destructive" : "text-warning")}>{note}</span>}
+          </a>; })}
       </div>; })}
     {read.data.page.nextCursor && <p className={cn(groupTitle, "h-auto")}>只列了已读到的 {people.length} 个</p>}
     {!people.length && <p className={cn(groupTitle, "h-auto")}>项目里还没有智能体</p>}

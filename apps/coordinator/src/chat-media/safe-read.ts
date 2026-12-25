@@ -7,7 +7,7 @@ export class ReadRefusal extends Error {
   constructor(readonly code: "OUTSIDE_ROOT" | "NOT_FOUND" | "NOT_REGULAR" | "TOO_LARGE" | "UNREADABLE", message: string) { super(message); }
 }
 export interface SafeRead { realPath: string; size: number; bytes: Buffer; truncated: boolean }
-const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
+export const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
 
 /**
  * Reads one regular file. With `root`, the path must resolve (after every symlink) to a place inside `root`; without it the caller already

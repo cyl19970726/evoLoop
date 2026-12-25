@@ -239,3 +239,24 @@ test("Role YAML: checked the way role plan checks it, then sent as role.revise",
   await assert.rejects(parseRoleYaml(withReason.replace(roleId, taskId), role(), facts(true)), /另一项职责/);
   await assert.rejects(parseRoleYaml(withReason.replace(/  alternatives:\n(    .*\n)+?(?=  baseline)/, "  alternatives: []\n"), role(), facts(true)), /备选办法/);
 });
+
+test("Role YAML: what role.yml set besides the text comes along and is read back", async () => {
+  const facts = { nowUtc: new Date(now).toISOString(), firstTaskOpen: async () => true };
+  const settings = { version: 2, spec: { skills: ["evoloop-workflow"], can: ["git.commit" as const], runtime: { provider: "codex" as const, models: ["gpt-6.1-sol"] }, needs: ["see-images" as const] } };
+  const yaml = roleYaml(role(), { version: 3, proposal: revised }, "改", settings).replace('reason: ""', 'reason: "多一个触发时机"');
+  const { parse } = await import("yaml");
+  const file = parse(yaml) as Record<string, unknown>;
+  assert.deepEqual([file.skills, file.can, file.runtime, file.needs, file.settingsVersion], [settings.spec.skills, settings.spec.can, settings.spec.runtime, settings.spec.needs, 2]);
+  const same = await parseRoleYaml(yaml, role(), { ...facts, settings });
+  assert.ok(same.ready);
+  assert.equal(same.checks.some(check => check.ok === "warn"), false);
+  const changed = await parseRoleYaml(yaml.replace("gpt-6.1-sol", "gpt-6-luna"), role(), { ...facts, settings });
+  assert.ok(changed.ready, "the text can still be revised");
+  assert.match(changed.checks.find(check => check.ok === "warn")!.text, /evoloop project apply/);
+  const none = { version: 3, spec: { can: [] } };
+  const empty = roleYaml(role(), { version: 3, proposal: revised }, "改", none);
+  assert.deepEqual((parse(empty) as { can: unknown }).can, [], "granting no engine action is not the same as leaving it unset");
+  assert.equal((await parseRoleYaml(empty.replace('reason: ""', 'reason: "改"'), role(), { ...facts, settings: none })).checks.some(check => check.ok === "warn"), false);
+  // A repository role file carries them although this page never read any.
+  assert.ok((await parseRoleYaml(yaml, role(), facts)).ready);
+});
