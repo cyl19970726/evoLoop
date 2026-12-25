@@ -8,6 +8,7 @@ import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
 import { useTyping } from "./typing";
+import type { Stop } from "./useStop";
 
 const modes = { interject: { name: "马上告诉它" }, queue: { name: "排在后面" } } as const;
 export type Mode = keyof typeof modes;
@@ -25,7 +26,7 @@ export interface ComposerExtras {
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, placeholder, model, attach, whenBusy = "interject" }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void } & ComposerExtras) {
+export function Composer({ target, name, busy, hold, onSent, stop, placeholder, model, attach, whenBusy = "interject" }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
   const [mode, setMode] = useState<Mode>(whenBusy), [trouble, setTrouble] = useState<string | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
@@ -77,6 +78,7 @@ export function Composer({ target, name, busy, hold, onSent, placeholder, model,
     <form onSubmit={event => void send(event)} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
+      {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         {attach?.pointed && <PointedChip pointed={attach.pointed} remove={() => { attach.point(null); box.current?.focus(); }} />}
@@ -99,7 +101,12 @@ export function Composer({ target, name, busy, hold, onSent, placeholder, model,
               ))}
             </DropdownMenuContent>
           </DropdownMenu>}
+          {stop?.phase === "slow" && <span role="status" className="text-label text-warning">还没停下来</span>}
           {model && <span className="min-w-0 truncate px-2 text-label text-text-secondary">{model}</span>}
+          {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
+            className="flex h-[30px] flex-none items-center gap-2 rounded-md bg-destructive px-3 text-label font-semibold text-background transition-opacity duration-150 hover:opacity-90 disabled:cursor-default disabled:opacity-60">
+            <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
+          </button>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
             <ArrowUp size={16} aria-hidden="true" />

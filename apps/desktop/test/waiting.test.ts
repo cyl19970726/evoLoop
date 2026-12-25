@@ -48,6 +48,16 @@ async function beside(app: Client, spaceId: string): Promise<number | null> {
   return todayCount(decisions.data, settledTasks(undefined, decisions, map), map, { decisions: false, map: false }, ready);
 }
 
+test("a stop one made oneself is not counted as waiting: nothing is to be pressed", async t => {
+  const from = await waits(t), others = from.routes!;
+  from.routes = (method, path, body) => path === `/runtime/sessions/${stuck}/recovery`
+    ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 }, resumesOnYourWords: true } }
+    : others(method, path, body);
+  const app = client(t, tempDir(t), testCipher, tuned(5)), seen = seeApp(app), spaceId = await signedIn(app, from);
+  await seen.until(item => item.waiting[spaceId] === all - 1, "one fewer");
+  assert.equal(await beside(app, spaceId), all - 1);
+});
+
 test("the icon, the project menu and the number beside 今天 are one number, open or not", async t => {
   const from = await waits(t), totals: number[] = [];
   from.tokens.get(token)!.projectIds = [projectId, otherProjectId];

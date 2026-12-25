@@ -49,7 +49,8 @@ export function countable(decisions: (DecisionsForMe & { unconfirmed?: boolean }
 export const todayCount = (decisions: DecisionsForMe | null, tasks: readonly unknown[] | null, map: { data: { truncated: boolean } | null; error?: Missing }, old: { decisions: boolean; map: boolean }, stops: number): number | null =>
   countable(decisions, tasks, map, old) ? waitingCount(decisions!) + tasks!.length + stops : null;
 
-export type StopState = "provider" | "stuck" | "outdated" | "unreleasable" | "unpermitted" | "ready";
+/** `words`: the one signed in stopped it, and what they say next sets it going. Nothing is to be pressed. */
+export type StopState = "words" | "provider" | "stuck" | "outdated" | "unreleasable" | "unpermitted" | "ready";
 
 /** `code`: what the service answers to words said straight into the Session. Quota or login paused (`PROVIDER_HELD`) is not a thing a release ends. */
 export function stopState(code: string | null, causeState: string | null, mayRelease: boolean | undefined, canRelease?: boolean | null): StopState {
@@ -71,7 +72,9 @@ export const sinceStop = (read: Reading<ResourceTypes["recovery"]> | undefined):
 
 /** What can be done about a stop, from what is read of it since. Null: not read. */
 export function stateOfStop(known: ResourceTypes["recovery"] | null, mayRelease: boolean | undefined): StopState | null {
-  if (!known || known.unread) return null;
+  if (!known) return null;
+  if (known.onWords && known.gate?.phase === "blocked") return "words";
+  if (known.unread) return null;
   // Who may not speak to it is told nothing of what holds it, only who can set it going.
   if (!known.hold && mayRelease === false && known.gate?.causeState !== "unknown") return "unpermitted";
   return stopState(known.hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, known.hold?.canRelease);

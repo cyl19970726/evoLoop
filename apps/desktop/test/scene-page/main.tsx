@@ -40,7 +40,11 @@ const io: SceneIO = {
   openExternal: url => note("openExternal", url),
   useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
   terminals: given.noTerminals ? null : {
-    list: async () => given.terminalsOff ? { off: given.terminalsOff } : [...terminals],
+    list: async () => {
+      note("terminal.list");
+      if ((window as any).h.listFails ?? given.listFails) return { message: given.listFails };
+      return given.terminalsOff ? { off: given.terminalsOff } : [...terminals];
+    },
     open: async command => { const id = `t${terminals.length + 1}`; terminals.push({ id, title: `终端 ${terminals.length + 1}`, state: "open" }); note("terminal.open", command ?? null); return { id }; },
     running: async () => given.running ?? [],
     close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },

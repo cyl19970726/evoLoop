@@ -381,7 +381,11 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const chat = chatOf([words("q", "把导出跑过"), step(1), words("q2", "顺便看下日志"), step(2)],
       [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
     const { page } = await open(t, dist, { chat, recovery: stopped(true) });
-    await page.getByRole("region", { name: "这一轮停了" }).getByText("点了以后让它接着做「把导出跑过」。").waitFor({ timeout: 3_000 });
+    // Said once, in the line above the box, which has the button; the card says only why it stopped.
+    const button = page.getByRole("button", { name: "让它接着做" });
+    await button.locator("..").getByRole("status").filter({ hasText: "点了以后让它接着做「把导出跑过」。" }).waitFor({ timeout: 3_000 });
+    assert.equal(await button.count(), 1);
+    assert.doesNotMatch(await page.getByRole("region", { name: "这一轮停了" }).innerText(), /点了以后/);
   });
 
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {

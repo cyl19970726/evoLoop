@@ -1255,3 +1255,48 @@ test("an interrupted Turn still being checked is said as that, not as the agent 
   const capability = await direct.capability(owner, projectId, a);
   assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "TURN_UNSETTLED", false]);
 });
+
+/** The owner presses stop on a running Turn and the engine ends it as interrupted. */
+async function stopByOwner(sessionId: string, messageId: string) {
+  const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID } } as unknown as ConstructorParameters<typeof SessionMessageService>[0]);
+  const { message, processing } = await messages.detail(projectId, messageId);
+  const result = await workflow.execute(owner, { type: "session.message.interrupt", projectId, operationId: randomUUID(), messageId, sessionId,
+    processingId: processing!.id, nativeTurnId: processing!.nativeTurnId!, expectedMessageVersion: message.version,
+    expectedProcessingVersion: processing!.version, reason: "stop" });
+  assert.equal(result.status, "applied", JSON.stringify(result));
+  await messages.settle(projectId, messageId, { id: processing!.nativeTurnId!, status: "interrupted", completedAtUtc: now() }, null);
+}
+const releases = async (sessionId: string) => (await pool.query("SELECT reason FROM session_recovery_decision WHERE session_id=$1", [sessionId])).rows.map(row => row.reason);
+
+test("the owner's next words to a seat they stopped release it and go in, once", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("stopped by me", a);
+  await stopByOwner(a, await running(a, "the work"));
+  const second: Principal = { ...owner, actorId: "second-person" };
+  const theirs = await seats.send(second, projectId, seatId, { operationId: randomUUID(), messageId: randomUUID(), content: "not mine to release", whenBusy: "interject" });
+  assert.deepEqual([theirs.state, theirs.held?.code], ["held", "RECOVERY_BLOCKED"]);
+  assert.deepEqual(await releases(a), []);
+  const request = { operationId: randomUUID(), messageId: randomUUID(), content: "go on", whenBusy: "interject" as const };
+  assert.equal((await seats.send(owner, projectId, seatId, request)).state, "sent");
+  await seats.send(owner, projectId, seatId, request);
+  await send(seatId, "and then this", "queue");
+  assert.deepEqual(await releases(a), ["所有者停下后又说了一句"]);
+  assert.deepEqual(await inSession(a), ["the work:failed", "go on:queued", "and then this:queued"]);
+});
+
+test("words queued before the owner's stop still go first after they say something more", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("stopped with words waiting", a);
+  const primary = await running(a, "the work");
+  const before = await send(seatId, "queued before the stop", "queue");
+  await stopByOwner(a, primary);
+  const after = await send(seatId, "said after the stop");
+  assert.deepEqual([after.state, after.held?.code], ["held", "RECOVERY_IN_PROGRESS"]);
+  assert.deepEqual(await releases(a), ["所有者停下后又说了一句"]);
+  assert.deepEqual(await inSession(a), ["the work:failed", "queued before the stop:queued"]);
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE message_id=$1", [before.sessionMessageId]);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual(await inSession(a), ["the work:failed", "queued before the stop:cancelled", "said after the stop:queued"]);
+});

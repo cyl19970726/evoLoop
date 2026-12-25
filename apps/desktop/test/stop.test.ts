@@ -1,0 +1,79 @@
+/** Stopping what a Session is doing: one press, whatever stage the words being answered are at. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { requestHandler } from "../src/main/requests";
+import { stoppedWords } from "../src/renderer/pages/agent/rows";
+import { uuid } from "./fixture/service";
+import { client, service, signedIn, tempDir } from "./fixture/setup";
+
+const session = uuid(800), message = uuid(801), processing = uuid(802), run = uuid(803);
+const until = async (done: () => boolean) => { for (let turn = 0; !done(); turn++) { assert.ok(turn < 200, "waited in vain"); await new Promise(next => setTimeout(next, 25)); } };
+
+/** The messages of the Session as each reading finds them, in turn; the last one stays. */
+async function faraway(t: test.TestContext, readings: object[][]) {
+  const from = await service(t);
+  let read = 0;
+  from.routes = (method, path) => {
+    if (method === "GET" && path === `/session-work/${encodeURIComponent(`owned:${session}`)}/messages`) return { status: 200, body: { items: readings[Math.min(read++, readings.length - 1)] } };
+    if (method === "GET" && path === `/session-messages/${message}`) return { status: 200, body: { message: { id: message, version: 4 }, processing: { id: processing, version: 7, nativeTurnId: "turn-1" } } };
+    return null;
+  };
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  await until(() => app.opened(spaceId)!.engine.link.view.state === "online");
+  const stop = (more: object = {}) => ask("turn.stop", { spaceId, sessionId: session, ...more }) as Promise<{ ok: boolean; value?: { turnId: string | null }; error?: { code: string } }>;
+  const commands = () => from.written.filter(item => item.path === "/api/commands").map(item => item.body);
+  return { from, stop, commands };
+}
+const item = (state: string, more: object | null, messageState = "processing") => ({ id: message, state: messageState, version: 4, processing: more && { id: processing, state, version: 7, ...more } });
+const running = item("running", { nativeTurnId: "turn-1" });
+
+test("the running turn is interrupted with what the service needs to know it is that one", async t => {
+  const far = await faraway(t, [[running]]);
+  assert.deepEqual((await far.stop()).value, { turnId: "turn-1" });
+  const [sent, ...rest] = far.commands();
+  assert.equal(rest.length, 0);
+  assert.deepEqual({ ...sent, operationId: null, projectId: null, reason: null }, { type: "session.message.interrupt", operationId: null, projectId: null, reason: null,
+    messageId: message, sessionId: session, processingId: processing, nativeTurnId: "turn-1", expectedMessageVersion: 4, expectedProcessingVersion: 7 });
+});
+
+test("pressed before the turn has begun, it waits for the turn and stops that", async t => {
+  const far = await faraway(t, [[item("", null, "queued")], [item("dispatching", { nativeTurnId: null })], [running]]);
+  assert.deepEqual((await far.stop()).value, { turnId: "turn-1" });
+  assert.equal(far.commands().length, 1);
+});
+
+test("asked once already, it is not asked again", async t => {
+  const far = await faraway(t, [[item("running", { nativeTurnId: "turn-1", interruptOperationId: uuid(9) })]]);
+  assert.deepEqual((await far.stop()).value, { turnId: "turn-1" });
+  assert.equal(far.commands().length, 0);
+});
+
+test("a version that moved on is read again, once it is stopped it is said so", async t => {
+  const far = await faraway(t, [[running]]);
+  far.from.refuse = { status: 409, code: "VERSION_CONFLICT" };
+  assert.deepEqual((await far.stop()).value, { turnId: "turn-1" });
+  // The stand-in writes down what it took: the refused one is gone from it, the one sent again is there.
+  assert.equal(far.from.refuse, null);
+  assert.equal(far.commands().length, 1);
+});
+
+test("with nothing being answered there is nothing to send", async t => {
+  const far = await faraway(t, [[item("completed", { nativeTurnId: "turn-1" }, "replied")]]);
+  assert.deepEqual((await far.stop()).value, { turnId: null });
+  assert.equal(far.commands().length, 0);
+});
+
+test("a Task's run is stopped as a run", async t => {
+  const far = await faraway(t, [[]]);
+  assert.equal((await far.stop({ runId: run })).ok, true);
+  assert.deepEqual(far.commands().map(body => [body.type, body.runId]), [["runtime.run.interrupt", run]]);
+});
+
+test("a stop of one's own is said as one's own, not as a failure", () => {
+  const stopped = { state: "interrupted" as const, failure: null };
+  assert.equal(stoppedWords(stopped).title, "这一轮被停掉了");
+  assert.deepEqual(stoppedWords(stopped, true), { title: "你让它停下了", next: "说一句，它就接着做。", retry: true });
+  // Only a turn that was in fact stopped: one that broke down meanwhile keeps its own reason.
+  const broke = { state: "failed" as const, failure: { category: "native_failure" as const, message: "", summary: "x", httpStatus: null, providerCode: null } };
+  assert.equal(stoppedWords(broke, true).title, "运行它的程序出错了");
+});

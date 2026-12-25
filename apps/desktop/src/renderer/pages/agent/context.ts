@@ -11,8 +11,16 @@ export interface ChatActions {
   offline: boolean;
   /** A stop holds the agent: what is saved and not read is queued. */
   held: boolean;
+  /** The Session being talked to now; null before there is one. */
+  sessionId: string | null;
+  /** Turns the person stopped from here. */
+  byYou: ReadonlySet<string>;
   /** There is a button on this page that sets it going. */
   releasable: boolean;
+  /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
+  boxed: boolean;
+  /** The one reading stopped it: what they say next sets it going. */
+  ownStop: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */

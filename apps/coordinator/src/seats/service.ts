@@ -4,6 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { releaseOwnStop } from "@evoloop/core";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage, SeatBlock } from "@evoloop/contracts/seats";
@@ -292,6 +293,7 @@ export class SeatService {
     this.requireWrite();
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
+    const { messagesEnabled } = await this.deps.grants(projectId);
     const saved = await this.transaction(projectId, async (tx, store) => {
       const seat = await store.get(seatId) ?? notFound("这个席位");
       if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
@@ -311,6 +313,10 @@ export class SeatService {
         context: request.context ?? null, whenBusy: request.whenBusy, state: "held", delivery: null, sessionId: null, sessionMessageId: null, held: null,
         waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at };
       await store.insertMessage(row);
+      // Their own next words to a Session they stopped release that stop, with the saving of them. Words kept from before and
+      // sent by the pump release nothing, and neither does a repeat.
+      if (seat.currentSessionId && !await this.sessionBlock(tx, seat, messagesEnabled))
+        await releaseOwnStop(tx, principal, projectId, seat.currentSessionId, at, randomUUID);
       return { row, fresh: true };
     });
     // The words are saved. A repeat of a saved request reports where they are, after any delivery of them still under way.
