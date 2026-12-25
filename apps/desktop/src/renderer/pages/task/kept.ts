@@ -126,8 +126,11 @@ export function heard(key: string, kept: Kept | null | undefined, standing: Oper
 export const fateOfWords = (standing: OperationStanding, handed: boolean): "said" | "pending" | "refused" | "unsure" =>
   standing.state === "refused" ? "refused" : standing.state === "pending" ? "pending" : standing.state === "applied" && handed ? "said" : "unsure";
 
-/** The Task page that is up, with what is current on it: its delivery and its revision. Null: no Task page is up. */
-export type PageUp = { taskId: string; title: string; now: readonly string[] } | null;
+/**
+ * The Task page that is up, with what is current on it: its delivery and its revision (`now`, in that order: the marks of a verdict are kept by
+ * the two), and its words (`wordingKey`). Null: no Task page is up.
+ */
+export type PageUp = { taskId: string; title: string; now: readonly string[]; words?: string } | null;
 
 /**
  * Whether a record that no page will come back for can go, given what became of it. Left before the answer, it would count as not sent for as long
@@ -138,7 +141,7 @@ export function finished(key: string, kept: Kept, standing: OperationStanding, p
   if (!kind || standing.state === "pending") return false;
   // What is current on the page that is up asks for itself and says what it hears; what is of an earlier one can never be said again.
   if (page && page.taskId === taskId) {
-    if (page.now.includes(of!)) return false;
+    if (page.now.includes(of!) || page.words === of) return false;
   } else if (kind === "say" ? fateOfWords(standing, kept.said[1] === "handed") !== "said" : standing.state !== "applied") return false;
   if (kind === "say" && fateOfWords(standing, kept.said[1] === "handed") === "said") told.add(key);
   return true;

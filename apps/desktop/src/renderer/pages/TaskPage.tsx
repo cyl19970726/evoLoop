@@ -125,7 +125,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
-  useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id, wordingKey(detail.revision)] });
+  useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id], words: wordingKey(detail.revision) });
   const asks = useTaskAsks(taskId);
   // While the person is reading or pressing here, what is under their hand stays: the change is offered instead. What their own press here
   // changes is no news to them: from that press on, the page goes straight along until somebody else has written something of the Task.
