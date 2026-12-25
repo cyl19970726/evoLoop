@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deliveryPartsSchema } from "./task-parts.js";
 
 const id = z.uuid();
 const text = z.string().trim().min(1).max(4000);
@@ -130,6 +131,7 @@ export const workflowCommands = [
     technicalResult: z.enum(["passed", "failed"]),
     technicalEvidence: text,
     reason: text,
+    parts: deliveryPartsSchema.optional(),
   }),
   z.strictObject({
     ...common,
@@ -302,6 +304,8 @@ export interface TaskProposal {
   notPass?: string;
   /** What this Task needs of whoever does it, on top of what the Role needs (DEC-075). Absent: nothing added. */
   needs?: import("./capabilities.js").Capability[];
+  /** The pieces this Task hands in (migration 216). Absent: one thing, whatever the Delivery names. */
+  parts?: import("./task-parts.js").TaskPart[];
   taskSize?: import("./live-use.js").TaskSize;
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;
@@ -375,9 +379,12 @@ export interface Delivery {
    * and result were declared after the Run, not sealed from it while it ran (docs/architecture/contracts.md). Absent: not so.
    */
   recordedAfterRun?: boolean;
+  /** The main piece. */
   artifactRef: string;
   artifactRevision: string;
   contentHash: string;
+  /** The pieces handed in beside it (migration 216). Absent: only the main piece. */
+  parts?: import("./task-parts.js").DeliveryPart[];
   technicalResult: "passed" | "failed";
   technicalEvidence: string;
   reason: string;

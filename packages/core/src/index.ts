@@ -18,7 +18,9 @@ import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports"
 import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
 import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } from "@evoloop/contracts/capabilities";
-import { assertCapable } from "./task-dispatch-guard.js";
+import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
+import { assertDeliveryParts, namedParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
+import type { TaskPart } from "@evoloop/contracts/task-parts";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
@@ -268,6 +270,11 @@ export class WorkflowService {
   async checkRequiredLines(command: { type: string; projectId?: string; [key: string]: unknown }): Promise<void> {
     if (!["task.create", "schedule.create", "schedule.revise", "delivery.record"].includes(command.type) || typeof command.projectId !== "string") return;
     await this.deps.uow.read(command.projectId, reader => assertRequiredLines(() => reader, command));
+  }
+
+  /** The pieces a Delivery has to bring, for an entry that saves the result before it is recorded (worker.submit). */
+  async checkDeliveryParts(projectId: string, taskId: string, delivery: { artifactRef: string; artifactRevision: string; technicalResult: string }): Promise<void> {
+    await this.deps.uow.read(projectId, async reader => assertDeliveryParts(reader, required(await reader.getTask(taskId), "Task"), delivery));
   }
 
   private async prepareMethodResultReview(command: Extract<Command, { type: "task.close" }>,
@@ -743,6 +750,20 @@ export class WorkflowService {
         }
         if (command.acceptanceTarget === "named_agent" && !command.consumer)
           problems.push(new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly"));
+        // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
+        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
+        // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
+        // proposal keeps what was written (flowAdoptedFrom). A human, Leader or decision target never is.
+        const claimingFlow = async () => decisionOnly || !command.kind ? null
+          : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, command.taskId, command.kind)
+          : adoptable ? await flowPin(tx, command.taskId, command.kind, command.consumer!) : null;
+        let parts: TaskPart[] | undefined;
+        await collect(async () => {
+          parts = command.parts && namedParts(command.parts);
+          const problem = parts && taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface,
+            decisionOnly, flowName: (await claimingFlow())?.flowName });
+          if (problem) throw problem;
+        });
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used), \"merged\" (also needs its PR merged into the main line, as the repository shows) or \"used\" (also needs a good record of real use)"));
@@ -771,13 +792,7 @@ export class WorkflowService {
         await tx.insertDocumentRevision(contentRevision);
         await tx.insertTask(task);
         await tx.insertTaskRevision(revision);
-        // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
-        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
-        // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
-        // proposal keeps what was written (flowAdoptedFrom). A human, Leader or decision target never is.
-        const pin = decisionOnly || !command.kind ? null
-          : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, task.id, command.kind)
-          : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
+        const pin = await claimingFlow();
         const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
           acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
         const review = pin ? await flowReviewConditions(tx, pin, acceptance) : null;
@@ -793,6 +808,7 @@ export class WorkflowService {
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
           ...(items && { acceptanceItems: items }), ...(command.notPass && { notPass: command.notPass }),
           ...(command.taskSize && { taskSize: command.taskSize }), ...(command.needs && { needs: orderedCapabilities(command.needs) }),
+          ...(parts && { parts }),
           evidence: command.evidence ?? "", stopCondition: command.stopCondition ?? "", createdAt: now });
         if (liveUse && command.liveUsePlan) await liveUse.appendLiveUsePlan({ projectId: command.projectId, taskId: task.id, version: 1,
           ...command.liveUsePlan, actorId, reason: "task.create", createdAt: now });
@@ -895,6 +911,9 @@ export class WorkflowService {
           : priorItems ? stripAcceptanceBlock(command.content) : command.content;
         const taskSize = command.taskSize ?? priorProposal?.taskSize;
         const needs = command.needs === undefined ? priorProposal?.needs : command.needs ? orderedCapabilities(command.needs) : undefined;
+        // Left out, the pieces stay exactly as they were written; an empty list takes them all away.
+        const parts = command.parts === undefined ? priorProposal?.parts : namedParts(command.parts);
+        const partsChanged = !sameParts(parts, priorProposal?.parts);
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -948,6 +967,23 @@ export class WorkflowService {
         if (command.stageId !== undefined && stageId !== null &&
           (!consumer.trim() || !evidence.trim() || !stopCondition.trim()))
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
+        const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
+          acceptanceMode === priorProposal.acceptanceMode;
+        if (partsChanged) {
+          // Going on with fewer pieces changes what was agreed; one more is only one more to bring.
+          if (task.state !== "todo" && wantedParts(priorProposal?.parts).some(part => !wantedParts(parts).some(next => next.kind === part.kind && next.name === part.name)))
+            throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要从 parts 里拿掉一样，先退回待办。");
+          if (await unsettledSubmission(tx, task))
+            throw new DomainError("TASK_BUSY", "这一轮的结果已经签了字，还没记成交付。等这次交付记完再改 parts；一直记不成，先退回待办再改。");
+          const handoff = parts && await tx.team?.handoff(task.id);
+          if (handoff && (["assigned", "accepted"].includes(handoff.state) || await tx.team!.isPendingReview(task.id, handoff.version)))
+            throw new DomainError("TASK_PARTS_UNSUPPORTED", "这件任务交给了个人，组长批的时候系统只交一份文档，带不了 parts。先收回来（交了的先看完），再加。");
+        }
+        if (partsChanged || boundaryChanged || affectsInterface !== prior.visualEvidence?.affectsInterface) {
+          const problem = taskPartsProblem(parts, { boundary, affectsInterface, flowName: keepsPin ? priorProposal!.flowName : null,
+            decisionOnly: !!priorProposal && !acceptanceMode && !priorProposal.useRequired });
+          if (problem) throw problem;
+        }
         const contentChanged = task.content !== content;
         const kind = command.kind === undefined ? task.kind : command.kind;
         const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
@@ -1017,17 +1053,15 @@ export class WorkflowService {
         await tx.updateTask({ ...task, version: revision.version, currentRevisionId: revisionId,
           title: revision.title, content: revision.content, contentRevisionId, kind, domainId, acceptance: revision.acceptance,
           owner: revision.owner }, task.version);
-        const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
-          acceptanceMode === priorProposal.acceptanceMode;
         const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, acceptance) : null;
         if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined ||
-            items || boundaryChanged || taskSize || needs) {
+            items || boundaryChanged || taskSize || needs || parts) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: boundary,
-            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }), ...(needs && { needs }),
+            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }), ...(needs && { needs }), ...(parts && { parts }),
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
                 ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),

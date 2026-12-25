@@ -103,6 +103,16 @@ export function assertCapable(tx: Transaction, mayWait: boolean | "always" = fal
   if (verdict?.state === "open" && !mayWait) throw new DomainError("CAPABILITY_UNTRIED", verdict.words);
 }
 
+/** Whether a Run on the Task's present revision has a signed result that is not a Delivery yet. A new revision would leave that result with nowhere to go. */
+export async function unsettledSubmission(tx: Transaction, task: Task): Promise<boolean> {
+  for (const run of await tx.listRuntimeRuns(task.id)) {
+    if (run.taskRevisionId !== task.currentRevisionId) continue;
+    const state = (await tx.getRunDeliveryFacts?.(run.id))?.submissionState;
+    if (state && ["submitted", "blocked", "sealing", "unknown"].includes(state)) return true;
+  }
+  return false;
+}
+
 /**
  * Why a dispatch entry is refused. A completed Run without a Delivery is its own case (RUN_COMPLETED_UNDELIVERED): the way on
  * is the Run's recipient recording the Delivery, not another Run. TASK_ALREADY_DELIVERED stays for a Delivery or a live Run.
