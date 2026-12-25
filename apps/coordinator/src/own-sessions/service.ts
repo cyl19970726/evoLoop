@@ -620,8 +620,8 @@ export class OwnSessionService {
     return work;
   }
 
-  private async principal(record: OwnSessionRecord): Promise<Principal | null> {
-    return (await this.deps.identities()).filter(entry => entry.actorId === record.owner && entry.projectIds.includes(record.projectId))
+  private async principal(record: OwnSessionRecord, actorId = record.owner): Promise<Principal | null> {
+    return (await this.deps.identities()).filter(entry => entry.actorId === actorId && entry.projectIds.includes(record.projectId))
       .map(principalFromAuthEntry).find(entry => hasPermission(entry, record.projectId, "session")) ?? null;
   }
 
@@ -844,7 +844,10 @@ export class OwnSessionService {
   /** Takes back the words no Turn has taken: a Session with any waiting cannot be closed. The owner was told of them. */
   private async takeBack(record: OwnSessionRecord, principal: Principal): Promise<void> {
     for (const word of await this.unsent(record)) {
-      if (word.sessionMessageId) await this.deps.execute(principal, { type: "session.message.cancel", projectId: record.projectId,
+      // Only who said it can take it back, and what the service said about the pull request (./work.ts) is not the owner's.
+      const sender = word.sessionMessageId ? (await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessage(word.sessionMessageId!)))?.senderActorId : null;
+      const theirs = sender && sender !== principal.actorId ? await this.principal(record, sender) : null;
+      if (word.sessionMessageId) await this.deps.execute(theirs && theirs.identityKind !== "human" ? theirs : principal, { type: "session.message.cancel", projectId: record.projectId,
         operationId: stepId("own-drop", record.projectId, word.sessionMessageId, String(word.version)), messageId: word.sessionMessageId,
         expectedVersion: word.version, reason: "使用者结束了这个会话" });
       // Refused when it went out meanwhile: then it is in the queue, and taken back on the next pass.

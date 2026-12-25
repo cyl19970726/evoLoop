@@ -357,6 +357,14 @@ test("a failed check and a conflict are said to the Session, once for each commi
   at = await look(one, { mergeable: true, checks: [] }, 3); assert.deepEqual([at.step, at.why], ["checks_running", "PR 上还没有检查。"]); assert.equal((await deliveries(one)).length, 0);
   assert.equal((await look(one, { checks: green }, 2)).step, "trying"); assert.deepEqual(told, []);
 
+  // What the service said still waits when the owner ends the Session: it goes with the owner's own words, or the Session would never be over.
+  const busy = await opened(); await look(busy, { checks: failing }, 2);
+  const seen = await service.ending(owner, projectId, busy.id); assert.equal(seen.unsent.length, 1); assert.match(seen.unsent[0]!.text, /检查没过/);
+  await service.end(owner, projectId, busy.id, { operationId: randomUUID(), expectedVersion: (await service.get(owner, projectId, busy.id)).version, expectedTree: seen.tree, how: "discard", dropUnsent: seen.unsent.map(word => word.messageId) });
+  await service.kick(projectId, busy.id); assert.deepEqual((await queued(busy)).map(row => row.state), ["cancelled"]);
+  await pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, busy.sessionId]);
+  await service.kick(projectId, busy.id); assert.equal((await service.get(owner, projectId, busy.id)).state, "ended");
+
   const over = await opened(); await look(over);
   await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, over.id]);
   at = await look(over, { checks: failing }, 2);
