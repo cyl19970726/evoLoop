@@ -86,6 +86,14 @@ const bridge = `function (given) {
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
     "external.open": () => null,
+    "preview.show": nothingBack,
+    "preview.hide": nothingBack,
+    "preview.go": nothingBack,
+    "preview.back": nothingBack,
+    "preview.reload": nothingBack,
+    "preview.live": nothingBack,
+    "preview.still": nothingBack,
+    "preview.at": nothingBack,
     // A session's scene: what a test gives in \`given.sceneReads\` by the reading's name, else a working directory with nothing in it.
     "scene.read": input => (given.sceneReads || {})[input.read.name] || ({
       changes: { range: input.read.range, base: "main", branch: null, files: [], truncated: false, asOf: "2026-01-01T00:00:00Z", tree: null, unavailable: null, undo: { available: false, reason: "" } },

@@ -520,6 +520,17 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("treeitem", { name: /说明\.md/ }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("an address of this machine pressed in its chat is shown on its right", async t => {
+    const said = { ...words("a", "开着：http://localhost:3000/"), role: "assistant" };
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "开服务"), said], [turn()]),
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]), preview: { port: null, path: "/", title: "", state: "ready", message: null, external: null } } });
+    await enter(page, "核对口径");
+    await page.getByRole("link", { name: "http://localhost:3000/" }).click();
+    await page.getByRole("tab", { name: "预览", selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === 3000), undefined, { timeout: 5_000 });
+    assert.deepEqual(await sent("external.open"), []);
+  });
+
   await t.test("what the button said for the person is one line that says so; the words are there for whoever opens it", async t => {
     const { page } = await open(t, dist, { chat: chatOf([words("q", ownSessionPullRequestText)], [turn()]), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
     await enter(page, "核对口径");

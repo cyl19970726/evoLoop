@@ -1,25 +1,19 @@
 /** The right half of a Session's page: the tabs, and what each shows. It speaks with the left half only through `SceneProps`, and with everything else through `SceneIO`. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IconButton } from "@evoloop/ui";
 import { ArrowUpRight, ArrowDownLeft, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
 import type { SceneRange } from "@evoloop/contracts/scene";
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
-import { shownRange } from "./entry";
+import { shownRange, tabsOf } from "./entry";
 import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
+import { useIO } from "./io";
 import { Moved, useSteadyRead } from "./steady";
 
 const names = { preview: ["预览", Globe], changes: ["改动", FileDiff], terminal: ["终端", SquareTerminal], files: ["文件", File], pr: ["PR", GitBranch] } as const;
-
-/** A team agent's Session is only read. One that only talks has nothing to change, and one that only looks commits nothing. */
-export function tabsOf(own: SceneProps["own"]): SceneTab[] {
-  if (!own) return ["changes", "files"];
-  if (own.mode === "talk") return ["preview", "terminal", "files"];
-  return own.mode === "look" ? ["preview", "changes", "terminal", "files"] : ["preview", "changes", "terminal", "files", "pr"];
-}
 
 function Side(props: SceneProps) {
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
@@ -29,6 +23,17 @@ function Side(props: SceneProps) {
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  // An address pressed in the chat: the preview is turned to, and goes there. One that is not among the services is asked for all the same, and
+  // the service says whether it may be seen.
+  const { preview } = useIO();
+  useEffect(() => {
+    const address = props.address;
+    if (!address) return;
+    setPort(address.port);
+    to("preview");
+    preview?.go(address);
+    props.went?.();
+  }, [props.address]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
