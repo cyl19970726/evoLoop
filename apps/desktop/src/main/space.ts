@@ -78,7 +78,7 @@ export interface SpaceDeps {
   againMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
-  /** How long until a request is asked about again that was over by this computer's clock and still came from the service. */
+  /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
   overAgainMs?: number;
   /** How much of one conversation stays in memory. */
   inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
@@ -123,6 +123,8 @@ export class Space {
   private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
+  private day: ReturnType<typeof setTimeout> | null = null;
+  private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
   private listed: readonly string[] | undefined;
@@ -186,6 +188,7 @@ export class Space {
     this.closed = true;
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
+    if (this.day) clearTimeout(this.day);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -391,7 +394,7 @@ export class Space {
 
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
 
-  private held<T>(name: "decisions" | "team"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
+  private held<T>(name: "decisions" | "team" | "goalMap"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
   /** The team, with those working whose Turn just began. The same object while nothing changed. */
   private team(): TeamView | null {
     const body = this.held<TeamView>("team"), key = [...this.running.keys()].join();
@@ -439,6 +442,25 @@ export class Space {
     }
     this.tell();
   }
+  /**
+   * The day agreed for real use comes with nothing said of it, so the map, which says whom it then waits for, is asked for again. Looked at
+   * whenever what is counted changes, the map among it, and at the day itself.
+   */
+  private comes(): void {
+    if (this.day) clearTimeout(this.day);
+    this.day = null;
+    const map = this.held<GoalMap>("goalMap");
+    // Those the map could not have counted yet: its own time was before their day.
+    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
+    if (!Number.isFinite(due)) return;
+    // At the day; and where the service's clock is behind this one and its map still from before it, again after longer each time, up to a
+    // quarter of an hour or so.
+    const before = this.asked?.due === due ? this.asked : null;
+    const at = before ? before.at + (this.deps.overAgainMs ?? 15_000) * 2 ** Math.min(before.times - 1, 6) : due + 50, wait = at - Date.now();
+    if (wait > 0) { this.day = setTimeout(() => this.comes(), Math.min(wait, 2 ** 31 - 1)); return; }
+    this.asked = { due, at: Date.now(), times: (before?.times ?? 0) + 1 };
+    this.touched(mapRef);
+  }
   /** Counted once for all that changed together, after it has. */
   private tell(): void {
     if (this.telling) return;
@@ -448,6 +470,7 @@ export class Space {
   private reading<T>(ref: ResourceRef): Snapshot<T> | null { const item = this.open.get(keyOf(ref)); return item ? this.snapshot(item) as Snapshot<T> : null; }
   /** What waits for the person here: the decisions and questions, the Tasks, and the stops to end — the same as the number beside 今天. */
   private number(): void {
+    this.comes();
     const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
     if (!decisions) return;
     const map = this.reading<GoalMap>(mapRef);

@@ -1,7 +1,7 @@
 /** What waits for the person, in the order to see to it, and how long it has waited. */
 import type { TaskDetail } from "@evoloop/contracts";
 import type { DecisionItem, DecisionsForMe } from "@evoloop/contracts/decision-requests";
-import type { GoalMap } from "../../../shared/goal-map";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 import { askedNow } from "../../../shared/team";
 import type { Pending } from "../agent/Question";
 
@@ -29,12 +29,17 @@ export function tasksUnread(read: { data: GoalMap | null; freshness: string; err
   return read.freshness === "saved" ? "离线，任务里等你的还没读过" : read.freshness === "failed" ? "没读到任务里等你的" : null;
 }
 
-export type Asked = "验收" | "关闭" | "接手" | "核对";
+export type Asked = "验收" | "关闭" | "接手" | "核对" | "去用一次";
+
 /**
- * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for. Null: the
- * record does not show it, and then no word is put there.
+ * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for; of one
+ * handed over that is for them now it says it is real use. Null: the record does not show it, and then no word is put there.
  */
-export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff">, me: string): Asked | null {
+export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff" | "completion">, me: string,
+  standing: Pick<GoalMapTask, "place" | "forYou"> | null = null): Asked | null {
+  const plan = detail.completion?.liveUse?.plan;
+  // Where to use it is not said here: a small row has no room, and the place would push the Task's name out of it. Its page says it.
+  if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? "去用一次" : null;
   const delivery = detail.deliveries?.at(-1);
   if (delivery && delivery.taskRevisionId === detail.revision.id) {
     const seen = (detail.observations ?? []).filter(item => item.deliveryId === delivery.id && item.observer === detail.proposal?.consumer)

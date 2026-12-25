@@ -7,6 +7,7 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import { shortDay, type Zone } from "../../../shared/day";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -147,8 +148,31 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
 
 /** `name`: how to call an identity or a role. `waiting`: what has to happen before it can be tried, or null. */
+/**
+ * What a press on 好用 or 不好用 records, or what is still to be written. A person who says it served need say no more: the record says they
+ * pressed, and nothing is made up about what they saw. What did not serve has to be said, for whoever is to change it; and an agent says what
+ * it saw, as the service asks of it.
+ */
+const pressedGood = "没写字，按了‘好用’";
+export function recordOf(result: "good" | "bad", typed: string, human: boolean, unserved = false): { words: string } | { missing: string } {
+  const words = typed.trim();
+  // Written under 哪里不对, the words are a complaint: they are never recorded as what served.
+  if (words && unserved && result === "good") return { missing: "框里写的是哪里不对，清掉再按“好用”" };
+  if (words) return { words };
+  if (result === "bad") return { missing: "写一句哪里不对，再按" };
+  return human ? { words: pressedGood } : { missing: "写一句你看到了什么，再按" };
+}
+/** Of words on their way or come back: those the person wrote. What stood in for them never goes into their box. */
+export const ownWords = (words: string): string => words === pressedGood ? "" : words;
+
+/** Real use the person agreed to: until the service says its day has come they are told the day and the place, not that it waits for them. */
+export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pick<GoalMapTask, "forYou"> | null, zone?: Zone): string {
+  if (!plan.where) return "等你用";
+  return standing?.forYou || !plan.dueAt ? `到${plan.where}用一次` : `约了 ${shortDay(plan.dueAt, zone)} 去${plan.where}用一次`;
+}
+
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null, zone?: Zone): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
@@ -188,8 +212,14 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     const records = (completion?.liveUse?.records ?? []).filter(record => !delivery || record.deliveryId === delivery.id);
     const good = records.filter(record => record.result === "good").at(-1), bad = records.some(record => record.result === "bad");
     const plan = completion?.liveUse?.plan ?? null;
-    if (standing ? standing.place === "used" : good && !bad) add("真用过", "done", "", "idle", good?.usedAt ?? null);
-    else if (completion?.handedOver) add("真用过", "now", plan ? plan.by === me ? "等你用" : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me ? "yours" : "working", completion.handedOver.handedOverAt);
+    if (standing?.place === "used") add("真用过", "done", "", "idle", good?.usedAt ?? null);
+    // Handed over or recorded on the Task, and the map not read: neither that it was used nor whom it waits for is guessed.
+    else if (!standing && (completion?.handedOver || good)) add("真用过", "ahead", "还没读到");
+    else if (completion?.handedOver) {
+      // It waits for the person only once its day has come: until then it is shown as anybody else's turn is, with no time it has waited.
+      const early = plan?.by === me && !!plan.dueAt && !standing?.forYou;
+      add("真用过", "now", plan ? plan.by === me ? tryWords(plan, standing, zone) : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me && !early ? "yours" : "working", early ? null : completion.handedOver.handedOverAt);
+    }
     else add("真用过", "ahead", bad ? "上次不好用" : plan ? plan.by === me ? "你" : name(plan.by) : "");
   }
   // Waiting for somebody, as the list says it: the step it is at says for whom.
