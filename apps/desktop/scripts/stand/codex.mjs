@@ -172,12 +172,15 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
 }
 
+/** What a thread was told besides the user's words, as Codex takes it from the config: one line per thread/start and thread/resume. */
+const told = (method, threadId, config) => appendFileSync(join(state, "told.jsonl"), `${JSON.stringify({ method, threadId, cwd: threads.get(threadId)?.cwd ?? null,
+  developerInstructions: config?.developer_instructions ?? null })}\n`);
 const known = (threadId, missing) => { const thread = threads.get(threadId); if (!thread) throw { code: -32600, message: missing }; return thread; };
 
 const methods = {
   "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
-  "thread/start": ({ cwd, model }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); return settings(threads.get(id)); },
-  "thread/resume": ({ threadId }) => settings(known(threadId, `no rollout found for thread id ${threadId}`)),
+  "thread/start": ({ cwd, model, config }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); told("thread/start", id, config); return settings(threads.get(id)); },
+  "thread/resume": ({ threadId, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); told("thread/resume", threadId, config); return settings(thread); },
   "thread/read": ({ threadId }) => ({ thread: shown(known(threadId, `thread not loaded: ${threadId}`)) }),
   "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
   "thread/items/list": ({ threadId, turnId, ...where }) => {
