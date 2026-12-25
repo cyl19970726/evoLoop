@@ -102,15 +102,20 @@ export function commit(label, change, how = {}) {
   if (done.length > 300) done = done.slice(-300);
   undone = [];
   const texts = wasIn(steps);
-  for (const step of steps) {
-    set(step.key, step.after);
-    const since = step.key.startsWith("file:") && gaveWay.get(step.key.slice(5))?.since, last = since && since.at(-1);
-    if (since && typeof step.before === "string" && typeof step.after === "string") if (last && last[1] === step.before) last[1] = step.after; else since.push([step.before, step.after]);
-  }
+  for (const step of steps) put(step.key, step.after);
   const turned = turnPage();
   told(steps, how.drawn, texts);
   if (turned) emit("page");
   return true;
+}
+/** Set by the person. What they write on a board where something of theirs is still on offer is kept as one change, from without to with it. @param {string} key @param {any} value */
+function put(key, value) {
+  const path = key.startsWith("file:") ? key.slice(5) : "", since = gaveWay.get(path)?.since, was = S.files.get(path)?.text;
+  set(key, value);
+  if (!since || typeof was !== "string" || typeof value !== "string") return;
+  const last = since.at(-1), without = !last ? was : last[1] === was ? last[0] : merge(last[1], last[0], was);
+  if (last && without !== null) since.pop();
+  if ((without ?? was) !== value) since.push([without ?? was, value]);
 }
 /** The texts as they are before these steps. @param {Step[]} steps */
 const wasIn = steps => new Map(steps.flatMap(({ key }) => { const text = key.startsWith("file:") ? S.files.get(key.slice(5))?.text : undefined; return text === undefined ? [] : [/** @type {[string, string]} */ ([key.slice(5), text])]; }));
@@ -130,8 +135,8 @@ function back(/** @type {typeof done} */ from, /** @type {typeof done} */ to, /*
   const free = one.steps.filter(step => !stuck.includes(step) && !stays.has(boardOf(step))), joined = /** @type {Step[]} */ ([]);
   for (const step of stuck) { const now = got(step.key), after = rejoin(step.key, step[other], step[side], now); if (after !== null) joined.push({ key: step.key, before: now, after }); }
   const texts = wasIn([...free, ...joined]), pages = copy(S.index.pages);
-  for (const step of free) set(step.key, step[side]);
-  for (const step of joined) set(step.key, step.after);
+  for (const step of free) put(step.key, step[side]);
+  for (const step of joined) put(step.key, step.after);
   if (free.length + joined.length) to.push(one);
   // A page goes only when nothing is left on it: what stays keeps its page.
   const kept = pages.filter((/** @type {any} */ page) => !S.index.pages.some(now => now.id === page.id) && [...Object.values(S.index.boards), ...Object.values(S.index.notes)].some(item => item.page === page.id));

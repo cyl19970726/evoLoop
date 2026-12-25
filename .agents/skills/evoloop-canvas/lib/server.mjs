@@ -31,7 +31,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   /** @type {Set<import("node:http").ServerResponse>} */
   const open = new Set();
   let used = Date.now(), last = await folder.read(), origin = "";
-  /** What pages wrote since `last` was read. @type {{ files: Map<string, string>, index: string | null }} */
+  /** What pages wrote since `last` was read. A text by its hash, null for a board taken away. @type {{ files: Map<string, string | null>, index: string | null }} */
   const saved = { files: new Map(), index: null };
   const studio = new Studio(folder, () => origin, pass);
   const tell = (/** @type {string} */ kind, /** @type {unknown} */ data) => { for (const answer of open) answer.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`); };
@@ -44,7 +44,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       for (const [path, file] of Object.entries(now.files)) if (last.files[path]?.hash !== file.hash) files[path] = file;
       for (const path of Object.keys(last.files)) if (!now.files[path]) files[path] = null;
       // Written by a page and undone by someone else before it was looked at: nothing seems to have changed, but the page thinks it stands.
-      for (const [path, wrote] of saved.files) if (now.files[path]?.hash !== wrote) files[path] = now.files[path] ?? null;
+      for (const [path, wrote] of saved.files) if ((now.files[path]?.hash ?? null) !== wrote) files[path] = now.files[path] ?? null;
       const moved = now.indexHash !== last.indexHash || saved.index !== null && saved.index !== now.indexHash || Object.values(files).some(file => file === null) || Object.keys(files).some(path => !last.files[path]) || now.broken !== last.broken;
       last = now; saved.files.clear(); saved.index = null;
       if (moved || Object.keys(files).length) tell("files", { seq: folder.saves, files, ...moved ? { index: now.index, indexHash: now.indexHash } : {}, trouble: now.trouble, broken: now.broken });
@@ -55,7 +55,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
   const writes = {
-    "/api/save": async body => { const said = await folder.save(body); for (const [path, wrote] of Object.entries(said.hashes)) if (wrote) saved.files.set(path, wrote); if (body.index && said.indexHash) saved.index = said.indexHash; return said; },
+    "/api/save": async body => { const said = await folder.save(body); for (const [path, wrote] of Object.entries(said.hashes)) saved.files.set(path, wrote); if (body.index && said.indexHash) saved.index = said.indexHash; return said; },
     "/api/say": body => folder.say(body, "使用者"),
     "/api/reply": body => folder.reply(Number(body.id), String(body.text ?? ""), "使用者"),
     "/api/settle": body => folder.settle(Number(body.id), body.state === "done" ? "done" : "open"),

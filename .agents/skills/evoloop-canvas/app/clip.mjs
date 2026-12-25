@@ -14,6 +14,8 @@ const MARK = "evoloop-canvas-1 ";
 /** The look of an element, kept to be put on another. @type {Record<string, string> | null} */
 let look = null;
 /** @type {string} */ let kept = "";
+/** It did not get to the clipboard: until something may have been copied elsewhere, this is what ⌘V means. */ let onlyHere = false;
+addEventListener("blur", () => setTimeout(() => { if (!document.hasFocus()) onlyHere = false; }));
 
 /** What is chosen, as one text that this page and another canvas can read back. */
 function packed() {
@@ -29,7 +31,7 @@ const plain = (/** @type {string} */ said) => { const data = JSON.parse(said); r
 export function copy(event, cut) {
   const said = packed();
   if (!said || !event.clipboardData) return;
-  event.preventDefault(); kept = said;
+  event.preventDefault(); kept = said; onlyHere = false;
   event.clipboardData.setData("text/plain", plain(said));
   event.clipboardData.setData("text/html", `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->`);
   if (cut) removeChosen();
@@ -39,7 +41,8 @@ export async function copyNow(cut = false) {
   const said = packed();
   if (!said) return;
   kept = said;
-  if (!await toClipboard({ "text/plain": plain(said), "text/html": `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->` })) toast("这里只能贴回这张画布，带不出去");
+  onlyHere = !await toClipboard({ "text/plain": plain(said), "text/html": `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->` });
+  if (onlyHere) toast("这里只能贴回这张画布，带不出去");
   if (cut) removeChosen();
 }
 /** What was copied takes the place of the one thing chosen. */
@@ -69,6 +72,7 @@ export async function paste(event) {
   const data = event.clipboardData;
   if (!data) return;
   event.preventDefault();
+  if (onlyHere && kept) return arrive(JSON.parse(kept), middle());
   const files = [...data.files], html = data.getData("text/html"), text = data.getData("text/plain");
   await put(files, html, text, null);
 }

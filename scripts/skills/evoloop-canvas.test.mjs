@@ -218,18 +218,18 @@ test("only this page may write: other sites and other names for this machine get
 
 test("what a page wrote and someone undid in the same moment is told to the page", { timeout: 20_000 }, async () => {
   const dir = await fresh(), was = board(), heard = [];
-  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), was);
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), was); await writeFile(join(dir, "c.dc.html"), was);
   const made = await serve(new Folder(dir)), { port, origin } = new URL(made.url), stop = new AbortController();
   try {
     const lines = (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream());
     const hears = (async () => { let text = ""; for await (const more of lines) { text += more; const ends = text.split("\n\n"); text = ends.pop(); for (const one of ends) if (one.startsWith("event: files")) heard.push(JSON.parse(one.slice(one.indexOf("data: ") + 6)).files); } })().catch(() => undefined);
     const { files } = await (await fetch(`${origin}/api/state`)).json(), wrote = was.replace("</", "！</");
-    const said = await (await fetch(`${origin}/api/save`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ files: [{ path: "a.dc.html", text: wrote, base: files["a.dc.html"].hash, from: was }, { path: "b.dc.html", text: was, base: null }] }) })).json();
+    const said = await (await fetch(`${origin}/api/save`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ files: [{ path: "a.dc.html", text: wrote, base: files["a.dc.html"].hash, from: was }, { path: "b.dc.html", text: was, base: null }, { path: "c.dc.html", text: null, base: files["c.dc.html"].hash }] }) })).json();
     assert.equal(said.ok, true, JSON.stringify(said));
-    await writeFile(join(dir, "a.dc.html"), was); await rm(join(dir, "b.dc.html"));
+    await writeFile(join(dir, "a.dc.html"), was); await rm(join(dir, "b.dc.html")); await writeFile(join(dir, "c.dc.html"), was);
     const last = path => heard.filter(all => path in all).at(-1)?.[path];
-    for (let i = 0; i < 100 && !(last("b.dc.html") === null && last("a.dc.html")?.text === was); i++) await new Promise(done => setTimeout(done, 50));
-    assert.equal(last("b.dc.html"), null, "the board that is gone"); assert.equal(last("a.dc.html")?.text, was, "the text that is as before");
+    for (let i = 0; i < 100 && !(last("b.dc.html") === null && last("a.dc.html")?.text === was && last("c.dc.html")?.text === was); i++) await new Promise(done => setTimeout(done, 50));
+    assert.equal(last("b.dc.html"), null, "the board that is gone"); assert.equal(last("a.dc.html")?.text, was, "the text that is as before"); assert.equal(last("c.dc.html")?.text, was, "the board that is back");
     stop.abort(); await hears;
   } finally { await made.close(); }
 });
