@@ -155,7 +155,8 @@ const integrationSchema = z.strictObject({
       "Observed replies require unique conversations and bindings").optional(),
   }).optional(),
   /**
-   * Alerts that leave the workbench (Task 5da8b6d9): a provider pause opened or lifted, and a stall (no new Run for `stallMinutes` while work waits).
+   * Alerts that leave the workbench (Task 5da8b6d9): a provider pause opened or lifted, a Session that a spent model quota keeps blocked (for the
+   * operations on-call), and a stall (no new Run for `stallMinutes` while work waits).
    * One general outlet; which channel a person reads is chosen here, in private configuration: `webhook` POSTs the alert as JSON to the URL (headers may carry
    * a credential), `command` runs the executable with the alert as JSON on its standard input (no shell, an empty environment apart from PATH).
    */
