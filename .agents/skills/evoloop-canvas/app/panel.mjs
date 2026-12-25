@@ -200,7 +200,7 @@ function noteLook(/** @type {string} */ id) {
     line || kind === "section" ? field("颜色", dots("color", 0)) : null,
     kind === "section" ? field("名字", words(note.name ?? "", "名字", value => put({ name: value }))) : null,
     line ? field("粗细", number(note.weight ?? 3, "粗细", n("weight", 1), { min: 1 })) : null,
-    kind === "image" ? [field("说明", words(note.alt ?? "", "这张图是什么", value => put({ alt: value }))), field("", h("button.tb.edge", { type: "button", onclick: () => void crop({ note: id }) }, "裁"), h("button.tb.edge", { type: "button", onclick: () => emit("replace-picture") }, "换一张"))] : null,
+    kind === "image" || kind === "video" ? [field("说明", words(note.alt ?? "", kind === "video" ? "这段片子是什么" : "这张图是什么", value => put({ alt: value }))), field("", h("button.tb.edge", { type: "button", onclick: () => void crop({ note: id }) }, "裁"), h("button.tb.edge", { type: "button", onclick: () => emit("replace-picture") }, "换一张"))] : null,
     kind === "link" ? [field("地址", words(note.href ?? "", "地址", value => put({ href: value.trim() }))), field("名字", words(note.title ?? "", "名字", value => put({ title: value })))] : null,
     two("位置", number(note.x, "横", n("x"), { sign: "横" }), number(note.y, "竖", n("y"), { sign: "竖" })),
     kind === "title1" ? null : two("大小", number(Math.round(area.w), "宽", n("w", 1), { min: 1, sign: "宽" }), kind === "sticky" ? null : number(Math.round(area.h), "高", n("h", 1), { min: 1, sign: "高" })),

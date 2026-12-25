@@ -1,6 +1,6 @@
 // Copy, paste and drop: boards, notes and elements among canvases, pictures and files from anywhere, cells of a spreadsheet, and copies made for elsewhere.
 import { blankBoard, boardsOn, bounds, freeSpot, isBoard } from "/lib/format.mjs";
-import { insert, outer, parse } from "/lib/source.mjs";
+import { insert, outer, parse, replace } from "/lib/source.mjs";
 import { S, commit, flush, pageId, select } from "./store.mjs";
 import { stageBox, toWorld } from "./camera.mjs";
 import { elOf, owner } from "./frames.mjs";
@@ -45,6 +45,16 @@ export async function copyNow(cut = false) {
 async function write(/** @type {Record<string, string | Blob>} */ what) {
   try { await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(what).map(([type, value]) => [type, value instanceof Blob ? value : new Blob([value], { type })])))]); return true; }
   catch { if (typeof what["text/plain"] === "string") try { await navigator.clipboard.writeText(what["text/plain"]); return true; } catch { /* said below */ } toast("浏览器不让写剪贴板"); return false; }
+}
+/** What was copied takes the place of the one thing chosen. */
+const keptPieces = () => { const data = kept ? JSON.parse(kept) : null; return data?.kind === "els" ? /** @type {string[]} */ (data.html) : null; };
+export const canSwap = () => !!S.sel.board && S.sel.els.length === 1 && !!keptPieces();
+export function swap() {
+  const { board, els } = S.sel, pieces = keptPieces();
+  if (!board || els.length !== 1 || !pieces) return;
+  const { file, id } = owner(board, els[0]);
+  commit("换成复制的", { files: { [file]: replace(textOf(file), id, pieces.join("\n")) } });
+  select({ board, els });
 }
 /** @param {ClipboardEvent} event */
 export async function paste(event) {
@@ -125,7 +135,7 @@ export async function dropFiles(files, at, into = false) {
       const { board, els } = S.sel, picked = into && board && els.length === 1 ? elOf(board, els[0]) : null;
       if (picked && picked.localName === "img") { attribute("src", relative(board ?? "", path)); continue; }
       const one = into && S.sel.notes.size === 1 ? [...S.sel.notes][0] : null;
-      if (one && S.index.notes[one]?.kind === "image") { commit("换图", { index: draft => { draft.notes[one].src = path; } }); continue; }
+      if (one && ["image", "video"].includes(S.index.notes[one]?.kind ?? "")) { commit("换图", { index: draft => { draft.notes[one].src = path; draft.notes[one].kind = video ? "video" : "image"; } }); continue; }
       const on = boardAt(x, at.y), most = on ? S.index.boards[on].w * 0.6 : 960, k = Math.min(1, most / size.w), w = Math.round(size.w * k), h = Math.round(size.h * k);
       if (on && !video) addToBoard(on, `<img src="${relative(on, path)}" alt="" style="position: absolute; left: ${Math.round(x - S.index.boards[on].x)}px; top: ${Math.round(at.y - S.index.boards[on].y)}px; width: ${w}px; height: ${h}px">`);
       else addNote({ kind: video ? "video" : "image", src: path, name: file.name, x, y: at.y, w, h });

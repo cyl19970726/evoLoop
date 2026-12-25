@@ -2,7 +2,7 @@
 import { S, commit, emit, select } from "./store.mjs";
 import { stageBox, toStage } from "./camera.mjs";
 import { boxOf, elOf } from "./frames.mjs";
-import { areaOf } from "./notes.mjs";
+import { areaOf, noteEl } from "./notes.mjs";
 import { style } from "./edit.mjs";
 import { net } from "./net.mjs";
 import { h, icon } from "./ui.mjs";
@@ -11,12 +11,19 @@ import { h, icon } from "./ui.mjs";
 export const cropping = () => !!finish;
 export const endCrop = (keep = true) => { const end = finish; finish = null; end?.(keep); };
 
+/** What a film shows right now, as a picture to cut on. @param {Element | null | undefined} film */
+function still(film) {
+  const sheet = document.createElement("canvas");
+  if (!film || film.localName !== "video") return "";
+  const video = /** @type {HTMLVideoElement} */ (film); sheet.width = video.videoWidth; sheet.height = video.videoHeight; sheet.getContext("2d")?.drawImage(video, 0, 0);
+  return sheet.width ? sheet.toDataURL("image/jpeg", 0.85) : "";
+}
 /** @param {{ board?: string, mark?: string, note?: string }} what */
 export async function crop(what) {
   endCrop();
   const el = what.board && what.mark ? /** @type {HTMLImageElement | null} */ (elOf(what.board, what.mark)) : null, note = what.note ? S.index.notes[what.note] : null;
-  if (!el && note?.kind !== "image") return false;
-  const src = el ? el.currentSrc || el.src : `${net.files("")}${note?.src}`, look = el ? getComputedStyle(el) : null, said = String(el ? look?.getPropertyValue("object-view-box") : note?.css?.objectViewBox ?? note?.css?.["object-view-box"] ?? "");
+  if (!el && note?.kind !== "image" && note?.kind !== "video") return false;
+  const src = el && el.localName !== "video" ? el.currentSrc || el.src : note?.kind === "image" ? `${net.files("")}${note.src}` : still(el ?? noteEl(what.note ?? "")?.querySelector("video")), look = el ? getComputedStyle(el) : null, said = String(el ? look?.getPropertyValue("object-view-box") : note?.css?.objectViewBox ?? note?.css?.["object-view-box"] ?? "");
   const whole = new Image(); whole.src = src; try { await whole.decode(); } catch { return false; }
   const area = el && what.board ? boxOf(what.board, el) : areaOf(what.note ?? ""), inset = /inset\(([^)]*)\)/.exec(said)?.[1].split(/\s+/).map(n => parseFloat(n) / 100), [t = 0, r = t, b = t, l = r] = inset ?? [];
   // The part shown now, in parts of the whole picture.

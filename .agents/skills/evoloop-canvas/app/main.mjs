@@ -12,7 +12,7 @@ import { sayAt, sayChosen, saying, showThread, shut, startComments } from "./com
 import { closePanel, isOpen, openPanel, openTab, startPanel, togglePanel } from "./panel.mjs";
 import { isPlaying, leave, play, runHere } from "./play.mjs";
 import { closeFind, finding, openFind } from "./find.mjs";
-import { canLook, copy, copyAs, copyLook, copyNow, dropFiles, paste, pasteLook, pasteNow, save } from "./clip.mjs";
+import { canLook, canSwap, copy, copyAs, copyLook, copyNow, dropFiles, paste, pasteLook, pasteNow, save, swap } from "./clip.mjs";
 import { keep } from "./compare.mjs";
 import { crop, cropping, endCrop } from "./crop.mjs";
 import { net } from "./net.mjs";
@@ -92,7 +92,7 @@ function chosenMenu(/** @type {MouseEvent} */ event) {
   if (nothing()) return void menu(at, [{ label: "贴上", keys: "⌘V", run: () => void pasteNow() }, { label: "说一句", icon: "say", run: () => { const spot = stage.getBoundingClientRect(); sayAt({ x: (at.x - spot.left - S.cam.x) / S.cam.z, y: (at.y - spot.top - S.cam.y) / S.cam.z }); } }, { line: true }, { label: "看全", keys: "⇧1", run: () => fitAll() }, { label: "排整齐", icon: "grid", run: tidyUp }, { label: "复制这一页的地址", icon: "link", run: () => void address({ page: pageId() }) }]);
   menu(at, [
     { label: "说一句", icon: "say", keys: "⌥⌘M", run: () => sayChosen() }, { line: true },
-    { label: "复制", icon: "copy", keys: "⌘C", run: () => void copyNow() }, { label: "剪下", keys: "⌘X", run: () => void copyNow(true) }, { label: "贴上", keys: "⌘V", run: () => void pasteNow() }, { label: "再来一份", keys: "⌘D", run: () => duplicate() },
+    { label: "复制", icon: "copy", keys: "⌘C", run: () => void copyNow() }, { label: "剪下", keys: "⌘X", run: () => void copyNow(true) }, { label: "贴上", keys: "⌘V", run: () => void pasteNow() }, canSwap() && { label: "换成复制的", run: swap }, { label: "再来一份", keys: "⌘D", run: () => duplicate() },
     { label: "复制成", sub: [{ label: "图片", run: () => void copyAs("png") }, { label: "SVG", run: () => void copyAs("svg") }, { label: "HTML", run: () => void copyAs("html") }] },
     !boards.length && { label: "复制样子", keys: "⌥⌘C", run: copyLook }, !boards.length && canLook() && { label: "贴样子", keys: "⌥⌘V", run: pasteLook },
     { line: true },
@@ -202,7 +202,7 @@ stage.addEventListener("drop", event => { event.preventDefault(); const files = 
 
 whenPressed({ play: file => { runHere(file); }, open: file => void play(file, { still: true }), take: (at, file) => menu(at, [...saveItems([file]), { line: true }, { label: "这一页全部", sub: saveItems(shownBoards()) }, S.sel.boards.size > 1 && { label: `选中的 ${S.sel.boards.size} 块`, sub: saveItems([...S.sel.boards]) }, { label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }]), pin: id => showThread(id) });
 whenPointed({ say: at => { sayAt(at); setTool("select"); }, menu: chosenMenu, tool: (tool, shape) => setTool(tool, shape), picture: at => { void crop(at).then(done => { if (!done) replacePicture(at); }); return true; } });
-function replacePicture(/** @type {any} */ _at) { const pick = h("input", { type: "file", accept: "image/*" }); pick.addEventListener("change", () => { const file = pick.files?.[0]; if (file) void dropFiles([file], { x: 0, y: 0 }, true); }); pick.click(); return true; }
+function replacePicture(/** @type {any} */ _at) { const pick = h("input", { type: "file", accept: "image/*,video/*" }); pick.addEventListener("change", () => { const file = pick.files?.[0]; if (file) void dropFiles([file], { x: 0, y: 0 }, true); }); pick.click(); return true; }
 on("replace-picture", () => replacePicture(null));
 on("say-words", ({ words }) => { const said = words || markedWords(); stopWriting(); sayChosen(said); });
 on("name-section", (/** @type {string} */ id) => nameSection(id));

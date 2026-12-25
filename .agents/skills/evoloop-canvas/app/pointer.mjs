@@ -452,10 +452,13 @@ function smooth(points) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-let last = 0;
+let last = 0, later = 0;
 function move(/** @type {PointerEvent} */ event) {
   pointerAt.x = event.clientX; pointerAt.y = event.clientY;
-  if (pressed || S.writing || event.buttons || performance.now() - last < 24) return;
+  clearTimeout(later);
+  if (pressed || S.writing || event.buttons) return;
+  // Not on every move, but always on the last one.
+  if (performance.now() - last < 24) { later = window.setTimeout(() => move(event), 24); return; }
   last = performance.now();
   const target = /** @type {HTMLElement} */ (event.target), name = target.closest?.(".name");
   if (target.closest?.(".say, .pin")) return setHover(null);
@@ -473,11 +476,11 @@ function twice(/** @type {MouseEvent} */ event) {
   if (section instanceof HTMLElement) return void emit("name-section", section.dataset.section);
   // Through every group, to the very thing.
   const at = under(event.clientX, event.clientY, true);
-  if (at.note) return void (writeNote(at.note) || S.index.notes[at.note].kind === "image" && acts.picture({ note: at.note }) || S.index.notes[at.note].kind === "link" && emit("open-link", S.index.notes[at.note].href));
+  if (at.note) return void (writeNote(at.note) || ["image", "video"].includes(S.index.notes[at.note].kind ?? "") && acts.picture({ note: at.note }) || S.index.notes[at.note].kind === "link" && emit("open-link", S.index.notes[at.note].href));
   if (!at.file) return at.section ? fit(areaOf(at.section)) : undefined;
   const board = S.index.boards[at.file];
   if (at.el) {
-    if (at.el.localName === "img" || at.el.hasAttribute("data-picture-slot")) return acts.picture({ board: at.file, mark: markOf(at.el) });
+    if (at.el.localName === "img" || at.el.localName === "video" || at.el.hasAttribute("data-picture-slot")) return acts.picture({ board: at.file, mark: markOf(at.el) });
     if (holder(at.el) || !at.el.children.length) return void writeEl(at.file, markOf(at.el), { x: at.x - board.x, y: at.y - board.y });
     if (at.el.closest("[data-group]")) return select({ board: at.file, els: [markOf(at.el)] });
   }
