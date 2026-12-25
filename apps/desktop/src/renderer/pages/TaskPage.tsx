@@ -236,7 +236,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     if (seen) setReplaced((delivery.submittedByActorId ?? delivery.actorId) !== me);
     setSeen(delivery.id);
   }
-  // Asked for: all of it at once, from the top, on the side the person had turned to. That another delivery is there now is then no news.
+  // Asked for: all of it at once, from the top, on the side the person had turned to. Where the head said another delivery is there, it is not
+  // said again.
   const columns = useRef<HTMLDivElement>(null);
   const [turned, setTurned] = useState(0), toTop = useRef(false);
   // The columns cannot be put back to their top while they are out of sight: then as soon as they are back.
@@ -247,7 +248,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   }, [turned, full]);
   const takeNew = () => {
     still.take(); toTop.current = true; setTurned(count => count + 1);
-    setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false);
+    if (holding && still.redelivered) { setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false); }
   };
   const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
   const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;

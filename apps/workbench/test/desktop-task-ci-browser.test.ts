@@ -957,6 +957,9 @@ test("the Task page: what the person pressed there changes it without a word, wh
     const back = [saw("failed")];
     await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: back, completion: toUse([], null) })));
     await gone(page, "请你看");
+    // The work is being done again: a hand left on the page would still hold the step, as it does wherever nothing waits for the person.
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(2_600);
     await push(page, resource, read(detail({ task: state, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(9) }], observations: back, completion: toUse([], null) })));
     await replaced(page).waitFor({ timeout: 5_000 });
     await noNotice(page);
