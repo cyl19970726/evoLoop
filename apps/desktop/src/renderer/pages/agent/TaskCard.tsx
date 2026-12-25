@@ -7,6 +7,7 @@ import type { TaskPlace } from "../../../shared/goal-map";
 import { mark } from "../goals/look";
 import "../goals/goals.css";
 import { taskFacts, type TaskStep } from "../task";
+import { standingOf } from "../task/model";
 import { useChatActions } from "./context";
 import type { Row } from "./rows";
 
@@ -22,7 +23,8 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
   const { memberOfRole, openMember, openTask, agentId } = useChatActions();
   const { data } = useResource("task", row.taskId), map = useResource("goalMap").data;
   if (!data) return null;
-  const facts = taskFacts(data, map?.tasks.find(item => item.id === data.task.id) ?? null), member = memberOfRole(data.task.owner);
+  // A map from before the Task's latest record says nothing of where it stands now, as on its page.
+  const facts = taskFacts(data, standingOf(map, data)), member = memberOfRole(data.task.owner);
   const owner = member?.name ?? (uuid.test(data.task.owner) ? null : data.task.owner);
   const request = data.completion?.pullRequest, open = openTask(row.taskId);
   return (

@@ -276,7 +276,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
-          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
+          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>

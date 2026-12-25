@@ -247,24 +247,33 @@ test("answered, and gone to the other project before it is done", async t => {
 /** A Task handed over that the person is to use, the day not yet come when it was read. */
 const agreed = (from: FakeService, useDueAt: string): GoalMapTask => ({ ...from.goalMap!.tasks[0]!, id: uuid(704), place: "handed_over", forYou: false, closed: false, useDueAt });
 
+/** No silence long enough to connect again within a test: whatever is read again was asked for by the client itself. */
+const quiet = () => ({ tuning: { ...tuned(5).tuning, link: { firstWaitMs: 20, silenceMs: 600_000 }, overAgainMs: 150 } });
+
 test("the day agreed for real use comes with nothing else happening: the map is read again then, and the Task counted", async t => {
-  const from = await waits(t), soon = Date.now() + 1500;
-  const task = agreed(from, new Date(soon).toISOString()), before = from.goalMap!.tasks;
+  const from = await waits(t), app = client(t, tempDir(t), testCipher, quiet()), seen = seeApp(app), spaceId = await signedIn(app, from);
+  await seen.until(item => item.waiting[spaceId] === all);
+  await pause(300);
+  // Agreed while the client is open: only the map is read again for it, and nothing after that says the day has come.
+  const soon = Date.now() + 1500, before = from.goalMap!.tasks, task = agreed(from, new Date(soon).toISOString());
   from.goalMap = { ...from.goalMap!, asOf: new Date().toISOString(), tasks: [...before, task] };
-  const app = client(t, tempDir(t), testCipher, tuned(5)), seen = seeApp(app), spaceId = await signedIn(app, from);
-  await seen.until(item => item.waiting[spaceId] === all, "not its day yet");
-  // What the service says once it is.
+  from.emit({ kind: "object.changed", objectType: "goal", objectId: uuid(6000), revision: 2, seatId: null, sessionId: null } as never);
+  await pause(300);
+  const read = maps(from, projectId);
   from.goalMap = { ...from.goalMap, asOf: new Date(soon + 1).toISOString(), tasks: [...before, { ...task, forYou: true }] };
   await seen.until(item => item.waiting[spaceId] === all + 1, "its day has come");
   assert.ok(Date.now() >= soon, "read at the day, not before");
+  assert.equal(maps(from, projectId), read + 1, "once");
 });
 
-test("a service whose clock is behind is not asked again and again for a day it has not reached", async t => {
+test("a service whose clock is behind is asked again in a while for a day it has not reached, not without end", async t => {
   const from = await waits(t), due = new Date(Date.now() - 1000).toISOString();
   from.goalMap = { ...from.goalMap!, asOf: new Date(Date.now() - 3_600_000).toISOString(), tasks: [...from.goalMap!.tasks, agreed(from, due)] };
-  const app = client(t, tempDir(t), testCipher, tuned(5)), seen = seeApp(app), spaceId = await signedIn(app, from);
+  const app = client(t, tempDir(t), testCipher, quiet()), seen = seeApp(app), spaceId = await signedIn(app, from);
   await seen.until(item => item.waiting[spaceId] === all);
-  await pause(500);
-  assert.ok(maps(from, projectId) <= 3, `asked ${maps(from, projectId)} times`);
+  const first = maps(from, projectId);
+  await pause(700);
+  const more = maps(from, projectId) - first;
+  assert.ok(more >= 2 && more <= 6, `asked ${more} more times`);
   assert.equal(seen.last!.waiting[spaceId], all, "and the number stays meanwhile");
 });

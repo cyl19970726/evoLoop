@@ -7,7 +7,8 @@ import type { TeamMember } from "../../../shared/team";
 import { stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import { placeOf } from "../goals/look";
-import type { GoalMapTask } from "../../../shared/goal-map";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import { standingOf } from "../task/model";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
 
@@ -33,16 +34,16 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, standingOfTask, others, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
+export function Doing({ tasks, details, map, others, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean;
-  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; standingOfTask: (taskId: string) => GoalMapTask | null; /** Agents at work on no Task listed here. */ others: TeamMember[];
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[];
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
       {tasks.map(task => {
         const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
-        const facts = detail ? taskFacts(detail, standingOfTask(task.id)) : null;
+        const facts = detail ? taskFacts(detail, standingOf(map, detail)) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
         // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.

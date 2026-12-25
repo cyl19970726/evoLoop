@@ -413,17 +413,11 @@ export class Space {
     if (!own) return null;
     return this.running.has(sessionId) && (own.activity === "idle" || own.activity === "starting") ? "working" : own.activity;
   }
-  /**
-   * A request with a time limit is over at that time, whatever the connection does; and the day agreed for real use comes with nothing said of
-   * it, so the map, which says whom it then waits for, is asked for again.
-   */
+  /** A request with a time limit is over at that time, whatever the connection does. */
   private count(): void {
     const decisions = this.held<DecisionsForMe>("decisions");
     if (this.expiry) clearTimeout(this.expiry);
     this.expiry = null;
-    if (this.day) clearTimeout(this.day);
-    this.day = null;
-    this.comes();
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
       if (left.items.length < decisions.items.length) {
@@ -448,14 +442,20 @@ export class Space {
     }
     this.tell();
   }
+  /**
+   * The day agreed for real use comes with nothing said of it, so the map, which says whom it then waits for, is asked for again. Looked at
+   * whenever what is counted changes, the map among it, and at the day itself.
+   */
   private comes(): void {
+    if (this.day) clearTimeout(this.day);
+    this.day = null;
     const map = this.held<GoalMap>("goalMap");
     // Those the map could not have counted yet: its own time was before their day.
     const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
     if (!Number.isFinite(due)) return;
     // At the day; and where the service's clock is behind this one and its map still from before it, once more in a while, not without end.
     const at = this.asked?.due === due ? this.asked.at + (this.deps.overAgainMs ?? 15_000) : due + 50, wait = at - Date.now();
-    if (wait > 0) { this.day = setTimeout(() => this.count(), Math.min(wait, 2 ** 31 - 1)); return; }
+    if (wait > 0) { this.day = setTimeout(() => this.comes(), Math.min(wait, 2 ** 31 - 1)); return; }
     this.asked = { due, at: Date.now() };
     this.touched(mapRef);
   }
@@ -468,6 +468,7 @@ export class Space {
   private reading<T>(ref: ResourceRef): Snapshot<T> | null { const item = this.open.get(keyOf(ref)); return item ? this.snapshot(item) as Snapshot<T> : null; }
   /** What waits for the person here: the decisions and questions, the Tasks, and the stops to end — the same as the number beside 今天. */
   private number(): void {
+    this.comes();
     const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
     if (!decisions) return;
     const map = this.reading<GoalMap>(mapRef);

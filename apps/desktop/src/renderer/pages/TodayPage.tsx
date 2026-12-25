@@ -115,8 +115,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // Those the person can set going wait for them; the others are only said to stand.
   const ready = stops.filter(stop => stop.member.chat && (stop.state === "ready" || releases.pin(stop.id))), standing = stops.filter(stop => !ready.includes(stop));
   // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
-  // Where a Task stands is the goal map's to say; one it has not said of is shown as not read.
-  const standingOfTask = (id: string) => mapRead.data?.tasks.find(item => item.id === id) ?? null;
+  // Where a Task stands is the goal map's to say; of one done today, a map that does not yet have it closed is from before.
+  const closedStanding = (id: string) => mapRead.data?.tasks.find(item => item.id === id && item.closed) ?? null;
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   const owners = new Set(underWay.map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
@@ -124,7 +124,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
   const holders = [...new Set(held.flatMap(task => members.filter(member => member.roleId === task.owner).map(member => member.name)))];
   const teamTrust = useTrust(teamRead);
-  const done = finished.map(task => ({ id: task.id, title: task.title, standing: standingOfTask(task.id) }));
+  const done = finished.map(task => ({ id: task.id, title: task.title, standing: closedStanding(task.id) }));
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.
   const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today);
@@ -211,7 +211,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} standingOfTask={standingOfTask} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} map={mapRead.data} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {closedMissed && <Section name="今天办完的"><Missed /></Section>}

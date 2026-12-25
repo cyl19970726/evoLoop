@@ -20,6 +20,13 @@ export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "vers
   return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
 }
 
+/**
+ * Whether the files tab offers it: with something to commit; while it was asked for, so that the button does not vanish under the press; or to
+ * ask again for one that was not made.
+ */
+export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, sent: boolean, again: boolean): boolean =>
+  !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || sent || again);
+
 export const pressedPr = (sessionId: string): number | undefined => pressedAt.get(sessionId);
 
 export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void] {
