@@ -8,6 +8,8 @@ import test from "node:test";
 import { at, crash, mine, ok, restart, rows, until } from "./own-session-harness.js";
 
 const alive = (pid: number) => { try { return !execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)]).toString().trim().startsWith("Z"); } catch { return false; } };
+/** An id is given to somebody else once its process is gone. With when it started, it is that very process or none. */
+const startOf = (pid: number) => { try { return execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)]).toString().trim(); } catch { return ""; } };
 
 let number = 0;
 for (const [restarted, again] of [["killed", crash], ["stopped as usual", restart]] as const)
@@ -19,7 +21,9 @@ for (const [restarted, again] of [["killed", crash], ["stopped as usual", restar
     await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "working");
     const [record] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]);
     const pid = Number(await until("the command runs", async () => existsSync(file) ? readFileSync(file, "utf8").trim() : "", value => !!value));
-    t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* gone, as it should be */ } });
+    const started = startOf(pid);
+    // By now it should be gone.
+    t.after(() => { if (started && startOf(pid) === started) try { process.kill(-pid, "SIGKILL"); } catch { /* it ended meanwhile */ } });
     await again();
     assert.ok(alive(pid), "the command goes on over the restart");
     await until(how, async () => {

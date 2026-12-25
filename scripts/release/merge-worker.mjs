@@ -2,6 +2,7 @@
 import { auditRequest, githubRequestId } from "./merge-attempt-log.mjs";
 import { reconcileUpdate } from "./merge-update-intent.mjs";
 import { notifyAwaitingReview } from "./architecture-review.mjs";
+import { askTheOwner } from "./ask-first.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -16,11 +17,11 @@ export function requiredCheckProblems(pr) {
   }
   return issues;
 }
-export function automationProblems(pr, result) {
+const notWorkedOut = "GitHub 还没算好能不能合";
+export function automationProblems(pr) {
   const issues = requiredCheckProblems(pr);
-  if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
-  if (!result.accepted) return issues;
-  if (result.accepted.observer !== "dev-check") issues.push("缺少 dev-check 对当前交付的 used");
+  if (pr.mergeStateStatus === "UNKNOWN") issues.push(notWorkedOut);
+  else if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
   return issues;
 }
 
@@ -168,35 +169,65 @@ export async function finishIntent(adapter, journal) {
   if (pr.state === "MERGED") return intent.number;
 }
 
-export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr }) {
-  await finishIntent(adapter, journal);
-  if (journal.intent) return { merged: false, waiting: journal.intent.number };
+/** What would become of the pull request, in the words a person compares with his own judgement. */
+function verdictWords(result) {
+  if (result.verdict === "allow") return ["会合", ""];
+  // Behind main is not something missing: it is updated and tried again before the merge.
+  const missing = result.reasons.filter(reason => reason !== result.ask?.reason && !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于")));
+  if (missing.length && missing.every(reason => reason === notWorkedOut)) return ["再看一次", missing[0]];
+  if (missing.length) return ["不会合", [...missing, ...result.ask ? [`这些齐了，还差所有者点头：${result.ask.facts.join("；")}`] : []].join("\n")];
+  if (!result.ask) return ["会合", "先把主线并进来，等检查再跑完"];
+  // Only what is still to be answered is a question; a 先不改, or an answer that cannot be read, is a no with its reason.
+  return ["unasked", "open"].includes(result.ask.state) ? ["会问你", result.ask.facts.join("\n") || result.ask.reason] : ["不会合", result.ask.reason];
+}
+
+/**
+ * One tick over the pull requests of Tasks that go by themselves; every other one is left alone: nothing written, sent or updated.
+ * Without `press` it only says what it would do: no merge, no update of a branch, no notice and no question.
+ */
+export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr, acceptors, owner, press = false }) {
+  if (press) {
+    await finishIntent(adapter, journal);
+    if (journal.intent) return { merged: false, waiting: journal.intent.number };
+  }
 
   const ids = adapter.taskIds();
-  const options = { automatic: true, updateBranch: true };
-  const ready = [];
+  const options = { automatic: true, updateBranch: true, acceptors, owner };
+  const ready = [], said = [], unread = [];
   for (const number of adapter.openNumbers().sort((a, b) => a - b)) {
     const args = { adapter, number, baseBranch, options, taskIds: ids };
     let checked;
     try {
       checked = await auditRequest(adapter, "check", number, observed => checkPr({...args, adapter:observed}));
     } catch (error) {
-      journal.publish(number, null, `PR #${number} 无法核对候选：${String(error.message).split("\n")[0]}`);
+      unread.push({ pr: number, why: String(error.message).split("\n")[0] });
       continue;
     }
     const { pr, result } = checked;
-    await notifyAwaitingReview(adapter, pr, result);
-    const taskId = result.accepted?.taskId ?? result.linkedTaskId ?? null;
-    const body = result.reasons.join("\n") || "条件已齐，等待串行合并。";
-    journal.publish(number, taskId, pr.headRefOid ? `PR #${number} · ${pr.headRefOid}\n\n${body}` : body);
-    if (result.verdict === "allow" || result.canUpdate) ready.push({args: {...args, previousReviewNotice: result.reviewNotice}, taskId});
+    // Whose it is cannot be told of one that could not be read, so nothing is written on it either.
+    if (result.unreadable || result.unknownTask) unread.push({ pr: number, why: result.unknownTask ?? result.reasons[0] });
+    if (!result.goesByItself) continue;
+    if (press) {
+      await notifyAwaitingReview(adapter, pr, result);
+      await askTheOwner(adapter, pr, result);
+    }
+    const taskId = result.accepted?.taskId ?? result.goesByItself;
+    // What was sent to GitHub and is not settled is said by whoever settles it, and not written over.
+    const held = !press && journal.intent?.number === number;
+    const [verdict, why] = held ? ["等对账", "上一次的请求还没对完，等 GitHub 确认"] : verdictWords(result);
+    const migrations = result.migrations?.length ? `带数据库改动：${result.migrations.join("、")}。合并还能撤，装上以后只能靠备份退。` : "";
+    if (!held) journal.publish(number, taskId, [`PR #${number} · ${pr.headRefOid}`, press ? result.reasons.join("\n") || "条件已齐，等待串行合并。"
+      : `这个${verdict}${why && `：\n${why}`}\n\n现在只说，不按。`, migrations].filter(Boolean).join("\n\n"));
+    said.push({ pr: number, head: pr.headRefOid, title: pr.title ?? "", taskId, verdict, why, ...(migrations && { migrations: result.migrations }) });
+    if (press && (result.verdict === "allow" || result.canUpdate)) ready.push({args: {...args, previousReviewNotice: result.reviewNotice}, taskId});
   }
+  if (!press) return { merged: false, said, unread };
   for (const {args, taskId} of ready) {
     const outcome = await auditRequest(adapter, "merge", args.number, observed =>
       mergeWithJournal({adapter:observed, journal, mergePr, args:{...args, adapter:observed}, progressTaskId:taskId}));
-    if (outcome.merged || outcome.waiting || outcome.branchUpdated) return outcome;
+    if (outcome.merged || outcome.waiting || outcome.branchUpdated) return {...outcome, unread};
   }
-  return {merged: false};
+  return {merged: false, unread};
 }
 
 export async function mergeWithJournal({ adapter, journal, mergePr, args, progressTaskId }) {
