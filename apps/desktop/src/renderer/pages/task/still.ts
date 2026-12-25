@@ -37,20 +37,22 @@ export interface Still {
  * last press. `free`: no hand is on the page.
  */
 export function useStill(latest: TaskDetail, phase: Phase, { me, asRead, own, free }: { me: string; asRead: boolean; own: boolean; free: boolean }): Still {
-  // `of`: the time the kept copy itself is at, which is not the time the page is at while a hand holds that back.
-  const [kept, keep] = useState({ detail: latest, phase, of: phase, read: asRead });
+  // `of`: the time the kept copy itself is at, which is not the time the page is at while a hand holds that back. `read`: this copy was read
+  // whole, so it is one the person can be looking over; each copy taken in its place is asked anew. `heard`: the service has been heard since the
+  // page came up, so there is something under a hand that is worth holding the time back for.
+  const [kept, keep] = useState({ detail: latest, phase, of: phase, read: asRead, heard: asRead });
   const same = kept.phase === phase && currentDelivery(kept.detail)?.id === currentDelivery(latest)?.id && kept.detail.revision.id === latest.revision.id;
   const waiting = kept.read && kept.phase === kept.of && waits(kept.detail, kept.phase, me);
+  const heard = kept.heard || asRead, anew = { detail: latest, phase, of: phase, read: asRead, heard };
   let next = kept;
-  if (same) next = { detail: latest, phase, of: phase, read: kept.read || asRead };
-  // Until the service has been heard there is nothing of the person's to hold, under their hand or not.
-  else if (!waiting) next = { detail: latest, phase: own || free || !kept.read ? phase : kept.phase, of: phase, read: kept.read || asRead };
-  else if (own || wroteSince(kept.detail, latest, me)) next = { detail: latest, phase, of: phase, read: true };
-  if (next.detail !== kept.detail || next.phase !== kept.phase || next.of !== kept.of || next.read !== kept.read) keep(next);
+  if (same) next = { ...anew, read: kept.read || asRead };
+  else if (!waiting) next = { ...anew, phase: own || free || !kept.heard ? phase : kept.phase };
+  else if (own || wroteSince(kept.detail, latest, me)) next = anew;
+  if (next.detail !== kept.detail || next.phase !== kept.phase || next.of !== kept.of || next.read !== kept.read || next.heard !== kept.heard) keep(next);
   return {
     detail: next.detail, phase: next.phase,
     holding: next.detail !== latest,
     redelivered: newest(latest.deliveries)?.id !== newest(next.detail.deliveries)?.id,
-    take: () => keep({ detail: latest, phase, of: phase, read: true }),
+    take: () => keep(anew),
   };
 }
