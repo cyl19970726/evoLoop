@@ -15,6 +15,7 @@ import {
   credentialGrants,
   credentialMayReadSession,
   hasCurrentStudyReviewer,
+  isProjectPerson,
   isProjectWriter,
 } from "../src/auth.js";
 import { projectMembers } from "../src/project-configuration/local.js";
@@ -67,6 +68,11 @@ test("former writer and reviewer bypasses use the same object and decision check
   assert.equal(isProjectWriter(config, projectId, "task-writer"), true);
   assert.equal(isProjectWriter(config, projectId, "reader"), false);
   assert.equal(isProjectWriter(config, projectId, "foreign-manager"), false);
+
+  assert.equal(isProjectPerson(config, projectId, "human-task"), true);
+  assert.equal(isProjectPerson(config, projectId, "task-writer"), false, "an agent is not a person");
+  assert.equal(isProjectPerson(config, otherProjectId, "human-task"), false, "a person of another project is not known here");
+  assert.equal(isProjectPerson(config, projectId, "nobody"), false, "a name the file does not hold is not known to be a person");
 
   assert.equal(credentialGrants(config, projectId, "task-writer", ["task"]), true);
   assert.equal(credentialGrants(config, projectId, "task-writer", ["task", "document"]), false,
