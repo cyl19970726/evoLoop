@@ -20,7 +20,7 @@ const written = file => existsSync(file) ? readFileSync(file, "utf8").split("\n"
 after(async () => { process.env.PATH = path; for (const f of made) endOurs(f.processes()); rmSync(base, { recursive: true, force: true }); });
 const until = async (what, look) => { for (let tries = 0; tries < 200; tries += 1) { if (await look()) return; await wait(50); } assert.fail(`waited too long: ${what}`); };
 
-// In the build and the stand below: writes a process down, in the given files, with when it started.
+// In the build, the stand and the client below: writes a process down, in the given files, with when it started.
 const NOTE = `import { startedAt } from ${JSON.stringify(new URL("./try-pr.mjs", import.meta.url).href)};
 const note = (pid, ...files) => { const line = JSON.stringify({ pid, started: startedAt(pid) }) + "\\n"; for (const file of files) appendFileSync(file, line); };`;
 const BUILD = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -55,8 +55,9 @@ rmSync(root, { recursive: true, force: true });`;
 
 /** Stands in for Electron: it says where it listens, as Chromium does, and answers with its window. */
 const CLIENT = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"; import { createServer } from "node:http";
+${NOTE}
 const control = readFileSync("control", "utf8"), mode = existsSync(control + "/client") ? readFileSync(control + "/client", "utf8") : "";
-appendFileSync(control + "/pids", process.pid + "\\n"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+note(process.pid, control + "/processes"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
 if (mode === "fail") { console.error("no window"); process.exit(3); }
 const server = createServer((request, response) => mode === "mute" || (writeFileSync(control + "/asked", ""), setTimeout(() => response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }])), mode === "late" ? 700 : 0))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
 
