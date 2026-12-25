@@ -541,14 +541,14 @@ export class RuntimeRunner {
    * Saves how an engine ended as soon as this service may write, once more when the database went away on the way, and then gives it up:
    * a record that failed would keep that engine from ever being replaced.
    */
-  private async kept(save: () => Promise<unknown>): Promise<void> {
+  private async kept(engine: string, save: () => Promise<unknown>): Promise<void> {
     for (let failed = 0; failed < 2;) {
       if (await this.deps.whenWritable?.() === false) return;
       try { await save(); return; }
       catch (error) {
         // The writer's lock went with the same database: that is waited for, and is not the record's fault.
         if (!this.deps.whenWritable || this.deps.canWrite()) failed++;
-        if (failed === 2) console.warn(`How an engine ended could not be saved: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
+        if (failed === 2) console.warn(`How the engine ${engine} ended could not be saved: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
       }
     }
   }
@@ -563,7 +563,7 @@ export class RuntimeRunner {
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
       for(const projectId of this.projects())
-        await this.kept(async()=>this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic));
+        await this.kept(`${diagnostic.startId} (pid ${diagnostic.pid})`,async()=>this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic));
     })??null;
     this.workspaceRuntime=runtime;
     this.unsubscribeWorkspaceUpdate=runtime.onWorkspaceUpdate?.(event=>{

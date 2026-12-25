@@ -213,7 +213,8 @@ test('native loss callback persists a diagnostic before replacing the child',asy
   }finally{await runner.stop();}
 });
 
-test('a child lost while the service may not write is recorded once it may, tried again when the database went away on the way, and never holds up its replacement',async()=>{
+test('a child lost while the service may not write is recorded once it may, tried again when the database went away on the way, and never holds up its replacement',async t=>{
+  const said=t.mock.method(console,'warn',()=>{});
   for(const [may,fails] of [[true,0],[true,1],[true,5],[false,0]] as const){
     let tries=0,persisted=0,answer=(_can:boolean)=>{},notify:((value:unknown)=>Promise<void>)|null=null;
     const runner=new RuntimeRunner({runtimeFactory:()=>Object.assign(new FakeRuntime(),{onChildDiagnostic:(listener:typeof notify)=>{notify=listener;return()=>{notify=null;}}}) as never,
@@ -222,8 +223,10 @@ test('a child lost while the service may not write is recorded once it may, trie
       principals:[{actorId,projectIds:[projectId],permissions:['task','document','session','management'],decisions:true}],
       canWrite:()=>true,whenWritable:()=>tries?Promise.resolve(true):new Promise(done=>{answer=done;}),allowedCwd:async()=>true,hasGrant:()=>true});
     try{
-      await runner.start();const recorded=(notify as unknown as (value:unknown)=>Promise<void>)({});await new Promise(done=>setImmediate(done));
+      await runner.start();const recorded=(notify as unknown as (value:unknown)=>Promise<void>)({startId:'the-one',pid:4321});await new Promise(done=>setImmediate(done));
       assert.equal(tries,0);answer(may);await recorded;assert.deepEqual([tries,persisted],!may?[0,0]:fails===0?[1,1]:fails===1?[2,1]:[2,0]);
+      // Given up, it says which engine's record is missing.
+      assert.deepEqual(said.mock.calls.map(call=>String(call.arguments[0])),fails===5?['How the engine the-one (pid 4321) ended could not be saved: timeout']:[]);said.mock.resetCalls();
     }finally{await runner.stop();}
   }
 });
