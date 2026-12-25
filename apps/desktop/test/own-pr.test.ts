@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { offersPr, prButton } from "../src/renderer/pages/scene/asked";
+
+const own = (problem: string | null, version = 3) => ({ problem, pullRequest: null, version });
+const failed = "没建成 PR：这条分支还没推上去";
+
+test("a pull request that was asked for and not made can be asked again at once", () => {
+  assert.deepEqual(prButton(own(null), false, undefined), { words: "提交并创建 PR", off: false, again: false });
+  assert.deepEqual(prButton(own(null), true, 3), { words: "已经让它去做", off: true, again: false });
+  // It failed while the press is still remembered: the button does not wait that out.
+  assert.deepEqual(prButton(own(failed, 4), true, 3), { words: "再试一次", off: false, again: true });
+  assert.deepEqual(prButton(own(failed), false, undefined), { words: "再试一次", off: false, again: true });
+  // Just pressed, and what is read is still from before the press: not offered twice.
+  assert.deepEqual(prButton(own(failed), true, 3), { words: "已经让它去做", off: true, again: false });
+  // Another trouble of the Session says nothing about its pull request, and one that exists is not asked for.
+  assert.equal(prButton(own("没读到改动"), false, undefined).again, false);
+  assert.equal(prButton({ ...own(failed), pullRequest: { number: 1, url: "u", state: "open" } }, false, undefined).again, false);
+});
+
+test("the files tab keeps the button once it was asked for, though the problem is cleared and nothing is left to commit", () => {
+  const session = (files: number, mode = "branch_new") => ({ mode, pullRequest: null, changes: { files, added: 0, removed: 0 } }) as never;
+  assert.equal(offersPr(session(0), false, false), false);
+  assert.equal(offersPr(session(2), false, false), true);
+  assert.equal(offersPr(session(0), false, true), true, "not made: asked again");
+  assert.equal(offersPr(session(0), true, false), true, "asked again: it says so, and does not vanish");
+  assert.equal(offersPr(session(2, "talk"), true, true), false);
+  assert.equal(offersPr({ mode: "branch_new", pullRequest: { number: 1, url: "u", state: "open" }, changes: null } as never, true, true), false);
+});

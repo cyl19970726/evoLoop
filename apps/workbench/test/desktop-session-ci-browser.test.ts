@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -92,6 +92,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await box.fill("再看一眼");
     await box.press("Enter");
     assert.deepEqual((await sent("chat.send")).map(said => [said.target, said.content]), [[{ seatId: uuid(705) }, "再看一眼"]]);
+  });
+
+  await t.test("the files tab keeps 提交并创建 PR once it was pressed, though nothing is left to commit and nothing is yet said of it", async t => {
+    const work = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 } });
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([work]) } });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const panel = page.getByRole("region", { name: "现场" }), button = panel.getByRole("button", { name: "提交并创建 PR" });
+    await button.waitFor({ timeout: 5_000 });
+    await stood(page);
+    await button.click();
+    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.pullRequest")).length, 1);
+    await push(page, "resource:ownSessions", read([{ ...work, changes: { files: 0, added: 0, removed: 0 }, version: 2 }]));
+    await pass(page, 31_000);
+    await button.waitFor({ timeout: 5_000 });
   });
 
   await t.test("a place pointed at is shown above the box and goes with the next words", async t => {
