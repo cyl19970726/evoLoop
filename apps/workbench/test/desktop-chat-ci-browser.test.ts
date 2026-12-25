@@ -1046,6 +1046,19 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.deepEqual(await sent("external.open"), []);
   });
 
+  await t.test("what drops from the head lies over the page: the preview is put out of its way first, and comes back", async t => {
+    const { page, sent } = await opened();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await side(page).getByRole("tab", { name: "预览" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show"), undefined, { timeout: 5_000 });
+    const shown = (await sent("preview.show")).length;
+    await page.locator('main header button[aria-haspopup="true"]').click();
+    await page.getByRole("region", { name: "进度" }).waitFor({ timeout: 5_000 });
+    assert.ok((await sent("preview.hide")).length, "the preview still lies over the list");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((before: number) => (window as any).sent.filter((item: any) => item[0] === "preview.show").length > before, shown, { timeout: 5_000 });
+  });
+
   await t.test("where there is no right half, the address is answered as before", async t => {
     const { page, sent } = await opened();
     await to(page, "还没有会话");
