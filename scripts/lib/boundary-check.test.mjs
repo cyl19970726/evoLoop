@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // The observation these tests are read against: written 2026-11-14 12:00Z. A commit resolves only if it is one of these, an id exists only if it is one of these.
 const OBSERVED = Date.parse("2026-11-14T12:00:00Z");
@@ -185,7 +186,7 @@ test("a day is 24 hours of local time, and the config must live outside the repo
   assert.throws(() => day("11-12", 300), /YYYY-MM-DD/);
   const ok = JSON.stringify({ repo: "o/r", utcOffsetMinutes: 300, humanActors: ["owner-human"] });
   assert.ok(loadConfig(ok, "/etc/boundary.json"));
-  assert.throws(() => loadConfig(ok, new URL("../../x.json", import.meta.url).pathname), /outside the repository/);
+  assert.throws(() => loadConfig(ok, fileURLToPath(new URL("../../x.json", import.meta.url))), /outside the repository/);
   assert.throws(() => loadConfig(JSON.stringify({ repo: "o/r", humanActors: ["h"] }), "/etc/b.json"), /utcOffsetMinutes/);
   assert.throws(() => loadConfig(JSON.stringify({ repo: "o/r", utcOffsetMinutes: 0, humanActors: [] }), "/etc/b.json"), /humanActors/);
 });
