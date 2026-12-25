@@ -177,7 +177,7 @@ import { OwnSessionService } from "./own-sessions/service.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
-import { acceptorUnreachable } from "./own-sessions/acceptor.js";
+import { acceptorRoute, acceptorUnreachable } from "./own-sessions/acceptor.js";
 import { onlyMainAdded } from "./own-sessions/git.js";
 import { PullRequestWork } from "./own-sessions/work.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -1591,6 +1591,9 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
         grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
   } });
 const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => heldSeatProjects(pool), canWrite: lease.canWrite });
+// As the automatic dispatch would make them with work for this identity waiting; it lists only those that have some.
+const tryingRoutes = async (projectId: string, actorId: string) => { const sessionId = await teamMemberSession(pool, projectId, actorId);
+  return (await mergedAcceptanceRoutes(sessionId ? [{ projectId, recipient: actorId, sessionId }] : [])).routes; };
 // What an own Session's pull request changes is tried by somebody else, for a project that names who (own-sessions.md §7).
 const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyMainAdded, principal: harnessPrincipal,
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
@@ -1600,9 +1603,12 @@ const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyM
   mirrors: async (projectId, repository) => (await mirrorsOf((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).repositories, projectId, repository)).length,
   unreachable: acceptorUnreachable({ problems: acceptanceCapabilityProblems,
     session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
-    // As the automatic dispatch would make them with work for this identity waiting; it lists only those that have some.
-    routes: async (projectId, actorId) => { const sessionId = await teamMemberSession(pool, projectId, actorId);
-      return (await mergedAcceptanceRoutes(sessionId ? [{ projectId, recipient: actorId, sessionId }] : [])).routes; } }),
+    routes: tryingRoutes }),
+  askAcceptor: async (projectId, actorId, words, messageId, operationId) => {
+    const route = await acceptorRoute({ routes: tryingRoutes }, projectId, actorId);
+    const sender = route && (await currentIdentity()).find(p => p.actorId === route.sender && mayAccessSession(p, projectId, route.sessionId));
+    return route ? postAttentionMessage(service, sender ?? null, projectId, route.sessionId, words, messageId, operationId) : { ok: false, reason: "NO_ROUTE" };
+  },
   say: (projectId, sessionId, words, messageId, operationId) => postReminder(projectId, sessionId, words, messageId, operationId),
   tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
     id: (kind, ...parts) => fixedId(`own-pr-${kind}`, ...parts), note: words => console.error(`Own session pull requests: ${words}`) }) });

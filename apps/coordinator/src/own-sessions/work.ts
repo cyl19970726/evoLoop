@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { hasPermission, type CommandResult, type Principal, type TaskState } from "@evoloop/contracts";
+import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
 import { ownSessionIsDoingIt, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -34,6 +34,8 @@ export interface PullRequestWorkDeps {
   mirrors(projectId: string, repository: string): Promise<number>;
   /** Says something in the Session as the service, never as its owner. */
   say(projectId: string, sessionId: string, words: string, messageId: string, operationId: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Says something to the one who tries it, by the way its work comes to it. */
+  askAcceptor(projectId: string, actorId: string, words: string, messageId: string, operationId: string): Promise<{ ok: boolean; reason?: string }>;
   /** True once it was told, or can never be. */
   tellLeader(projectId: string, about: string, words: string): Promise<boolean>;
   onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null): Promise<boolean>;
@@ -45,6 +47,11 @@ const fixedId = (...parts: string[]) => {
   const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
+/**
+ * Opens another Session on the branch of one that is over, for the same pull request, under a number of its own: `there` when one that is
+ * open has the pull request already or this one was just made, `over` when the one of this number was made before and is over as well.
+ */
+export type ContinueSession = (record: OwnSessionRecord, id: string, title: string) => Promise<{ now: "there" | "over" } | { why: string }>;
 /** The same pull request is the same Task, whichever Session it was opened from. */
 export const pullRequestTaskId = (projectId: string, url: string) => fixedId("own-pr-task", projectId, pullRequestUrl(url) ?? url);
 
@@ -63,6 +70,8 @@ interface Handed {
   /** For the Task as it is now: one that was changed or reopened since asks to be handed in again. */
   current: boolean;
   answer: "none" | "right" | "back" | "unseen"; answeredAt: string | null;
+  /** What did not hold, item by item, as whoever tried it wrote it; and how often it was tried without seeing all of it. */
+  found: string; unseen: number;
 }
 interface TaskNow {
   id: string;
@@ -75,6 +84,8 @@ interface TaskNow {
   reason: string;
   /** Handed in since the Leader last sent it back to the start, oldest first. */
   round: Handed[];
+  /** How the Leader wants it done instead, when that is what began this round. */
+  approach: { id: string; words: string } | null;
 }
 interface Trouble { step: "not_registered" | "leader"; why: string }
 interface Seen {
@@ -86,17 +97,27 @@ interface Seen {
   trouble: Trouble | null;
   /** The commit that was sent back before and is not taken again as it is. */
   refusedHead: string | null;
-  /** When what was asked for was asked first, and when its Turn was first seen over. */
-  askedAt: number | null; answeredAt: number | null;
+  /** When what was asked for was asked first, and when the Turns that answer what was said were first seen over, by message. */
+  askedAt: number | null; over: Map<string, number>;
   shown: string | null; shownAt: string | null;
 }
 type Checks = "running" | "failed" | "passed";
 interface Look { record: OwnSessionRecord; project: OwnSessionsProject; pr: PullRequestDetails; seen: Seen; url: string; startedAt: number; trouble: Trouble | null;
   /** What the Leader has to hear of a refusal was said. */
-  told: boolean }
+  told: boolean; next: ContinueSession }
 
 const checksOf = (pr: PullRequestDetails): Checks => pr.checks.some(check => check.status === "failure" || check.status === "cancelled") ? "failed"
   : !pr.checks.length || pr.checks.some(check => check.status === "pending") ? "running" : "passed";
+const backs = (task: Pick<TaskNow, "round">) => task.round.filter(item => item.answer === "back").length;
+const AGAIN = "改好再推上来。检查会自己再跑，过了会自动再试，不用另外说。";
+/** What did not hold or was not seen, as whoever tried it wrote it: words to be read, long ones cut. */
+const foundIn = (observation: ConsumerObservation, items: readonly AcceptanceItem[] | undefined): string => {
+  const cut = (value: string, most = 600) => { const line = value.replace(/\s+/g, " ").trim(); return line.length > most ? `${line.slice(0, most)}…` : line; };
+  const open = observation.conditionReview?.results.filter(value => value.result !== "passed") ?? [];
+  const lines = open.map(value => { const item = items?.[value.number - 1];
+    return `- ${item ? `${cut(item.how ?? "")}；应该看到：${cut(item.expect ?? "")}` : cut(value.condition)}\n  ${value.result === "failed" ? "看到的" : "没看成"}：${cut(value.seen ?? "")}${"reason" in value && value.reason ? `。${cut(value.reason)}` : ""}`; });
+  return [...lines, `${lines.length ? "总的说：" : ""}${cut(observation.reason || observation.evidence || "没写原因。", 1500)}`].join("\n").slice(0, 6000);
+};
 const failedNames = (pr: PullRequestDetails) => {
   const names = [...new Set(pr.checks.filter(check => check.status === "failure" || check.status === "cancelled").map(check => check.name.slice(0, 80)))];
   return names.slice(0, 8).join("、") + (names.length > 8 ? ` 等 ${names.length} 项` : "");
@@ -114,10 +135,10 @@ const untried = (last: Handed | undefined, pr: PullRequestDetails | null, same: 
  * Null for one that was merged and never registered, as every one from before who tries was named: nothing is left to be said of it.
  */
 export function workOf(recorded: OwnSessionPullRequest, open: boolean, task: TaskNow | null, seen: Pick<Seen, "pr" | "same" | "trouble" | "refusedHead">): OwnSessionWork | null {
-  const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task?.round.filter(item => item.answer === "back").length ?? 0;
+  const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task ? backs(task) : 0;
   const at = (step: OwnSessionWorkStep, why: string | null = null, since: string | null = null): OwnSessionWork =>
     ({ taskId: task?.id ?? null, step, failures, why, since, mergedAt: pr?.mergedAt ?? null });
-  const unknown = "服务刚起来，还没去查这个 PR。", silent = open ? "" : "会话没开着，没法告诉它。";
+  const unknown = "服务刚起来，还没去查这个 PR。", silent = open ? "" : "会话没开着，服务会在这条分支上另开一个接着改。";
   if (state === "closed") return at("closed");
   if (!task && state === "merged") return null;
   if (!task) return at("not_registered", trouble?.why ?? (pr ? null : unknown));
@@ -126,7 +147,7 @@ export function workOf(recorded: OwnSessionPullRequest, open: boolean, task: Tas
   if (trouble) return at(trouble.step, trouble.why);
   if (task.state === "cancelled") return at("leader", "任务取消了，要接着做得由组长重开。");
   if (failures >= TRIES) return at("leader", `${failures} 次没过，要换个做法。`, last!.answeredAt);
-  if (last?.answer === "unseen") return at("leader", "有一条没看成。", last.answeredAt);
+  if (last?.answer === "unseen") return last.unseen > 1 ? at("leader", "看了两次，还有没看成的。", last.answeredAt) : at("trying", "有没看成的，请它再看一次。", last.answeredAt);
   if (pr?.mergeable === false) return at("conflict", silent || null);
   if (pr && checksOf(pr) === "failed") return at("checks_failed", `没过的：${failedNames(pr)}。${silent}`);
   if (pr && checksOf(pr) === "running") return at("checks_running", pr.checks.length ? null : "PR 上还没有检查。");
@@ -134,7 +155,7 @@ export function workOf(recorded: OwnSessionPullRequest, open: boolean, task: Tas
   const tried = last?.current && (!pr || sameCommit(last, pr, seen.same));
   if (!tried && pr && seen.refusedHead === pr.headRefOid) return at("fixing", "这个提交被退回过，等它推新的。");
   if (!tried) return at("checks_running", pr ? pr.isDraft ? "PR 又改成草稿了，标成可以看了再接着。" : null : unknown);
-  if (last.answer === "back") return at("fixing", "没过的原因在任务里。服务还不会自己发给它，跟它说一句，它就接着改。", last.answeredAt);
+  if (last.answer === "back") return at("fixing", `没过的原因由服务发给它，改好推上来会自动再试。${silent}`, last.answeredAt);
   return last.answer === "right" ? at("to_merge", null, last.answeredAt) : at("trying", null, last.at);
 }
 
@@ -154,7 +175,7 @@ export class PullRequestWork {
   private at(record: OwnSessionRecord): Seen {
     const key = `${record.projectId}\u0000${record.id}\u0000${record.pullRequest!.url}`;
     let seen = this.seen.get(key);
-    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, askedAt: null, answeredAt: null, shown: null, shownAt: null });
+    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, askedAt: null, over: new Map(), shown: null, shownAt: null });
     return seen;
   }
   private clock() { return Date.parse(this.deps.now()); }
@@ -171,19 +192,19 @@ export class PullRequestWork {
    * One look, with what `gh` just said. False when something that has to be done before the pull request is left alone could not be:
    * the caller then asks again, and does not write yet that it was merged or closed.
    */
-  async look(input: OwnSessionRecord, project: OwnSessionsProject, pr: PullRequestDetails): Promise<boolean> {
+  async look(input: OwnSessionRecord, project: OwnSessionsProject, pr: PullRequestDetails, next: ContinueSession): Promise<boolean> {
     const url = pullRequestUrl(input.pullRequest!.url) ?? input.pullRequest!.url, taskId = pullRequestTaskId(input.projectId, url);
     for (let before = this.busy.get(taskId); before; before = this.busy.get(taskId)) await before;
-    const work = this.once(input, project, pr, url).finally(() => this.busy.delete(taskId));
+    const work = this.once(input, project, pr, url, next).finally(() => this.busy.delete(taskId));
     this.busy.set(taskId, work.catch(() => undefined));
     return work;
   }
-  private async once(input: OwnSessionRecord, project: OwnSessionsProject, pr: PullRequestDetails, url: string): Promise<boolean> {
+  private async once(input: OwnSessionRecord, project: OwnSessionsProject, pr: PullRequestDetails, url: string, next: ContinueSession): Promise<boolean> {
     const record = await this.deps.uow.read(input.projectId, reader => reader.ownSessions!.get(input.id)) ?? input, seen = this.at(input);
     const head = pr.headRefOid ?? "", passed = checksOf(pr) === "passed" ? pr.checks.length : 0;
     seen.pr = pr;
     seen.passed = !passed ? null : seen.passed?.head === head && seen.passed.checks === passed ? { ...seen.passed, times: seen.passed.times + 1 } : { head, checks: passed, times: 1 };
-    const look: Look = { record, project, pr, seen, url, startedAt: this.clock(), trouble: null, told: true };
+    const look: Look = { record, project, pr, seen, url, startedAt: this.clock(), trouble: null, told: true, next };
     let done = false;
     try { done = await this.step(look); }
     finally {
@@ -216,11 +237,19 @@ export class PullRequestWork {
     // Opened again and merged between two looks, too.
     if (pr.state !== "closed" && task.state === "cancelled" && task.reason === CLOSED_REASON) task = await this.act(look, leader, task, { type: "task.reopen", taskId: task.id, expectedVersion: task.version, reason: REOPENED_REASON });
     if (pr.state !== "open") return task ? this.over(look, leader, task) : !!look.trouble && look.told;
+    // Another Session carries on where this one was ended: what is to be said and handed in is looked at there.
+    if (record.state !== "open" && (await this.sameOnes(record)).some(value => value.state === "open" || value.state === "preparing")) return true;
     if (task?.state === "todo") task = await this.act(look, leader, task, { type: "task.start", taskId: task.id, expectedVersion: task.version, reason: "PR 开着，会话在做，服务代办开工。" });
     if (!task || task.state !== "in_progress") return true;
-    if (!task.round.at(-1)?.current) await this.sayWhoIsDoingIt(leader, projectId, task);
+    const last = task.round.at(-1);
+    if (!last?.current || last.answer === "back" && backs(task) < TRIES) await this.sayWhoIsDoingIt(leader, projectId, task);
     await this.handIn(look, author, task);
     return true;
+  }
+
+  /** The other Sessions with this pull request. */
+  private sameOnes(record: OwnSessionRecord): Promise<OwnSessionRecord[]> {
+    return this.deps.uow.read(record.projectId, async reader => (await reader.ownSessions!.list()).filter(value => value.id !== record.id && value.pullRequest?.url === record.pullRequest!.url));
   }
 
   // ---- registering ----
@@ -263,21 +292,30 @@ export class PullRequestWork {
     seen.askedAt ??= startedAt;
     const { messageId, sent } = await this.say(look, "words", `PR #${record.pullRequest!.number}（${url}）的正文里还缺：${words.missing.join("、")}。请照下面的格式补进 PR 正文，只改正文，不用动代码。补好就登记成任务，会有人照着一条条试。\n\n${PULL_REQUEST_FORMAT}`);
     if (sent === "cannot") return true;
-    const message = await this.deps.uow.read(record.projectId, reader => reader.sessionMessages!.getSessionMessage(messageId));
-    if (startedAt - (message ? Date.parse(message.createdAt) : seen.askedAt) >= ANSWER_MS) return true;
-    if (!message || message.state === "queued" || message.state === "processing" || message.state === "unknown") return false;
-    // The description was read before this: what the Turn wrote into it is only seen at the next look.
-    if (seen.answeredAt === null) { seen.answeredAt = startedAt; return false; }
-    return startedAt > seen.answeredAt;
+    const { since, over } = await this.turn(look, messageId);
+    return over || startedAt - (since ?? seen.askedAt) >= ANSWER_MS;
+  }
+  /**
+   * Whether the Turn that answers a message of ours is over. True only from the look after the one that saw it over: what that Turn
+   * pushed, or wrote into the description, may not have been there yet when `gh` was asked for this one.
+   */
+  private async turn(look: Look, messageId: string): Promise<{ since: number | null; over: boolean }> {
+    const message = await this.deps.uow.read(look.record.projectId, reader => reader.sessionMessages!.getSessionMessage(messageId));
+    const since = message ? Date.parse(message.createdAt) : null, at = look.seen.over.get(messageId);
+    if (!message || message.state === "queued" || message.state === "processing" || message.state === "unknown") return { since, over: false };
+    if (at === undefined) { look.seen.over.set(messageId, look.startedAt); return { since, over: false }; }
+    return { since, over: look.startedAt > at };
   }
 
   // ---- handing in ----
 
   private async handIn(look: Look, author: Principal, task: TaskNow): Promise<void> {
-    const { record, project, pr, seen, url } = look, head = pr.headRefOid ?? "", last = task.round.at(-1);
+    const { record, pr, seen, url } = look, head = pr.headRefOid ?? "", last = task.round.at(-1);
     const number = record.pullRequest!.number, short = head.slice(0, 8);
     if (!/^[0-9a-f]{40}$/.test(head)) return;
-    if (task.round.filter(item => item.answer === "back").length >= TRIES || last?.answer === "unseen") return;
+    if (backs(task) >= TRIES) return this.deps.tellLeader(record.projectId, `own-pr-tries:${last!.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）${TRIES} 次没过，服务不再叫会话改了，要换个做法：${url}\n\n${task.round
+      .filter(item => item.answer === "back").map((item, index) => `第 ${index + 1} 次（提交 ${item.head.slice(0, 8)}）：\n${item.found}`).join("\n\n").slice(0, 8000)}\n\n想好了用 task.reopen 退回待办，reason 就写新做法：服务把这句话原样发给会话，次数从头数。不做了就取消。`);
+    if (last?.answer === "unseen") return this.lookAgain(look, task, last);
     // What it was registered as is fixed; a page changed later would be tried as if none had been.
     const pages = pageFiles(pr.files);
     if (pages.length || readPullRequestWords(pr.body).changesPages || !pr.allFiles) {
@@ -286,18 +324,21 @@ export class PullRequestWork {
       await this.deps.tellLeader(record.projectId, `own-pr-pages:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）照 ${url} 登记的：${why}改页面要先有画稿，所以没有交付。请定：把页面的改动拿出去，还是取消这件、按改页面的另走。`);
       return;
     }
+    const same = !!last?.current && await this.sameWork(look, last.head, head);
+    // What it is to do next is said before anything else, and what it pushes counts once the Turn that heard it is over.
+    if (task.approach && !task.round.length && !await this.approached(look, task, task.approach)) return;
+    if (last?.current && last.answer === "back" && !await this.sentBack(look, task, last, same)) return;
     if (pr.mergeable === false)
-      return void await this.say(look, `conflict:${head}`, `PR #${number} 和主线冲突了（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`);
+      return void await this.heard(look, `conflict:${head}`, `PR #${number} 和主线冲突了（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`);
     const checks = checksOf(pr);
     if (checks === "failed") {
       // Said when all of them are over, so that it hears of every one that failed at once.
       if (!pr.checks.some(check => check.status === "pending"))
-        await this.say(look, `checks:${head}`, `PR #${number} 的检查没过（提交 ${short}）：${failedNames(pr)}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`);
+        await this.heard(look, `checks:${head}`, `PR #${number} 的检查没过（提交 ${short}）：${failedNames(pr)}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`);
       return;
     }
     if (checks !== "passed" || pr.mergeable === null || pr.isDraft) return;
-    await this.compare(look, last);
-    if (last?.current && sameCommit(last, pr, seen.same)) return;
+    if (same) return;
     // Twice in a row: a check that only begins when another one is over is not there yet at the first look.
     if ((seen.passed?.times ?? 0) < 2) return;
     await this.act(look, author, task, { type: "delivery.record", taskId: task.id, expectedVersion: task.version, artifactRef: url, artifactRevision: head,
@@ -306,14 +347,54 @@ export class PullRequestWork {
       reason: "检查过了，服务替自己开的会话交付。" });
   }
 
-  /** Whether only the main line came in since what was handed in last. */
-  private async compare({ record, project, pr, seen }: Look, last: Handed | undefined): Promise<void> {
-    const to = pr.headRefOid ?? "", from = last?.head, open = pr.state === "open";
+  /** Whether this commit is what was tried then, with nothing but the main line taken in since. */
+  private async sameWork(look: Look, from: string, to: string): Promise<boolean> {
+    const { record, project, pr, seen } = look, open = pr.state === "open";
+    if (from === to) return true;
     // What was found while it was open is asked again once it is merged: it can have been merged while that was being found out.
-    if (!from || from === to || !/^[0-9a-f]{40}$/.test(to) || open && seen.same?.from === from && seen.same.to === to) return;
-    const branch = project.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
-    seen.same = { from, to, only: !!branch && (open || !!pr.mergeCommit)
-      && await this.deps.onlyMainAdded(record.repository!.path, branch, record.pullRequest!.number, from, to, open ? null : pr.mergeCommit) };
+    if (!open || seen.same?.from !== from || seen.same.to !== to) {
+      const branch = project.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
+      seen.same = { from, to, only: !!branch && (open || !!pr.mergeCommit)
+        && await this.deps.onlyMainAdded(record.repository!.path, branch, record.pullRequest!.number, from, to, open ? null : pr.mergeCommit) };
+    }
+    return seen.same.only;
+  }
+
+  /** What was tried did not hold: the Session is told what, once more when it pushed nothing, and then it is the Leader's. True when what is there now may go on. */
+  private async sentBack(look: Look, task: TaskNow, last: Handed, same: boolean): Promise<boolean> {
+    const { record, pr, url } = look, number = record.pullRequest!.number, short = last.head.slice(0, 8);
+    const heard = await this.heard(look, `back:${last.id}`, `PR #${number}（${url}）有人照着试了，没过（提交 ${short}，第 ${backs(task)} 次）。下面抄自验收记录：\n\n${last.found}\n\n${AGAIN}`);
+    if (!same) return heard !== "no";
+    if (heard !== "over" || await this.heard(look, `back-again:${last.id}`, `PR #${number} 上还是试过的那个提交 ${short}，没有新的改动，所以没有再试。没过的是：\n\n${last.found}\n\n${AGAIN}要是觉得不用改，写明为什么，会交给组长定。`) !== "over") return false;
+    return this.silent(look, task, `own-pr-silent:${last.id}`, "没过的原因", last.found);
+  }
+  /** The Leader wrote another way of doing it: the Session is told before anything is handed in again, and once more when it pushed nothing. */
+  private async approached(look: Look, task: TaskNow, approach: { id: string; words: string }): Promise<boolean> {
+    const { record, pr, seen, url } = look, number = record.pullRequest!.number;
+    if (await this.heard(look, `approach:${approach.id}`, `组长定了，换个做法接着改 PR #${number}（${url}）：\n\n${approach.words}\n\n${AGAIN}`) !== "over") return false;
+    // Not known before it was handed in again and refused, so the first look after that Turn goes on.
+    if (seen.refusedHead !== pr.headRefOid) return true;
+    if (await this.heard(look, `approach-again:${approach.id}`, `PR #${number} 上还是退回过的那个提交，没有新的改动。组长定的做法是：\n\n${approach.words}\n\n${AGAIN}`) !== "over") return false;
+    return this.silent(look, task, `own-pr-silent:${approach.id}`, "新做法", approach.words);
+  }
+  private async silent(look: Look, task: TaskNow, about: string, what: string, words: string): Promise<false> {
+    look.trouble = { step: "leader", why: `${what}说了两次，没有推新的提交。` };
+    await this.deps.tellLeader(look.record.projectId, about, `任务「${look.pr.title.slice(0, 200)}」（${task.id}）的${what}跟会话说了两次，它没有推新的提交：${look.url}\n\n${words}\n\n请看一下它怎么说的，再定怎么办：用 task.reopen 退回待办，reason 写新做法，服务会发给它；不做了就取消。`);
+    return false;
+  }
+
+  /** Part of it could not be looked at: whoever tries it is asked once more, and then it is the Leader's. */
+  private async lookAgain(look: Look, task: TaskNow, last: Handed): Promise<void> {
+    const { record, project, pr, url } = look, { projectId } = record, about = `任务「${pr.title.slice(0, 200)}」（${task.id}）`;
+    const messageId = fixedId("own-pr-look-again", projectId, last.id);
+    const leader = async (why: string) => {
+      look.trouble = { step: "leader", why };
+      await this.deps.tellLeader(projectId, `own-pr-unseen:${last.id}`, `${about}试的人有没看成的：${why}${url}\n\n${last.found}\n\n请定：给它缺的东西让它再看，或者换个人试。`);
+    };
+    if (last.unseen > 1) return leader("看了两次，还是没看成。");
+    const sent = await this.post(messageId, operationId => this.deps.askAcceptor(projectId, project.acceptorActorId!,
+      `${about}，交付 ${last.id}：上一次有没看成的。\n\n${last.found}\n\n请对同一份交付再看一次，把每一条都重新登记一遍。真的看不成的，写明差什么，会交给组长。`, messageId, operationId), projectId);
+    if (sent !== "later" && (await this.turn(look, messageId)).over) await leader("请它再看了一次，没有新的结论。");
   }
 
   /** The pull request is merged or closed: what is left to do before it is not looked at any more. */
@@ -322,7 +403,7 @@ export class PullRequestWork {
     if (!open) return true;
     if (pr.state === "merged") {
       const last = task.round.at(-1);
-      if (last?.answer === "right") await this.compare(look, last);
+      if (last?.answer === "right" && pr.headRefOid) await this.sameWork(look, last.head, pr.headRefOid);
       const why = untried(last, pr, look.seen.same);
       // It is not looked at again once it is written that it was merged, so the Leader hears of it first.
       return !why || this.deps.tellLeader(record.projectId, `own-pr-merged:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）的 PR ${url}：${why}任务还开着，请定怎么收。`);
@@ -384,15 +465,41 @@ export class PullRequestWork {
   private async say(look: Look, what: string, words: string): Promise<{ messageId: string; sent: "said" | "later" | "cannot" }> {
     const { record, url } = look, messageId = fixedId("own-pr-word", record.projectId, record.id, url, what);
     if (this.said.has(messageId)) return { messageId, sent: "said" };
-    if (record.state !== "open" && record.state !== "preparing") return { messageId, sent: "cannot" };
+    // One that is being ended still holds its branch: what comes after it is not begun before it is over.
+    if (record.state !== "open") return { messageId, sent: record.state === "preparing" || record.state === "ending" ? "later" : "cannot" };
+    return { messageId, sent: await this.post(messageId, operationId => this.deps.say(record.projectId, record.sessionId, words, messageId, operationId), record.projectId) };
+  }
+  private async post(messageId: string, send: (operationId: string) => Promise<{ ok: boolean; reason?: string }>, projectId: string): Promise<"said" | "later"> {
+    if (this.said.has(messageId)) return "said";
     const before = this.refused.get(messageId);
-    if (record.state !== "open" || before && this.clock() - before.at < wait(before.count)) return { messageId, sent: "later" };
-    const answer = await this.deps.say(record.projectId, record.sessionId, words, messageId, fixedId("own-pr-say", this.start, messageId, String(before?.count ?? 0)))
+    if (before && this.clock() - before.at < wait(before.count)) return "later";
+    const answer = await send(fixedId("own-pr-say", this.start, messageId, String(before?.count ?? 0)))
       .catch((error: unknown) => { if (error instanceof DomainError) return { ok: false, reason: error.code }; throw error; });
     // Here already, from before the service was restarted; the words may have become others meanwhile.
-    if (answer.ok || await this.deps.uow.read(record.projectId, reader => reader.sessionMessages!.getSessionMessage(messageId))) { this.said.add(messageId); this.refused.delete(messageId); return { messageId, sent: "said" }; }
+    if (answer.ok || await this.deps.uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId))) { this.said.add(messageId); this.refused.delete(messageId); return "said"; }
     this.refused.set(messageId, { count: (before?.count ?? 0) + 1, at: this.clock(), why: answer.reason ?? "" });
-    return { messageId, sent: "later" };
+    return "later";
+  }
+
+  /**
+   * Says what is to be done, and whether the Turn that heard it is `over`; `late` after half an hour without that, so that a Session that
+   * is held up does not hold up what was pushed meanwhile. A Session that was ended is carried on by another on the same branch, which is
+   * told the same.
+   */
+  private async heard(look: Look, what: string, words: string): Promise<"no" | "late" | "over"> {
+    const { record, pr, url } = look, { messageId, sent } = await this.say(look, what, (await this.sameOnes(record)).some(value => value.createdAt < record.createdAt)
+      ? `原来开这个 PR 的会话已经结束了，由你在同一条分支（${record.branch}）上接着改。先把分支拉到最新，看一遍 PR 的说明和改动。\n\n${words}` : words);
+    if (sent === "cannot") {
+      const next = await look.next(record, fixedId("own-pr-next", record.projectId, url, what.replace("-again:", ":")), `接着改：${pr.title}`);
+      if ("now" in next && next.now === "there") return "no";
+      const why = "why" in next ? next.why : "另开的那个也结束了。";
+      look.trouble = { step: "leader", why: `会话已经结束，没有人接着改。${why}` };
+      await this.deps.tellLeader(record.projectId, `own-pr-nobody:${record.id}:${what}`, `「${pr.title.slice(0, 200)}」要接着改，可是会话已经结束了：${url}\n${why}\n要说给它的是：\n\n${words.slice(0, 6000)}`);
+      return "no";
+    }
+    if (sent === "later") return "no";
+    const { since, over } = await this.turn(look, messageId);
+    return over ? "over" : since !== null && look.startedAt - since >= ANSWER_MS ? "late" : "no";
   }
 
   /** An identity the service does steps or speaks in the name of; the words why not when it is a person's or the owner's, null when there is none that may write Tasks. */
@@ -422,10 +529,13 @@ export class PullRequestWork {
       const round = deliveries.filter(value => (versions.get(value.taskRevisionId) ?? 0) > from).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((delivery): Handed => {
         const answers = observations.filter(value => value.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         const answer = answers.filter(value => sendsBack(value, proposal?.flowName) || value.result === "used" && value.observer === proposal?.consumer).at(-1) ?? answers.at(-1);
-        return { id: delivery.id, head: delivery.artifactRevision.toLowerCase(), at: delivery.createdAt, current: delivery.taskRevisionId === task.currentRevisionId, answeredAt: answer?.createdAt ?? null, answer: !answer ? "none"
+        return { id: delivery.id, found: answer ? foundIn(answer, proposal?.acceptanceItems) : "", unseen: answers.length, head: delivery.artifactRevision.toLowerCase(), at: delivery.createdAt, current: delivery.taskRevisionId === task.currentRevisionId, answeredAt: answer?.createdAt ?? null, answer: !answer ? "none"
           : sendsBack(answer, proposal?.flowName) ? "back" : answer.result === "used" && answer.conditionReview?.results.every(value => value.result === "passed") !== false ? "right" : "unseen" };
       });
-      return { id: task.id, ours: task.id === own, untilUsed: proposal?.completionBoundary === "used", state: task.state, version: task.version, revisionId: task.currentRevisionId,
+      // Sent back to the start by the Leader, for whom `reason` is where the new way of doing it goes; a later change of its text is not another one.
+      const ordered = [...revisions].sort((a, b) => a.version - b.version);
+      const anew = ordered.filter((value, index) => index > 0 && value.state === "todo" && ordered[index - 1]!.state !== "todo" && value.reason !== REOPENED_REASON).at(-1);
+      return { id: task.id, ours: task.id === own, untilUsed: proposal?.completionBoundary === "used", approach: anew ? { id: anew.id, words: anew.reason } : null, state: task.state, version: task.version, revisionId: task.currentRevisionId,
         reason: revisions.find(value => value.id === task.currentRevisionId)?.reason ?? "", round };
     });
   }

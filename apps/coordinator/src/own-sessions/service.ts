@@ -16,7 +16,7 @@ import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
-import type { PullRequestWork } from "./work.js";
+import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { problemNow, pullRequestProblem } from "./pull-request-words.js";
@@ -296,6 +296,15 @@ export class OwnSessionService {
       if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
       return this.get(principal, projectId, request.id);
     }
+    return this.begin(principal, project, request, requestHash);
+  }
+  /**
+   * Makes the Session and gets it going. `carries` for one the service opens to go on with a pull request: nothing is said in it here,
+   * because the first words of a Session read as the owner's and these are not.
+   */
+  private async begin(principal: Principal, project: OwnSessionsProject, request: OwnSessionCreateRequest, requestHash: string,
+    carries: { title: string; pullRequest: OwnSessionPullRequest } | null = null): Promise<OwnSession> {
+    const projectId = project.projectId;
     const model = this.models(project).find(value => value.model === request.model) ?? fail("MODEL_NOT_AUTHORIZED", "这个模型没有开放。");
     const repository = request.mode === "talk" ? null
       : project.repositories.find(value => value.id === request.repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
@@ -340,23 +349,41 @@ export class OwnSessionService {
         await records.addRole(model.runtime, roleId, at);
       }
       const record: OwnSessionRecord = { projectId, id: request.id, seatId: stepId("own-seat", projectId, request.id),
-        sessionId: stepId("own-session", projectId, request.id), roleId, title: titleOf(request.text), mode: request.mode,
+        sessionId: stepId("own-session", projectId, request.id), roleId, title: carries?.title ?? titleOf(request.text), mode: request.mode,
         repository: repository ? { id: repository.id, name: repository.name, path: repository.path } : null, branch, baseRef, baseCommit,
         cwd: join(root, request.id), model: model.model, modelName: model.name, runtime: model.runtime, state: "preparing", problem: null,
         endHow: null, endTree: null, removing: false, prepared: false, firstMessageId: request.messageId, owner: principal.actorId,
         pullRequestMessageId: null,
-        pullRequest: null, attempts: 0, version: 1, createdAt: at, lastAt: at };
+        pullRequest: carries?.pullRequest ?? null, attempts: 0, version: 1, createdAt: at, lastAt: at };
       await records.insert(record);
       await records.addOperation({ operationId: request.operationId, ownSessionId: request.id, action: "create", requestHash, createdAt: at });
       // The first words wait at the seat like any others said before it has a Session, so they go out exactly once. They are what
       // the owner typed and nothing else: a look-only Session's rule is its own instruction (OwnSessionSnapshot.instructionsOf).
-      await tx.seats!.insertMessage({ projectId, seatId: record.seatId, messageId: request.messageId, operationId: request.operationId,
+      if (!carries) await tx.seats!.insertMessage({ projectId, seatId: record.seatId, messageId: request.messageId, operationId: request.operationId,
         senderActorId: principal.actorId, senderOrigin: null, content: request.text, context: null, whenBusy: "queue", state: "held", delivery: null,
         sessionId: null, sessionMessageId: null, held: null, waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at });
     });
     this.kick(projectId, request.id);
     return this.get(principal, projectId, request.id);
   }
+
+  /** Another Session of the same owner on the branch of one that was ended, for its pull request (./work.ts `ContinueSession`). */
+  private readonly carryOn: ContinueSession = async (record, id, title) => {
+    const { projectId } = record, pullRequest = record.pullRequest!, records = await this.read(projectId, store => store.list());
+    if (records.some(value => value.id !== record.id && (value.state === "open" || value.state === "preparing") && value.pullRequest?.url === pullRequest.url)) return { now: "there" };
+    if (records.some(value => value.id === id)) return { now: "over" };
+    if (record.state === "kept") return { why: "它是放着的，没有结束：接着它做，服务就把话说给它。" };
+    const project = await this.tried(projectId), principal = await this.principal(record);
+    if (!project || !principal || !record.repository || !record.branch) return { why: "配置里没有这个项目或者所有者了。" };
+    const models = this.models(project), model = (models.find(value => value.model === record.model) ?? models.find(value => value.default) ?? models[0])?.model;
+    if (!model) return { why: "没有开放的模型。" };
+    // The number says which it is, so the same one is not made twice; its messages come from the service and are not held at the seat.
+    const request: OwnSessionCreateRequest = { operationId: stepId("own-carry", projectId, id), id, messageId: stepId("own-carry-first", projectId, id), text: title,
+      mode: "branch_existing", repositoryId: record.repository.id, branch: record.branch, model };
+    try { await this.begin(principal, project, request, hashOf(["carry", id]), { title: titleOf(title), pullRequest: { ...pullRequest, state: "open" } }); }
+    catch (error) { if (error instanceof DomainError) return { why: error.message }; throw error; }
+    return { now: "there" };
+  };
 
   async retry(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
     this.requireWrite();
@@ -810,7 +837,7 @@ export class OwnSessionService {
       if (this.stopped) return;
       if (project && details) {
         let done = false;
-        try { done = await this.deps.work!.look(record, project, details); }
+        try { done = await this.deps.work!.look(record, project, details, this.carryOn); }
         catch (error) { console.warn(`Own session pull request #${recorded.number} could not be taken further: ${said(error)}`); }
         // Merged or closed is written once what follows from it is done: a closed one is hardly looked at afterwards, a merged one never.
         if (!done && state !== "open") return;

@@ -444,8 +444,8 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
 }
 /** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
-  const service = row.follow_up_task_revision_id === row.current_revision_id && row.follow_up_action === ownSessionIsDoingIt;
-  return phase === "ready" && service ? "一个会话在做，等它交付；不用再派人" : null;
+  if (row.follow_up_task_revision_id !== row.current_revision_id || row.follow_up_action !== ownSessionIsDoingIt) return null;
+  return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : phase === "rework" ? "会话在改，等它再交，不用另外安排返工" : null;
 }
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {
@@ -571,7 +571,7 @@ function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: s
   if (phase === "rework" && row.live_use_bad === true)
     return "真用下来不好：按真用记录里看到的改（原 PR 已合并就开新 PR），在原任务重新交付，独立验收后再真用一次";
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
-  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；在原任务安排返工并重新交付，新交付登记后才回到待验收`;
+  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；${sessionHasIt(row, phase) ?? "在原任务安排返工并重新交付，新交付登记后才回到待验收"}`;
 }
 /** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
 function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
