@@ -357,7 +357,8 @@ test("merged before it was tried through: the Leader is told once, and the Task 
   assert.deepEqual([at.step, at.why, (await task(one.taskId)).task!.state], ["to_install", "没等试完就合了。", "in_progress"]);
   assert.equal(told.length, 1); assert.match(told[0]!.words, /没等试完就合了/);
   const never = await opened({ state: "merged", mergedAt: now() });
-  const late = await look(never); assert.deepEqual([late.step, late.taskId, late.why, ran], ["not_registered", null, "合并以前没有登记成任务。", []]);
+  // Nothing is left to be said of it: it is shown as the pull request it is, like every one from before who tries was named.
+  assert.deepEqual([await look(never), await recordedState(never), ran], [undefined, "merged", []]);
 });
 
 test("a Task that handed the same pull request in already is shown and left alone", async () => {

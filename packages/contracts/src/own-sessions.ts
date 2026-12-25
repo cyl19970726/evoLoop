@@ -60,7 +60,7 @@ export interface OwnSession {
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
-  /** Left out without a pull request, and where the project names nobody to try it. */
+  /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
   work?: OwnSessionWork | null;
   createdAt: string; lastAt: string; version: number;
 }

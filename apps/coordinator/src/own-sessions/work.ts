@@ -94,14 +94,18 @@ const failedNames = (pr: PullRequestDetails) => {
   return names.slice(0, 8).join("、") + (names.length > 8 ? ` 等 ${names.length} 项` : "");
 };
 
-/** Where the work is, by the first line that holds (own-sessions.md §7). `pr` is null until it was asked about since the service started. */
-export function workOf(recorded: OwnSessionPullRequest, open: boolean, task: TaskNow | null, seen: Pick<Seen, "pr" | "same" | "trouble" | "refusedHead">): Omit<OwnSessionWork, "since"> & { since: string | null } {
+/**
+ * Where the work is, by the first line that holds (own-sessions.md §7). `pr` is null until it was asked about since the service started.
+ * Null for one that was merged and never registered, as every one from before who tries was named: nothing is left to be said of it.
+ */
+export function workOf(recorded: OwnSessionPullRequest, open: boolean, task: TaskNow | null, seen: Pick<Seen, "pr" | "same" | "trouble" | "refusedHead">): OwnSessionWork | null {
   const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task?.round.filter(item => item.answer === "back").length ?? 0;
   const at = (step: OwnSessionWorkStep, why: string | null = null, since: string | null = null): OwnSessionWork =>
     ({ taskId: task?.id ?? null, step, failures, why, since, mergedAt: pr?.mergedAt ?? null });
   const unknown = "服务刚起来，还没去查这个 PR。", silent = open ? "" : "会话没开着，没法告诉它。";
   if (state === "closed") return at("closed");
-  if (!task) return at("not_registered", trouble?.why ?? (state === "merged" ? "合并以前没有登记成任务。" : pr ? null : unknown));
+  if (!task && state === "merged") return null;
+  if (!task) return at("not_registered", trouble?.why ?? (pr ? null : unknown));
   if (task.state === "done") return at("used");
   if (state === "merged") return at("to_install", last?.answer === "right" ? null : "没等试完就合了。", pr?.mergedAt ?? null);
   if (trouble) return at(trouble.step, trouble.why);
@@ -143,7 +147,7 @@ export class PullRequestWork {
     if (!record.pullRequest) return null;
     const seen = this.at(record);
     const work = workOf(record.pullRequest, record.state === "open", await this.task(record.projectId, record.pullRequest), seen);
-    return { ...work, since: work.since ?? (seen.shown === shownAs(work) ? seen.shownAt : null) };
+    return work && { ...work, since: work.since ?? (seen.shown === shownAs(work) ? seen.shownAt : null) };
   }
 
   /**
@@ -388,4 +392,4 @@ export class PullRequestWork {
     });
   }
 }
-const shownAs = (work: OwnSessionWork) => JSON.stringify([work.taskId, work.step, work.failures, work.why]);
+const shownAs = (work: OwnSessionWork | null) => JSON.stringify(work && [work.taskId, work.step, work.failures, work.why]);
