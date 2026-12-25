@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
-import { prButton, pressedPr, useAskedForPr } from "./asked";
+import { prButton, useAskedForPr } from "./asked";
 import { refused, useIO } from "./io";
 import { useSteadyRead } from "./steady";
 
@@ -12,11 +12,11 @@ const states = { open: ["开着", "text-done"], merged: ["已合并", "text-runn
 export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const io = useIO();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
-  const [sent, asked] = useAskedForPr(sessionId, own.activity === "working");
+  const [sent, asked, pressed] = useAskedForPr(sessionId, own.activity === "working");
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   // Not read is said as such: it is not "no files".
   const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
-  const pr = own.pullRequest, button = prButton(own, sent, pressedPr(sessionId));
+  const pr = own.pullRequest, button = prButton(own, sent, pressed);
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const ask = async () => {
     setBusy(true); setTrouble(null);

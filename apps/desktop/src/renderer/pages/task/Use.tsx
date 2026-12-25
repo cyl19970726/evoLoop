@@ -15,6 +15,7 @@ import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { useOnScreen } from "./Typed";
 import { ownWords, recordOf, tryWords } from "./model";
+import { unservedKey } from "../../../shared/draft-keys";
 
 export function Use({ situation, taskId, deliveryId, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
   situation: Situation;
@@ -42,7 +43,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   const settles = useSettles();
   // 不好用 is not recorded at once: what was wrong is asked first. The choice is kept as the words are: left and come back to, they are still
   // what was wrong. What a press still lacks is said under the box.
-  const unserved = `unserved:${taskId}:${deliveryId}`, [marked, setMarked] = useDraft(unserved), [missing, setMissing] = useState<string | null>(null);
+  const unserved = unservedKey(taskId, deliveryId), [marked, setMarked] = useDraft(unserved), [missing, setMissing] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const seen = kept ? ownWords(kept.said[1]!) : typed, no = marked !== "" || kept?.said[0] === "bad", locked = busy || kept !== null || taken !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
@@ -79,8 +80,8 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   };
   const askWrong = () => {
     if (locked || !online) return;
-    // Pressed again, it is taken back.
-    setMarked(no ? "" : "1"); setMissing(null); box.current?.focus();
+    // Pressed again with nothing written, it is taken back. With words written it stays: taken back, 好用 would record them as what served.
+    setMarked(no && !typed.trim() ? "" : "1"); setMissing(null); box.current?.focus();
   };
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);

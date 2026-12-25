@@ -27,9 +27,8 @@ export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "vers
 export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, pressed: boolean, again: boolean): boolean =>
   !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || pressed || again);
 
-export const pressedPr = (sessionId: string): number | undefined => pressedAt.get(sessionId);
-
-export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void] {
+/** Whether it was asked for and still stands as asked; how to ask; and, once it was ever asked here, the version the Session was at then. */
+export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void, number | undefined] {
   const [, draw] = useState(0);
   const was = useRef(working);
   if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
@@ -41,5 +40,5 @@ export function useAskedForPr(sessionId: string, working: boolean): [boolean, (v
     const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
     return () => clearTimeout(timer);
   }, [at, working]);
-  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); draw(count => count + 1); }];
+  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); draw(count => count + 1); }, pressedAt.get(sessionId)];
 }

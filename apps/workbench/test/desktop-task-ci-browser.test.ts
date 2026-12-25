@@ -104,7 +104,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
     const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100), technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
-    const { page } = await open(t, dist, scene(used));
+    const { page, sent } = await open(t, dist, scene(used));
     await toTask(page);
     const bad = page.getByRole("button", { name: "不好用" }), box = page.getByRole("textbox", { name: "哪里不对" });
     await bad.click();
@@ -112,6 +112,8 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     await page.evaluate("window.slow = true");
     await stood(page);
     await page.getByRole("button", { name: "让它接着改" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    assert.deepEqual((await sent("command.run")).map(input => [input.command.result, input.command.seen]), [["bad", "第三列还是英文"]]);
     await toToday(page);
     await toTask(page);
     await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "版本变了" }, currentVersion: null }));
@@ -336,6 +338,10 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.equal(await box.getAttribute("aria-invalid"), "true");
     await box.fill("第三列还是英文");
     assert.equal(await box.getAttribute("aria-invalid"), "false");
+    // With words in the box a second press does not take it back: 好用 would then record them as what served.
+    await stood(page);
+    await bad.click();
+    assert.equal(await bad.getAttribute("aria-pressed"), "true");
     // Left and come back to, it is still a complaint, and 好用 does not take it for what was seen.
     await toToday(page);
     await toTask(page);

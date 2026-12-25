@@ -10,4 +10,7 @@ export const outboxPrefix = "outbox:";
 /** Begins the list of a Session's Turns the person stopped from here: nobody's words either. */
 export const stoppedPrefix = "stopped:";
 export const stoppedKey = (sessionId: string): string => `${stoppedPrefix}${sessionId}`;
-export const isWordsKept = (key: string): boolean => ![askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix].some(prefix => key.startsWith(prefix));
+/** Begins that 不好用 is chosen of a delivery and not yet recorded: a choice, not words. */
+export const unservedPrefix = "unserved:";
+export const unservedKey = (taskId: string, deliveryId: string): string => `${unservedPrefix}${taskId}:${deliveryId}`;
+export const isWordsKept = (key: string): boolean => ![askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix].some(prefix => key.startsWith(prefix));
