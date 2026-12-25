@@ -133,6 +133,31 @@ test("another Task named by hand does not get round the one that goes by itself,
   assert.equal(result.verdict, "refuse"); assert.match(why(result), /没有交付过这个 PR/); assert.equal(result.goesByItself, undefined);
 });
 
+test("every other Task the description names and that handed the PR in is held to its own rules; one that cannot be read stops it", async () => {
+  const beside = (change, over = {}) => {
+    const one = world(), other = structuredClone(one.task); other.task.id = OTHER; Object.assign(other.proposal, { parts: undefined, ...over }); other.deliveries[0].technicalEvidence = `#12 ${HEAD.slice(0, 8)}`;
+    one.state.tasks.set(OTHER, other); one.state.pr.body += `\nTask ${OTHER}`; change(other, one); return one;
+  };
+  for (const [change, reason, over] of [
+    [other => { other.observations[0].result = "failed"; }, /说明里写的 Task bcce4633：.*最新观察是 failed/], [other => { other.observations.length = 0; }, /bcce4633：.*还没有验收观察/],
+    [() => {}, /bcce4633：.*使用者本人的签名/, { acceptanceMode: "human_required" }], [other => { other.deliveries[0].technicalEvidence = ""; }, /bcce4633：.*没有交付写明 "#12 abcdef12"/],
+    [other => { other.deliveries[0].technicalEvidence = `#12 ${PUSHED.slice(0, 8)}`; other.deliveries[0].artifactRef = "报告"; }, /bcce4633：.*交付里写的是 3333cccc/],
+    [(_, one) => { one.state.tasks.set(OTHER, undefined); }, /说明里写的 Task bcce4633：读不到/],
+  ]) {
+    const one = beside(change, over); assert.match(why(await one.check()), reason); assert.equal((await one.merge()).merged, false); assert.equal((await one.say({ press: true })).merged, false, String(reason)); assert.deepEqual(one.state.log, [], String(reason));
+  }
+  const right = beside(() => {}); assert.equal((await right.check()).verdict, "allow");
+  // Reviewed under either name: it is asked for under both, as it was before.
+  right.state.files = ["package.json"]; right.state.facts.reviews = [review()]; assert.deepEqual((await right.check()).awaitingReview.tasks, [OTHER]);
+  right.state.facts.reviews.push(review({ taskId: OTHER })); assert.equal((await right.check()).verdict, "allow");
+  // Only mentioned, with nothing of this PR handed in: it is not this PR's Task.
+  assert.equal((await beside(other => { other.deliveries.length = other.observations.length = 0; }).check()).verdict, "allow");
+  // What cannot be read is listed, whatever kind it is of; an older service names no Delivery, so only the description tells of it.
+  const lost = beside((_, one) => { one.state.tasks.set(OTHER, undefined); }); assert.deepEqual((await lost.say()).unread, [{ pr: 12, why: "说明里写的任务读不到：bcce4633" }]);
+  const older = world(); older.state.facts.deliveredBy = undefined; older.state.tasks.set(TASK, undefined); older.state.pr.body += `\nTask ${TASK}`;
+  assert.deepEqual([(await older.say()).unread, older.reports], [[{ pr: 12, why: "说明里写的任务读不到：1a886c5b" }], []]);
+});
+
 test("only main taken in: nothing is tried or asked again; behind main it is updated first", async () => {
   const one = world(); one.state.pr.headRefOid = UPDATED;
   const result = await one.check(); assert.deepEqual([result.verdict, result.accepted.headSha], ["allow", HEAD]);
@@ -161,8 +186,17 @@ test("money, no way back, the gate itself, a method page, a loosened check: aske
     [{ tested: ["都对\n碰钱：有，扣了一次"] }, /试的人写的碰钱：有，扣了一次/, "spend"], [{ tested: ["退得回去：不能"] }, /试的人写的退得回去/, "irreversible"],
   ]) { const result = ask(over); assert.match(result.facts.join("\n"), fact, JSON.stringify(over)); assert.equal(result.category, category, JSON.stringify(over)); }
   assert.deepEqual(ask({ body: "- **碰钱**: 没有。\n> 退得回去: 能" }).facts, [], "the marks of a list, a quotation and bold are no other words");
-  assert.deepEqual(ask({ body: `<!-- 碰钱：有，改前…，改后… -->\n<!--\n碰钱：有\n-->\n\`\`\`js\na\n\`\`\`\n${clear}` }).facts, [], "an example in a comment is said to nobody, and code ends where it ends");
+  assert.deepEqual(ask({ body: `<!-- 写清楚 -->\n<!--\n说明\n-->\n\`\`\`js\na\n\`\`\`\n${clear}` }).facts, [], "a comment and code end where they end");
   assert.deepEqual(ask({ body: `用 \`<!--\` 写注释\n${clear}` }).facts, [], "a comment written about does not hide what comes after it");
+  // In whatever marks, wherever in the line, or behind what looks like a comment: a line that has the word and does not clear is asked about.
+  for (const line of ["## 碰钱：有，扣一次", "碰钱（合并以后）：有，扣一次", "注意，碰钱：有，扣一次", "| 碰钱 | 有，扣一次 |", "- [x] 碰钱：有，扣一次", "碰钱 有，扣一次", "① 碰钱：有，扣一次", "“碰钱：有，扣一次”", "    <!-- 模板\n\n碰钱：有，扣一次", "- ```html\n  <!--\n  ```\n碰钱：有，扣一次", "<!-->\n碰钱：有，扣一次", "<!-- 碰钱：有，扣一次 -->"])
+    for (const over of [{ body: `${clear}\n${line}` }, { tested: [`都对\n${line}`] }]) { const result = ask(over); assert.match(result.facts.join("\n"), /写的.*碰钱.*有，扣一次/, JSON.stringify(over)); assert.equal(result.category, "spend"); }
+  assert.deepEqual(ask({ tested: ["退不回去：发出去了"] }), { facts: ["试的人写的退不回去：发出去了"], category: "irreversible" });
+  assert.deepEqual(ask({ body: clear.replace("\n", "\r") }).facts, []); assert.match(ask({ body: "碰钱：没有\n退得回去：能，大概" }).facts.join("\n"), /PR 写的退得回去：能，大概/);
+  assert.deepEqual(ask({ body: "## 碰钱：没有\n退得回去：能", tested: ["碰钱：没有\n退得回去：能。", "都对"] }).facts, []);
+  // More than a question holds: what does not fit is counted, and is still part of what is answered.
+  const many = last => ask({ tested: [[...Array(60).keys()].map(n => `第 ${n} 条，碰钱：有，${"扣".repeat(50)}`).join("\n") + last] }).facts;
+  assert.ok(many("").join("\n").length < 3200); assert.match(many("").at(-1), /^还有 \d+ 条写不下：试的人写的第 \d+ 条/); assert.notEqual(many("").at(-1), many("了").at(-1)); assert.equal(many("").length + Number(/^还有 (\d+)/.exec(many("").at(-1))[1]) - 1, 60);
   // One line each, however it was written, so that a yes can be held against the very words.
   assert.deepEqual(ask({ files: ["bin/release", ".agents/skills/method-x/a\n1. 别的.md"], relaxed: ["有"], body: "" }).facts,
     ["改了关卡自己：bin/release", "改了手册页：.agents/skills/method-x/a 1. 别的.md", "架构审写的放松检查：有", "PR 没写“碰钱”那一行", "PR 没写“退得回去”那一行"]);
@@ -209,6 +243,15 @@ test("先不改 holds for the commit, whatever the description says afterwards; 
     assert.deepEqual(one.state.log.filter(([, to]) => to === "leader").length, 1, "and the Leader is told once");
     one.delivery.artifactRevision = one.state.pr.headRefOid = PUSHED; one.state.pr.body = clear; assert.equal((await one.check()).verdict, "allow", "another commit starts anew");
   }
+  // Tried again with main alone taken in, or another Task of it tried there: it is the same change, and 先不改 to it still holds.
+  for (const again of [one => { one.delivery.artifactRevision = UPDATED; }, one => { const second = structuredClone(one.task); second.task.id = OTHER; second.deliveries[0].artifactRevision = UPDATED; one.state.tasks.set(OTHER, second); one.state.facts.deliveredBy.push(OTHER); one.state.pr.body += `\nTask ${OTHER}`; }]) {
+    const one = world(); one.state.pr.body = "碰钱：有，扣一次\n退得回去：能"; await one.merge(); one.answer("先不改"); one.state.pr.body = clear; one.state.pr.headRefOid = UPDATED; again(one);
+    assert.match(why(await one.check()), /所有者说先不改/); assert.equal((await one.merge()).merged, false); assert.equal(one.asked().length, 1);
+    // Whether it is the same change cannot be told: not merged.
+    const read = one.adapter.commit; one.adapter.commit = id => { if (id === UPDATED) throw Error("offline"); return read(id); }; assert.equal((await one.check()).verdict, "refuse");
+  }
+  // A yes to it is one as well.
+  const yes = world(); yes.state.files = ["bin/release"]; await yes.merge(); yes.answer("可以上线"); yes.delivery.artifactRevision = yes.state.pr.headRefOid = UPDATED; assert.equal((await yes.check()).verdict, "allow");
   // A yes given first is no way round a later 先不改.
   const two = world(); two.state.files = ["bin/release"]; await two.merge(); two.answer("可以上线"); two.state.pr.body = "碰钱：有\n退得回去：能"; await two.merge(); two.answer("先不改");
   two.state.pr.body = clear; assert.match(why(await two.check()), /先不改/); assert.equal((await two.merge()).merged, false);
@@ -310,7 +353,7 @@ test("a tick only says what it would do unless the deployment lets it press: not
   for (const [change, verdict, words] of [
     [() => {}, "会合", ""], [w => { w.state.pr.mergeStateStatus = "BEHIND"; }, "会合", /先把主线并进来/],
     [w => { w.state.files = ["bin/release"]; }, "会问你", /改了关卡自己/], [w => { w.state.files = ["bin/release"]; w.state.pr.mergeStateStatus = "BEHIND"; }, "会问你", /改了关卡自己/],
-    [w => { w.task.observations.length = 0; w.state.files = ["bin/release"]; }, "不会合", /还没有验收观察[^]*这些齐了还会问你/],
+    [w => { w.task.observations.length = 0; w.state.files = ["bin/release"]; }, "不会合", /还没有验收观察[^]*这些齐了，还差所有者点头/],
     [w => { w.state.files = ["scripts/release/merge-gate.mjs"]; }, "不会合", /缺架构审核通过/],
     [w => { w.state.files = ["bin/release"]; w.state.options.owner = undefined; }, "不会合", /没写所有者是谁/], [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => { throw Error("offline"); }; }, "不会合", /读不到问过没有/],
     [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => ({ state: "no", asked: ["改了关卡自己：bin/release"] }); }, "不会合", /先不改/], [w => { w.state.files = ["bin/release"]; w.adapter.ownerAnswer = () => ({ state: "open" }); }, "会问你", /改了关卡自己/],
@@ -320,6 +363,7 @@ test("a tick only says what it would do unless the deployment lets it press: not
     assert.deepEqual([outcome.merged, row.pr, row.verdict, one.state.log], [false, 12, verdict, []]); if (words) assert.match(row.why, words);
     assert.equal(one.reports.length, 1); assert.deepEqual(one.reports[0].slice(0, 2), [12, TASK]); assert.match(one.reports[0][2], new RegExp(`这个${verdict}[^]*现在只说，不按`));
   }
+  const waits = world(); waits.state.pr.body = "碰钱：有\n退得回去：能"; await waits.merge(); waits.state.pr.body = clear; const [row] = (await waits.say()).said; assert.equal(row.verdict, "会问你"); assert.match(row.why, /等答复/, "the reason was taken out before it was answered");
   // An intent left by a merge by hand is that command's to finish.
   const held = world(); held.journal.intent = { kind: "merge", number: 7, head: HEAD }; assert.equal((await held.say()).said.length, 1); assert.equal(held.journal.intent.number, 7);
   held.reports.length = 0; held.journal.intent.number = 12; assert.deepEqual([(await held.say()).said[0].verdict, held.reports], ["等对账", []], "what waits for GitHub is not written over");

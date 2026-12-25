@@ -32,14 +32,14 @@ export function riskReasons(files, deleted = []) {
 const oneMoreLine = "结论那一行照写，紧接着另起一行：放松检查：没有；或者 放松检查：有，哪一道；或者 放松检查：说不准，为什么。";
 
 /** `named`: for a Task that goes by itself the review must also say, in a line of its own, whether any check is loosened. */
-export function assessArchitecture({ files, deleted, facts, chain, acceptedTask, linked, named = false }) {
+export function assessArchitecture({ files, deleted, facts, chain, acceptedTasks, linked, named = false }) {
   const reasons = riskReasons(files, deleted);
   const required = new Set(facts.nominatedTasks);
   if (required.size) reasons.push("统筹或需求点名");
   for (const review of facts.reviews) required.add(review.taskId);
   if (facts.reviews.length) reasons.push("已有架构审核记录");
   if (!reasons.length) return { required:false, missing:[], relaxed:[], unsaid:[] };
-  if (acceptedTask) required.add(acceptedTask);
+  if (acceptedTasks.length) for (const id of acceptedTasks) required.add(id);
   else if (required.size === 0) for (const id of linked) required.add(id);
   const heads = [];
   for (const entry of chain) {

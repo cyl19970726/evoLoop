@@ -175,10 +175,10 @@ function verdictWords(result) {
   // Behind main is not something missing: it is updated and tried again before the merge.
   const missing = result.reasons.filter(reason => reason !== result.ask?.reason && !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于")));
   if (missing.length && missing.every(reason => reason === notWorkedOut)) return ["再看一次", missing[0]];
-  if (missing.length) return ["不会合", [...missing, ...result.ask ? [`这些齐了还会问你：${result.ask.facts.join("；")}`] : []].join("\n")];
+  if (missing.length) return ["不会合", [...missing, ...result.ask ? [`这些齐了，还差所有者点头：${result.ask.facts.join("；")}`] : []].join("\n")];
   if (!result.ask) return ["会合", "先把主线并进来，等检查再跑完"];
   // Only what is still to be answered is a question; a 先不改, or an answer that cannot be read, is a no with its reason.
-  return ["unasked", "open"].includes(result.ask.state) ? ["会问你", result.ask.facts.join("\n")] : ["不会合", result.ask.reason];
+  return ["unasked", "open"].includes(result.ask.state) ? ["会问你", result.ask.facts.join("\n") || result.ask.reason] : ["不会合", result.ask.reason];
 }
 
 /**

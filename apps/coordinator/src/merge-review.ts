@@ -4,10 +4,13 @@ import type { Pool } from "pg";
 const reviewerRole = "b14ec6d9-348a-4737-96c1-42047d023bd8";
 const marker = /^架构审核 (\S+) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f]{40}) (通过|要改|要使用者定|不通过)$/;
 const linesOf = (text: string | null) => text?.split(/\r\n|\r|\n/) ?? [];
-/** What a review says of the checks themselves, in a line of its own under the verdict: 没有, 有，…, or 说不准，…. The gate judges the words. */
+/**
+ * What a review says of the checks themselves, in a line of its own under the verdict: 没有, 有，…, or 说不准，…. Every other line that has
+ * the word is handed on whole. The gate judges the words: anything but 没有 is asked about.
+ */
 const relaxed = (lines: string[]) => lines.flatMap(line => {
-  const said = /^(?:[-*+>\s]|\d{1,3}[.、)])*放松检查\s*[：:]?(.*)$/.exec(line.replace(/\*\*|`/g, ""));
-  return said ? [said[1]!.trim().slice(0, 600)] : [];
+  const text = line.replace(/\*\*|`/g, "").trim(), said = /^(?:[-*+>#\s]|\d{1,3}[.、)])*放松检查\s*[：:]?(.*)$/.exec(text);
+  return text.includes("放松检查") ? [(said ? said[1]! : text).trim().slice(0, 600)] : [];
 });
 
 export async function mergeReviewFacts(pool: Pool, projectId: string, repository: string, pr: number, leaderActorId: string | null) {

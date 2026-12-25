@@ -183,7 +183,8 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
   if (checks.length) reasons.push(`检查没有全部通过: ${checks.join("; ")}`);
 
   // Handing the pull request in names a Task only where the stricter rules below hold for it; any other is named by the description as before.
-  const linked = [...new Set([...resolveTasks(taskReferences(pr.body), taskIds), ...deliveredBy.filter(id => goesByItself(tasks.get(id)))])];
+  const named = resolveTasks(taskReferences(pr.body), taskIds);
+  const linked = [...new Set([...named, ...deliveredBy.filter(id => goesByItself(tasks.get(id)))])];
   const acceptors = options.acceptors ?? ["dev-check"];
   const head = (pr.headRefOid ?? "").toLowerCase();
   const chain = lineage?.length ? lineage : [{ sha: head, safe: false, why: "" }];
@@ -231,6 +232,23 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     return { accepted: { taskId: id, deliveryId: delivery.id, observer: latest.observer, observerKind: latest.observerKind, passedAt: latest.createdAt, title: data.task.title, headSha: chain[at].sha, updated: at > 0 } };
   };
 
+  const claimsOf = delivery => deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).filter(claim => claim.pr === pr.number);
+  /** An ordinary Task: a Delivery that wrote "#N commit" for this pull request, accepted by whoever the Task names. Else why not. */
+  const byItsWords = id => {
+    const data = tasks.get(id), notes = [], claimed = [];
+    for (const delivery of [...data.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      const claims = claimsOf(delivery);
+      claimed.push(...claims.map(claim => claim.commit));
+      const at = chain.findIndex(entry => claims.some(claim => sameCommit(claim.commit, entry.sha)));
+      if (at < 0) continue;
+      const outcome = acceptance(id, data, delivery, at);
+      if (outcome.accepted) return outcome;
+      notes.push(outcome.note);
+    }
+    if (!notes.length) notes.push(`Task ${id.slice(0, 8)}(${data.task.title.slice(0, 30)})没有交付写明 "#${pr.number} ${head.slice(0, 8)}"` + (claimed.length ? `;交付里写的是 ${[...new Set(claimed)].map(c => c.slice(0, 8)).join(", ")}(PR 头已变或写错;若只是落后 main,脚本逐步核对两父的干净合并树)${stopped}` : ""));
+    return { notes };
+  };
+
   // A Task that goes by itself never comes in by the older ways of naming a Delivery, by hand or by the text it wrote.
   const byItself = linked.filter(id => goesByItself(tasks.get(id)) && deliveredAs(tasks.get(id), pr));
   const going = byItself.filter(id => !over(tasks.get(id)));
@@ -248,16 +266,24 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
       // Whoever tried any of them may have seen money move.
       accepted.tested.push(...testedWords(data, fixed.delivery));
     }
-    // A Task of the older kind that the description names is held to its own rules, with a person's name where it asks for one.
-    for (const id of linked) {
-      const data = tasks.get(id);
-      if (data?.proposal?.completionBoundary !== "merged") continue;
-      const fixed = deliveryForMergedTask(data, pr), at = fixed.head ? chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head) : -1;
-      const note = fixed.problem ?? (at < 0 ? `当前头不在最新交付验收头的纯主干更新链上${stopped}` : acceptance(id, data, fixed.delivery, at).note);
-      if (note) taskNotes.push(`说明里写的 Task ${id.slice(0, 8)}：${note}`);
+    // Any other Task that the description names and that handed this pull request in is held to its own rules, with a person's name where
+    // it asks for one; so is one that waits for a merge, whatever it handed in. One that cannot be read may be either.
+    const also = [];
+    for (const id of named) {
+      const data = tasks.get(id), says = note => taskNotes.push(`说明里写的 Task ${id.slice(0, 8)}：${note}`);
+      if (!data) { says("读不到"); continue; }
+      if (goesByItself(data)) continue;
+      if (data.proposal?.completionBoundary === "merged") {
+        const fixed = deliveryForMergedTask(data, pr), at = fixed.head ? chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head) : -1;
+        const note = fixed.problem ?? (at < 0 ? `当前头不在最新交付验收头的纯主干更新链上${stopped}` : acceptance(id, data, fixed.delivery, at).note);
+        if (note) says(note);
+      } else if (deliveredAs(data, pr) || data.deliveries.some(delivery => claimsOf(delivery).length)) byItsWords(id).notes?.forEach(says);
+      else continue;
+      also.push(id);
     }
     // Every one of them has to have held: one PR can carry more than one Task.
     if (taskNotes.length) return { verdict: "refuse", via: "task", reasons: reasons.concat(taskNotes), warnings, goesByItself: (going[0] ?? byItself[0]) };
+    accepted.also = also;
     const needsUpdate = pr.mergeStateStatus === "BEHIND";
     if (needsUpdate) reasons.push(behindMain(accepted));
     if (pr.mergeStateStatus === "DIRTY") reasons.push("PR 与目标分支有冲突,需要作者解决并重新交付和验收");
@@ -311,23 +337,9 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     for (const id of others) {
       const data = tasks.get(id);
       if (!data) { taskNotes.push(`Task ${id.slice(0, 8)} 读取失败`); continue; }
-      const claimed = [];
-      for (const delivery of [...data.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-        const claims = deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).filter(claim => claim.pr === pr.number);
-        claimed.push(...claims.map(claim => claim.commit));
-        const at = chain.findIndex(entry => claims.some(claim => sameCommit(claim.commit, entry.sha)));
-        if (at < 0) continue;
-        const outcome = acceptance(id, data, delivery, at);
-        if (outcome.note) {
-          taskNotes.push(outcome.note);
-          continue;
-        }
-        accepted = outcome.accepted;
-        break;
-      }
-      if (accepted) break;
-      if (!taskNotes.some(note => note.startsWith(`Task ${id.slice(0, 8)} 的交付`)))
-        taskNotes.push(`Task ${id.slice(0, 8)}(${data.task.title.slice(0, 30)})没有交付写明 "#${pr.number} ${head.slice(0, 8)}"` + (claimed.length ? `;交付里写的是 ${[...new Set(claimed)].map(c => c.slice(0, 8)).join(", ")}(PR 头已变或写错;若只是落后 main,脚本逐步核对两父的干净合并树)${stopped}` : ""));
+      const outcome = byItsWords(id);
+      if (outcome.accepted) { accepted = outcome.accepted; break; }
+      taskNotes.push(...outcome.notes);
     }
   }
 
@@ -470,13 +482,15 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   const result = evaluatePr({ pr, files, tasks, taskIds: ids, options, baseBranch, lineage, deliveredBy });
   const refuse = (...reasons) => { result.verdict = "refuse"; result.reasons.push(...reasons); };
   // Which rules hold for the PR depends on the Tasks that handed it in: one that cannot be read may be one that goes by itself.
-  const unread = deliveredBy.filter(id => !tasks.has(id));
-  if (unread.length) refuse(result.unknownTask = `交付过这个 PR 的任务读不到：${unread.map(id => id.slice(0, 8)).join("、")}`);
+  const linked = resolveTasks(taskReferences(pr.body), ids);
+  const unread = (from, found) => { const lost = found.filter(id => !tasks.has(id)); return lost.length ? `${from}的任务读不到：${lost.map(id => id.slice(0, 8)).join("、")}` : null; };
+  const lost = unread("交付过这个 PR ", deliveredBy);
+  if (lost) refuse(lost);
+  result.unknownTask = lost ?? unread("说明里写", linked) ?? undefined;
   // What the timer took up as going by itself is never merged by the looser rules a person is held to.
   if (options.automatic && !result.goesByItself) refuse("不是自动走的任务，定时那一趟不合");
   const migrations = files.filter(file => /^(?:packages\/adapter-postgres|apps\/hub)\/migrations\//.test(file));
   if (migrations.length) result.migrations = migrations;
-  const linked = resolveTasks(taskReferences(pr.body), ids);
   if (linked.length === 1) result.linkedTaskId = linked[0];
   if (reviewReadError) {
     result.verdict = "refuse";
@@ -486,7 +500,7 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
     return {pr, files, result};
   }
   const review = assessArchitecture({ files, deleted, facts, chain:lineage ?? [{sha:pr.headRefOid, safe:false}],
-    acceptedTask:result.accepted?.taskId ?? result.goesByItself, linked, named:Boolean(result.goesByItself) });
+    acceptedTasks:[result.accepted?.taskId ?? result.goesByItself, ...result.accepted?.also ?? []].filter(Boolean), linked, named:Boolean(result.goesByItself) });
   // A read outage can hide a new nomination even on a previously low-risk PR.
   // Keep the last known notification address separate from permission to merge.
   const noticeTasks = review.tasks ?? (result.accepted ? [result.accepted.taskId] : linked);
@@ -513,7 +527,7 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   if (result.goesByItself) {
     const extra = automationProblems(pr);
     if (extra.length) refuse(...extra);
-    await ownerFirst({ adapter, pr, files, result, review, options, leader: facts.leaderActorId });
+    await ownerFirst({ adapter, pr, files, result, review, options, leader: facts.leaderActorId, lineage });
   }
   if (!result.goesByItself && (options.needsUpdateChecks?.(number, pr.headRefOid) ||
       (options.requireUpdatedHeadChecks && result.accepted?.updated))) {
@@ -529,7 +543,7 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
  * else is missing, so that nobody says yes to something that then goes back to be changed. What was asked before is read even when there
  * is no reason left: 先不改 is not undone by another description.
  */
-async function ownerFirst({ adapter, pr, files, result, review, options, leader }) {
+async function ownerFirst({ adapter, pr, files, result, review, options, leader, lineage }) {
   const repository = adapter.repository().toLowerCase();
   const question = ownerQuestion({ repository, files, body: pr.body ?? "", tested: result.accepted?.tested ?? [], relaxed: review.relaxed ?? [] });
   const stop = reason => { result.verdict = "refuse"; result.reasons.push(reason); return reason; };
@@ -540,7 +554,13 @@ async function ownerFirst({ adapter, pr, files, result, review, options, leader 
   const why = `合并前要先问所有者：\n${facts.join("\n")}`, stay = reason => { ask.reason = stop(reason); result.ask = ask; };
   if (waiting) return stay(why);
   if (!options.owner) return stay(`${why}\n关卡配置里没写所有者是谁，问不了`);
-  try { Object.assign(ask, await adapter.ownerAnswer(ask)); }
+  try {
+    // Every commit that is this one but for main: 先不改 to any of them holds, whichever of them was tried by whom.
+    const chain = lineage ?? await buildLineage(adapter, pr.headRefOid), own = chain.findIndex(entry => !entry.safe);
+    if (chain[own]?.unread) throw Error(chain[own].why);
+    ask.heads = [...new Set([ask.head, ...chain.slice(0, own + 1 || undefined).map(entry => entry.sha)])];
+    Object.assign(ask, await adapter.ownerAnswer(ask));
+  }
   catch (error) { return stay(`${facts.length ? why + "\n" : ""}读不到问过没有：${String(error.message).split("\n")[0]}`); }
   if (ask.state === "yes" && facts.length) result.warnings.push(`所有者已经点头：${facts.join("；")}`);
   if (ask.state === "yes" || ask.state === "none") return;
