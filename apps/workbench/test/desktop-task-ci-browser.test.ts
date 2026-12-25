@@ -1,5 +1,4 @@
 // The desktop client's Task page, clicked in a real browser. See desktop-pages-harness.ts.
-import "./desktop-task-typed-cases";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, words, turn, chatOf, type Scene, stood, open, pages, push, request, toToday, now, pass } from "./desktop-pages-harness";
