@@ -10,6 +10,7 @@ import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contrac
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneRunning, SceneService } from "@evoloop/contracts/scene";
 import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
@@ -344,10 +345,13 @@ export class OwnSessionService {
   async resume(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
     this.requireWrite();
     await this.own(principal, projectId, id);
-    await this.apply(projectId, id, operationId, "resume", null, async record => {
+    await this.apply(projectId, id, operationId, "resume", null, async (record, tx) => {
       if (record.state !== "kept") fail("INVALID_STATE", "只有先留着的会话能接着做。");
+      // Pressing it is the owner's own act here and now: a stop they made is released with it, by the rule their words go by.
+      await releaseOwnStop(tx, principal, projectId, record.sessionId, this.deps.now(), () => this.deps.newId());
       return { ...record, state: "open", problem: null };
     });
+    this.deps.nudge();
     return this.get(principal, projectId, id);
   }
 
@@ -454,7 +458,9 @@ export class OwnSessionService {
    */
   private async stopWork(record: OwnSessionRecord, principal: Principal, everything: boolean): Promise<boolean> {
     let stopped = false;
-    for (const until = Date.now() + TURN_STOP_MS; await this.interrupt(record, principal);) {
+    // Every press is its own try: a refusal recorded for an earlier one is not played back to this one.
+    const press = this.deps.newId();
+    for (const until = Date.now() + TURN_STOP_MS; await this.interrupt(record, principal, press);) {
       stopped = true;
       if (Date.now() > until || this.halt.signal.aborted)
         fail("STILL_RUNNING", "它还没停下来，这次什么都没办；会话和输入框都还在，过一会儿再点。");
@@ -481,7 +487,7 @@ export class OwnSessionService {
     }
   }
   /** Asks for the running Turn to be interrupted; whether the Session is still at work. */
-  private async interrupt(record: OwnSessionRecord, principal: Principal): Promise<boolean> {
+  private async interrupt(record: OwnSessionRecord, principal: Principal, press = ""): Promise<boolean> {
     const facts = await this.read(record.projectId, async (records, reader) => ({
       session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
       turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
@@ -490,7 +496,9 @@ export class OwnSessionService {
       const processing = await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessageProcessing(message.id));
       if (processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
       await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
-        operationId: stepId("own-stop", record.projectId, processing.id), messageId: message.id, sessionId: record.sessionId,
+        // One already asked for is skipped above, so a fresh ID cannot ask twice.
+        operationId: stepId("own-stop", record.projectId, processing.id, String(message.version), String(processing.version), press),
+        messageId: message.id, sessionId: record.sessionId,
         processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
         expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
     }

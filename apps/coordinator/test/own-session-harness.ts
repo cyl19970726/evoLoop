@@ -56,7 +56,7 @@ before(async () => {
     { token: tokens.seat, actorId: "只管任务和文档的席位", projectIds: [projectId], permissions: ["task", "document"], identityKind: "agent" }]), { mode: 0o600 });
   // No projectOwners: the entry itself names the owner.
   writeFileSync(at("integrations.json"), JSON.stringify({
-    runtime: { enabled: true, executable: program, protocolVersion: "0.170.0", protocolCheck: "surface", minimumVersion: "0.170.0", codexHome: at("codex"), grants: [] },
+    runtime: { enabled: true, nativeUserInput: true, executable: program, protocolVersion: "0.170.0", protocolCheck: "surface", minimumVersion: "0.170.0", codexHome: at("codex"), grants: [] },
     sessionMessages: { enabled: true, pollIntervalMs: 500, grants: [] },
     directInputs: { enabled: true, grants: [] },
     ownSessions: { projects: [{ projectId, actorId: leader, ownerActorId: owner, root: at("own-worktrees"),

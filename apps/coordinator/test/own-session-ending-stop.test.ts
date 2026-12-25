@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import { mine, ok, rows, until, wait } from "./own-session-harness.js";
 
 const count = (path: string) => existsSync(path) ? readdirSync(path).length : 0;
@@ -17,7 +18,11 @@ async function started(text: string) {
   const [record] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]);
   return { id, cwd: record!.cwd, sessionId: view.sessionId as string };
 }
-const end = async (id: string, how: "keep" | "discard", expectedTree: string | null) => {
+/** Whether an engine Turn was ever started for these words, and the gate of the Session. */
+const turns = async (sessionId: string, content: string) => (await rows(`SELECT p.state FROM session_message m JOIN session_message_processing p
+  ON p.project_id=m.project_id AND p.message_id=m.message_id WHERE m.session_id=$1 AND m.content=$2`, [sessionId, content])).length;
+const gate = async (sessionId: string) => (await ok(`/runtime/sessions/${sessionId}/recovery`)).gate?.phase ?? null;
+const end = async (id: string, how: "keep" | "discard" | "pull_request", expectedTree: string | null) => {
   const view = await ok(`/own-sessions/${id}`);
   return mine(`/own-sessions/${id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree, how });
 };
@@ -76,4 +81,35 @@ test("a command the agent left running is ended before the Session is kept, and 
   assert.equal(done.status, 200, JSON.stringify(done.body));
   await until("ended", () => ok(`/own-sessions/${gone.id}`), value => value.state === "ended");
   assert.equal(existsSync(gone.cwd), false);
+});
+
+test("kept with words waiting: nothing goes on by itself, and pressing to go on releases the stop once", async () => {
+  const session = await started("慢慢改"), files = join(session.cwd, "慢");
+  const view = await ok(`/own-sessions/${session.id}`);
+  await ok(`/seats/${view.seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "读几个文件", whenBusy: "queue" });
+  await until("writing", async () => count(files), value => value >= 1);
+  const reply = await end(session.id, "keep", null);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  await atRest(session.id, () => count(files));
+  assert.equal(await gate(session.sessionId), "blocked");
+  assert.equal(await turns(session.sessionId, "读几个文件"), 0, "words that only wait must not release the stop");
+
+  await ok(`/own-sessions/${session.id}/resume`, { operationId: randomUUID() });
+  await until("the waiting words go", () => turns(session.sessionId, "读几个文件"), value => value === 1);
+  assert.notEqual(await gate(session.sessionId), "blocked");
+});
+
+test("committing and opening a pull request while the agent writes: stopped, then the words are taken up", async () => {
+  const session = await started("慢慢改"), files = join(session.cwd, "慢");
+  await until("writing", async () => count(files), value => value >= 2);
+  const seen = await ok(`/own-sessions/${session.id}/ending`), then = count(files);
+  await until("writing on", async () => count(files), value => value > then);
+  const refused = await end(session.id, "pull_request", seen.tree);
+  assert.equal(refused.body.code, "CHANGES_MOVED", JSON.stringify(refused.body));
+  await atRest(session.id, () => count(files));
+  const again = await ok(`/own-sessions/${session.id}/ending`);
+  const done = await end(session.id, "pull_request", again.tree);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  // Pressing it is what releases their own stop: the words for the pull request get a Turn without anything else pressed.
+  await until("asked", () => turns(session.sessionId, ownSessionPullRequestText), value => value === 1);
 });

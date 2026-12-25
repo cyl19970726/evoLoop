@@ -625,7 +625,10 @@ export async function buildServer(options: {
     await options.service.getProject(principal, p.projectId);
     const decisions = await options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
     // A Turn waiting on a question is blocked until it is answered; answering uses session.input.reply, as on the Session's own page.
-    const waiting = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    const asked = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
+    const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
+    const waiting = asked.filter(item => !others.has(item.sessionId));
     const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
