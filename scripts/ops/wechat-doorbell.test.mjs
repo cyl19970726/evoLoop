@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { acquireLock, addressedTo, configFrom, interfaces, poll, stableId, storage } from './wechat-doorbell.mjs';
+import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './wechat-doorbell.mjs';
 
 const projectId = '00000000-0000-4000-8000-000000000001';
 const sessionId = '00000000-0000-4000-8000-000000000002';
@@ -1044,43 +1044,9 @@ test('a wake that finished with no reply after the waiting message still retries
   assert.equal(f.logs.filter(a => a.event === 'settled').length, 0);
 });
 
-const quoteXml = quoted => '<msg><appmsg><type>57</type><refermsg><type>3</type><chatusr>' + quoted + '</chatusr><displayname>Shown name</displayname></refermsg></appmsg></msg>';
-const quoteFrom = (sender, referSender, replyText, quoted = sender) => ({ direction: 'incoming', kind: 'message_observed',
-  message: { sender, msg_type: 49, sub_type: 57,
-    content: { Quote: { refer_sender: referSender, refer_type: 3, reply_text: replyText, ...(quoted ? { raw_xml: quoteXml(quoted) } : {}) } } } });
+const quoteFrom = (sender, replyText) => ({ direction: 'incoming', kind: 'message_observed',
+  message: { sender, msg_type: 49, sub_type: 57, content: { Quote: { refer_sender: 'Supplier One', refer_type: 3, reply_text: replyText } } } });
 const textFrom = (sender, text) => ({ direction: 'incoming', kind: 'message_observed', message: { sender, content: { Text: text } } });
-const selfNames = ['helper'];
-const staffNames = ['Member-S'];
-
-test('addressing follows WeChat quotes and @-list mentions only, and anyone of ours keeps the message timed', () => {
-  const to = (content, sender = customerSender) => addressedTo({ sender, content }, { selfNames, staffNames });
-  assert.equal(to({ Text: 'done yesterday @Member X\u2005' }), 'other');
-  assert.equal(to({ Text: '@Member-X\u2005@Member-Y\u2005 see above' }), 'other');
-  assert.equal(to({ Text: '谢谢@张三\u2005' }), 'other');
-  assert.equal(to({ Text: 'checked, thanks @Member-X' }), 'other');
-  // Ours: the assistant, our staff or everyone, also right after a Han character.
-  assert.equal(to({ Text: '@张三\u2005你好，价格多少？麻烦@helper\u2005看下' }), 'self');
-  assert.equal(to({ Text: '麻烦@helper看下' }), 'self');
-  assert.equal(to({ Text: '@helper\u2005 can you check order 12?' }), 'self');
-  assert.equal(to({ Text: '@Member-X\u2005 @HELPER, please check' }), 'self');
-  assert.equal(to({ Text: 'verified it yesterday @Member-S\u2005' }), 'self');
-  assert.equal(to({ Text: '@Member-X\u2005@Member-S\u2005 is it ok?' }), 'self');
-  assert.equal(to({ Text: '@所有人\u2005 new accounts are ready' }), 'self');
-  // No @-list mark: a question with no addressee, or an e-mail address, stays timed.
-  assert.equal(to({ Text: 'can you check order 12?' }), undefined);
-  assert.equal(to({ Text: 'please use member@example.com' }), undefined);
-  assert.equal(to({ Text: '发到 abc @qq.com' }), undefined);
-  assert.equal(to({ Text: '@helpers hi' }), undefined);
-  // Quotes: ours asks us; the sender's own adds nobody; anyone else, or an unknown one, stays timed.
-  assert.equal(to({ Quote: { refer_sender: 'helper', reply_text: 'is this the right link? @Member-X\u2005' } }), 'self');
-  assert.equal(to({ Quote: { refer_sender: 'Supplier One', raw_xml: quoteXml(customerSender), reply_text: 'verified @Member-X\u2005' } }), 'other');
-  assert.equal(to({ Quote: { refer_sender: 'Supplier One', sourceReference: { sender: customerSender }, reply_text: 'ok @Member-X\u2005' } }), 'other');
-  assert.equal(to({ Quote: { refer_sender: 'Renamed assistant', raw_xml: quoteXml('wxid_fixture_assistant'), reply_text: 'ok @Member-X\u2005' } }), undefined);
-  assert.equal(to({ Quote: { refer_sender: 'Somebody', reply_text: 'what about this one? @Member-X\u2005' } }), undefined);
-  assert.equal(to({ Quote: { refer_sender: 'Member-X', raw_xml: quoteXml('wxid_fixture_other'), reply_text: 'what about this one?' } }), undefined);
-  assert.equal(to({ Image: {} }), undefined);
-  assert.equal(addressedTo(null, { selfNames }), undefined);
-});
 
 function markedFixture(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'doorbell-marks-'));
@@ -1091,15 +1057,14 @@ function markedFixture(t, options = {}) {
   return f;
 }
 
-test('a supplier telling our colleague it is done stays timed until the assistant marks it as needing no reply', t => {
-  const f = markedFixture(t, { internalSenderIds: [ownerSender], selfNames, staffNames });
+test('a supplier telling someone else it is done: woken, marked as needing no reply, cleared without retry or decision', t => {
+  const f = markedFixture(t, { internalSenderIds: [ownerSender] });
   const wake = stableId('doorbell-jun-1');
-  // The supplier quotes its own earlier image and @-mentions a member of our staff.
-  f.add(quoteFrom(customerSender, 'Supplier One', 'good morning, we verified it yesterday @Member-S\u2005'));
+  // The supplier quotes its own earlier image and @-mentions another member.
+  f.add(quoteFrom(customerSender, 'good morning, we verified it yesterday @Member-A\u2005'));
   f.tick();
   assert.deepEqual(f.wakes.map(w => w.id), [wake]);
-  assert.equal(storage(f.c).state.unanswered.cursor, 1, 'a message to our staff is a message to us');
-  assert.deepEqual(f.logs.filter(row => row.event === 'incoming').map(row => row.addressed), ['self']);
+  assert.equal(storage(f.c).state.unanswered.cursor, 1, 'the doorbell does not judge who it was for');
   f.inputStates.set(wake, 'replied'); // The assistant read it, judged no reply was needed and sent nothing.
   f.time += 5000;
   f.mark({ through: 1, at: '2026-01-01T00:00:00Z' });
@@ -1111,73 +1076,18 @@ test('a supplier telling our colleague it is done stays timed until the assistan
   assert.deepEqual(f.decisions, []);
   const { customerMessages, replied, unanswered } = storage(f.c).state.health;
   assert.deepEqual({ customerMessages, replied, unanswered }, { customerMessages: 0, replied: 0, unanswered: 0 });
-  assert.doesNotMatch(JSON.stringify([f.logs, storage(f.c).state]), /verified|Member-S|Supplier/);
+  assert.doesNotMatch(JSON.stringify([f.logs, storage(f.c).state]), /verified|Member-A|Supplier/);
 });
 
-test('counter-example: a question to our staff is not silenced; with no mark it is retried and reported', t => {
-  const f = markedFixture(t, { selfNames, staffNames });
+test('without a mark the same message is retried and reported', t => {
+  const f = markedFixture(t);
   f.state = 'replied';
-  f.add(quoteFrom(customerSender, 'Supplier One', 'is this one still 10 per account? @Member-S\u2005'));
+  f.add(quoteFrom(customerSender, 'we verified it yesterday @Member-A\u2005'));
   f.tick();
   f.time += 10_000; f.tick();
   f.time += 10_000; f.tick();
   assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-1'), stableId('doorbell-jun-1-retry')]);
   assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-1-unanswered')]);
-});
-
-test('a supplier talking only to a third party starts no wait, retry or decision', t => {
-  const f = fixture(t, 'live', undefined, { internalSenderIds: [ownerSender], selfNames, staffNames });
-  const wake = stableId('doorbell-jun-1');
-  f.add(textFrom(customerSender, 'ok, sent it to you @Member-X\u2005'));
-  f.tick();
-  assert.deepEqual(f.wakes.map(w => w.id), [wake], 'the assistant is still woken to read it');
-  assert.equal(storage(f.c).state.unanswered, null);
-  assert.deepEqual(f.logs.filter(row => row.event === 'incoming').map(row => row.addressed), ['other']);
-  f.inputStates.set(wake, 'replied');
-  for (let n = 0; n < 4; n++) { f.time += 10_000; f.tick(); }
-  assert.deepEqual(f.wakes.map(w => w.id), [wake]);
-  assert.deepEqual(f.decisions, []);
-  const { customerMessages, unanswered } = storage(f.c).state.health;
-  assert.deepEqual({ customerMessages, unanswered }, { customerMessages: 0, unanswered: 0 });
-});
-
-test('counter-example: a question to the assistant with its @ right after Chinese text is retried and reported', t => {
-  const f = fixture(t, 'live', undefined, { internalSenderIds: [ownerSender], selfNames, staffNames });
-  const wake = stableId('doorbell-jun-2');
-  f.add(textFrom(customerSender, 'thanks @Member-X\u2005'), textFrom(customerSender, '@张三\u2005你好，价格多少？麻烦@helper\u2005看下'));
-  f.tick();
-  assert.equal(storage(f.c).state.unanswered.cursor, 2);
-  f.inputStates.set(wake, 'replied');
-  f.time += 10_000; f.tick();
-  assert.deepEqual(f.wakes.map(w => w.id), [wake, stableId('doorbell-jun-2-retry')]);
-  f.inputStates.set(stableId('doorbell-jun-2-retry'), 'replied');
-  f.time += 10_000; f.tick();
-  assert.deepEqual(f.decisions.map(d => [d.type, d.requestId]), [['decision.request.create', stableId('doorbell-jun-2-unanswered')]]);
-});
-
-test('counter-example: a question quoting the assistant under a name not in selfNames is retried and reported', t => {
-  const f = fixture(t, 'live', undefined, { selfNames, staffNames });
-  f.state = 'replied';
-  f.add(quoteFrom(customerSender, 'Renamed assistant', 'is this link right? @Member-X\u2005', 'wxid_fixture_assistant'));
-  f.tick();
-  assert.equal(storage(f.c).state.unanswered.cursor, 1);
-  f.time += 10_000; f.tick();
-  f.time += 10_000; f.tick();
-  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-1'), stableId('doorbell-jun-1-retry')]);
-  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-1-unanswered')]);
-});
-
-test('a later message to a third party keeps the earlier customer wait and its deadline', t => {
-  const f = fixture(t, 'live', undefined, { selfNames });
-  f.state = 'replied';
-  f.add(textFrom(customerSender, 'can you check order 12?'));
-  f.tick();
-  f.time += 5000;
-  f.add(textFrom(customerSender, 'thanks @Member-X\u2005'));
-  f.tick();
-  assert.deepEqual(storage(f.c).state.unanswered, { cursor: 1, seenAt: 1000, retriedAt: null });
-  f.time = 11_000; f.tick();
-  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-1-retry'));
 });
 
 test('the assistant\'s no-reply mark settles a read acknowledgement without retry or decision', t => {
@@ -1211,19 +1121,42 @@ test('a mark through an earlier cursor leaves a later question waiting', t => {
   assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-2-unanswered')]);
 });
 
-test('counter-example: a mark past the channel cursor is never cut down, so the real question is still reported', t => {
+test('counter-example: a mark beyond every wake is dropped at once, so a later real question is retried and reported past it', t => {
   const f = markedFixture(t);
   f.state = 'replied';
-  f.add(textFrom(customerSender, 'can you check order 12?'));
+  f.add(...Array(11).fill('outgoing'), textFrom(customerSender, 'ok')); // the channel is at 12
+  f.tick();
+  f.mark({ through: 120 }); // a wrong number, beyond the wake for 12
+  f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 12, 'cursor 12 is within 120, but the line is not applied');
+  assert.deepEqual(f.logs.filter(row => row.event === 'no_reply_ahead').map(row => [row.lines, row.through, row.woken]), [[1, 120, 12]]);
+  // The ack at 12 is still timed; settle it with a reply, then a real question arrives at 100.
+  f.add('outgoing', ...Array(86).fill('outgoing'), textFrom(customerSender, 'can you check order 12?'));
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 100);
+  f.time += 10_000; f.tick();
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-100-retry'));
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-100-unanswered')]);
+  // The channel and the wakes pass 120: the dropped line never comes back.
+  f.add(...Array(25).fill('unknown'));
+  f.time += 1000; f.tick();
+  assert.ok(storage(f.c).state.wokeThrough >= 120);
+  f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 100);
+  assert.deepEqual(f.decisions.map(d => d.type), ['decision.request.create']);
+  assert.equal(storage(f.c).state.noReply.through, null);
+});
+
+test('a dropped line does not block the good lines after it', t => {
+  const f = markedFixture(t);
+  f.state = 'replied';
+  f.add(textFrom(customerSender, 'ok noted'));
   f.tick();
   f.mark({ through: 999 }, { through: 1 });
-  for (let n = 0; n < 3; n++) { f.time += 10_000; f.tick(); }
-  assert.equal(storage(f.c).state.unanswered.cursor, 1);
-  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-1'), stableId('doorbell-jun-1-retry')]);
-  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-1-unanswered')]);
-  const { noReply } = storage(f.c).state;
-  assert.deepEqual({ ...noReply, inode: undefined }, { offset: 0, inode: undefined, through: null, aheadAt: 0 });
-  assert.deepEqual(f.logs.filter(row => row.event === 'no_reply_ahead').map(row => [row.through, row.cursor]), [[999, 1]], 'logged once');
+  f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(storage(f.c).state.noReply.through, 1);
 });
 
 test('a late no-reply mark withdraws the open request with its own reason; bad and unfinished lines are handled', t => {
@@ -1246,24 +1179,43 @@ test('a late no-reply mark withdraws the open request with its own reason; bad a
   assert.equal(storage(f.c).state.unanswered, null);
 });
 
-test('a replaced mark file is read from its start even when it is not shorter', t => {
+test('a replaced mark file is not read again from its start; only lines added later count', t => {
   const f = markedFixture(t);
   f.state = 'replied';
   f.add(textFrom(customerSender, 'ok noted'));
   f.tick();
-  const first = JSON.stringify({ through: 1 });
   f.mark({ through: 1 });
   f.time += 1000; f.tick();
-  f.add(textFrom(customerSender, 'thanks'));
+  f.add(textFrom(customerSender, 'can you check order 12?'));
   f.tick();
-  assert.equal(storage(f.c).state.unanswered.cursor, 2);
-  // The new file has a new inode; its one line is as long as the old file.
-  const next = JSON.stringify({ through: 2 }).padEnd(first.length + 1) + '\n';
-  writeFileSync(f.c.noReplyLog + '.new', next);
+  writeFileSync(f.c.noReplyLog + '.new', JSON.stringify({ through: 2 }).padEnd(40) + '\n');
   renameSync(f.c.noReplyLog + '.new', f.c.noReplyLog);
   f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 2, 'what was in the replaced file is not taken');
+  assert.deepEqual(f.logs.filter(row => row.event === 'no_reply_replaced').length, 1);
+  f.mark({ through: 2 });
+  f.time += 1000; f.tick();
   assert.equal(storage(f.c).state.unanswered, null);
-  assert.equal(storage(f.c).state.noReply.through, 2);
+});
+
+test('counter-example: a wake that goes from busy to unknown is still reported two limits after the message', t => {
+  const f = fixture(t);
+  const wake = stableId('doorbell-jun-1');
+  f.add('incoming'); f.tick(); // seen at 1000
+  f.inputStates.set(wake, 'processing');
+  f.time = 11_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [wake], 'no retry while busy');
+  f.inputStates.set(wake, 'unknown'); // the round was cut off and its outcome stays unknown
+  f.time = 20_999; f.tick();
+  assert.equal(f.decisions.length, 0);
+  f.time = 21_000; f.tick();
+  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-1-unanswered')]);
+  assert.deepEqual(f.wakes.map(w => w.id), [wake]);
+});
+
+test('noReplyLog must be an absolute path', t => {
+  const f = fixture(t, 'live', undefined, { autoTick: false });
+  assert.throws(() => configFrom({ ...f.c, noReplyLog: 'relative/no-reply.jsonl' }), /noReplyLog/);
 });
 
 test('an older checkpoint with a retry queued behind its original wake still settles by the original turn', t => {
@@ -1284,17 +1236,6 @@ test('an older checkpoint with a retry queued behind its original wake still set
   f.time = 40_000; f.tick();
   assert.deepEqual(f.decisions, []);
   assert.deepEqual(f.wakes, []);
-});
-
-test('selfNames, staffNames and noReplyLog are validated', t => {
-  const f = fixture(t, 'live', undefined, { autoTick: false });
-  for (const invalid of [[], 'helper', [''], ['@helper'], [' helper'], [42]]) {
-    assert.throws(() => configFrom({ ...f.c, selfNames: invalid }), /selfNames/);
-    assert.throws(() => configFrom({ ...f.c, selfNames, staffNames: invalid }), /staffNames/);
-  }
-  assert.throws(() => configFrom({ ...f.c, staffNames }), /selfNames before staffNames/);
-  assert.throws(() => configFrom({ ...f.c, noReplyLog: 'relative/no-reply.jsonl' }), /noReplyLog/);
-  assert.deepEqual(configFrom({ ...f.c, selfNames: ['Helper 1'] }).selfNames, ['Helper 1']);
 });
 
 // The copy deployed before this change polls without a group roster, so its

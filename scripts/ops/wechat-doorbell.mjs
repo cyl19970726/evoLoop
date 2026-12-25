@@ -39,11 +39,6 @@ export function configFrom(raw, dryRun) {
   c.groupId = c.groupId?.toLowerCase();
   check(c.internalSenderIds === undefined || (Array.isArray(c.internalSenderIds) && c.internalSenderIds.every(senderIdOK)),
     'Set internalSenderIds to an array of exact WeChat sender IDs');
-  const namesOK = names => Array.isArray(names) && names.length > 0 &&
-    names.every(name => typeof name === 'string' && /^[^@\s\u2005][^@\u2005\n]{0,39}$/.test(name) && name.trim() === name);
-  check(c.selfNames === undefined || namesOK(c.selfNames), 'Set selfNames to the names this group uses to @-mention its assistant');
-  check(c.staffNames === undefined || namesOK(c.staffNames), 'Set staffNames to the group names of our own staff');
-  check(c.staffNames === undefined || c.selfNames !== undefined, 'Set selfNames before staffNames');
   check(c.noReplyLog === undefined || (typeof c.noReplyLog === 'string' && isAbsolute(c.noReplyLog)), 'noReplyLog requires an absolute path');
   check(typeof c.unansweredDecisions === 'boolean', 'Invalid unansweredDecisions');
   check(typeof c.healthTimeZone === 'string' && c.healthTimeZone, 'Invalid healthTimeZone');
@@ -188,40 +183,7 @@ export function storage(c) {
   };
 }
 
-// Only WeChat's own addressing counts, never what the words mean. A message
-// is "other" only when it @-mentions members and every one of them is outside
-// the assistant, our staff and everyone. WeChat ends a name picked from the @
-// list with U+2005; the last one can lose it when the text is trimmed. In
-// Chinese the @ often follows a character or punctuation, so only a letter,
-// digit, "_" or "." before it (an e-mail address) rules it out.
-// A quote of the assistant or our staff asks us. A quote of the sender's own
-// message adds nobody. A quote of anyone else, or of a sender that cannot be
-// told, keeps the message timed whatever it mentions.
-const everyone = ['所有人', 'all', 'everyone'];
-const mention = /(?<![\w.])@([^@\s\u2005][^@\u2005\n]{0,39})\u2005|(?<![\w.])@([^@\s\u2005]{1,40})$/gu;
-const domain = /^[\w-]+(?:\.[\w-]+)+$/;
-const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const quotedUser = xml => typeof xml === 'string' ? /<refermsg>[\s\S]*?<chatusr>([^<]+)<\/chatusr>/.exec(xml)?.[1] : undefined;
-export function addressedTo(message, { selfNames, staffNames = [] }) {
-  const content = message?.content;
-  if (!content || typeof content !== 'object') return undefined;
-  const quote = content.Quote && typeof content.Quote === 'object' ? content.Quote : null;
-  const text = typeof content.Text === 'string' ? content.Text : typeof quote?.reply_text === 'string' ? quote.reply_text : '';
-  const ours = [...selfNames, ...staffNames, ...everyone];
-  const isOurs = name => ours.some(own => own.toLowerCase() === name.trim().toLowerCase());
-  if (typeof quote?.refer_sender === 'string' && isOurs(quote.refer_sender)) return 'self';
-  // Generous for us: "@helper," or "麻烦@helper看下" still asks us; "@helpers" does not.
-  const toUs = new RegExp('(?<![\\w.])@(?:' + ours.map(escaped).join('|') + ')(?![A-Za-z0-9_])', 'iu');
-  if (toUs.test(text)) return 'self';
-  if (quote) {
-    const quoted = quotedUser(quote.raw_xml) ?? quote.sourceReference?.sender;
-    if (typeof quoted !== 'string' || quoted !== message.sender) return undefined;
-  }
-  const others = [...text.matchAll(mention)].map(m => m[1] ?? m[2]).filter(name => !domain.test(name.trim()));
-  if (others.some(isOurs)) return 'self';
-  return others.length ? 'other' : undefined;
-}
-function readPage(io, after, now, internalSenderIds, names) {
+function readPage(io, after, now, internalSenderIds) {
   const page = io.read(after);
   const observedAt = now();
   check(Array.isArray(page.events) && typeof page.has_more === 'boolean' && cursorOK(page.next_cursor) &&
@@ -235,9 +197,8 @@ function readPage(io, after, now, internalSenderIds, names) {
       const id = message?.sender;
       senderClass = !senderIdOK(id) ? 'unknown' : internalSenderIds.includes(id) ? 'internal' : 'external';
     }
-    const addressed = direction === 'incoming' && names.selfNames !== undefined ? addressedTo(message, names) : undefined;
     // Keep only the classification past the read boundary.
-    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined, observedAt, senderClass, addressed };
+    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined, observedAt, senderClass };
   }) };
 }
 
@@ -370,34 +331,38 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
 
 // The group assistant appends {"through": N} after reading the group through
 // cursor N when nothing up to N still needs a message from it. Read only the
-// complete lines added since the last poll. Another inode or a shorter file
-// was replaced, so read it again. A line that cannot be a mark is skipped. A
-// mark past the channel's cursor is never applied or cut down: reading stops
-// before it and tries again once the channel has caught up.
-function readNoReplyMarks(c, s, latest, log, at) {
+// complete lines added since the last poll. A line that cannot be a mark is
+// skipped. A mark beyond the highest cursor any wake has handed the assistant
+// cannot come from a read it was woken for: it is dropped at once, never cut
+// down or kept for later, and the lines after it are still read. A file that
+// was replaced (another inode, or shorter) is not read again from its start:
+// only lines added to it afterwards count, so a dropped line cannot return.
+function readNoReplyMarks(c, s, log, at) {
   if (!c.noReplyLog || !existsSync(c.noReplyLog)) return s.noReply?.through ?? null;
   const fd = openSync(c.noReplyLog, 'r');
   try {
     const { size, ino } = fstatSync(fd);
     const saved = s.noReply ?? {};
+    const woken = s.wokeThrough ?? s.lastWake?.cursor ?? -1;
     let from = saved.offset ?? 0;
-    if (size < from || (saved.inode !== undefined && saved.inode !== ino)) from = 0;
+    let replaced = false;
+    if (saved.inode !== undefined && (size < from || saved.inode !== ino)) { from = size; replaced = true; }
     const bytes = Buffer.alloc(size - from);
     const length = readSync(fd, bytes, 0, bytes.length, from);
-    let through = saved.through ?? null, read = 0, invalid = 0, ahead = null;
+    let through = saved.through ?? null, read = 0, invalid = 0, dropped = 0, highest = null;
     for (let stop; (stop = bytes.indexOf(0x0a, read)) !== -1 && stop < length;) {
       const line = bytes.subarray(read, stop).toString('utf8');
       let row;
       try { row = line.trim() ? JSON.parse(line) : null; } catch { row = undefined; }
       if (row !== null && !cursorOK(row?.through)) invalid++;
-      else if (row !== null && row.through > latest) { ahead = row.through; break; }
+      else if (row !== null && row.through > woken) { dropped++; highest = Math.max(highest ?? 0, row.through); }
       else if (row !== null) through = Math.max(through ?? 0, row.through);
       read = stop + 1;
     }
+    if (replaced) log({ event: 'no_reply_replaced', at });
     if (invalid) log({ event: 'no_reply_invalid', lines: invalid, at });
-    const offset = from + read;
-    if (ahead !== null && saved.aheadAt !== offset) log({ event: 'no_reply_ahead', through: ahead, cursor: latest, at });
-    s.noReply = { offset, inode: ino, through, ...(ahead !== null ? { aheadAt: offset } : {}) };
+    if (dropped) log({ event: 'no_reply_ahead', lines: dropped, through: highest, woken, at });
+    s.noReply = { offset: from + read, inode: ino, through };
     return through;
   } finally { closeSync(fd); }
 }
@@ -454,7 +419,7 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     let more;
     for (let n = 0; n < 10; n++) {
       if (n > 0) heartbeat?.();
-      const page = readPage(io, after, now, c.internalSenderIds, { selfNames: c.selfNames, staffNames: c.staffNames });
+      const page = readPage(io, after, now, c.internalSenderIds);
       events.push(...page.events);
       after = page.next;
       more = page.more;
@@ -480,19 +445,16 @@ function pollChannel(c, io, store, now, log, heartbeat) {
       (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
       (s.sending || wakeState(s.lastWake) !== 'queued');
     const previousWait = s.unanswered;
-    for (const { cursor, direction, kind, observedAt, senderClass, addressed } of events) {
+    for (const { cursor, direction, kind, observedAt, senderClass } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
         log({ event: 'unknown', cursor, kind, at: observedAt });
         rememberWake(cursor);
       } else if (direction === 'incoming') {
         const seenAt = observedAt;
-        log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt, ...(senderClass ? { senderClass } : {}),
-          ...(addressed ? { addressed } : {}) });
+        log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt, ...(senderClass ? { senderClass } : {}) });
         rememberWake(cursor);
-        // A customer talking to another member still wakes the assistant, but
-        // is not waiting on it. Any earlier wait keeps its own timer.
-        if (!edited && (senderClass === undefined || senderClass === 'external') && addressed !== 'other') {
+        if (!edited && (senderClass === undefined || senderClass === 'external')) {
           // The newest reply seen before this message: a later reply may only settle it if
           // the earlier wake's own reply was already accounted for by then.
           s.unanswered = { cursor, seenAt, retriedAt: null, ...(s.lastOutgoing ? { repliedBefore: s.lastOutgoing } : {}) };
@@ -529,7 +491,7 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   if (c.mode === 'dry-run') return;
 
   const marksBefore = JSON.stringify(s.noReply ?? null);
-  const noReplyThrough = readNoReplyMarks(c, s, status.latest_cursor, log, now());
+  const noReplyThrough = readNoReplyMarks(c, s, log, now());
   if (JSON.stringify(s.noReply ?? null) !== marksBefore) store.save();
   if (noReplyThrough !== null) {
     const waited = s.unanswered;
@@ -587,6 +549,8 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     const { cursor, retry, fromCursor, previousReplyCursor, originalWake } = s.sending;
     const { id, sentAt } = io.wake(cursor, retry, retryingSavedWake, fromCursor);
     s.lastWake = { cursor, id, previousReplyCursor, originalWake };
+    // The highest cursor handed to the assistant: no-reply marks beyond it are dropped.
+    s.wokeThrough = Math.max(s.wokeThrough ?? 0, cursor);
     const confirmedAt = sentAt ?? now();
     if (retry && waiting?.cursor === cursor) waiting.retriedAt = confirmedAt;
     // A follow-up gets a full wait before retry, even when queued just
@@ -602,9 +566,11 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   // A customer kept waiting behind a busy assistant is still unanswered. A
   // retry held back while it was busy does not delay the alert: it still comes
   // two limits after the wait started, as when that retry went out on time.
+  // The same holds when no retry could go out because the wake is still busy
+  // or its outcome went unknown.
   const retriedFrom = waiting?.heldBack ? Math.min(waiting.retriedAt, waitFrom + timeout) : waiting?.retriedAt;
   const alertDue = waiting?.retriedAt != null ? now() - retriedFrom >= timeout
-    : waiting && now() - waitFrom >= 2 * timeout && busyWake.includes(wakeState(s.lastWake));
+    : waiting && now() - waitFrom >= 2 * timeout && (waiting.heldBack || pendingWake.includes(wakeState(s.lastWake)));
   if (alertDue && !s.alerts.some(a => !a.answered)) {
     s.alerts.push({ cursor: waiting.cursor, seenAt: waiting.seenAt, at: now(), version: null, owner: c.owner, answered: false });
     store.save();
