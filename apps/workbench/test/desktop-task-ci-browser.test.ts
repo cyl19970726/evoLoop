@@ -921,26 +921,45 @@ test("the Task page: what the person pressed there changes it without a word, wh
   const replaced = (page: any) => page.getByRole("status").filter({ hasText: "要看的换成新的一版了" });
   const voided = (page: any) => page.getByRole("status").filter({ hasText: "之前点的没交，作废了" });
 
-  await t.test("delivered again while it is being looked at, nothing pressed: said beside the title, and not after leaving and coming back", async t => {
+  await t.test("delivered again while it is being looked at, nothing pressed: offered, and not a thing after leaving and coming back", async t => {
     const { page } = await open(t, dist, scene(review));
     await toTask(page);
     assert.equal(await replaced(page).count(), 0);
-    await page.getByRole("region", { name: "请你看" }).hover();
     await push(page, resource, redelivered());
-    await replaced(page).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+    assert.equal(await replaced(page).count(), 0);
     await toToday(page);
     await toTask(page);
+    await noNotice(page);
     assert.equal(await replaced(page).count(), 0);
   });
 
-  await t.test("delivered again with one press not handed in: that the presses are void is what is said", async t => {
+  await t.test("delivered again with one press not handed in: once asked for, that the presses are void is what is said", async t => {
     const { page } = await open(t, dist, scene(review));
     await toTask(page);
     await page.getByRole("button", { name: "看到了", exact: true }).click();
     await stood(page);
     await push(page, resource, redelivered());
+    await page.getByRole("button", { name: "看现在的" }).click();
     await voided(page).waitFor({ timeout: 5_000 });
     assert.equal(await replaced(page).count(), 0);
+  });
+
+  await t.test("sent back here and delivered again: said that it is a new one", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await page.getByRole("button", { name: "不对", exact: true }).click();
+    await page.getByRole("textbox", { name: "第 1 处哪里不对" }).fill("少了一笔");
+    await page.getByRole("button", { name: "这处不对" }).click();
+    await stood(page);
+    await page.getByRole("button", { name: "退回，让它改" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    const back = [saw("failed")];
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: back, completion: toUse([], null) })));
+    await gone(page, "请你看");
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(9) }], observations: back, completion: toUse([], null) })));
+    await replaced(page).waitFor({ timeout: 5_000 });
+    await noNotice(page);
   });
 
   await t.test("what the person delivered themselves is no news to them", async t => {
@@ -1365,7 +1384,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     const { page } = await open(t, dist, scene(toUse));
     await toTask(page);
     await page.getByRole("region", { name: "真用下来" }).waitFor({ timeout: 5_000 });
-    await push(page, resource, redelivered({ observations: [saw("used", "owner", 4)], completion: completion({ handedOverAt: at(5) }) }));
+    await push(page, resource, redelivered({ observations: [saw("used", "owner", 4)] }));
     await head(page, "又交了一版").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "好用", exact: true }).isDisabled(), true);
     await page.getByRole("region", { name: "真用下来" }).getByText("又交了一版，先看现在的").waitFor({ timeout: 5_000 });

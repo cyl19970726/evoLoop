@@ -36,7 +36,8 @@ export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecor
   );
 }
 
-export function Use({ handed, situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+export function Use({ newer, handed, situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+  /** Why nothing can be recorded of what is being looked at: something newer is there. */ newer: string | null;
   /** The list of what was handed in, where it is of several. */ handed: ReactNode;
   situation: Situation;
   taskId: string;
@@ -126,12 +127,12 @@ export function Use({ handed, situation, taskId, deliveryId, latest, records, mi
             className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           {missing && <p role="alert" className="text-label text-warning">{missing}</p>}
           <span className="flex gap-2">
-            <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("good")} className={`${action} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button>
+            <button type="button" disabled={locked || !online || !!newer || current === "old" || hold.holding} onClick={() => press("good")} className={`${action} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button>
             <button type="button" aria-pressed={no} disabled={locked || !online || current === "old" || hold.holding} onClick={askWrong} className={`${action} border ${no ? "border-destructive bg-selected" : "border-line-strong hover:bg-selected"}`}>不好用</button>
-            {no && <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("bad")} className={`${action} ml-auto bg-brand text-on-brand`}>让它接着改</button>}
+            {no && <button type="button" disabled={locked || !online || !!newer || current === "old" || hold.holding} onClick={() => press("bad")} className={`${action} ml-auto bg-brand text-on-brand`}>让它接着改</button>}
           </span>
           {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
-          {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能点</p>}
+          {(newer || online && current === "old") && <p role="status" className="text-warning">{newer ?? "没读到最新的任务，先不能点"}</p>}
           {hold.note && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
           {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}

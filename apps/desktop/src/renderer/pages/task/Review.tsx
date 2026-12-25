@@ -15,7 +15,8 @@ import { placeKey, useOnScreen } from "./Typed";
 
 const atEnd = (input: HTMLInputElement | null) => input?.setSelectionRange(input.value.length, input.value.length);
 
-export function Review({ handed, situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+export function Review({ newer, handed, situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+  /** Why nothing can be handed in of what is being looked at: something newer is there. */ newer: string | null;
   /** The list of what was handed in, where it is of several. */ handed: ReactNode;
   check: TaskCheck;
   /** What the marks are of. */
@@ -119,7 +120,7 @@ export function Review({ handed, situation, marksOf, check, places, others, onli
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={locked || !online || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
+            <button type="button" disabled={locked || !online || !!newer || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
             </button>
             <span className="text-label">{unsaid.length ? `第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`
@@ -131,7 +132,7 @@ export function Review({ handed, situation, marksOf, check, places, others, onli
       {!busy && out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
-      {online && current === "old" && !closed && <p role="status" className="text-label text-warning">没读到最新的任务，先不能交</p>}
+      {!closed && (newer || online && current === "old") && <p role="status" className="text-label text-warning">{newer ?? "没读到最新的任务，先不能交"}</p>}
       {hold.note && !closed && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")

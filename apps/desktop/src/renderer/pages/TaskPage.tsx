@@ -2,7 +2,7 @@
  * One Task (canvas boards TaskStates to TaskFields). Where the work has got to is at the head; on the left is what that step asks for, on the
  * right what it is, what was said about it and what happened. Something that is not there takes no room.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
@@ -43,6 +43,7 @@ import { Track } from "./task/Track";
 import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
+import { useStill } from "./task/still";
 
 type Back = { name: string; go: () => void };
 
@@ -86,13 +87,13 @@ function useNow(): number {
   return now;
 }
 
-function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
+function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
   full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
-  const { task, proposal } = detail, taskId = task.id;
+  const taskId = live.task.id;
   const members = useResource("team").data?.members ?? [];
   const stages = useResource("stages").data, goals = useResource("goals").data;
-  const map = useResource("goalMap"), standing = standingOf(map.data, detail);
+  const map = useResource("goalMap"), standing = standingOf(map.data, live);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
   const history = useResource("taskRevisions", taskId), revisions = history.data?.map(item => item.revision) ?? null;
   const assigned = useResource("taskAssignment", taskId), assignment = assigned.data?.assignment ?? null;
@@ -107,13 +108,26 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const day = (at: string) => dayOf(at, zone) === dayOf(now, zone) ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
-  // One put under a goal after it was written says so only in the goal map, which the list goes by too.
-  const goalId = map.data?.tasks.find(item => item.id === taskId)?.goalId ?? stages?.find(stage => stage.id === proposal?.stageId)?.goalId;
-  const goal = goals?.items.find(item => item.id === goalId);
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
   // What the service would turn down gets no buttons; and a Task naming no way of acceptance takes a person's word only with the right to decide.
-  const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
-  const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
+  const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!live.proposal?.acceptanceMode || signedIn.mayRelease);
+  const real = phaseOf(live, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
+  // While the page waits for the person, the columns stay as they are read; at other times only which time it is waits for a hand on the page.
+  // What their own press changes is no news to them: from that press on, the page goes straight along until somebody else has written something
+  // of the Task. A press made while a change is already on offer does not take the offer away, and one the service turns down changed nothing.
+  const [held, watch] = useHeld();
+  const theirs = othersWrote(live, me);
+  const [pressed, setPressed] = useState<readonly string[] | null>(null);
+  const own = !!pressed && theirs.every(item => pressed.includes(item));
+  const still = useStill(live, phase, { me, current: current === "current", own, free: !held });
+  const { detail, phase: shown, holding } = still, waitingToShow = holding || shown !== phase;
+  /** `live` is the Task as it was read last: the bar, the conversation and what is asked go by it. `detail` is what is being read. */
+  const { task, proposal } = detail;
+  const newer = !holding ? null : still.redelivered ? "又交了一版，先看现在的" : still.rewritten ? "任务改过了，先看现在的" : null;
+
+  // One put under a goal after it was written says so only in the goal map, which the list goes by too.
+  const goalId = map.data?.tasks.find(item => item.id === taskId)?.goalId ?? stages?.find(stage => stage.id === live.proposal?.stageId)?.goalId;
+  const goal = goals?.items.find(item => item.id === goalId);
   const delivery = currentDelivery(detail);
   // What there is to show as handed in: of a closed Task, what it was closed on.
   const handed = deliveryOf(detail);
@@ -133,21 +147,13 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
   useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id], words: wordingKey(detail.revision) });
   const asks = useTaskAsks(taskId);
-  // While the person is reading or pressing here, what is under their hand stays: the change is offered instead. What their own press here
-  // changes is no news to them: from that press on, the page goes straight along until somebody else has written something of the Task.
-  // A press made while a change is already on offer does not take the offer away, and one the service turns down changed nothing.
-  const [held, watch] = useHeld();
-  const [shown, setShown] = useState(phase);
-  const theirs = othersWrote(detail, me);
-  const [pressed, setPressed] = useState<readonly string[] | null>(null);
-  const own = !!pressed && theirs.every(item => pressed.includes(item));
-  if (shown !== phase && (own || !held)) setShown(phase);
-  const waitingToShow = shown !== phase;
   /** Every press on this page that records something goes through here. */
   const send = async (command: Parameters<Run>[0]) => {
     if (!waitingToShow) setPressed(theirs);
     const answer = await ask("command.run", { spaceId, command });
     if (!answer.ok || answer.value.status === "rejected") setPressed(null);
+    // Something is handed in of what is there now: that what was marked before counts for nothing is over.
+    else if (answer.value.status === "applied") setVoided(false);
     return answer;
   };
 
@@ -156,10 +162,10 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const byRole = (pattern: RegExp) => members.find(member => pattern.test(member.name));
 
   // The Session the Task was given to, as a row of the team when a resident agent holds it.
-  const sessionId = conversationSessionOf(assignment, task.state);
+  const sessionId = conversationSessionOf(assignment, live.task.state);
   const waitingForMe = useResource("decisions").data;
   const worker: TeamMember | null = sessionId ? members.find(member => member.sessionId === sessionId)
-    ?? { id: `task:${taskId}`, name: task.owner ? name(task.owner) : "智能体", roleId: task.owner, chat: { sessionKey: `owned:${sessionId}` }, sessionId, state: null, sessionIds: [sessionId] } : null;
+    ?? { id: `task:${taskId}`, name: live.task.owner ? name(live.task.owner) : "智能体", roleId: live.task.owner, chat: { sessionKey: `owned:${sessionId}` }, sessionId, state: null, sessionIds: [sessionId] } : null;
 
   // ---- 等你看 ----------------------------------------------------------------------------------------------------------------------------------
   const places = placesOf(detail, me);
@@ -184,6 +190,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const settle = (kept: Kept) => {
     if (!delivery) return;
     if (kept.said[0] === "failed") setReturned(delivery.id);
+    setVoided(false);
     tookCheck(kept);
     marks.clear();
   };
@@ -229,6 +236,19 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
     if (seen) setReplaced((delivery.submittedByActorId ?? delivery.actorId) !== me);
     setSeen(delivery.id);
   }
+  // Asked for: all of it at once, from the top, on the side the person had turned to. That another delivery is there now is then no news.
+  const columns = useRef<HTMLDivElement>(null);
+  const [turned, setTurned] = useState(0), toTop = useRef(false);
+  // The columns cannot be put back to their top while they are out of sight: then as soon as they are back.
+  useLayoutEffect(() => {
+    if (!toTop.current || full) return;
+    toTop.current = false;
+    columns.current?.querySelectorAll<HTMLElement>(".task-read").forEach(each => { each.scrollTop = 0; });
+  }, [turned, full]);
+  const takeNew = () => {
+    still.take(); toTop.current = true; setTurned(count => count + 1);
+    setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false);
+  };
   const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
   const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
@@ -239,10 +259,13 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
     ["records", "记录"],
   ];
   // The bar writes names into sentences: one nobody here answers to is 别人, never its identifier.
-  const steps = stepsOf(detail, me, id => knownName(id, me, members) ?? "别人", waitingFor, named(standing), revisions, zone);
+  // Of a Task rewritten since what is being read, what was written after it is not among what is read.
+  const readRevisions = still.rewritten && revisions ? revisions.filter(item => item.createdAt <= detail.revision.createdAt) : revisions;
+  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", waitingFor, named(standing), revisions, zone);
+  const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
+    : (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
       : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
@@ -267,16 +290,17 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
     deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result });
 
   // ---- What the Task itself waits for me to do ----------------------------------------------------------------------------------------------------
-  const personal = detail.personalHandoff;
-  const given = personal && task.state !== "done" && task.state !== "cancelled" ? givenWords(personal, me, name) : null;
+  const personal = live.personalHandoff;
+  const given = personal && live.task.state !== "done" && live.task.state !== "cancelled" ? givenWords(personal, me, name) : null;
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
-  const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me, standing) === "关闭";
-  const passed = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1);
+  const closing = standing?.place === "waiting_you" && live.task.state !== "done" && live.task.state !== "cancelled" && !given && askedOf(live, me, standing) === "关闭";
+  const closed = currentDelivery(live);
+  const passed = (live.observations ?? []).filter(item => item.deliveryId === closed?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
-  const situation = useMemo(() => situationOf(detail), [detail]);
+  const situation = useMemo(() => situationOf(live), [live]);
   const run: Run = send;
 
-  const column = "min-h-0 flex-1 overflow-y-auto px-5 py-5";
+  const column = "task-read min-h-0 flex-1 overflow-y-auto px-5 py-5";
   const spread = <button type="button" aria-label="铺满" title="铺满" onClick={() => onFull(true)} className="window-still ml-auto flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground">
     <ArrowUpRight size={16} aria-hidden="true" /></button>;
   /** Back to the two columns, with the right one at what was asked for. */
@@ -286,9 +310,11 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead key={taskId} back={back} title={full ? goal ? goalTitle(goal) : "任务" : task.title} long
         actions={<>
-          {/* Spread, the page goes along with what is written: there is nothing to offer. */}
-          {waitingToShow && !full && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
-            <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
+          {/* Spread, the page goes along with what is written, except while it waits for the person: at other times there is nothing to offer. */}
+          {waitingToShow && (holding || !full) && <span role="status" className="flex items-center gap-2 px-1 text-label">
+            {holding && still.redelivered ? "又交了一版" : holding && still.rewritten ? "任务改过了"
+              : `这件任务往下走了${phase === "review" ? "，等你看" : phase === "done" && mayRecordUse(live, me) && standing?.forYou ? "，等你去用" : ""}`}
+            <button type="button" onClick={takeNew} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
           {full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button>
             : headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
@@ -296,30 +322,30 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
         </>}>
         {changed && <span role="status" className="text-warning">{changed}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
-        {(full ? phase : shown) === "cancelled" && <span>已经取消</span>}
+        {(full && !holding ? phase : shown) === "cancelled" && <span>已经取消</span>}
         {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
       {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
-      <div className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
+      <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
-        ? <Handoff key={taskId} situation={situation} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
-        : closing && delivery && <Close key={delivery.id} situation={situation} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
+        ? <Handoff key={taskId} situation={situation} detail={live} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
+        : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
-              {opinion ? <Opinion key={delivery!.id} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
-                  deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } })} />
-                : <Review key={delivery!.id} situation={situation} marksOf={{ taskId, deliveryId: delivery!.id, revisionId: detail.revision.id }} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
+              {opinion ? <Opinion key={delivery!.id} newer={newer} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
+                  deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: live.task.currentRevisionId, expectedVersion: live.task.version } })} />
+                : <Review key={delivery!.id} newer={newer} situation={situation} marksOf={{ taskId, deliveryId: delivery!.id, revisionId: detail.revision.id }} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
                     back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => choose("spec")} handed={handedList} />}
               {opinion && yours}
             </div>
           ) : lead === "use" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
-              <Use key={delivery?.id ?? ""} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
+              <Use key={delivery?.id ?? ""} newer={newer} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
@@ -355,14 +381,14 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
-          <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
+          <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
       </div>
-      {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
-        turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
+      {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
+        turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
-        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
+        people={peopleOf(detail, readRevisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }
