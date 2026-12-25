@@ -33,12 +33,24 @@ export interface SessionProfileRecord {
   identityColor?: IdentityColor | null; identityMark?: IdentityMark | null;
   actorId: string; reason: string; updatedAt: string;
 }
+/** Whether whoever was assigned the Task was told of it. Worked out when it is read, saved nowhere. */
+export interface AssignmentNotice {
+  /** none: nobody was told. undelivered: what tells them still waits, failed, or its outcome is not known. delivered: the Turn that tells them began; not confirmed yet. confirmed: they took it on. */
+  state: "none" | "undelivered" | "delivered" | "confirmed";
+  /** What tells them: the notice of a direct assignment, the Session line's request for confirmation, or a Run. */
+  by: "message" | "line" | "run" | null;
+  messageId: string | null;
+  /** For none and undelivered: why, in words. For delivered: only why the Session line stopped waiting. */
+  reason: string | null;
+}
 export interface TaskSessionAssignment {
   projectId: string; taskId: string; version: number; taskRevisionId: string; target: SessionTarget;
   recipientActorId: string | null; state: "assigned" | "accepted" | "released";
   ack: { method: "direct" | "lead-observed"; actorId: string | null; observerActorId: string;
     evidence: string; sourceRef: string | null; at: string } | null;
   actorId: string; reason: string; updatedAt: string;
+  /** Only where a person or an agent reads the assignment; never on a released one. */
+  notice?: AssignmentNotice;
 }
 export interface AssignmentConfirmation {
   projectId: string; taskId: string; assignmentVersion: number; verdict: "confirm" | "return"; plan: string | null;
@@ -53,6 +65,8 @@ export interface SessionAssignmentReader {
   listTaskSessionAssignments(target: SessionTarget, limit: number, cursor?: string): Promise<SessionAssignmentPage<TaskSessionAssignment>>;
   listTaskSessionAssignmentHistory(taskId: string, limit: number, cursor?: string): Promise<SessionAssignmentPage<TaskSessionAssignment>>;
   getAssignmentConfirmation(taskId: string, assignmentVersion: number): Promise<AssignmentConfirmation | null>;
+  /** By Task; asked once for all of them. A Task without an assignment in force is not in it. */
+  readAssignmentNotices?(taskIds: string[]): Promise<Map<string, AssignmentNotice>>;
 }
 export interface SessionAssignmentTransaction extends SessionAssignmentReader {
   saveSessionIdentity(value: SessionIdentity, expectedVersion: number): Promise<void>;
