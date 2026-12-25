@@ -7,6 +7,8 @@ import MarkdownIt from "markdown-it";
 import { Check, Copy } from "lucide-react";
 import { ask } from "../../data/hooks";
 import { localAddress } from "../scene/address";
+import { Changed, OpenFile } from "./context";
+import { linkedFile, namedFile } from "./files";
 
 // Line breaks are kept: agents write one thought a line.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
@@ -48,14 +50,25 @@ export const OpenLocal = createContext<((address: { port: number; path: string }
 
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
-  const here = useContext(OpenLocal), address = here && localAddress(href);
-  if (!openable(href)) return <span>{children}</span>;
+  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
+  if (!openable(href)) {
+    const path = openFile && linkedFile(href, changed);
+    return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline">{children}</button> : <span>{children}</span>;
+  }
   const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
     <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
     {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
   </>;
 }
+
+/** Words in backticks. Those that name a file changed here open it, where there is somewhere to open it. */
+function Code({ words }: { words: string }) {
+  const openFile = useContext(OpenFile), changed = useContext(Changed), path = openFile && namedFile(words, changed);
+  const code = <code className={codeClass}>{words}</code>;
+  return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left underline-offset-4 hover:underline">{code}</button> : code;
+}
+const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
   const [copied, setCopied] = useState(false);
@@ -98,7 +111,7 @@ function inline(tokens: Token[]): ReactNode[] {
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
-    } else if (token.type === "code_inline") put(<code key={index} className="rounded-sm bg-selected px-[5px] py-px font-mono text-label">{token.content}</code>);
+    } else if (token.type === "code_inline") put(stack.some(open => open.tag === "a") ? <code key={index} className={codeClass}>{token.content}</code> : <Code key={index} words={token.content} />);
     else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
     else if (token.type === "image") put(<Image key={index} src={String(token.attrGet("src") ?? "")} alt={token.content} />);
     else put(token.content);

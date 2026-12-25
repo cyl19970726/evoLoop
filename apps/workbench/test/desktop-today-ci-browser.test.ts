@@ -826,3 +826,60 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
   });
 });
+
+/** 开发甲 under way on three Tasks: one waits for the person, one is handed over and theirs to use now, one is being done. */
+function underWay() {
+  const tasks = ["把导出改对", "订单金额靠右对齐", "按钮按下去有反应"].map((title, n) => ({ id: uuid(500 + n), title, owner: uuid(100), state: "in_progress" }));
+  const mapped = (n: number, place: string, forYou: boolean) => ({ id: tasks[n]!.id, title: tasks[n]!.title, goalId: null, stageId: null, place, since: at(n), waitingOn: null, waitingTaskId: null,
+    owner: uuid(100), forYou, closed: false, useDueAt: null, sessionId: null, pullRequest: null });
+  const map = (places: Array<[string, boolean]>) => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: places.map(([place, forYou], n) => mapped(n, place, forYou)) });
+  const resources = { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }),
+    "resource:goalMap": map([["waiting_you", true], ["handed_over", true], ["doing", false]]) };
+  return { tasks, map, resources };
+}
+
+test("today: what waits for the person is listed once, under 等你, and is not counted as being done", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { tasks, resources } = underWay();
+  const { page } = await open(t, dist, { chat: chatOf([], []), resources });
+  await toToday(page);
+  const waiting = page.getByRole("region", { name: "等你" }), doing = page.getByRole("region", { name: "正在做" });
+  for (const title of [tasks[0]!.title, tasks[1]!.title]) await waiting.getByText(title, { exact: true }).waitFor({ timeout: 5_000 });
+  await doing.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
+  // Neither of the two that wait, and no row of its own for the agent they are with: it has its Task here already.
+  assert.equal(await doing.getByRole("listitem").count(), 1);
+  assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
+  // The goal map not read: nothing is known to wait, and all of them stand here as before.
+  const unread = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:goalMap": { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } } });
+  await toToday(unread.page);
+  const all = unread.page.getByRole("region", { name: "正在做" });
+  await all.getByText(tasks[0]!.title).waitFor({ timeout: 5_000 });
+  assert.equal(await all.getByRole("listitem").count(), 3);
+  // A decision taken off by this computer's clock and not yet confirmed: 等你 lists no Task, so none may leave 正在做.
+  const unsure = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:decisions": { ...decided([]), data: { ...decided([]).data, unconfirmed: true } } } });
+  await toToday(unsure.page);
+  const listed = unsure.page.getByRole("region", { name: "正在做" });
+  await listed.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
+  assert.equal(await unsure.page.getByRole("region", { name: "等你" }).getByText(tasks[0]!.title, { exact: true }).count(), 0);
+  assert.equal(await listed.getByRole("listitem").count(), 3);
+});
+
+test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { tasks, map, resources } = underWay();
+  const { page } = await open(t, dist, { chat: chatOf([], []), resources });
+  await toToday(page);
+  const waiting = page.getByRole("region", { name: "等你" }), name = (title: string) => waiting.getByText(title, { exact: true });
+  await name(tasks[0]!.title).waitFor({ timeout: 5_000 });
+  await stood(page);
+  await name(tasks[0]!.title).click();
+  // What was done on its page: it is somebody else's turn now.
+  await push(page, "resource:goalMap", map([["doing", false], ["handed_over", true], ["doing", false]]));
+  await toToday(page);
+  await waiting.getByText("在做").waitFor({ timeout: 3_000 });
+  assert.match(await waiting.getByRole("heading").innerText(), /等你\s*1 件/);
+  const colour = (title: string): Promise<string> => name(title).evaluate((element: Element) => getComputedStyle(element).color);
+  assert.notEqual(await colour(tasks[0]!.title), await colour(tasks[1]!.title));
+  assert.equal(await name(tasks[0]!.title).evaluate((element: Element) => getComputedStyle(element).textDecorationLine), "none", "struck through is for cancelled");
+});

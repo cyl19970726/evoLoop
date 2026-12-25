@@ -41,6 +41,11 @@ export interface ChatActions {
   /** Resolves with what to say when it did not go through. */
   withdraw(messageId: string): Promise<string | null>;
 }
+/** Where the page has a right half, opens its changes at a file; null: one whose path cannot be read, and only the changes are opened. */
+export const OpenFile = createContext<((path: string | null) => void) | null>(null);
+/** The files changed in the conversation on screen. */
+export const Changed = createContext<ReadonlySet<string>>(new Set<string>());
+
 export const ChatContext = createContext<ChatActions | null>(null);
 export function useChatActions(): ChatActions {
   const value = useContext(ChatContext);

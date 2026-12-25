@@ -12,7 +12,7 @@ import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromFile, samePointed } from "./pointed";
 import { Rows } from "./Rows";
-import { SayBox } from "./SayBox";
+import { SayBox, useBoxed } from "./SayBox";
 import "./scene.css";
 import { useSteadyRead } from "./steady";
 
@@ -89,6 +89,8 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
   const fresh = useSteadyRead("scene.file", { path });
   const [pick, setPick] = useState<{ range: Range; on: NonNullable<typeof fresh.data>; pointed: ReturnType<typeof pointedFromFile>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === path && samePointed(pick.pointed, props.pointed);
+  const box = saying && !props.away;
+  useBoxed(props, box);
   // The words do not move under a pick the person is writing about.
   const data = saying ? pick.on : fresh.data;
   const text = data && (data.kind === "text" || data.kind === "html") ? data.text : null;
@@ -125,7 +127,7 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
       {isCut(line.at, line.text) && <Rest length={line.text.length} show={() => show(line.at)} />}
     </div>
   ), [chosen, path, whole]); // eslint-disable-line react-hooks/exhaustive-deps
-  const say = saying ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
+  const say = box && pick ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
 
   const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : data.kind === "image" ? "图片，这里不显示内容。" : null;
   return (

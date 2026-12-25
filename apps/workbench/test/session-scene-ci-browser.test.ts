@@ -120,14 +120,199 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
   await page.keyboard.press("Enter");
   await box(page).waitFor({ state: "detached" });
   assert.equal((await calls(page, "say")).at(-1)![0], "32 的依据是什么？");
-  // Esc lets the pick go; the words half typed are still there at the next pick.
+  // Words not sent stay as something else is picked.
   await number(page, "src/login/LoginPage.tsx", "noValidate").click();
   await page.keyboard.type("半句");
-  await page.keyboard.press("Escape");
-  await box(page).waitFor({ state: "detached" });
-  assert.equal((await calls(page, "point")).at(-1)![0], null);
   await number(page, "src/login/LoginPage.tsx", "Brand").click();
   assert.equal(await box(page).getByRole("textbox").inputValue(), "半句");
+});
+
+test("each of the four picks says while its box stands on the tab, and draws none once the person has gone to the chat's box", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "files" }));
+  const standing = async () => (await calls(page, "boxed")).reduce((now, [on]) => now + (on ? 1 : -1), 0);
+  const away = (on: boolean) => page.evaluate((value: boolean) => (window as any).h.setProps({ away: value }), on);
+  const tab = (name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+  const goes = async (what: string) => {
+    await box(page).waitFor();
+    assert.equal(await standing(), 1, what);
+    await away(true);
+    await box(page).waitFor({ state: "detached" });
+    assert.equal(await standing(), 0, what);
+    await away(false);
+    await box(page).waitFor();
+  };
+  const left = async (what: string) => { await box(page).waitFor({ state: "detached" }); assert.equal(await standing(), 0, what); };
+
+  await page.getByRole("treeitem", { name: /^LoginPage\.tsx/ }).click();
+  await page.getByRole("region", { name: "src/login/LoginPage.tsx" }).locator('[data-line="2"] [data-gutter]').click();
+  await goes("a file's lines");
+  await tab("改动");
+  await left("another tab");
+
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await goes("changes");
+  // Folded, the file takes its box with it: there is none on the tab.
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await left("folded");
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await box(page).waitFor();
+
+  await tab("终端");
+  await left("another tab");
+  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /npm test -- login/ }).click();
+  const output = page.getByRole("region", { name: "输出内容" });
+  const a = await output.getByText("tests/login.test.ts:58").boundingBox(), b = await output.getByText("差 204 像素").boundingBox();
+  await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, b.y + b.height / 2, { steps: 5 }); await page.mouse.up();
+  await goes("a command's output");
+  await page.getByRole("button", { name: "开一个" }).click();
+  const row = page.locator(".xterm-rows > div", { hasText: "中文一行" });
+  await row.waitFor();
+  await sweep(page, row, 60);
+  await goes("the person's own terminal");
+
+  await tab("预览");
+  await left("another tab");
+  await page.getByRole("button", { name: "选取元素" }).click();
+  const still = page.getByRole("img", { name: "定住的画面" });
+  const at = await still.boundingBox();
+  await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+  await page.mouse.down(); await page.mouse.up();
+  await goes("an element of the page");
+});
+
+test("a file asked for by name: a span that cannot be read or was cut short is stood on and not called missing; otherwise the person is left where they were", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "changes" }, { "changes:turn": changes([], { unavailable: "还没有跑过一轮" }) }));
+  const asks = (path: string) => page.evaluate((wanted: string) => (window as any).h.setProps({ file: { path: wanted } }), path);
+  const set = (key: string, value: unknown) => page.evaluate(([name, read]: [string, unknown]) => (window as any).h.set(name, read), [key, value] as [string, unknown]);
+  const span = (name: string) => page.getByRole("button", { name: `看哪些改动：${name}` });
+  const pick = async (from: string, to: string) => { await span(from).click(); await page.getByRole("menuitem", { name: to }).click(); await span(to).waitFor(); };
+  const none = page.getByText("现在的改动里没有");
+
+  // From a turn that cannot be read, what is not committed is looked in.
+  await pick("还没提交的", "本轮改动");
+  await asks("src/login/LoginPage.tsx");
+  await span("还没提交的").waitFor();
+  await page.getByRole("button", { name: /src\/login\/LoginPage\.tsx/ }).waitFor();
+  assert.equal(await none.count(), 0);
+
+  // In neither: said, on the span the person was on; gone once the file is there, with nothing jumping to it.
+  await asks("docs/nowhere.md");
+  await page.getByRole("status").filter({ hasText: "现在的改动里没有 nowhere.md" }).waitFor();
+  await span("还没提交的").waitFor();
+  const list = page.getByRole("region", { name: "改了哪些行" });
+  await list.evaluate((element: Element) => { element.scrollTop = 0; });
+  await set("changes:uncommitted", changes([css, tsx, file("docs/nowhere.md", patchOf(1, ["+here"]))]));
+  await page.getByRole("button", { name: /docs\/nowhere\.md/ }).waitFor();
+  await none.waitFor({ state: "detached" });
+  assert.equal(await list.evaluate((element: Element) => element.scrollTop), 0);
+
+  // The branch was cut short: it may hold the file, so the page stands on it, where that is written.
+  await set("changes:branch", changes([css], { truncated: true }));
+  await asks("docs/elsewhere.md");
+  await span("这条分支的").waitFor();
+  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  assert.equal(await none.count(), 0);
+
+  // What is not committed cannot be read: the page stands there and says why.
+  await set("changes:uncommitted", changes([], { unavailable: "这一版还读不到" }));
+  await set("changes:branch", changes([css]));
+  await asks("docs/third.md");
+  await span("还没提交的").waitFor();
+  await page.getByText("这一版还读不到").waitFor();
+  assert.equal(await none.count(), 0);
+});
+
+test("a file asked for by name: asked again before the search is over keeps where the person was; one the service could not read is not called missing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "changes" }, { "changes:branch": undefined }));
+  const asks = (path: string) => page.evaluate((wanted: string) => (window as any).h.setProps({ file: { path: wanted } }), path);
+  const set = (key: string, value: unknown) => page.evaluate(([name, read]: [string, unknown]) => (window as any).h.set(name, read), [key, value] as [string, unknown]);
+  const span = (name: string) => page.getByRole("button", { name: `看哪些改动：${name}` });
+  const none = page.getByText("现在的改动里没有");
+
+  // The branch is still being read when the second one is asked for.
+  await span("还没提交的").waitFor();
+  await asks("docs/nowhere.md");
+  await span("这条分支的").waitFor();
+  await asks("docs/other.md");
+  await set("changes:branch", changes([css]));
+  await page.getByRole("status").filter({ hasText: "现在的改动里没有 other.md" }).waitFor();
+  await span("还没提交的").waitFor();
+
+  // The service says it did not read these: the page stands where that is written.
+  await set("changes:uncommitted", { ...changes([css]), unread: ["docs/locked.md", "vendor/"] });
+  for (const path of ["docs/locked.md", "vendor/lib/a.js"]) {
+    await asks(path);
+    await page.waitForTimeout(300);
+    await span("还没提交的").waitFor();
+    await page.getByText("没读到：docs/locked.md、vendor/").waitFor();
+    assert.equal(await none.count(), 0);
+  }
+});
+
+test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx]) }));
+  const pick = (words: string) => number(page, "src/login/LoginPage.tsx", words).click();
+  const written = () => box(page).getByRole("textbox").inputValue();
+  for (const leave of [() => box(page).getByRole("button", { name: "取消" }).click(), () => page.keyboard.press("Escape")]) {
+    await pick("noValidate");
+    await page.keyboard.type("半句");
+    await leave();
+    await box(page).waitFor({ state: "detached" });
+    assert.equal((await calls(page, "point")).at(-1)![0], null);
+    await pick("Brand");
+    assert.equal(await written(), "");
+    await box(page).getByRole("button", { name: "取消" }).click();
+  }
+  // What is on its way is not taken back with the box: it comes back if it does not get through.
+  await pick("noValidate");
+  await page.evaluate(() => { Object.assign((window as any).h, { holdSay: true, refuse: "现在发不出去" }); });
+  await page.keyboard.type("发出去的话");
+  await page.keyboard.press("Enter");
+  await box(page).getByRole("button", { name: "取消" }).click();
+  await box(page).waitFor({ state: "detached" });
+  await page.evaluate(() => { const h = (window as any).h; h.answerSay(); h.holdSay = false; });
+  await pick("Brand");
+  assert.equal(await written(), "发出去的话");
+});
+
+test("preview: Esc from outside the say box takes its words only while the box is open", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const picking = page.getByRole("button", { name: "选取元素" }), still = page.getByRole("img", { name: "定住的画面" });
+  const written = () => box(page).getByRole("textbox").inputValue();
+  /** Picks the element and leaves the keys outside the box, by a press on the picture. */
+  const pick = async () => {
+    await picking.click();
+    await still.waitFor();
+    const at = await still.boundingBox();
+    await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+    await page.getByText("登录 342 × 44").waitFor();
+    await page.mouse.down(); await page.mouse.up();
+    await box(page).waitFor();
+  };
+  const outside = async () => { const at = await still.boundingBox(); await page.mouse.click(at.x + 20, at.y + 20); };
+  await pick();
+  await page.keyboard.type("半句");
+  await outside();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "");
+  // Nothing picked yet, the words belong to an earlier place and were not taken back: Esc only ends the picking.
+  await page.keyboard.type("另外半句");
+  await picking.click();
+  await still.waitFor({ state: "detached" });
+  await picking.click();
+  await still.waitFor();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "另外半句");
+  // The Esc that drops the input method's candidates is its own: the box and the words stay.
+  await box(page).getByRole("textbox").evaluate((element: Element) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await box(page).count(), 1);
+  assert.equal(await written(), "另外半句");
 });
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
@@ -719,7 +904,7 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   const still = page.getByRole("img", { name: "定住的画面" });
   const at = await still.boundingBox();
   await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
-  await page.getByText("button.primary 342 × 44").waitFor();
+  await page.getByText("登录 342 × 44").waitFor();
   await page.mouse.down(); await page.mouse.up();
   await box(page).waitFor();
   assert.deepEqual((await calls(page, "point")).at(-1)![0], { kind: "preview", label: "button.primary", where: ["localhost:5173/", "画面宽 390", "元素 form.login > button.primary", "大小 342 × 44"], quote: "登录" });
@@ -1032,7 +1217,7 @@ test("preview: in a narrow half the picture moves left of centre, and the box li
   await still.waitFor();
   const at = await still.boundingBox();
   await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
-  await page.getByText("button.primary 342 × 44").waitFor();
+  await page.getByText("登录 342 × 44").waitFor();
   await page.mouse.down(); await page.mouse.up();
   await box(page).waitFor();
   const small = await box(page).boundingBox();

@@ -94,8 +94,8 @@ const bridge = `function (given) {
     "preview.live": nothingBack,
     "preview.still": nothingBack,
     "preview.at": nothingBack,
-    // A session's scene: what a test gives in \`given.sceneReads\` by the reading's name, else a working directory with nothing in it.
-    "scene.read": input => (given.sceneReads || {})[input.read.name] || ({
+    // A session's scene: what a test gives in \`given.sceneReads\` by the reading's name, or name and span, else a working directory with nothing in it.
+    "scene.read": input => (given.sceneReads || {})[input.read.name + ":" + input.read.range] || (given.sceneReads || {})[input.read.name] || ({
       changes: { range: input.read.range, base: "main", branch: null, files: [], truncated: false, asOf: "2026-01-01T00:00:00Z", tree: null, unavailable: null, undo: { available: false, reason: "" } },
       tree: { items: [], truncated: false },
       file: { kind: "text", path: input.read.path, byteSize: 0, text: "", truncated: false },

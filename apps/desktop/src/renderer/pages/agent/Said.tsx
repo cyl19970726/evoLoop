@@ -1,6 +1,6 @@
 /** The person's words as they are drawn: a place they pointed at while saying them is a small card above, opened to see exactly where. */
 import { ChevronRight, Eye, FileText, GitCompare, SquareTerminal } from "lucide-react";
-import { readPointed, type Pointed } from "../../../shared/pointed";
+import { readPointed, shownName, type Pointed } from "../../../shared/pointed";
 
 export const pointedIcons = { preview: Eye, changes: GitCompare, terminal: SquareTerminal, file: FileText } satisfies Record<Pointed["kind"], unknown>;
 
@@ -13,7 +13,7 @@ export function Said({ text }: { text: string }) {
       <details className="group/pointed mb-1.5 rounded-md border border-line-strong text-label">
         <summary className="flex min-h-8 cursor-default list-none items-center gap-2 px-2.5 [&::-webkit-details-marker]:hidden">
           <Icon size={13} aria-hidden="true" className="flex-none text-text-secondary" />
-          <span className="min-w-0 flex-1 truncate">{pointed.label}</span>
+          <span className="min-w-0 flex-1 truncate">{shownName(pointed)}</span>
           <ChevronRight size={12} aria-hidden="true" className="flex-none text-muted-foreground transition-transform duration-150 group-open/pointed:rotate-90" />
         </summary>
         <div className="border-t border-border px-2.5 py-1.5 font-mono text-caption text-text-secondary">

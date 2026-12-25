@@ -498,7 +498,8 @@ export class PgSessionObservation implements SessionObservationReader {
     const owned = row.kind === "owned" ? row.identity : null;
     const assignments = await this.client.query(`SELECT a.task_id,t.title,t.state,t.owner,t.current_revision_id FROM task_session_assignment a
       JOIN task t ON t.project_id=a.project_id AND t.task_id=a.task_id WHERE a.project_id=$1 AND a.target_kind=$2
-      AND a.target_id=ANY($3::uuid[]) AND a.state<>'released' ORDER BY a.updated_at DESC,a.task_id LIMIT 21`, [this.projectId, row.kind, row.all_aliases]);
+      AND a.target_id=ANY($3::uuid[]) AND a.state<>'released' AND NOT (a.state='assigned' AND t.state IN ('done','cancelled'))
+      ORDER BY t.state IN ('done','cancelled'),a.updated_at DESC,a.task_id LIMIT 21`, [this.projectId, row.kind, row.all_aliases]);
     const store = new PgSessionAssignments(this.client, this.projectId);
     const assigned: SessionSnapshot["assignments"] = [];
     for (const item of assignments.rows.slice(0, 20)) { const assignment = await store.getTaskSessionAssignment(item.task_id); if (assignment)
@@ -528,8 +529,10 @@ export class PgSessionObservation implements SessionObservationReader {
     const history = await this.history(key, { limit: 20 });
     const unavailable = (unit: string, reason: string): ObservedResource => ({ value: null, unit, source: null, scope: "session", observedAt: null, interval: null, unavailableReason: reason });
     const limits: string[] = [];
+    // Closing the Session is held back by this line, so it is said only when an assignment still open is not shown.
+    const openLeftOut = assigned.length === 20 && !["done", "cancelled", undefined].includes(assignments.rows[20]?.state);
     if (history?.nextCursor) limits.push("活动首屏仅展示前20项，请从分页历史继续读取。");
-    for (const [label, count, max] of [["分派", assigned.length === 20 ? assignments.rows.length : 0, 20], ["职责任务", roleTasks.rows.length, 20],
+    for (const [label, count, max] of [["分派", openLeftOut ? 21 : 0, 20], ["职责任务", roleTasks.rows.length, 20],
       ["队列", queue.rows.length, 20], ["成果", results.rows.length, 10], ["问题", questions.rows.length, 20], ["关联历史任务", taskIds.length, 200], ["历史接受窗口", windows.length, 200]] as const)
       if (count > max) limits.push(`${label}首屏仅展示前${max}项，沿原来源读取其余记录。`);
     const snapshot: SessionSnapshot = { session, observationCursor: this.encode("changes", observationHead, row.key), currentWork: session.currentTask,

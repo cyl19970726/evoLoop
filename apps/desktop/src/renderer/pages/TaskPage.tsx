@@ -23,7 +23,7 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { newest, asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
@@ -34,7 +34,7 @@ import { Review } from "./task/Review";
 import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
-import { Use } from "./task/Use";
+import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
 
@@ -114,14 +114,23 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
   useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id] });
   const asks = useTaskAsks(taskId);
-  // While the person is reading or pressing here, what is under their hand stays: the change is offered instead.
+  // While the person is reading or pressing here, what is under their hand stays: the change is offered instead. What their own press here
+  // changes is no news to them: from that press on, the page goes straight along until somebody else has written something of the Task.
+  // A press made while a change is already on offer does not take the offer away, and one the service turns down changed nothing.
   const [held, watch] = useHeld();
   const [shown, setShown] = useState(phase);
-  // What was begun on this delivery is finished here, though the first thing said to be wrong has already sent it back. Done is another time.
-  const [judged, setJudged] = useState<string | null>(null);
-  const staying = shown === "review" && !!delivery && judged === delivery.id && phase !== "done";
-  if (shown !== phase && !held && !staying) setShown(phase);
-  const waitingToShow = shown !== phase && !staying;
+  const theirs = othersWrote(detail, me);
+  const [pressed, setPressed] = useState<readonly string[] | null>(null);
+  const own = !!pressed && theirs.every(item => pressed.includes(item));
+  if (shown !== phase && (own || !held)) setShown(phase);
+  const waitingToShow = shown !== phase;
+  /** Every press on this page that records something goes through here. */
+  const send = async (command: Parameters<Run>[0]) => {
+    if (!waitingToShow) setPressed(theirs);
+    const answer = await ask("command.run", { spaceId, command });
+    if (!answer.ok || answer.value.status === "rejected") setPressed(null);
+    return answer;
+  };
 
   // ---- Who can be told something ---------------------------------------------------------------------------------------------------------------
   const tellMember = (member: TeamMember | undefined): Tell | null => member?.chat && mayMessage ? { to: member.name, target: member.chat } : null;
@@ -161,15 +170,15 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   useStanding(out && !handing ? out.operationId : null, "command", standing => {
     if (standing.state === "pending" || !out) return;
     if (standing.state === "applied") settle(out);
-    else { marks.mark(sentPlace, null); setHandTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); }
+    else { setPressed(null); marks.mark(sentPlace, null); setHandTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); }
   });
   const submit = async (said: Said[]) => {
     const record = delivery && observationOf(detail, delivery, conditions.length ? places : [], me, said);
     if (!record || current !== "current") return;
-    setJudged(delivery.id); setHanding(true); setHandTrouble(null);
+    setHanding(true); setHandTrouble(null);
     const kept = [record.result, record.reason, JSON.stringify(mine), JSON.stringify(said)];
     await keptThenSent(kept, record => marks.mark(sentPlace, { seen: false, words: JSON.stringify(record) }), async operationId => {
-      const answer = await ask("command.run", { spaceId, command: { ...record, operationId } });
+      const answer = await send({ ...record, operationId });
       if (answer.ok && answer.value.status === "unconfirmed") return;
       if (answer.ok && answer.value.status === "applied") settle({ operationId, said: kept });
       else { marks.mark(sentPlace, null); setHandTrouble(refusalWords(answer.ok ? (answer.value as { error: Failure }).error : answer.error)); }
@@ -182,11 +191,22 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const records = detail.completion?.liveUse?.records ?? [];
   const useful = (detail.completion?.boundary === "used") && (records.length > 0 || !!detail.completion?.handedOver);
   const asksUse = mayRecordUse(detail, me);
+  // What did not serve stays on top of what the Task is until somebody says it served; said of an earlier delivery, that is written on it.
+  const lastUse = newest(records);
+  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== newest(detail.deliveries)?.id} /> : null;
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 
   // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
   const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
+  // Another delivery in the place of the one this page has shown for acceptance is said, unless the person handed it in themselves.
+  const [seen, setSeen] = useState<string | null>(null);
+  const [replaced, setReplaced] = useState(false);
+  if (lead === "review" && delivery && seen !== delivery.id) {
+    if (seen) setReplaced((delivery.submittedByActorId ?? delivery.actorId) !== me);
+    setSeen(delivery.id);
+  }
+  const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
   const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
@@ -205,8 +225,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
   const [leftTab, setLeftTab] = useState("story");
 
-  const liveUse = (result: "good" | "bad", seen: string, operationId: string) => ask("command.run", { spaceId, command: { type: "task.liveUse.record" as const, operationId, taskId,
-    deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result } });
+  const liveUse = (result: "good" | "bad", seen: string, operationId: string) => send({ type: "task.liveUse.record" as const, operationId, taskId,
+    deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result });
 
   // ---- What the Task itself waits for me to do ----------------------------------------------------------------------------------------------------
   const personal = detail.personalHandoff;
@@ -216,7 +236,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const passed = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
   const situation = useMemo(() => situationOf(detail), [detail]);
-  const run: Run = command => ask("command.run", { spaceId, command });
+  const run: Run = send;
 
   const column = "min-h-0 flex-1 overflow-y-auto px-5 py-5";
   return (
@@ -224,16 +244,16 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead key={taskId} back={back} title={task.title} long
         actions={<>
-          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你真用" : ""}
+          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
           {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
             <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
-        {voided && <span role="status" className="text-warning">要看的换过了，之前点的没交，作废了</span>}
-        {goal && !voided && <span className="truncate">{goal.outcome}</span>}
+        {changed && <span role="status" className="text-warning">{changed}</span>}
+        {goal && !changed && <span className="truncate">{goal.outcome}</span>}
         {shown === "cancelled" && <span>已经取消</span>}
-        {heldBy && !voided && <span className="flex-none">{heldBy}</span>}
+        {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
       <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
@@ -244,8 +264,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
-              {opinion ? <Opinion key={delivery!.id} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
-                  deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } } })} />
+              {opinion ? <Opinion key={delivery!.id} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
+                  deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } })} />
                 : <Review key={delivery!.id} situation={situation} marksOf={{ taskId, deliveryId: delivery!.id, revisionId: detail.revision.id }} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
                     back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
               {opinion && yours}
@@ -259,7 +279,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
               <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
+              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
               <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
             </Tabs>
           )}
@@ -275,7 +295,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>

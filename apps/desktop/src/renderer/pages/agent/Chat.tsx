@@ -19,7 +19,8 @@ import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
 import { useStop } from "./useStop";
 import { Said } from "./Said";
-import { ChatContext, type ChatActions } from "./context";
+import { Changed, ChatContext, type ChatActions } from "./context";
+import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
 import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
 import { useTrust } from "../trust";
@@ -87,6 +88,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
   const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
   const view = chat.data, segments = view?.segments ?? [], last = segments.at(-1);
+  const changed = useMemo(() => changedIn(view?.segments ?? []), [view?.segments]);
 
   // ---- What waits for the person, and what was answered -----------------------------------------------------------------------------------
   const mine = useMemo(() => new Set(who.sessionIds), [who.sessionIds]);
@@ -193,7 +195,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
   return (
-    <ChatContext.Provider value={actions}>
+    <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
@@ -223,7 +225,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {footer ?? (maySpeak
         ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={busy && mayStop && !offline ? stopping : undefined} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
-    </ChatContext.Provider>
+    </Changed.Provider></ChatContext.Provider>
   );
 }
 

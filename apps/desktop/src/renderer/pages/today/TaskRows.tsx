@@ -41,7 +41,8 @@ export function TaskItem({ id, row, onOpen, onSeen }: { id: string; row: TaskRow
       <button ref={seen} type="button" data-task={id} onClick={event => onOpen(event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
         {row.gone ? <Sign place={row.gone.place} /> : <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />}
         {/* The name has its room first, so that which Task it is can be told; what is said on the right gives way. */}
-        <span className={`min-w-[8em] flex-1 basis-0 truncate text-label font-semibold ${row.gone?.place === "cancelled" ? "text-muted-foreground line-through" : ""}`}>{row.title}</span>
+        {/* One that no longer waits is greyed: it is not in the number above. */}
+        <span className={`min-w-[8em] flex-1 basis-0 truncate text-label font-semibold ${row.gone ? "text-muted-foreground" : ""} ${row.gone?.place === "cancelled" ? "line-through" : ""}`}>{row.title}</span>
         <span className={`min-w-0 truncate text-caption ${row.gone?.place ? ink[row.gone.place] : "text-muted-foreground"}`}>{row.gone ? row.gone.words : [row.asked, row.waited].filter(Boolean).join(" · ")}</span>
       </button>
     </li>

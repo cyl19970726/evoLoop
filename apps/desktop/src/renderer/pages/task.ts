@@ -5,6 +5,7 @@
 import type { TaskDetail } from "@evoloop/contracts";
 import type { GoalMapTask, TaskPlace } from "../../shared/goal-map";
 import { placeOf } from "./goals/look";
+import { acceptedNow } from "./task/model";
 
 export interface TaskStep { name: string; state: "done" | "now" | "bad" | "ahead"; at: string | null }
 export interface TaskFacts {
@@ -21,14 +22,14 @@ export interface TaskFacts {
 const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
-export function taskFacts(detail: Pick<TaskDetail, "task" | "proposal" | "deliveries" | "closures" | "completion">,
-  standing: Pick<GoalMapTask, "place" | "closed"> | null): TaskFacts {
+export function taskFacts(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">,
+  standing: Pick<GoalMapTask, "place" | "closed" | "forYou"> | null): TaskFacts {
   const { task } = detail, delivery = newest(detail.deliveries), closure = newest(detail.closures);
   const used = standing?.place === "used", checkFailed = delivery?.technicalResult === "failed";
   // What was tried of an older delivery says nothing about a newer one.
   const tried = newest(detail.completion?.liveUse?.records.filter(item => !delivery || item.deliveryId === delivery.id));
   const done = task.state === "done";
-  const status: TaskFacts["status"] = standing ? { words: placeOf(standing as GoalMapTask), place: standing.place } : { words: "还没读到", place: null };
+  const status: TaskFacts["status"] = standing ? { words: placeOf(standing), place: standing.place } : { words: "还没读到", place: null };
   const steps: TaskStep[] = [];
   const add = (name: string, passed: boolean, at: string | null = null, bad = false) =>
     steps.push({ name, state: bad ? "bad" : passed || done ? "done" : "ahead", at });
@@ -38,8 +39,9 @@ export function taskFacts(detail: Pick<TaskDetail, "task" | "proposal" | "delive
     add("检查", delivery?.technicalResult === "passed", null, checkFailed);
     // The acceptance and real use are two things: a Task may wait for the one with the other still far off.
     const wanted = (detail.completion?.boundary ?? detail.proposal?.completionBoundary) === "used" || used, unserved = tried?.result === "bad";
-    // A delivery somebody really used was accepted before: sent back by that use, nobody is accepting it.
-    const accepted = standing?.place === "handed_over" || used || unserved;
+    // A delivery somebody really used was accepted before: sent back by that use, nobody is accepting it. One that asks only for delivery
+    // is past it once the acceptance is on this delivery, as its page judges it, wherever the map says it waits next.
+    const accepted = standing?.place === "handed_over" || used || unserved || acceptedNow(detail, standing);
     if (detail.proposal?.useRequired || wanted) add("验收", accepted, null, standing?.place === "rework" && !unserved);
     if (wanted) steps.push({ name: "真用过", state: used ? "done" : unserved ? "bad" : "ahead", at: tried?.usedAt ?? null });
     add("完成", done, closure?.createdAt ?? null);
