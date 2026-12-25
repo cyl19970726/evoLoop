@@ -6,7 +6,7 @@ import type { SceneRange } from "@evoloop/contracts/scene";
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange } from "./entry";
-import { Files } from "./Files";
+import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
@@ -24,24 +24,29 @@ export function tabsOf(own: SceneProps["own"]): SceneTab[] {
 function Side(props: SceneProps) {
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
+  const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
   const [focus, setFocus] = useState<string | null>(null);
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
-  // A span picked holds while the changes are looked at. Elsewhere, on the files above all, it is the files as they are now: a turn's list is of
-  // how they were when it ended.
-  const to = (next: SceneTab) => { setFocus(null); if (next !== tab) setPicked(null); props.onTab(next); };
+  const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
     : props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest) ? "这个会话已经结束。" : null;
   // One span for the number on the tab and the lists under it, read once here and handed down.
   const reading = !none && (tabs.includes("changes") || tab === "files");
-  const uncommitted = useSteadyRead("scene.changes", reading && (picked ?? "uncommitted") === "uncommitted" ? { range: "uncommitted" } : null);
+  const uncommitted = useSteadyRead("scene.changes", reading && (tab === "files" || (picked ?? "uncommitted") === "uncommitted") ? { range: "uncommitted" } : null);
   const waiting = uncommitted.data && !uncommitted.data.unavailable ? uncommitted.data.files.length : props.own?.changes?.files;
   // A session of one's own without a branch, one that only looks or talks, has none to fall back on.
-  const range = props.own && !props.own.branch ? picked ?? "uncommitted" : shownRange(picked, waiting);
+  const bare = !!props.own && !props.own.branch;
+  const range = bare ? picked ?? "uncommitted" : shownRange(picked, waiting);
   const other = useSteadyRead("scene.changes", reading && range !== "uncommitted" ? { range } : null);
   const listed = range === "uncommitted" ? uncommitted : other;
+  // The span picked holds for the changes, over other tabs too. The files are as they are now whatever it is: a turn's list is of how they were
+  // when it ended.
+  const present = bare ? "uncommitted" : shownRange(null, waiting);
+  const third = useSteadyRead("scene.changes", reading && tab === "files" && present !== "uncommitted" && present !== range ? { range: present } : null);
+  const current = present === "uncommitted" ? uncommitted : present === range ? other : third;
   // Until the list is read, or when it is cut short, the service's own count of what is not committed.
   const known = range === "uncommitted" ? props.own?.changes?.files : undefined;
   const changed = listed.data && !listed.data.unavailable ? listed.data.truncated ? known ?? listed.data.files.length : listed.data.files.length : known;
@@ -69,7 +74,8 @@ function Side(props: SceneProps) {
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} range={range} choose={setPicked} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
-          {tab === "files" && <Files props={props} read={listed} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
+          {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
+            showChanges={path => { setFocus(path); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
         </>}
       </div>

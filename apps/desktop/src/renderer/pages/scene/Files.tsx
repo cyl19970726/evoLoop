@@ -27,11 +27,15 @@ function Directory({ path, got }: { path: string; got(path: string, value: Scene
   return null;
 }
 
-function Tree({ chosen, choose, changed, untold }: { chosen: string | null; choose(path: string): void; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
+/** Which folders stand open, and the file the tree was last opened down to. Kept by the side, so another tab and back changes neither. */
+export interface Folds { open: ReadonlySet<string>; to: string | null }
+type Fold = (change: (now: Folds) => Folds) => void;
+
+function Tree({ chosen, choose, folds, fold, changed, untold }: { chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
   const [only, setOnly] = useState(false);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(chosen ? foldersOf(chosen) : []));
-  // Down to the one that is open; a folder shut by hand stays shut until another file is.
-  useEffect(() => { if (chosen) setOpen(now => new Set([...now, ...foldersOf(chosen)])); }, [chosen]);
+  const { open, to } = folds;
+  // Down to the one that is open, once for each file: a folder shut by hand stays shut until another file is.
+  useEffect(() => { if (chosen && chosen !== to) fold(now => ({ open: new Set([...now.open, ...foldersOf(chosen)]), to: chosen })); }, [chosen, to, fold]);
   const [read, setRead] = useState<Record<string, SceneTree | string | null>>({});
   const got = useCallback((path: string, value: SceneTree | string | null) => setRead(now => now[path] === value ? now : { ...now, [path]: value }), []);
 
@@ -56,14 +60,14 @@ function Tree({ chosen, choose, changed, untold }: { chosen: string | null; choo
 
   const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center truncate text-label text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name}</p> : (
     <button type="button" role="treeitem" aria-selected={node.path === chosen} aria-expanded={node.kind === "directory" ? node.open : undefined} title={node.path}
-      onClick={() => node.kind === "file" ? choose(node.path) : setOpen(now => { const next = new Set(now); if (!next.delete(node.path)) next.add(node.path); return next; })}
+      onClick={() => node.kind === "file" ? choose(node.path) : fold(now => { const next = new Set(now.open); if (!next.delete(node.path)) next.add(node.path); return { ...now, open: next }; })}
       className={`flex h-full w-full items-center gap-1.5 rounded-[5px] pr-2 text-left text-small ${node.path === chosen ? "bg-selected" : "hover:bg-selected"}`} style={{ paddingLeft: 8 + node.depth * 14 }}>
       {node.kind === "directory" ? node.open ? <ChevronDown size={12} className="flex-none" aria-hidden="true" /> : <ChevronRight size={12} className="flex-none" aria-hidden="true" /> : <span className="w-3 flex-none" />}
       {/* In the flat list of changes the name comes first and its folder is cut. */}
       <span className="min-w-0 flex-1 truncate">{only ? <>{node.path.slice(node.path.lastIndexOf("/") + 1)} <span className="text-label text-text-secondary">{node.path.slice(0, Math.max(0, node.path.lastIndexOf("/")))}</span></> : node.name}</span>
       {node.change && <span className={`flex-none text-label ${marks[node.change][1]}`}>{marks[node.change][0]}</span>}
     </button>
-  ), [chosen, choose, only]);
+  ), [chosen, choose, fold, only]);
 
   const tab = (name: string, on: boolean, value: boolean) => (
     <button type="button" aria-pressed={on} onClick={() => setOnly(value)} className={`h-7 flex-1 rounded-[5px] text-label ${on ? "bg-selected" : "text-text-secondary"}`}>{name}</button>
@@ -141,7 +145,7 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
 }
 
 const changeOf = { add: "added", delete: "deleted", update: "modified", rename: "modified" } as const;
-export function Files({ props, read: { data: listed, error }, chosen, choose, showChanges }: { props: SceneProps; read: Read<SceneChanges>; chosen: string | null; choose(path: string): void; showChanges(path: string): void }) {
+export function Files({ props, read: { data: listed, error }, chosen, choose, folds, fold, showChanges }: { props: SceneProps; read: Read<SceneChanges>; chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; showChanges(path: string): void }) {
   const changed = useMemo(() => listed && !listed.unavailable ? listed.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [listed]);
   // Why the list cannot say what changed, when it cannot.
   const untold = listed ? listed.unavailable : error ?? "正在读…";
@@ -151,7 +155,7 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, sh
   useEffect(() => { if (chosen === null && first !== null) choose(first); }, [chosen, first, choose]);
   return (
     <div className="flex min-h-0 flex-1">
-      <Tree chosen={chosen} choose={choose} changed={changed} untold={untold} />
+      <Tree chosen={chosen} choose={choose} folds={folds} fold={fold} changed={changed} untold={untold} />
       {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
         : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p><Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button></div>
         : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} />}
