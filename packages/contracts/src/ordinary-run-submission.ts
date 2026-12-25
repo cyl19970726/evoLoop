@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deliveryPartsSchema } from "./task-parts.js";
 
 const id = z.uuid();
 const text = z.string().trim().min(1).max(4000);
@@ -21,6 +22,7 @@ export const ordinaryRunSubmissionSchema = z.strictObject({
     technicalResult: z.enum(["passed", "failed"]),
     technicalEvidence: text,
     reason: text,
+    parts: deliveryPartsSchema.optional(),
   }),
 });
 

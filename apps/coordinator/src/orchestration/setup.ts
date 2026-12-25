@@ -204,6 +204,7 @@ export function setupManagedLoops(options: {
     hasCurrentStudyReviewer: currentStudyReviewer,
     hash: value => createHash("sha256").update(value).digest("hex"),
     checkDeliveryReport: (projectId, contentHash) => options.workflow.checkRequiredLines({ type: "delivery.record", projectId, contentHash }),
+    checkDeliveryParts: (projectId, taskId, delivery) => options.workflow.checkDeliveryParts(projectId, taskId, delivery),
     getDelegationTemplate: options.integrations.getDelegationTemplate,
     getWorkerScope: async actorId => (await broker.identityForActor(actorId))?.scope ?? null,
     canReadStudySourceRun: async (principal, projectId, runId) => {

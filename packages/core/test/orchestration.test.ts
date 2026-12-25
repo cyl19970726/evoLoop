@@ -5,6 +5,7 @@ import type { Principal } from "@evoloop/contracts";
 import type { DelegationTemplate, LoopPolicyRevision, RuntimeRoleBinding } from "@evoloop/contracts/division";
 import type { RoleRecord, RoleTransaction } from "@evoloop/contracts/roles";
 import type { OrchestrationCommand, OrchestrationDispatch, OrchestrationEvent, OrchestrationInbox, OrchestrationLoop, OrchestrationOperation, OrchestrationSubmission, OrchestrationWorkerDecision, OrchestrationWorkflowOperationFact, OrchestrationObservationFact, OrchestrationDeliveryFact, OrchestrationIssueFact, OrchestrationReader, OrchestrationSourceFact, OrchestrationStore, OrchestrationTransaction } from "@evoloop/contracts/orchestration";
+import { DomainError } from "@evoloop/contracts/ports";
 import { orchestrationCommandSchema } from "@evoloop/contracts/orchestration";
 import { OrchestrationError, OrchestrationService } from "../src/orchestration/index.js";
 
@@ -108,6 +109,7 @@ function harness() {
     canReadDivisionMaterial:async()=>delegatedMaterialReadable,
     getDelegationTemplate: async (_project, id) => delegation?.template.id === id ? delegation : null,
     getTrialController: async (_project, actorId) => actorId === reviewer.actorId ? reviewer : null,
+    checkDeliveryParts: async (_project, _task, delivery) => { if (delivery.artifactRef === "one-piece-short") throw new DomainError("DELIVERY_PARTS_MISSING", "还缺 1 样：文档「装法」。文档「装法」放进 parts：{}。"); },
     verifyProposalMaterial: async () => true });
   const enroll = () => service.execute(reviewer, cmd({ type: "loop.enroll", loopId, goalId, stageId, cognitiveRoleId, allowedBusinessRoleIds: [workerRoleId], sourceAfter: { createdAtUtc: at, eventId: source0 }, maxRuns: 2, maxConcurrent: 1, reason: "bounded pilot" }));
   const accept = () => service.execute(cognition, cmd({ type: "inbox.accept", loopId, sourceEventId: source1, recipientRoleId: cognitiveRoleId, purpose: "next_action" }));
@@ -341,6 +343,10 @@ test("accepted Run requires real binding and delivered outcome requires terminal
   await assert.rejects(() => h.service.execute(worker, cmd({ type: "worker.outcome", dispatchId: requested.entityId, outcome: "delivered", deliveryId: h.data.deliveryId, decisionId: null, evidenceRef: null, reason: "delivered" })), failed("RUN_NOT_TERMINAL"));
   const submissionId = randomUUID(), deliveryOperationId = randomUUID();
   const deliveryIntent = { artifactRef: "artifact", artifactRevision: "r1", contentHash: "a".repeat(64), technicalResult: "passed" as const, technicalEvidence: "checks", reason: "delivered" };
+  // A piece is missing: said here, while the worker is still at it, and nothing is signed.
+  await assert.rejects(() => h.service.execute(worker, cmd({ type: "worker.submit", submissionId, dispatchId: requested.entityId, runId: h.data.runId, taskRevisionId: h.data.taskRevisionId, runInputHash: h.data.runInputHash, deliveryOperationId, deliveryIntent: { ...deliveryIntent, artifactRef: "one-piece-short" }, agentObservation: "tested", evidenceRefs: [] })),
+    (error: Error & { code?: string }) => { // It cannot do what an ordinary Run is told to: its submission has no `parts`.
+      assert.equal(error.code, "DELIVERY_PARTS_MISSING"); assert.match(error.message, /还缺 1 样：文档「装法」。.*worker\.submit 只交得了一个主件.*请 Leader 改用普通 Run/); assert.doesNotMatch(error.message, /放进 parts/); return true; });
   await h.service.execute(worker, cmd({ type: "worker.submit", submissionId, dispatchId: requested.entityId, runId: h.data.runId, taskRevisionId: h.data.taskRevisionId, runInputHash: h.data.runInputHash, deliveryOperationId, deliveryIntent, agentObservation: "tested", evidenceRefs: ["checks:fixture"] }));
   h.change(value => { value.runState = "completed"; });
   const sealToken = randomUUID();

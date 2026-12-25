@@ -8,6 +8,7 @@ import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
 import { useTyping } from "./typing";
+import { useBackToBox } from "./backToBox";
 import type { Stop } from "./useStop";
 
 const modes = { interject: { name: "马上告诉它" }, queue: { name: "排在后面" } } as const;
@@ -37,6 +38,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, placeholder, 
   if (unsent && !offline) setUnsent(false);
   const held = !!hold && hold.state !== "released";
   useTyping(box);
+  const back = useBackToBox(box);
 
   // Words taken back from a message that pointed somewhere come whole: the place goes above the box again. What is typed stays as typed.
   // While the box already points somewhere, both are kept: the words taken back keep their own lines, as text.
@@ -95,9 +97,9 @@ export function Composer({ target, name, busy, hold, onSent, stop, placeholder, 
                 {modes[mode].name}<ChevronDown size={12} aria-hidden="true" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="top" className="w-[200px]">
+            <DropdownMenuContent align="end" side="top" className="w-[200px]" onCloseAutoFocus={back.onCloseAutoFocus}>
               {(Object.keys(modes) as Mode[]).map(key => (
-                <DropdownMenuItem key={key} onSelect={() => setMode(key)}>
+                <DropdownMenuItem key={key} onSelect={() => { back.chosen(); setMode(key); }}>
                   <span className="min-w-0 flex-1">{modes[key].name}</span>
                   {mode === key && <Check size={13} aria-label="已选" />}
                 </DropdownMenuItem>

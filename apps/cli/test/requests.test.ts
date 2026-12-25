@@ -49,6 +49,12 @@ test("ordinary result intent keeps its original operation and has a direct readb
     artifactRef:`document:${documentId}@${documentRevision}`,artifactRevision:documentRevision}});
   assert.equal((fixed.body as typeof body).deliveryIntent.artifactRef,
     `#/p/${project}/documents/${documentId}?revision=${documentRevision}`);
+  // The other pieces are saved in the form the server keeps, or the receipt could never be read back; a request without any carries no empty list.
+  const pieces=prepareRequest("ordinary.submit",project,{...body,deliveryIntent:{...body.deliveryIntent,parts:[{kind:"document",name:"装法",
+    artifactRef:`document:${documentId}@${documentRevision}`,artifactRevision:documentRevision,contentHash:sha}]}});
+  assert.deepEqual((pieces.body as {deliveryIntent:{parts:unknown}}).deliveryIntent.parts,[{kind:"document",name:"装法",
+    artifactRef:`#/p/${project}/documents/${documentId}?revision=${documentRevision}`,artifactRevision:documentRevision,contentHash:sha}]);
+  assert.equal("parts" in (fixed.body as typeof body).deliveryIntent,false);
   assert.throws(()=>prepareRequest("ordinary.submit",project,{...body,deliveryIntent:{...body.deliveryIntent,
     artifactRef:`document:${documentId}`}}),/ARTIFACT_DOCUMENT_REVISION_REQUIRED/);
   assert.throws(()=>prepareRequest("ordinary.submit",project,{...body,deliveryIntent:{...body.deliveryIntent,

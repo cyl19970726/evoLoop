@@ -5,6 +5,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import type { ContentHasher } from "@evoloop/contracts/ports";
 import { canonicalJson } from "./index.js";
+import { assertPartDocuments, fixedParts } from "./task-parts.js";
 import { RUN_COMPLETED_UNDELIVERED, undeliveredRunGuidance } from "./undelivered-run.js";
 
 /** The caller supplies one project transaction for every read and the first insert. */
@@ -95,13 +96,18 @@ export async function submitOrdinaryRun(
       throw new DomainError('ARTIFACT_HASH_MISMATCH',
         'contentHash must equal the saved Document revision SHA-256; read that revision and retry');
   }
+  const { parts } = command.deliveryIntent;
+  if (parts) await assertPartDocuments(parts, command.projectId, async (documentId, revisionId) => {
+    const contentHash = await store.getDocumentRevisionHash(documentId, revisionId);
+    return contentHash ? { contentHash } : null;
+  });
   await beforeInsert?.(command);
   const record: OrdinaryRunSubmissionRecord = {
     projectId: command.projectId, id: command.submissionId, runId: run.id,
     taskId: run.taskId, sessionId: run.sessionId, taskRevisionId: run.taskRevisionId,
     runInputHash: run.inputHash, operationId: command.operationId, commandHash,
     deliveryOperationId: command.deliveryOperationId, deliveryCommandHash: null,
-    deliveryIntent: { ...command.deliveryIntent, artifactRef: artifact.artifactRef },
+    deliveryIntent: { ...command.deliveryIntent, artifactRef: artifact.artifactRef, ...(parts && { parts: fixedParts(parts, command.projectId) }) },
     submittedBy: principal.actorId, state: "submitted", version: 1,
     expectedTaskVersion: null, terminalRunVersion: null, sealedBy: null,
     deliveryId: null, reason: null, createdAtUtc: nowUtc, updatedAtUtc: nowUtc,

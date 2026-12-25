@@ -88,6 +88,9 @@ export async function assertRequiredLines(reader: () => Promise<Reader> | Reader
   else if (command.type === "schedule.create" || (command.type === "schedule.revise" && command.state === "active")) {
     const template = command.template as { content?: unknown } | undefined;
     assertAfterCloseLine(typeof template?.content === "string" ? template.content : "", "日程模板的任务正文");
-  } else if (command.type === "delivery.record" && typeof command.contentHash === "string")
-    await assertReportNextTimeLine(await reader(), command.contentHash);
+  } else if (command.type === "delivery.record" && typeof command.contentHash === "string") {
+    const parts = Array.isArray(command.parts) ? command.parts as Array<{ contentHash?: unknown }> : [];
+    for (const hash of [command.contentHash, ...parts.map(part => part.contentHash)])
+      if (typeof hash === "string") await assertReportNextTimeLine(await reader(), hash);
+  }
 }
