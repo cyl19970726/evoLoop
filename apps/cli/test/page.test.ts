@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mock, test } from "node:test";
+import { after, mock, test } from "node:test";
 import { runCli } from "../src/application.ts";
 import { preparePage } from "../src/page.ts";
 
@@ -16,7 +16,10 @@ async function run(args: string[], env: Record<string, string | undefined> = {})
 const chrome = process.env.EVOLOOP_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 test("local images and fonts are bundled as data addresses; anything outside the page directory is reported, not read", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "page-"));
+  // The page lies one level down: what it points at outside its own directory is removed with the rest.
+  const root = await mkdtemp(join(tmpdir(), "page-")), dir = join(root, "page");
+  after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(dir);
   await mkdir(join(dir, "img"));
   await writeFile(join(dir, "img", "a.png"), png);
   await writeFile(join(dir, "..", "outside-secret.png"), png).catch(() => undefined);
@@ -32,6 +35,7 @@ test("local images and fonts are bundled as data addresses; anything outside the
 
 test("publish bundles, measures nothing it was told, and posts the page to the Session", async () => {
   const dir = await mkdtemp(join(tmpdir(), "page-"));
+  after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "a.png"), png);
   await writeFile(join(dir, "ok.html"), `<html><body><img src="a.png"><p>数字</p></body></html>`);
   await writeFile(join(dir, "bad.html"), `<iframe src="x"></iframe>`);
@@ -62,6 +66,7 @@ test("publish bundles, measures nothing it was told, and posts the page to the S
 
 test("preview renders under the page policy and reports height, console and missing images", { skip: !existsSync(chrome) }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "page-"));
+  after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "p.html"), `<html><body><div style="height:500px;background:var(--surface)">box</div>
     <img src="nope.png"><script>console.log("hello from page"); fetch("https://example.com/").catch(e => console.log("blocked"));</script></body></html>`);
   const out = join(dir, "shot.png");

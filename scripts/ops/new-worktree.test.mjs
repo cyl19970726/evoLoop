@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { addWorktree, planDeps } from "./new-worktree.mjs";
 
 test("dependencies are cloned only on macOS with a seed whose package-lock is identical", () => {
@@ -17,6 +17,7 @@ test("dependencies are cloned only on macOS with a seed whose package-lock is id
 
 const fake = ({ lockSeed, lockTarget, failClone = false, free = [100, 99.9] } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "nw-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const seed = join(root, "seed"), path = join(root, "wt");
   mkdirSync(join(seed, "node_modules"), { recursive: true });
   writeFileSync(join(seed, "package-lock.json"), lockSeed ?? "lock");
