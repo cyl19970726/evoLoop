@@ -117,7 +117,7 @@ export class SceneService implements TurnStarts {
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
       const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
-      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(inner), passed: check.passed }));
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: check.passed }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
