@@ -88,31 +88,52 @@ function noticeOf(row: NoticeRow): AssignmentNotice {
     : row.recipient_actor_id === row.actor_id ? ASSIGNED_TO_SELF : "没有自动通知的记录，可能有人手工说过");
 }
 
+/** Only not checked yet, which sends nothing back; in a Flow it can, and then a rework entry was made of it. */
+const NOT_CHECKED_SQL = `o.result='notUsed' AND o.review_verdict IS NULL AND COALESCE(jsonb_path_exists(o.condition_review,'$.results[*] ? (@.result=="notChecked")'),false)
+          AND o.condition_review->>'outsideConditions' IS NULL AND NOT jsonb_path_exists(o.condition_review,'$.results[*] ? (@.result=="failed")')`;
+
+/**
+ * What one step of a Flow (`s`) was answered about the latest Delivery: whether each answer sent it back, and when the step last passed. The
+ * answers are those `flow_delivery_steps` takes the latest of; a verdict is on a commit, so it may be older than the Delivery.
+ */
+const STEP_ANSWERS_SQL = `SELECT x.at,x.back,max(x.at) FILTER (WHERE x.good) OVER () AS good_at FROM (
+        SELECT v.at,v.verdict IN ('changes','reject') AS back,v.verdict='pass' AS good
+          FROM flow_of_delivery(a.project_id,latest.delivery_id) f JOIN flow_review_verdicts v ON v.project_id=a.project_id AND v.task_id=a.task_id AND v.commit=latest.artifact_revision
+            AND v.reviewer=ANY(flow_step_actors(a.project_id,ARRAY(SELECT jsonb_array_elements_text(f.spec->'checks'->(s.ord-1)::int->'to')),f.team_version))
+          WHERE s.accepts_verdict
+        UNION ALL SELECT o.created_at,o.result<>'used' AND NOT (${NOT_CHECKED_SQL}
+            AND NOT EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=o.project_id AND e.task_id=a.task_id AND e.rework_observation_id=o.observation_id)),o.result='used'
+          FROM consumer_observation o WHERE NOT s.accepts_verdict AND o.project_id=a.project_id AND o.delivery_id=latest.delivery_id AND o.observer=s.actor_id AND o.actor_id=s.actor_id) x`;
+
 /**
  * Whether the latest Delivery is sent back, as the work index has it: a use that was `bad`; for a Task in a Flow, a required step that says so
  * (`flow_delivery_steps`: another step's "used" does not undo it, and a verdict on a commit also stands for the same commit delivered again); for
- * any other, `task_delivery_sent_back`. `since`: the first answer that said so after the last "used". `at`: the same, unless the assignment was
- * written or confirmed after it: that one is of the work as it came back, and its own notice and confirmation count.
+ * any other, `task_delivery_sent_back`. `since`: the first answer that said so after the last "used", in a Flow after the step's own last pass:
+ * saying it once more is not sending it back once more. `at`: the same, unless the assignment was written or confirmed after it: that one is of the
+ * work as it came back, and its own notice and confirmation count.
  */
-const BACK_SQL = `LEFT JOIN LATERAL (SELECT d.delivery_id,d.created_at FROM delivery d JOIN task_revision dr ON dr.project_id=d.project_id AND dr.task_id=d.task_id AND dr.revision_id=d.task_revision_id
+const BACK_SQL = `LEFT JOIN LATERAL (SELECT d.delivery_id,d.created_at,d.artifact_revision FROM delivery d JOIN task_revision dr ON dr.project_id=d.project_id AND dr.task_id=d.task_id AND dr.revision_id=d.task_revision_id
       WHERE d.project_id=a.project_id AND d.task_id=a.task_id ORDER BY dr.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1) latest ON t.state='in_progress'
-    LEFT JOIN LATERAL (SELECT count(*)>0 AS steps,min(GREATEST(o.created_at,latest.created_at)) FILTER (WHERE s.required AND s.state IN ('failed','changes','reject')) AS at
-      FROM flow_delivery_steps(a.project_id,latest.delivery_id) s LEFT JOIN consumer_observation o ON o.project_id=a.project_id AND o.observation_id=s.observation_id) flow ON true
+    LEFT JOIN LATERAL (SELECT count(*)>0 AS steps,min(GREATEST(y.at,latest.created_at)) FILTER (WHERE y.back AND (y.good_at IS NULL OR y.at>=y.good_at)) AS at
+      FROM flow_delivery_steps(a.project_id,latest.delivery_id) s LEFT JOIN LATERAL (${STEP_ANSWERS_SQL}) y ON s.required AND s.state IN ('failed','changes','reject')) flow ON true
     LEFT JOIN LATERAL (SELECT b.since,CASE WHEN b.since>a.updated_at THEN b.since END AS at FROM (SELECT min(x.at) AS since FROM (
       SELECT u.created_at AS at FROM task_live_use u WHERE u.project_id=a.project_id AND u.delivery_id=latest.delivery_id AND u.result='bad'
       UNION ALL SELECT flow.at
       UNION ALL SELECT o.created_at FROM consumer_observation o WHERE NOT flow.steps AND task_delivery_sent_back(a.project_id,latest.delivery_id)
-        AND o.project_id=a.project_id AND o.delivery_id=latest.delivery_id AND o.result<>'used'
-        AND NOT (o.result='notUsed' AND o.review_verdict IS NULL AND COALESCE(jsonb_path_exists(o.condition_review,'$.results[*] ? (@.result=="notChecked")'),false)
-          AND o.condition_review->>'outsideConditions' IS NULL AND NOT jsonb_path_exists(o.condition_review,'$.results[*] ? (@.result=="failed")'))
+        AND o.project_id=a.project_id AND o.delivery_id=latest.delivery_id AND o.result<>'used' AND NOT (${NOT_CHECKED_SQL})
         AND o.sequence>COALESCE((SELECT max(g.sequence) FROM consumer_observation g WHERE g.project_id=o.project_id AND g.delivery_id=o.delivery_id AND g.result='used'),0)
       ) x) b) back ON true`;
 
-/** The line's request for the rework, of an entry that is in the line no more. The line assigns the Task anew with each request. */
+/**
+ * The line's request for the rework, of an entry that is in the line no more. It counts for the assignment it asked about: the line writes that one,
+ * for the request and again as it starts, and by hand nobody can while the entry waits. So one written after the entry was taken out, or after its
+ * Run was asked for, is another. Reopened, the Task has no Delivery that counts, but it was asked all the same.
+ */
 const REWORK_REQUEST_SQL = `      UNION ALL
       SELECT w.message_id,w.state,w.blocked_reason,'line' AS by,w.created_at FROM session_line_entry gone JOIN session_message w ON w.project_id=gone.project_id AND w.message_id=gone.message_id
-        WHERE line.entry_id IS NULL AND gone.project_id=a.project_id AND gone.source='rework' AND gone.rework_delivery_id=latest.delivery_id
-          AND w.session_id=a.target_id AND w.created_at>=back.since`;
+        WHERE line.entry_id IS NULL AND gone.project_id=a.project_id AND gone.session_id=a.target_id AND gone.task_id=a.task_id AND gone.source='rework' AND w.session_id=a.target_id
+          AND a.updated_at<=COALESCE((SELECT asked.created_at FROM runtime_run asked WHERE asked.project_id=gone.project_id AND asked.run_id=gone.run_id),gone.updated_at)
+          AND (back.since IS NULL OR w.created_at>=back.since)`;
 
 /**
  * Whether whoever each Task is assigned to was told of it, from what is on record: the assignment, the Task's Runs and Deliveries, its

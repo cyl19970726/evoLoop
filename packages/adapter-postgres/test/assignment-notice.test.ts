@@ -625,10 +625,31 @@ test("reading: rework in a line is told by the line's request and by the Run, no
   const gone = atHead(left.sessionId, left.taskId), asked = await gone.ask(); await messages.settle(p, asked.messageId, settled(asked.turnId, "completed"), "看到了");
   await gone.suspend("CONFIRMATION_TIMEOUT", "no answer"); await gone.remove();
   assert.deepEqual((await told(left.taskId)).notice, { state: "delivered", by: "line", messageId: asked.messageId, reason: null }, "out of the line, and it was told");
+  await left.observe(leftDelivery, "failed", "failed"); assert.equal((await told(left.taskId)).notice?.state, "delivered", "said once more, with nothing good in between, is not sent back once more");
   await left.observe(leftDelivery, "used", "passed"); await left.observe(leftDelivery, "failed", "failed");
   assert.deepEqual((await told(left.taskId)).notice, none("交付被退回了，没有自动通知的记录，可能有人手工说过"), "good in between, then sent back again: what told them was the time before");
   const never = await taken("rework-never", true); await never.observe(await never.deliver(), "failed", "failed"); await atHead(never.sessionId, never.taskId).remove();
   assert.deepEqual((await told(never.taskId)).notice, none("交付被退回了，没有自动通知的记录，可能有人手工说过"), "taken out before its turn: the Run on record is the one that was sent back");
+});
+
+test("reading: what the line asked counts for the assignment it asked about, reopened or not, and not for one made by hand after it", async () => {
+  /** Sent back, asked by the line and told, no answer, taken out of the line. */
+  const asked = async (actorId: string, reopened = false) => {
+    const work = await taken(actorId, true); await work.observe(await work.deliver(), "failed", "failed"); if (reopened) await again(work.taskId);
+    const line = atHead(work.sessionId, work.taskId), { messageId, turnId } = await line.ask(); await messages.settle(p, messageId, settled(turnId, "completed"), "看到了");
+    await line.suspend("CONFIRMATION_TIMEOUT", "no answer"); await line.remove(); assert.deepEqual((await told(work.taskId)).notice, { state: "delivered", by: "line", messageId, reason: null });
+    return work;
+  };
+  const change = async (taskId: string) => apply({ type: "task.update", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, title: "接口说明：先写怎么打开", content: "# 整理接口说明",
+    acceptance: "1. 说明能照着用", owner: role, consumer: checker.actorId, reason: "说清楚" });
+  // Reopened before its turn came, it is not started again: there is no Delivery that counts, and it was told all the same.
+  await asked("asked-reopened", true);
+
+  const unnamed = await asked("asked-unnamed"); await change(unnamed.taskId); await apply(await assign(unnamed.taskId, { kind: "owned", sessionId: unnamed.sessionId }, null));
+  assert.deepEqual((await told(unnamed.taskId)).notice, none("没写接手人"), "nobody was told of the new one");
+  const broke = await asked("asked-broke"); await change(broke.taskId); await apply(await assign(broke.taskId, { kind: "owned", sessionId: broke.sessionId }));
+  await drain(broke.sessionId); await runtime.rejectDispatch(p, await reserve(broke.taskId, broke.sessionId), "no such model");
+  assert.match((await told(broke.taskId)).notice?.reason ?? "", /^Run 没开起来：.*no such model/, "its own notice was not sent and its Run never began");
 });
 
 test("a page of Tasks asks once for all notices", async () => {

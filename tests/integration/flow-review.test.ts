@@ -216,6 +216,23 @@ test("the same commit delivered again after 要改 is not reviewed again: it goe
   const entry = (await p.uow.read(p.projectId, reader => reader.sessionLines!.getLiveSessionLineEntryForTask(taskId)))!;
   await p.apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Not now" }, p.lineDispatcher);
   assert.deepEqual(await notice(), { state: "none", by: null, messageId: null, reason: "交付被退回了，没有自动通知的记录，可能有人手工说过" });
+
+  // Taken on again since. The same step saying so once more is not a new sending back; after a pass it is, and so is another step's.
+  const takeOn = async () => {
+    await p.apply({ type: "task.reopen", taskId, expectedVersion: (await p.task(taskId)).version, reason: "Again" });
+    await p.apply({ type: "task.start", taskId, expectedVersion: (await p.task(taskId)).version, reason: "Again" });
+    const at = await p.task(taskId), held = async () => (await p.uow.read(p.projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId)))!;
+    await p.apply({ type: "task.assignment.set", taskId, expectedTaskVersion: at.version, expectedVersion: (await held()).version, target: { kind: "owned", sessionId: p.sessions["impl"] }, recipientActorId: "dev-impl", reason: "Again" });
+    await p.apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: (await held()).version, expectedTaskVersion: at.version, evidence: "Read", verdict: "confirm", plan: "Change it", expectedRevisionId: at.currentRevisionId }, p.actors["impl"]);
+    assert.equal((await notice())?.state, "confirmed");
+  };
+  const unheard = async (why: string) => assert.equal((await notice())?.reason, "交付被退回了，没有自动通知的记录，可能有人手工说过", why);
+  await takeOn(); await p.verdict(taskId, fixed.deliveryId, "changes"); assert.equal((await notice())?.state, "confirmed", "one more reason for the same thing");
+  await p.observe("check", taskId, fixed.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Does not open" }]); assert.equal((await notice())?.state, "confirmed", "the work was already back");
+  await p.verdict(taskId, fixed.deliveryId, "pass"); await unheard("what stands now is what the check step said after that"); await takeOn();
+  await p.observe("check", taskId, fixed.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Still does not open" }]); assert.equal((await notice())?.state, "confirmed");
+  await p.verdict(taskId, fixed.deliveryId, "changes"); assert.equal((await notice())?.state, "confirmed"); await p.observe("check", taskId, fixed.deliveryId, "used");
+  await unheard("passed and then sent back again");
 });
 
 test("the same commit delivered again while it waits for 要使用者定 tells the Leader again", async t => {
