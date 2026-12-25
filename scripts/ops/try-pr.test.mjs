@@ -50,12 +50,12 @@ function fixture() {
   write("package.json", JSON.stringify({ name: "tried", private: true, scripts: { build: "node build.mjs" } })); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
   write("apps/desktop/scripts/stand/stand.ts", STAND);
   const commit = message => { git(src, "add", "-A"); git(src, "commit", "-q", "-m", message); return git(src, "rev-parse", "HEAD"); };
-  commit("main");
+  const base = commit("main");
   git(src, "checkout", "-q", "-b", "pr"); write("changed", "by the pull request"); const head = commit("change");
   git(src, "update-ref", "refs/pull/1/head", head); git(src, "checkout", "-q", "main");
   git(root, "clone", "-q", src, at("repo"));
   writeFileSync(at("bin/gh"), `#!/bin/sh\ncat '${at("answer.json")}'\n`, { mode: 0o755 });
-  const answer = (over = {}) => writeFileSync(at("answer.json"), JSON.stringify({ number: 1, state: "OPEN", headRefOid: f.head, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" }, ...over }));
+  const answer = (over = {}) => writeFileSync(at("answer.json"), JSON.stringify({ number: 1, state: "OPEN", headRefOid: f.head, baseRefOid: base, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" }, ...over }));
   const f = { head, at, git, src, write, commit, lock, install, answer, said: [], config: { github: "us/tried", repo: at("repo"), seed: at("seed"), workspace: at("w"), lock: at("heavy.lock"), pgBinDir: at("bin") },
     mode: (what, value) => writeFileSync(at(`control/${what}`), value), pids: () => existsSync(at("control/pids")) ? readFileSync(at("control/pids"), "utf8").split("\n").filter(Boolean).map(Number) : [],
     up: over => up({ config: f.config, number: 1, head: f.head, free: plenty, say: line => f.said.push(line), watcher: () => null, ...over }), down: () => down({ config: f.config, say: line => f.said.push(line) }),
@@ -95,6 +95,11 @@ test("refused before anything is made: from outside, another commit, closed, dep
   changed.git(changed.src, "update-ref", "refs/pull/1/head", changed.head); changed.answer(); await refused(changed, /这个 PR 改了依赖（tsx 要 2\.0\.0/); await nothingLeft(changed);
   const old = fixture(); old.install("0.9.0"); await refused(old, /借用的那份依赖旧了，先更新它/); await nothingLeft(old);
   const behind = fixture(); behind.write("package-lock.json", behind.lock("2.0.0")); behind.commit("main moved on"); behind.install("2.0.0"); await refused(behind, /落后主线，主线后来改了依赖/); await nothingLeft(behind);
+  // Merged, main has the pull request's own commit: what it started from is still told apart from what it changed.
+  const merge = f => { f.git(f.src, "merge", "-q", "--no-ff", "-m", "merged", f.head); f.answer({ state: "MERGED" }); };
+  const since = fixture(); merge(since); since.write("package-lock.json", since.lock("2.0.0")); since.commit("main moved on"); since.install("2.0.0"); await refused(since, /合并以后，主线又改了依赖/); await nothingLeft(since);
+  const itself = fixture(); itself.git(itself.src, "checkout", "-q", "pr"); itself.write("package-lock.json", itself.lock("2.0.0")); itself.head = itself.commit("a dependency"); itself.git(itself.src, "update-ref", "refs/pull/1/head", itself.head);
+  itself.git(itself.src, "checkout", "-q", "main"); merge(itself); itself.write("package-lock.json", itself.lock("3.0.0")); itself.commit("main moved on"); await refused(itself, /这个 PR 改了依赖/); await nothingLeft(itself);
   const full = fixture(); await refused(full, /磁盘只剩 9\.0 GB/, { free: () => 9 * GB }); await nothingLeft(full);
   const taken = fixture(); mkdirSync(taken.config.lock); writeFileSync(join(taken.config.lock, "谁"), "别人 在打包\n"); await refused(taken, /重活位被占着（别人 在打包）/, {}, true);
   assert.equal(readFileSync(join(taken.config.lock, "谁"), "utf8"), "别人 在打包\n", "the lock of somebody else is as it was"); await taken.down();

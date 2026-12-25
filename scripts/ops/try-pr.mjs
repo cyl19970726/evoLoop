@@ -141,14 +141,15 @@ export function differentPackages(lock, seed) {
   });
 }
 
-function checkDependencies(config, head) {
+/** `base`: what the pull request itself started from. Once it is merged, main has all of it and says nothing about that any more. */
+function checkDependencies(config, head, base, merged) {
   const lockAt = commit => git(config, "show", `${commit}:package-lock.json`), wanted = lockAt(head), main = lockAt("origin/main");
   const different = differentPackages(JSON.parse(wanted), config.seed);
   if (!different.length) return null;
   const some = `${different.slice(0, 3).join("；")}${different.length > 3 ? `，一共 ${different.length} 个` : ""}`;
   if (wanted === main) return `没开：借用的那份依赖旧了，先更新它（${some}）。不是这个 PR 的事`;
   // Behind main, its lock file differs from main's though it touched no dependency itself.
-  if (wanted === lockAt(git(config, "merge-base", "origin/main", head).trim())) return `没开：这个 PR 落后主线，主线后来改了依赖。先让它跟上主线（${some}）`;
+  if (wanted === lockAt(base)) return merged ? `没看成：这个 PR 合并以后，主线又改了依赖（${some}）。要看它，看主线上现在的` : `没开：这个 PR 落后主线，主线后来改了依赖。先让它跟上主线（${some}）`;
   return `没看成：这个 PR 改了依赖（${some}）。这里不自己装依赖，交给组长`;
 }
 
@@ -193,13 +194,13 @@ export async function up({ config, number, head, limits = LIMITS, free = availab
 
     const left = free(config.workspace);
     if (left < limits.freeToOpen) throw new Refused(`没开：磁盘只剩 ${gib(left)} GB，要 ${gib(limits.freeToOpen)} GB 才开`);
-    const found = JSON.parse(execFileSync("gh", ["pr", "view", String(number), "--repo", config.github, "--json", "number,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner"], { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] }));
+    const found = JSON.parse(execFileSync("gh", ["pr", "view", String(number), "--repo", config.github, "--json", "number,state,headRefOid,baseRefOid,isCrossRepository,headRepository,headRepositoryOwner"], { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] }));
     const refusal = checkPullRequest(found, { github: config.github, head, number });
     if (refusal) throw new Refused(refusal);
     git(config, "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main");
     git(config, "fetch", "--no-tags", "--no-write-fetch-head", "origin", `refs/pull/${number}/head`);
     try { git(config, "cat-file", "-e", `${head}^{commit}`); } catch { throw new Refused(`没开：取不到提交 ${head}`); }
-    const other = checkDependencies(config, head);
+    const other = checkDependencies(config, head, git(config, "merge-base", found.baseRefOid, head).trim(), found.state === "MERGED");
     if (other) throw new Refused(other);
     const dir = join(config.workspace, `pr-${number}`);
     if (existsSync(dir)) throw new Refused(`没开：${dir} 已经在了，不是我记过的，没动它。先看看是谁的`);
