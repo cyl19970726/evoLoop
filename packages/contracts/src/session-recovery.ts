@@ -63,6 +63,8 @@ export interface SessionRecoveryView {
   /** The one asking stopped it themselves: what they say to it next releases it (core/session-recovery.ts). */
   resumesOnYourWords?:boolean;
   partial:boolean;observedAtUtc:string;
+  /** Whether the reader may interrupt what this Session is doing. Added by the server; an older one does not say. */
+  mayInterrupt?:boolean;
 }
 export interface SessionRecoveryReader {
   /** Persisted native origin, checked on the transaction's existing connection. */

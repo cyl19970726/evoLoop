@@ -874,8 +874,12 @@ export async function buildServer(options: {
       config?.timeZone ?? "UTC", config, contextConfig);
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id/recovery", async request => {
-    const p=params(request.params);
-    return options.service.getSessionRecovery(who(request.principal),p.projectId!,p.id!);
+    const p=params(request.params), principal=who(request.principal);
+    const view=await options.service.getSessionRecovery(principal,p.projectId!,p.id!);
+    // Whether this reader's interrupt would be taken: the check the command itself passes. A client offers no stop to who would be refused.
+    // The reading itself never fails for it: what could not be told is left unsaid.
+    const mayInterrupt=await messageRecoverySession(principal,p.projectId!,p.id!,true).then(()=>true,error=>error instanceof DomainError?false:undefined);
+    return mayInterrupt===undefined?view:{...view,mayInterrupt};
   });
   app.post("/api/projects/:projectId/runtime/sessions/:id/compactions", async request => {
     const p=z.strictObject({projectId:z.uuid(),id:z.uuid()}).parse(request.params);

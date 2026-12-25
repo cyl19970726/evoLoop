@@ -34,7 +34,7 @@ export function useStop(sessionId: string | null, busy: boolean, turn: { id: str
     if (!sessionId || waiting !== null) return;
     const at = Date.now();
     setPress({ session: sessionId, turn: turnId, at, slow: false, trouble: null });
-    const reply = await ask("turn.stop", { spaceId, sessionId, ...turn?.runId ? { runId: turn.runId } : {} });
+    const reply = await ask("turn.stop", { spaceId, sessionId, ...turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
     const stopped = reply.value.turnId ?? turnId;
     if (stopped) remember(stopped);

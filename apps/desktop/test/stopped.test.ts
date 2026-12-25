@@ -111,3 +111,14 @@ test("whether words set it going is the service's to say", async t => {
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
   await read.until(item => item.data?.onWords === true, "words");
 });
+
+test("that the service would refuse this reader's stop is passed on, and nothing is said where it would not", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let mayInterrupt: boolean | undefined = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: null, mayInterrupt } } : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => item.data?.mayInterrupt === false, "refused");
+  mayInterrupt = true;
+  from.emit({ kind: "session.state", sessionId, seatId: null, state: "working" } as never);
+  await read.until(item => !!item.data && item.data.mayInterrupt === undefined, "allowed");
+});

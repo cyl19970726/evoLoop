@@ -21,6 +21,8 @@ export interface ChatActions {
   boxed: boolean;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;
+  /** Stop was pressed and its Turn has not ended: what is said now is kept and goes as soon as it has. */
+  halting: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */

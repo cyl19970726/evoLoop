@@ -239,6 +239,16 @@ test("capability: a running Session whose runtime has no mid-turn input says so,
   assert.equal(await reasonFor({ midTurnInput: false, admission: "missing", state: "idle" }), "DIRECT_GRANT_MISSING");
 });
 
+test("capability: nothing is steered into a Turn that is being stopped", async () => {
+  const turnId = randomUUID();
+  const service = new DirectInputService({ store: { inspect: async () => ({ state: "running", turnId, used: 0, stopping: true }), providerHeld: async () => false } as never,
+    runtime: () => ({ isReady: () => true, capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) }) as never,
+    canWrite: () => true, admission: async () => ({ grant: { canSteer: true, canStart: true }, binding: {} }) as never, bindingFor: async () => null } as never);
+  const principal = { actorId: "owner", projectIds: ["p"], permissions: ["session"] } as never;
+  const answer = await service.capability(principal, "p", randomUUID());
+  assert.deepEqual([answer.available, answer.reasonCode], [false, "TURN_STOPPING"]);
+});
+
 test("a steer whose Turn changed is queued by the store and nothing is sent to the runtime", async () => {
   const value = { ...command(), expectedTurnId: "turn-seen" };
   let steers = 0, starts = 0;

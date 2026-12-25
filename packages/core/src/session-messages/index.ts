@@ -7,6 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { releaseForWordsSaidWhileStopping } from "../session-recovery.js";
 import { cancelQueuedRequest, ENTRY_WITHDRAWN } from "../session-line/request.js";
 import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
@@ -233,6 +234,8 @@ export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFac
   grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord,reader:Reader):Promise<SessionMessageDispatchGrant|null>;
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
+  /** Who an actor is now, for what their own stop lets their words do; without it words said while a Turn was stopping wait for the next ones. */
+  principalOf?(projectId:string,actorId:string):Promise<Principal|null>;
 }
 /** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
 async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
@@ -621,6 +624,10 @@ export class SessionMessageService {
           failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
         await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
         await store.markSessionMessageSettled(p.sessionId,messageId,now);
+        if(turn.status==='interrupted'&&p.interruptActorId&&p.interruptRequestedAt){
+          const by=await this.deps.principalOf?.(projectId,p.interruptActorId);
+          if(by)await releaseForWordsSaidWhileStopping(tx,by,projectId,p.sessionId,p.interruptRequestedAt,now,()=>this.deps.ids.next());
+        }
       }
       // Codex's cumulative native observation already counts this Turn; only a runtime without that
       // source writes the bound Turn's provider accounting here.
