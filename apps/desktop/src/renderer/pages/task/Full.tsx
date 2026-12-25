@@ -22,6 +22,8 @@ type Pull = { number: number; url: string | null };
 
 /** Where the spread page was read to, Task by Task: gone to another and back, it is there again. In this window only. */
 const readTo = new Map<string, number>();
+/** Asked for anew, the spread page of a Task is read from the top, wide or narrow. */
+export const readAnew = (at: string): void => { readTo.delete(`${at}:narrow`); readTo.delete(`${at}:wide`); };
 /** What stands above the place may come late (pictures), so it is put back there as the page grows, until the reader does something. */
 function useKeptScroll(key: string) {
   const held = useRef(false);

@@ -28,26 +28,29 @@ export interface Still {
   /** The Task as the two columns read it, and the time they are at. */
   detail: TaskDetail; phase: Phase;
   /** Something else is there now, and is not shown until asked for. */
-  holding: boolean; redelivered: boolean; rewritten: boolean;
+  holding: boolean; redelivered: boolean;
   take: () => void;
 }
 
-/** `current`: this reading is the service's latest. `own`: all that others wrote was there at the person's last press. `free`: no hand is on the page. */
-export function useStill(latest: TaskDetail, phase: Phase, { me, current, own, free }: { me: string; current: boolean; own: boolean; free: boolean }): Still {
-  const [kept, keep] = useState({ detail: latest, phase, read: current });
+/**
+ * `asRead`: what is read now is the service's, not what this computer kept from before. `own`: all that others wrote was there at the person's
+ * last press. `free`: no hand is on the page.
+ */
+export function useStill(latest: TaskDetail, phase: Phase, { me, asRead, own, free }: { me: string; asRead: boolean; own: boolean; free: boolean }): Still {
+  // `of`: the time the kept copy itself is at, which is not the time the page is at while a hand holds that back.
+  const [kept, keep] = useState({ detail: latest, phase, of: phase, read: asRead });
   const same = kept.phase === phase && currentDelivery(kept.detail)?.id === currentDelivery(latest)?.id && kept.detail.revision.id === latest.revision.id;
-  // Read before the service was asked, it is not yet what the person is looking over: the latest takes its place.
-  const waiting = kept.read && waits(kept.detail, kept.phase, me);
+  const waiting = kept.read && kept.phase === kept.of && waits(kept.detail, kept.phase, me);
   let next = kept;
-  if (same) next = { detail: latest, phase, read: kept.read || current };
-  else if (!waiting) next = { detail: latest, phase: own || free ? phase : kept.phase, read: current };
-  else if (own || wroteSince(kept.detail, latest, me)) next = { detail: latest, phase, read: true };
-  if (next.detail !== kept.detail || next.phase !== kept.phase || next.read !== kept.read) keep(next);
+  if (same) next = { detail: latest, phase, of: phase, read: kept.read || asRead };
+  // Until the service has been heard there is nothing of the person's to hold, under their hand or not.
+  else if (!waiting) next = { detail: latest, phase: own || free || !kept.read ? phase : kept.phase, of: phase, read: kept.read || asRead };
+  else if (own || wroteSince(kept.detail, latest, me)) next = { detail: latest, phase, of: phase, read: true };
+  if (next.detail !== kept.detail || next.phase !== kept.phase || next.of !== kept.of || next.read !== kept.read) keep(next);
   return {
     detail: next.detail, phase: next.phase,
     holding: next.detail !== latest,
     redelivered: newest(latest.deliveries)?.id !== newest(next.detail.deliveries)?.id,
-    rewritten: latest.revision.id !== next.detail.revision.id,
-    take: () => keep({ detail: latest, phase, read: true }),
+    take: () => keep({ detail: latest, phase, of: phase, read: true }),
   };
 }
