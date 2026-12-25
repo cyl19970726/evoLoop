@@ -68,6 +68,8 @@ const PASSING = new Set(["VERSION_CONFLICT", "TASK_BUSY"]);
 const wait = (count: number) => Math.min(5 * MINUTE * 2 ** (count - 1), 360 * MINUTE);
 /** Sent back this often, it needs another approach and not another try. */
 export const TRIES = 3;
+/** So many commits on end whose checks fail are no better: whoever makes them needs another approach as well. */
+export const FAILED_COMMITS = 5;
 export const CLOSED_REASON = "PR 没合就关了，服务代办取消。", REOPENED_REASON = "PR 又打开了，服务代办重开。";
 
 interface Handed {
@@ -182,6 +184,8 @@ export class PullRequestWork {
   private readonly refused = new Map<string, { count: number; at: number; why: string; leader?: [about: string, words: string] }>();
   /** Part of every operation's number: a refusal is answered the same for ever under its number, and how often it was refused is not kept. */
   private readonly start = randomUUID();
+  /** The commits whose checks failed, by Task, with what failed: since all passed at one of them, or since the Leader's last approach. Counted anew by a service that was started again. */
+  private readonly failed = new Map<string, { approach: string | null; commits: Map<string, string> }>();
   /** What was written last of who has each Task, and for which revision. */
   private readonly doing = new Map<string, string>();
   /** One look at a Task at a time, also when two Sessions have the same pull request. */
@@ -219,6 +223,7 @@ export class PullRequestWork {
     const record = await this.deps.uow.read(input.projectId, reader => reader.ownSessions!.get(input.id)) ?? input, seen = this.at(input);
     const head = pr.headRefOid ?? "", passed = checksOf(pr) === "passed" ? pr.checks.length : 0;
     seen.pr = pr;
+    if (passed) this.failed.delete(pullRequestTaskId(record.projectId, url));
     seen.passed = !passed ? null : seen.passed?.head === head && seen.passed.checks === passed ? { ...seen.passed, times: seen.passed.times + 1 } : { head, checks: passed, times: 1 };
     const look: Look = { record, project, pr, seen, url, startedAt: this.clock(), trouble: null, told: true, next, unsure: false };
     let done = false;
@@ -354,15 +359,17 @@ export class PullRequestWork {
     if (task.approach && !task.round.length && !await this.approached(look, task, task.approach)) return false;
     if (last?.answer === "back" && !await this.sentBack(look, task, last, same)) return false;
     if (pr.mergeable === false) {
-      await this.heard(look, `conflict:${head}`, `PR #${number} 和主线冲突了（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`);
-      return false;
+      return this.untilPushed(look, task, "conflict", "和主线冲突这件事", `PR #${number} 和主线冲突了（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`,
+        `PR #${number} 没有新的提交，和主线还是冲突（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`, `提交 ${short} 和主线冲突。`);
     }
     const checks = checksOf(pr);
     if (checks === "failed") {
       // Said when all of them are over, so that it hears of every one that failed at once.
-      if (!pr.checks.some(check => check.status === "pending"))
-        await this.heard(look, `checks:${head}`, `PR #${number} 的检查没过（提交 ${short}）：${failedNames(pr)}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`);
-      return false;
+      if (pr.checks.some(check => check.status === "pending")) return false;
+      const names = failedNames(pr), commits = this.failedOnEnd(task, head, names);
+      if (commits.length >= FAILED_COMMITS) return this.failsOn(look, task, commits);
+      return this.untilPushed(look, task, "checks", "检查没过这件事", `PR #${number} 的检查没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`,
+        `PR #${number} 没有新的提交，检查还是没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`, `提交 ${short} 没过的检查：${names}。`);
     }
     if (checks !== "passed" || pr.mergeable === null || pr.isDraft || same) return false;
     // Twice in a row: a check that only begins when another one is over is not there yet at the first look.
@@ -371,6 +378,30 @@ export class PullRequestWork {
       contentHash: createHash("sha256").update(url + head).digest("hex"), technicalResult: "passed",
       technicalEvidence: `PR 上 ${pr.checks.length} 项检查全过：${[...new Set(pr.checks.map(check => check.name.slice(0, 80)))].slice(0, 20).join("、")}`,
       reason: "检查过了，服务替自己开的会话交付。" });
+  }
+
+  /** What is wrong with the present commit is said, once more when it was heard and nothing was pushed, and then it is the Leader's. */
+  private async untilPushed(look: Look, task: TaskNow, kind: "conflict" | "checks", called: string, first: string, again: string, forLeader: string): Promise<false> {
+    const what = `${look.pr.headRefOid}`;
+    if (await this.heard(look, `${kind}:${what}`, first) !== "over" || await this.heard(look, `${kind}-again:${what}`, `${again}${OR_SAY_WHY}`) !== "over") return false;
+    // His new way of doing it, with nothing pushed for that either, is another thing to tell him.
+    return this.silent(look, task, `own-pr-silent:${task.approach?.id ?? task.id}:${kind}:${what}`, called, forLeader);
+  }
+  /** With this one, the commits on end whose checks failed, oldest first. */
+  private failedOnEnd(task: TaskNow, head: string, names: string): Array<[head: string, names: string]> {
+    const approach = task.approach?.id ?? null;
+    let since = this.failed.get(task.id);
+    if (since?.approach !== approach) this.failed.set(task.id, since = { approach, commits: new Map() });
+    since!.commits.set(head, names);
+    return [...since!.commits];
+  }
+  /** The Session is not told of it any more. What passes, or is pushed by itself, goes on all the same. */
+  private async failsOn(look: Look, task: TaskNow, commits: Array<[head: string, names: string]>): Promise<false> {
+    look.trouble = { step: "leader", why: `连着 ${commits.length} 个提交检查都没过，要换个做法。` };
+    const first = commits.slice(0, FAILED_COMMITS);
+    await this.deps.tellLeader(look.record.projectId, `own-pr-checks:${task.id}:${first.at(-1)![0]}`, `任务「${look.pr.title.slice(0, 200)}」（${task.id}）连着 ${FAILED_COMMITS} 个提交检查都没过，服务不再叫会话改了，要换个做法：${look.url}\n\n${first
+      .map(([head, names]) => `- 提交 ${head.slice(0, 8)}：${names}`).join("\n")}\n\n想好了用 task.reopen 退回待办，reason 就写新做法：服务把这句话原样发给会话，次数从头数。检查自己过了的，照样接着走。不做了就取消。`);
+    return false;
   }
 
   /** Whether this commit is what was tried then, with nothing but the main line taken in since. */
