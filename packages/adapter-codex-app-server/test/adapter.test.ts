@@ -623,6 +623,46 @@ for(const expectedVersion of modernVersions){
   });
 }
 
+// On a loaded host the message pump's own steps between admission and start can take over five seconds. An age check there failed
+// messages that were never sent and blocked their Sessions' gates. The readback under the start lock is the fresh check.
+test('an admission older than five seconds still starts the ordinary Turn after an exact readback',async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],
+    expectedVersion:modernVersions.at(-1)!});
+  t.after(()=>adapter.close());await adapter.open();const binding=await adapter.create(fullSpec);
+  const admission=await adapter.qualifyConversationThread(binding);
+  assert.equal(admission.available,true,admission.reason);
+  const realNow=Date.now.bind(Date);
+  t.mock.method(Date,'now',()=>realNow()+6_000);
+  assert.equal((await adapter.startConversationTurn(binding,'ordinary message','message-op')).id,'turn-1');
+  await assert.rejects(()=>adapter.startConversationTurn(binding,'replay','message-op'),RuntimeProtocolError);
+  assert.equal((await adapter.inspect(binding) as {observedTurnStarts:number}).observedTurnStarts,1);
+});
+
+test('an admission older than five seconds starts nothing when the Thread changed before the start',async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],
+    expectedVersion:modernVersions.at(-1)!});
+  t.after(()=>adapter.close());await adapter.open();const binding=await adapter.create(fullSpec);
+  assert.equal((await adapter.qualifyConversationThread(binding)).available,true);
+  const realNow=Date.now.bind(Date);
+  t.mock.method(Date,'now',()=>realNow()+6_000);
+  // The Thread's model moves between the caller's admission and the start.
+  const internal=adapter as unknown as {request:(method:string,params:unknown,...rest:unknown[])=>Promise<unknown>};
+  const request=internal.request.bind(adapter);
+  internal.request=async(method,params,...rest)=>{
+    const result=await request(method,params,...rest);
+    if(method!=='thread/read')return result;
+    const read=result as {thread:Record<string,unknown>};
+    return {...read,thread:{...read.thread,model:'gpt-other'}};
+  };
+  await assert.rejects(()=>adapter.startConversationTurn(binding,'ordinary message','message-op'),error=>
+    error instanceof RuntimeProtocolError&&!(error instanceof RuntimeUnknownError)&&/changed before ordinary Turn/.test(error.message));
+  await assert.rejects(()=>adapter.startConversationTurn(binding,'ordinary message','message-op'),
+    error=>error instanceof RuntimeProtocolError&&/requires owned full-profile admission/.test(error.message));
+  const observed=await adapter.inspect(binding) as {observedResumes:number;observedTurnStarts:number};
+  assert.equal(observed.observedResumes,0);
+  assert.equal(observed.observedTurnStarts,0);
+});
+
 for(const mode of ['full-network-failed','full-network-lost-resume','full-network-turn-changed',
   'full-network-active','full-network-unsettled','full-network-no-completion',
   'full-network-completed','full-network-unknown-status',
