@@ -334,6 +334,7 @@ test("reading: assigned again to the same Session, it is the newer notice that c
   await drain(s1);
 });
 
+const yes = { state: "confirmed", by: null, messageId: null, reason: null };
 const none = (reason: string, by: string | null = null, messageId: string | null = null) => ({ state: "none", by, messageId, reason });
 
 test("reading: waiting, stopped, in work, answered, put into a running Turn, withdrawn", async () => {
@@ -425,7 +426,7 @@ test("reading: a Run told it once its Turn began; what the Run and the Delivery 
   assert.deepEqual((await told(begun)).notice, none("在队伍里停住了：CAPABILITY_LACKING: no browser", "line"));
 
   const confirmed = await newTask(); await apply(await assign(confirmed)); await acknowledge(confirmed);
-  const yes = { state: "confirmed", by: null, messageId: null, reason: null }; assert.deepEqual((await told(confirmed)).notice, yes);
+  assert.deepEqual((await told(confirmed)).notice, yes);
   await run(confirmed); assert.notEqual((await assignment(confirmed)).taskRevisionId, (await task(confirmed)).currentRevisionId, "the Run froze a revision of its own");
   assert.deepEqual((await told(confirmed)).notice, yes, "still the Task it confirmed");
 
@@ -456,6 +457,125 @@ test("reading: in a Session line only the request of the turn it is at counts", 
   await at("queued"); assert.deepEqual((await told(line)).notice, waits, "resumed: the request before says nothing about the one to come");
   await again(line); assert.deepEqual((await told(line)).notice, waits, "in a line it cannot be assigned again by hand: the line does it");
   await at("suspended", "CONFIRMATION_STALE: changed"); assert.deepEqual((await told(line)).notice, none("在队伍里停住了：CONFIRMATION_STALE: changed", "line"), "it was told of the Task before the change");
+});
+
+/** A Task waiting at the head of a line of its own, driven by the line's own commands. */
+async function lined(actorId: string) {
+  const sessionId = await newSession(actorId), taskId = await newTask();
+  await apply({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId, taskId, expectedTaskVersion: (await task(taskId)).version, reason: "按 Run 做" });
+  return atHead(sessionId, taskId);
+}
+function atHead(sessionId: string, taskId: string) {
+  const entry = async () => (await uow.read(p, r => r.sessionLines!.getLiveSessionLineEntryForTask(taskId)))!;
+  const step = async (command: { type: "line.suspend"; code: string; reason: string } | { type: "line.resume" | "line.remove"; reason: string } | { type: "line.advance"; to: "confirm" | "start" }) => {
+    const { id: entryId, version: expectedVersion } = await entry(); await apply({ ...command, projectId: p, operationId: randomUUID(), entryId, expectedVersion }); };
+  const begin = async () => { const { id: entryId, version: expectedVersion } = await entry(); await apply({ type: "line.begin", projectId: p, operationId: randomUUID(), entryId, expectedVersion,
+    assignOperationId: randomUUID(), startOperationId: randomUUID(), reassignOperationId: randomUUID(), reserveOperationId: randomUUID(), messageId: randomUUID() }); };
+  /** Its turn comes: it is assigned and asked, and the Turn that asks begins. */
+  const ask = async (begun = false) => {
+    if (!begun) await begin();
+    const at = await entry(), messageId = at.messageId!, turnId = `turn-${messageId}`;
+    await apply({ ...await assign(taskId, { kind: "owned", sessionId }), operationId: at.assignOperationId! });
+    await apply({ type: "session.message.post", projectId: p, operationId: randomUUID(), messageId, target: { kind: "owned", sessionId }, content: "请确认" });
+    await messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), "e".repeat(64)); await messages.bindTurn(p, messageId, { id: turnId, status: "inProgress" } as never);
+    return { messageId, turnId };
+  };
+  return { sessionId, taskId, entry, begin, ask, suspend: (code: string, reason: string) => step({ type: "line.suspend", code, reason }), resume: () => step({ type: "line.resume", reason: "再试一次" }),
+    remove: () => step({ type: "line.remove", reason: "先不排" }), advance: (to: "confirm" | "start") => step({ type: "line.advance", to }) };
+}
+const settled = (id: string, status: "completed" | "failed") => ({ id, status, completedAtUtc: new Date().toISOString(),
+  ...(status === "failed" && { error: { category: "native_failure", providerCode: null, httpStatus: null, summary: "tool crashed" } }) }) as unknown as Parameters<SessionMessageService["settle"]>[2];
+
+test("reading: a Turn that began and whose outcome is not known did tell it", async () => {
+  const sessionId = await newSession("doubt"), taskId = await newTask(); await apply(await assign(taskId, { kind: "owned", sessionId })); const messageId = (await notices(taskId))[0].message_id;
+  await messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), "f".repeat(64)); await messages.bindTurn(p, messageId, { id: `turn-${messageId}`, status: "inProgress" } as never);
+  await messages.markUnknown(p, messageId, "connection lost");
+  assert.deepEqual(await told(taskId), { notice: { state: "delivered", by: "message", messageId, reason: "那一轮开始了，结果还不清楚。先核对那一轮，别急着重新派" },
+    nextAction: "已通知到，那一轮开始了，结果还不清楚。先核对那一轮，别急着重新派" });
+});
+
+test("reading: a Turn that is proved never to have begun told nobody", async () => {
+  const sessionId = await newSession("never"), taskId = await newTask(); await apply(await assign(taskId, { kind: "owned", sessionId })); const messageId = (await notices(taskId))[0].message_id;
+  await messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), "f".repeat(64)); await messages.bindTurn(p, messageId, { id: `turn-${messageId}`, status: "inProgress" } as never);
+  await messages.markUnknown(p, messageId, "connection lost");
+  const { startedAt } = (await uow.read(p, r => r.sessionMessages!.getSessionMessageProcessing(messageId)))!;
+  const later = new SessionMessageService({ uow, ids, clock: { now: () => new Date(Date.now() + 86_400_000).toISOString() }, grantFor: async () => { throw new Error("not asked"); } });
+  await later.failNeverStarted(p, messageId, { nativeTurnId: `turn-${messageId}`, newestTurnId: "turn-before", newestCompletedAtUtc: new Date(Date.parse(startedAt) - 60_000).toISOString(),
+    processingStartedAt: new Date(startedAt).toISOString() });
+  const { notice } = await told(taskId); assert.equal(notice?.state, "undelivered"); assert.match(notice?.reason ?? "", /^没送进去：Bound native Turn .+。不会自动再送，要重新派$/);
+  assert.doesNotMatch(notice?.reason ?? "", /可能读过/, "nobody read it");
+});
+
+test("reading: a line that stopped because its request failed or is in doubt still says what became of the request", async () => {
+  const broken = await lined("line-broken"), first = await broken.ask(); await messages.settle(p, first.messageId, settled(first.turnId, "failed"), null);
+  await broken.suspend("MESSAGE_UNDELIVERED", "the confirmation request failed");
+  const failed = (await told(broken.taskId)).notice; assert.equal(failed?.state, "undelivered"); assert.equal(failed?.by, "line"); assert.equal(failed?.messageId, first.messageId);
+  assert.match(failed?.reason ?? "", /^在队伍里停住了：MESSAGE_UNDELIVERED: the confirmation request failed。那一轮没跑完：.+。对方可能读过$/);
+
+  const lost = await lined("line-lost"), second = await lost.ask(); await messages.markUnknown(p, second.messageId, "connection lost");
+  await lost.suspend("MESSAGE_UNDELIVERED", "the confirmation request unknown");
+  assert.deepEqual((await told(lost.taskId)).notice, { state: "delivered", by: "line", messageId: second.messageId,
+    reason: "在队伍里停住了：MESSAGE_UNDELIVERED: the confirmation request unknown。那一轮开始了，结果还不清楚。先核对那一轮，别急着重新派" });
+});
+
+test("reading: resumed and stopped again before its turn came, the request of the turn before does not count", async () => {
+  const line = await lined("line-resumed"), { messageId, turnId } = await line.ask(); await messages.settle(p, messageId, settled(turnId, "completed"), "看到了");
+  await line.suspend("CONFIRMATION_TIMEOUT", "no answer");
+  assert.equal((await told(line.taskId)).notice?.state, "delivered", "stopped at the turn that asked");
+  await line.resume(); await line.suspend("CAPABILITY_LACKING", "no browser");
+  assert.deepEqual((await told(line.taskId)).notice, none("在队伍里停住了：CAPABILITY_LACKING: no browser", "line"), "nobody asked it since");
+  await line.resume(); await line.ask(); assert.equal((await told(line.taskId)).notice?.state, "delivered", "asked again");
+});
+
+const checker: Principal = { actorId: "checker", projectIds: [p], permissions: all, decisions: true };
+/** A Task `actorId` confirmed, on a Session that has a line; `inRun`: done in a Run, as the line needs to give it back. */
+async function taken(actorId: string, inRun: boolean) {
+  const sessionId = await newSession(actorId), taskId = randomUUID(), who: Principal = { ...worker, actorId };
+  const other = await newTask(); await apply({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId, taskId: other, expectedTaskVersion: (await task(other)).version, reason: "建队伍" });
+  await atHead(sessionId, other).remove();
+  await apply({ type: "task.create", projectId: p, operationId: randomUUID(), taskId, title: "整理接口说明", content: "# 整理接口说明", acceptance: "1. 说明能照着用", owner: role, consumer: checker.actorId });
+  await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId, expectedVersion: 1, reason: "start" });
+  await apply(await assign(taskId, { kind: "owned", sessionId })); await acknowledge(taskId, who);
+  const runs = async (runId: string, end = true) => { const turnId = `turn-${runId}`; await runtime.beginDispatch(p, runId);
+    await runtime.bindTurn(p, runId, { id: turnId, status: "inProgress" } as never, { kind: "startReply", operationId: (await uow.read(p, r => r.getRuntimeRun(runId)))!.operationId });
+    if (end) await runtime.recordTurn(p, runId, turnId, "completed", null); };
+  let runId: string | null = null; if (inRun) { runId = await reserve(taskId, sessionId); await runs(runId); }
+  const deliver = async (revision = "1") => (await apply({ type: "delivery.record", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, artifactRef: "https://example.invalid/result",
+    artifactRevision: revision, contentHash: revision.repeat(64), technicalResult: "passed", technicalEvidence: "照验收看过", reason: "交付", ...(runId && revision === "1" && { runId }) }, who)).entityId;
+  const observe = (deliveryId: string, result: "used" | "failed" | "notUsed", condition: "passed" | "failed" | "notChecked") => apply({ type: "observation.record", projectId: p, operationId: randomUUID(), taskId, deliveryId,
+    observer: checker.actorId, observerKind: "agent", result, evidence: "看过", reason: "照着做打不开", conditionResults: [condition === "failed" ? { number: 1, result: condition, reason: "打不开" } : { number: 1, result: condition }] }, checker);
+  return { sessionId, taskId, who, runs, deliver, observe };
+}
+
+test("reading: a Delivery sent back is news to whoever confirmed the work, until something told them", async () => {
+  const back = none("交付被退回了，还没通知到对方"), work = await taken("sent-back", false), first = await work.deliver();
+  assert.deepEqual((await told(work.taskId)).notice, yes, "handed over");
+  await work.observe(first, "notUsed", "notChecked"); assert.deepEqual((await told(work.taskId)).notice, yes, "not checked yet sends nothing back");
+  await work.observe(first, "failed", "failed"); assert.deepEqual((await told(work.taskId)).notice, back);
+  await work.observe(first, "used", "passed"); assert.deepEqual((await told(work.taskId)).notice, yes, "looked at again, it is good after all");
+  await work.observe(first, "failed", "failed"); assert.deepEqual((await told(work.taskId)).notice, back);
+  await work.deliver("2"); assert.deepEqual((await told(work.taskId)).notice, yes, "delivered again: the one sent back is no longer the one that counts");
+});
+
+test("reading: rework in a line is told by the line's request and by the Run, not by the Run that was sent back", async () => {
+  const work = await taken("rework", true); await work.observe(await work.deliver(), "failed", "failed");
+  const line = atHead(work.sessionId, work.taskId); assert.equal((await line.entry()).source, "rework");
+  assert.deepEqual((await told(work.taskId)).notice, none("排在队伍里，轮到时会通知", "line"));
+  await line.begin(); assert.deepEqual((await told(work.taskId)).notice, none("轮到了，正在通知", "line"));
+  const { messageId, turnId } = await line.ask(true); assert.deepEqual((await told(work.taskId)).notice, { state: "delivered", by: "line", messageId, reason: null });
+  await line.advance("confirm"); await acknowledge(work.taskId, work.who); await messages.settle(p, messageId, settled(turnId, "completed"), "看到了"); await line.advance("start");
+  const { reserveOperationId, id: entryId } = await line.entry(), runId = randomUUID();
+  await apply({ type: "runtime.run.reserve", projectId: p, operationId: reserveOperationId!, runId, taskId: work.taskId, sessionId: work.sessionId, expectedVersion: (await task(work.taskId)).version, input: "返工" });
+  await apply({ type: "line.started", projectId: p, operationId: randomUUID(), entryId, expectedVersion: (await line.entry()).version, runId });
+  assert.deepEqual((await told(work.taskId)).notice, { state: "undelivered", by: "run", messageId: null, reason: "Run 还没开始" });
+  await work.runs(runId); assert.deepEqual((await told(work.taskId)).notice, { state: "delivered", by: "run", messageId: null, reason: null });
+
+  const left = await taken("rework-left", true); await left.observe(await left.deliver(), "failed", "failed");
+  const gone = atHead(left.sessionId, left.taskId), asked = await gone.ask(); await messages.settle(p, asked.messageId, settled(asked.turnId, "completed"), "看到了");
+  await gone.suspend("CONFIRMATION_TIMEOUT", "no answer"); await gone.remove();
+  assert.deepEqual((await told(left.taskId)).notice, { state: "delivered", by: "line", messageId: asked.messageId, reason: null }, "out of the line, and it was told");
+  const never = await taken("rework-never", true); await never.observe(await never.deliver(), "failed", "failed"); await atHead(never.sessionId, never.taskId).remove();
+  assert.deepEqual((await told(never.taskId)).notice, none("交付被退回了，还没通知到对方"), "taken out before its turn: the Run on record is the one that was sent back");
 });
 
 test("a page of Tasks asks once for all notices", async () => {
