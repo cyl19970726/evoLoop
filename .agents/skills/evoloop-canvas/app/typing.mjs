@@ -6,7 +6,7 @@ import { needsRun } from "/lib/page.mjs";
 import { finder, parse, refind, words } from "/lib/source.mjs";
 import { ownWords, setWords, textOf } from "./edit.mjs";
 import { noteEl } from "./notes.mjs";
-import { askLine, toast } from "./ui.mjs";
+import { askLine, copyWords, toast } from "./ui.mjs";
 
 /** @type {null | ((keep: boolean) => void)} */
 let finish = null;
@@ -79,7 +79,7 @@ export function writeEl(board, mark, at = null) {
 }
 /** Words whose place is gone are not lost with it. @param {string} said */
 function homeless(said) {
-  if (said.trim()) toast(`这里刚被智能体换掉了。你写的是“${[...said].slice(0, 24).join("")}”`, { label: "复制", run: () => void navigator.clipboard.writeText(said).catch(() => undefined) }, 60_000);
+  if (said.trim()) toast(`这里刚被智能体换掉了。你写的是“${[...said].slice(0, 24).join("")}”`, { label: "复制", run: () => void copyWords(said) }, 60_000);
 }
 /** Its words on the wall are not those in its file: a script put them there. @param {string} board @param {string} mark @param {Element} el */
 function madeByScript(board, mark, el) {

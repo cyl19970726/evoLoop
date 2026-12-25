@@ -31,20 +31,25 @@ export function draw() {
   }
   raise(true);
 }
+/** Narrower than this on the screen, a board is called by its number alone, which stands in its corner. */
+export const SLIM = 100;
+/** The titles on the wall as they stand on the screen, without asking the page again. @returns {Array<{ box: HTMLElement, id: string, x: number, y: number, w: number, h: number, tall: number }>} */
+export const titles = () => [...boxes].flatMap(([id, box]) => { const note = S.index.notes[id], z = S.cam.z; return note?.kind === "title1" && !note.rotate ? [{ box, id, x: S.cam.x + note.x * z, y: S.cam.y + (note.y - (raised.get(id) ?? 0)) * z, w: Number(box.dataset.wide) * z, h: Number(box.dataset.tall) * z, tall: Number(box.dataset.tall) * z / 1.25 }] : []; });
 /** How far a title stands above its place: the names over the boards keep their size when the wall is small, and need the room. @type {Map<string, number>} */
 const raised = new Map();
 let seenAt = 0;
 function raise(again = false) {
   if (!again && seenAt === S.cam.z) return;
   seenAt = S.cam.z;
-  const boards = shownBoards().map(file => S.index.boards[file]), need = 32 / S.cam.z;
+  const boards = shownBoards().map(file => S.index.boards[file]);
   for (const [id, box] of boxes) {
     const note = S.index.notes[id];
     if (note?.kind !== "title1") continue;
     if (again || !box.dataset.tall) { box.dataset.tall = String(box.offsetHeight); box.dataset.wide = String(box.offsetWidth); }
     const foot = note.y + Number(box.dataset.tall), over = boards.filter(one => one.x < note.x + Number(box.dataset.wide) && one.x + one.w > note.x);
     const below = Math.min(...over.map(one => one.y).filter(y => y >= foot - 8)), above = Math.max(...over.map(one => one.y + one.h).filter(y => y <= note.y));
-    const up = Math.max(0, Math.min(foot + need - below, note.y - above));
+    // Where the names have gone into the boards there is no need.
+    const need = over.some(one => one.y === below && one.w * S.cam.z < SLIM) ? 0 : 32 / S.cam.z, up = Math.max(0, Math.min(foot + need - below, note.y - above));
     if (up === (raised.get(id) ?? 0)) continue;
     raised.set(id, up); box.style.marginTop = up ? `${-up}px` : "";
   }

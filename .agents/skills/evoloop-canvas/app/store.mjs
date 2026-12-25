@@ -102,7 +102,11 @@ export function commit(label, change, how = {}) {
   if (done.length > 300) done = done.slice(-300);
   undone = [];
   const texts = wasIn(steps);
-  for (const step of steps) set(step.key, step.after);
+  for (const step of steps) {
+    set(step.key, step.after);
+    const since = step.key.startsWith("file:") && gaveWay.get(step.key.slice(5))?.since, last = since && since.at(-1);
+    if (since && typeof step.before === "string" && typeof step.after === "string") if (last && last[1] === step.before) last[1] = step.after; else since.push([step.before, step.after]);
+  }
   const turned = turnPage();
   told(steps, how.drawn, texts);
   if (turned) emit("page");
@@ -239,22 +243,33 @@ async function once() {
   if (late) await refresh().catch(() => undefined);
   return true;
 }
-/** What was written here and gave way to an agent's: offered back, all of it at once. `left`: the text that was left standing; `want`: the same with the person's in the places both had touched, or, where the two cannot be told apart (`whole`), the person's alone. @type {Map<string, { left: string, want: string, whole: boolean }>} */
+/** What was written here and gave way to an agent's: offered back, all of it at once. `left`: the text that was left standing; `want`: the same with the person's in the places both had touched, or, where the two cannot be told apart (`whole`), the person's alone; `since`: what the person has written on that board after it, before and after. @type {Map<string, { left: string, want: string, whole: boolean, since: Array<[string, string]> }>} */
 const gaveWay = new Map();
 function giveWay(/** @type {string} */ path, /** @type {string} */ base, /** @type {string} */ had, /** @type {string} */ theirs) {
   // What gave way a moment ago and is still on offer goes with it; in the same words the newer stands.
   const before = gaveWay.get(path), mine = before ? merge(before.left, had, before.want, true) ?? had : had, both = merge(base, mine, theirs, true);
-  gaveWay.set(path, { left: theirs, want: both ?? mine, whole: both === null });
+  gaveWay.set(path, { left: theirs, want: both ?? mine, whole: both === null, since: [] });
 }
 /** @type {HTMLElement | null} */
 let offer = null;
 function offerMine() {
   offer = toast(gaveWay.size > 1 ? `智能体刚改了同一处，${gaveWay.size} 块，留下的是它的` : "智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => {
-    // What either did on the board since stays, where it can be told apart. Where it cannot, the board is the person's, and that is said.
-    const files = /** @type {Record<string, string>} */ ({}); let alone = false;
-    for (const [path, { left, want, whole }] of gaveWay) { const now = S.files.get(path)?.text, both = now === undefined ? null : merge(left, want, now, true); if (now === undefined) continue; files[path] = both ?? want; alone ||= whole || both === null; }
+    // What either did on the board since stays, where it can be told apart. What does not is said, and comes back with one press.
+    const files = /** @type {Record<string, string>} */ ({}); let all = false, own = false, gone = 0;
+    for (const [path, { left, want, whole, since }] of gaveWay) {
+      const now = S.files.get(path)?.text;
+      if (now === undefined) { gone++; continue; }
+      const both = merge(left, want, now), most = both ?? merge(left, want, now, true), made = most ?? want;
+      files[path] = made; all ||= whole || most === null;
+      // What was written since stands when writing it once more changes nothing.
+      own ||= since.some(([was, wrote]) => merge(was, wrote, made) !== made);
+    }
+    const none = gone === gaveWay.size;
     gaveWay.clear();
-    if (commit("用我的", { files }) && alone) { const one = lastDone(); toast("整块换回了你的，智能体这次改的没有留下", { label: "退回来", run: () => takeBack(one) }, 30_000, "mine"); }
+    if (none) return void toast("那块画板已经不在了，没有地方放你的");
+    if (!commit("用我的", { files })) return;
+    const one = lastDone(), lost = `${own ? "你后来改的和" : ""}智能体${all ? "这次" : "在同一处"}改的没有留下`;
+    toast(`${all ? "整块" : ""}换回了你${own ? "先前写" : ""}的，${lost}`, { label: "退回来", run: () => takeBack(one) }, 30_000, "mine");
   } }, 30_000, "mine");
 }
 /** Everything the folder has now, put together with what is here. */

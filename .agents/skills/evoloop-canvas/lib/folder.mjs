@@ -2,8 +2,8 @@
 // `.canvas/` beside them. Every write is whole or not at all, and one made from an older text is refused, so an agent and a person can work at once.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, realpathSync, watch } from "node:fs";
-import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "./format.mjs";
 import { previewSize } from "./page.mjs";
 import { merge } from "./source.mjs";
@@ -241,7 +241,7 @@ export class Folder {
   watch(tell) {
     let timer = /** @type {NodeJS.Timeout | null} */ (null), what = { side: false, files: false };
     const seen = (/** @type {string | null} */ name) => {
-      if (name && (/\.tmp$/.test(name) || /^\.canvas[/\\]((view|server|port)\.json|server\.log|lock|shots)/.test(name))) return;
+      if (name && (/\.tmp$/.test(name) || /^\.canvas[/\\]((view|server|port)\.json|server\.log|lock|shots|out)/.test(name))) return;
       if (name?.startsWith(SIDE)) what.side = true; else what.files = true;
       timer ??= setTimeout(() => { timer = null; const said = what; what = { side: false, files: false }; tell(said); }, 70);
     };
@@ -249,6 +249,20 @@ export class Folder {
     watcher.on("error", () => undefined);
     return () => { if (timer) clearTimeout(timer); watcher.close(); };
   }
+  /** What the person took out of the canvas, kept beside it as well: not every page that shows the canvas can save a file. @param {string} name @param {Buffer} body @returns {Promise<string>} its name there */
+  async takeOut(name, body) {
+    await this.ownSide();
+    const end = extname(name), dir = join(this.side, "out");
+    if ((await lstat(dir).catch(() => null))?.isSymbolicLink()) throw new CanvasError(".canvas/out 是个链接，不往外写", "BAD");
+    for (let n = 1; ; n++) {
+      const as = n > 1 ? `${name.slice(0, name.length - end.length)} ${n}${end}` : name, had = await readFile(join(dir, as)).catch(() => null);
+      // The disk may take two ways of writing a name for one: it is told as it stands there.
+      if (had?.equals(body)) return basename(await realpath(join(dir, as)));
+      if (!had) { await writeWhole(join(dir, as), body); return as; }
+    }
+  }
+  /** Where that is on disk. @param {string} name */
+  async taken(name) { const all = await readdir(join(this.side, "out")).catch(() => /** @type {string[]} */ ([])); if (!all.includes(name)) throw new CanvasError("这个文件不在了", "GONE"); return join(this.side, "out", name); }
   async size(/** @type {string} */ path) { return (await stat(this.at(path))).size; }
 }
 

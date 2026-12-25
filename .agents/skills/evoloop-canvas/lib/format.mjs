@@ -113,7 +113,7 @@ export function tidy(items) {
   return out;
 }
 
-/** The boards as a reader goes through them: row by row, left to right. This order is also their number, “第 4 块”. @param {Index} index @param {string} [page] */
+/** The boards as a reader goes through them: row by row, left to right. This order also numbers those whose title has no number. @param {Index} index @param {string} [page] */
 export function reading(index, page) {
   const items = boardsOn(index, page).map(path => ({ id: path, ...index.boards[path] })), rows = /** @type {Array<typeof items>} */ ([]);
   for (const item of items.sort((a, b) => a.y - b.y || a.x - b.x)) {
@@ -122,11 +122,19 @@ export function reading(index, page) {
   }
   return rows.flatMap(row => row.sort((a, b) => a.x - b.x).map(item => item.id));
 }
-/** Numbered through all pages, so that a number means one board. @param {Index} index @returns {Map<string, number>} */
+/** The number a title starts with, “67 · 谁来做”; “3 步退款”, “2.5 倍” and “24-小时客服” have none. @param {string} title */
+export const titleNumber = title => Number(/^\s*(\d{1,3})(?:\s*[·•.、:：|)）]|\s+[-–—]+(?=\s))(?!\s*\d)/.exec(title)?.[1] ?? 0) || null;
+/** A title with its board's number before it, once. @param {number | undefined} n @param {string} title @param {string} [between] */
+export const numbered = (n, title, between = "　") => !n || titleNumber(title) === n ? title : `${n}${between}${title}`;
+/**
+ * Every board of all pages, in the order they are read, and the number it is called by: the one its title starts with, else the lowest that is free, so
+ * that a number means one board and is the one the person sees. @param {Index} index @returns {Map<string, number>}
+ */
 export function numbers(index) {
-  const out = new Map(), pages = index.pages.length ? index.pages.map(page => page.id) : [undefined];
-  for (const page of pages) for (const path of reading(index, page)) if (!out.has(path)) out.set(path, out.size + 1);
-  return out;
+  const pages = index.pages.length ? index.pages.map(page => page.id) : [undefined], all = [...new Set(pages.flatMap(page => reading(index, page)))], own = new Map(), taken = new Set();
+  for (const path of all) { const n = titleNumber(nameOf(index, path)); if (n && !taken.has(n)) { own.set(path, n); taken.add(n); } }
+  let next = 1;
+  return new Map(all.map(path => { if (own.has(path)) return [path, own.get(path)]; while (taken.has(next)) next++; return [path, next++]; }));
 }
 /** @param {Index} index @param {string} path */
 export const nameOf = (index, path) => index.boards[path]?.title || stem(path);

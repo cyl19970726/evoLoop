@@ -1,10 +1,10 @@
 // What stands over the wall and does not grow with it: the boards' names, the frame round what is chosen, the marks of what was said, the lines that help
 // to put things straight.
-import { PAPER, nameOf, numbers } from "/lib/format.mjs";
+import { PAPER, nameOf, numbers, numbered, overlap } from "/lib/format.mjs";
 import { S, commit, emit, nothing, on, pageId, select, shownBoards, shownNotes } from "./store.mjs";
 import { fitBoard, stageBox, toStage } from "./camera.mjs";
 import { boxOf, elOf, elsOf, items } from "./frames.mjs";
-import { areaOf, kindOf } from "./notes.mjs";
+import { SLIM, areaOf, kindOf, titles } from "./notes.mjs";
 import { h, iconButton, menu } from "./ui.mjs";
 import { bounds } from "/lib/format.mjs";
 
@@ -31,23 +31,42 @@ export const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; d
 export function setHover(/** @type {typeof hover} */ next) { if (JSON.stringify(next) === JSON.stringify(hover)) return; hover = next; soon(); }
 export const hovered = () => hover;
 
+/** From here on the wall is a map: what is written on it keeps to its size or shrinks, and two may want one place. */
+const FAR = 0.2;
+/** The names of areas that have none. @type {Set<string>} */ const crowded = new Set();
+const wide = (/** @type {string} */ text, /** @type {number} */ size) => [...text].reduce((sum, one) => sum + (one > "⺀" ? size : size * 0.6), 0);
+/** Far off, the smaller of two that want one place is not drawn, nor what is too small to be seen as words. Answers what has a place. */
+function roomForWords() {
+  const z = S.cam.z, all = titles(), taken = /** @type {Array<{ x: number, y: number, w: number, h: number }>} */ ([]);
+  crowded.clear();
+  const place = (/** @type {{ x: number, y: number, w: number, h: number }} */ box, stays = false) => { if (!stays && taken.some(one => overlap(one, box))) return false; taken.push(box); return true; };
+  const chosen = (/** @type {string} */ id) => S.sel.notes.has(id) || S.writing?.id === id, title = (/** @type {typeof all[number]} */ one) => one.box.classList.toggle("crowded", z < FAR && !(chosen(one.id) ? place(one, true) : one.tall >= 4 && place(one)));
+  if (z >= FAR) { all.forEach(title); return taken; }
+  all.sort((a, b) => b.tall - a.tall);
+  for (const one of all) if (one.tall >= 10) title(one);
+  const areas = shownNotes().filter(id => kindOf(S.index.notes[id]) === "section" && S.index.notes[id].name).map(id => ({ id, .../** @type {any} */ (S.index.notes[id]) })).sort((a, b) => (b.w ?? 0) * (b.h ?? 0) - (a.w ?? 0) * (a.h ?? 0));
+  for (const { id, x, y, w = 100, name } of areas) { const spot = toStage(x, y); if (!place({ x: spot.x, y: spot.y - 21, w: Math.min(wide(name, 15), Math.max(30, w * z)), h: 18 }, chosen(id))) crowded.add(id); }
+  for (const one of all) if (one.tall < 10) title(one);
+  return taken;
+}
 function drawNames() {
-  const here = shownBoards(), many = numbers(S.index), at = stageBox(), z = S.cam.z;
+  const here = shownBoards(), many = numbers(S.index), at = stageBox(), z = S.cam.z, taken = roomForWords();
   const wanted = new Set(here);
   for (const [file, box] of nameBoxes) if (file[0] !== ":" && !wanted.has(file)) { box.remove(); nameBoxes.delete(file); }
   for (const file of here) {
     const board = S.index.boards[file], spot = toStage(board.x, board.y), w = board.w * z;
     let box = nameBoxes.get(file);
     const out = spot.x > at.width + 40 || spot.x + w < -40 || spot.y > at.height + 60 || spot.y + board.h * z < -60;
-    if (out || (board.frameless || w < 44) && !S.sel.boards.has(file)) { if (box) box.hidden = true; continue; }
+    if (out || (board.frameless || w < 34 || w < SLIM && taken.some(one => overlap(one, { x: spot.x, y: spot.y, w: 30, h: 17 }))) && !S.sel.boards.has(file)) { if (box) box.hidden = true; continue; }
     if (!box) { box = makeName(file); nameBoxes.set(file, box); names.append(box); }
     box.hidden = false;
-    if (box.dataset.typing) { box.style.transform = `translate(${spot.x}px, ${spot.y - 30}px)`; continue; }
-    const title = nameOf(S.index, file), label = w < 100 ? /^\d+/.exec(title)?.[0] ?? String(many.get(file)) : /^\d/.test(title) ? title : `${many.get(file)}　${title}`, what = /** @type {HTMLElement} */ (box.querySelector(".what"));
+    if (box.dataset.typing) { box.classList.remove("chip"); box.style.transform = `translate(${spot.x}px, ${spot.y - 30}px)`; continue; }
+    // Far off it is the number alone, in the board's own corner.
+    const title = nameOf(S.index, file), n = many.get(file), chip = w < SLIM || z < FAR && taken.some(one => overlap(one, { x: spot.x, y: spot.y - 24, w, h: 18 })), label = chip ? String(n) : numbered(n, title), what = /** @type {HTMLElement} */ (box.querySelector(".what"));
     if (what.textContent !== label) what.textContent = label;
-    box.classList.toggle("on", S.sel.boards.has(file)); box.classList.toggle("fresh", S.fresh.has(file)); box.classList.toggle("slim", w < 130); box.classList.toggle("tiny", w < 70); box.classList.toggle("stay", S.live.has(file));
+    box.classList.toggle("on", S.sel.boards.has(file)); box.classList.toggle("fresh", S.fresh.has(file)); box.classList.toggle("slim", w < 130); box.classList.toggle("chip", chip); box.classList.toggle("stay", S.live.has(file));
     /** @type {HTMLElement} */ (box.querySelector(".go")).hidden = !board.is_interactive;
-    box.style.transform = `translate(${spot.x}px, ${spot.y - 30}px)`; box.style.width = `${Math.max(w, 24)}px`;
+    box.style.transform = `translate(${spot.x}px, ${chip ? spot.y : spot.y - 30}px)`; box.style.width = chip ? "" : `${Math.max(w, 24)}px`;
   }
   for (const id of shownNotes()) {
     const note = S.index.notes[id], key = `:${id}`;
@@ -55,9 +74,9 @@ function drawNames() {
     wanted.add(key);
     let box = nameBoxes.get(key);
     if (!box) { box = h("div.sect", { data: { section: id } }); nameBoxes.set(key, box); names.append(box); }
-    const spot = toStage(note.x, note.y); box.hidden = false;
+    const spot = toStage(note.x, note.y); box.hidden = crowded.has(id); box.classList.toggle("far", z < FAR);
     if (box.textContent !== String(note.name ?? "")) box.textContent = note.name ?? "";
-    box.style.transform = `translate(${spot.x}px, ${spot.y - 32}px)`; box.style.maxWidth = `${Math.max(30, (note.w ?? 100) * z)}px`;
+    box.style.transform = `translate(${spot.x}px, ${spot.y - (z < FAR ? 22 : 32)}px)`; box.style.maxWidth = `${Math.max(30, (note.w ?? 100) * z) + (z < FAR ? 8 : 0)}px`;
   }
   for (const [key, box] of nameBoxes) if (key[0] === ":" && !wanted.has(key)) { box.remove(); nameBoxes.delete(key); }
 }

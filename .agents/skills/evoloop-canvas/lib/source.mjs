@@ -327,30 +327,76 @@ export function search(html, needle, { exact = false } = {}) {
 
 /**
  * Two changes to the same text made at the same time: both are kept when they touch different places, null when they do not. Compared tag by tag and
- * text by text; within one tag or one text, only when something they both left alone stands between the two.
- * `first`: where both touched the same, mine stands. @param {string} base @param {string} mine @param {string} theirs
+ * text by text; within one tag or one text, only when something they both left alone stands between the two. Where one has moved things about, the
+ * whole stretch they were moved in is one place: which words belong to which thing there cannot be told from the text.
+ * `first`: where both touched the same, mine stands. Null then too, when what is left of theirs may have belonged with what gave way: something taken
+ * out here and put in there, in other words, would stand twice or not at all. @param {string} base @param {string} mine @param {string} theirs
  */
 export function merge(base, mine, theirs, first = false) {
   if (mine === base || mine === theirs) return theirs;
   if (theirs === base) return mine;
-  const from = tokens(base), a = settled(from, hunks(from, tokens(mine))), b = settled(from, hunks(from, tokens(theirs))), out = /** @type {string[]} */ ([]), joined = /** @type {Array<[number, string]>} */ ([]);
+  const from = tokens(base), a = settled(from, hunks(from, tokens(mine))), all = settled(from, hunks(from, tokens(theirs))), out = /** @type {string[]} */ ([]);
+  const alike = (/** @type {Hunk} */ one, /** @type {Hunk | undefined} */ two) => one.start === two?.start && one.end === two.end && one.text === two.text;
+  const here = moved(from, a), there = moved(from, all), sure = first && all.every(cut => alone(from, cut) && !inStretch(cut, there));
+  /** The other did nothing there, or both did all the same. */
+  const clear = (/** @type {typeof here} */ place, /** @type {Hunk[]} */ other) => {
+    const [x, y] = [a, all].map(list => list.filter(cut => place && cut.start <= place.end && cut.end >= place.start)), same = x.filter(cut => y.some(two => alike(cut, two))).length;
+    return !same && !other.some(cut => inStretch(cut, place)) || same === x.length && same === y.length;
+  };
+  if (!clear(there, a) || !clear(here, all) && !sure) return null;
+  const b = clear(here, all) ? all : all.filter(cut => !inStretch(cut, here));
+  /** Theirs that are kept, and theirs that give way: whether any puts in more than it takes out, or takes out more. */
+  const kept = { adds: false, takes: false }, gave = { any: false, takes: false };
+  const more = (/** @type {Hunk} */ cut) => things(tokens(cut.text)) - things(from.slice(cut.start, cut.end));
+  const giveUp = (/** @type {Hunk} */ cut) => { gave.any = true; gave.takes ||= more(cut) < 0; };
+  for (const cut of all) if (!b.includes(cut)) giveUp(cut);
   let at = 0, i = 0, j = 0;
   while (i < a.length || j < b.length) {
     const one = a[i], two = b[j];
-    if (one && two && one.start === two.start && one.end === two.end && one.text === two.text) { i++; j++; out.push(...from.slice(at, one.start), one.text); at = one.end; continue; }
+    if (one && alike(one, two)) { i++; j++; out.push(...from.slice(at, one.start), one.text); at = one.end; continue; }
     if (one && two && touch(one, two)) {
       const both = one.start === two.start && one.end === two.end && one.end - one.start === 1 && inOne(from[one.start], one.text, two.text);
-      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) { if (!first || !b.every(cut => alone(from, cut))) return null; j++; continue; }
-      out.push(...from.slice(at, one.start), both); joined.push([out.length - 1, one.text]); at = one.end; i++; j++; continue;
+      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) { if (!sure) return null; giveUp(two); j++; continue; }
+      out.push(...from.slice(at, one.start), both); at = one.end; i++; j++; continue;
     }
-    const next = !two || one && one.start < two.start || one && one.start === two.start && one.end < two.end ? (i++, one) : (j++, two);
+    const isMine = !two || one && (one.start < two.start || one.start === two.start && one.end < two.end), next = isMine ? one : two;
+    if (isMine) i++; else { j++; const by = more(two); kept.adds ||= by > 0; kept.takes ||= by < 0; }
     out.push(...from.slice(at, next.start), next.text); at = next.end;
   }
-  const rest = from.slice(at).join(""), made = out.join("") + rest;
-  // Counted with mine where the two were put into one: what came of it stands in neither.
-  for (const [place, text] of joined) out[place] = text;
-  return loose(made) > Math.max(loose(mine), loose(theirs)) || !evens(from, tokens(mine), tokens(theirs), tokens(out.join("") + rest)) ? null : made;
+  if (gave.any && (kept.takes || gave.takes && kept.adds)) return null;
+  const made = out.join("") + from.slice(at).join("");
+  return loose(made) > Math.max(loose(mine), loose(theirs)) ? null : made;
 }
+/** Elements and texts, without the room between them. @param {string[]} list */
+const things = list => list.filter(one => tagOf(one) || !one.startsWith("<") && one.trim()).length;
+/**
+ * The stretch something was moved in: what was taken out in one place and put in at another, with all that stands beside it from the one to the other.
+ * So is one where tags were put in or taken out that do not close each other: what is left of two things then reads as one. Null when there is none. @param {string[]} from @param {Hunk[]} cuts @returns {{ start: number, end: number } | null}
+ */
+function moved(from, cuts) {
+  const telling = (/** @type {string} */ one) => one.startsWith("<") ? /\s\w/.test(one) : !!one.trim(), put = cuts.map(cut => new Set(tokens(cut.text).filter(telling))), gone = cuts.map(cut => from.slice(cut.start, cut.end).filter(telling));
+  const into = new Set(put.flatMap(set => [...set])), out = new Set(gone.flat()), both = cuts.filter((cut, i) => !alone(from, cut) || gone[i].some(one => into.has(one)) || [...put[i]].some(one => out.has(one)));
+  if (!both.length) return null;
+  // One that is not whole things may as well be read a little further up or down: `甲<li>` out of `<li>甲<li>乙` is `<li>甲`.
+  const reach = both.map(cut => {
+    const list = cut.start === cut.end ? tokens(cut.text) : cut.text ? [] : from.slice(cut.start, cut.end), n = list.length;
+    let { start, end } = cut;
+    if (n && !nested(list)) { for (let k = 1; k <= 60 && start > 0 && from[start - 1] === (k <= n ? list[n - k] : from[start - 1 + n]); k++) start--; for (let k = 0; k < 60 && end < from.length && from[end] === (k < n ? list[k] : from[end - n]); k++) end++; }
+    return { start, end };
+  });
+  let start = Math.min(...reach.map(cut => cut.start)), end = Math.max(...reach.map(cut => cut.end));
+  const step = (/** @type {string} */ one) => one.startsWith("</") ? -1 : tagOf(one) && !one.endsWith("/>") && !VOID.has(tagOf(one)) ? 1 : 0;
+  /** How many things it closes that it did not open, and leaves open. */
+  const ends = (/** @type {string[]} */ list) => { let closed = 0, open = 0; for (const one of list) { const by = step(one); if (by < 0 && !open) closed++; else open += by; } return [closed, open]; };
+  let [closed, open] = ends(from.slice(start, end));
+  // What was put in may reach further out than the place it was put in.
+  const more = Math.max(0, ...both.flatMap(cut => { const [x, y] = ends(tokens(cut.text)); return [x - closed, y - open]; }));
+  closed += more; open += more;
+  for (let deep = 0; closed && start > 0;) { const by = step(from[--start]); if (by > 0 && !deep) closed--; else deep -= by; }
+  for (let deep = 0; open && end < from.length;) { const by = step(from[end++]); if (by < 0 && !deep) open--; else deep += by; }
+  return { start, end };
+}
+const inStretch = (/** @type {Hunk} */ cut, /** @type {{ start: number, end: number } | null} */ place) => !!place && cut.start < place.end && cut.end > place.start;
 /** Whole things only, one after another or in one another. @param {string[]} list */
 function nested(list) {
   let depth = 0;
@@ -371,29 +417,10 @@ function settled(from, cuts) {
     return best ? { start: cut.start + best.by, end: cut.end + best.by, text: cut.text && best.list.join("") } : cut;
   });
 }
-/**
- * A change that holds without the others made with it: whole things put in or taken out, or the same tags with something else in them, and no words that
- * stood elsewhere before, for then something was moved. @param {string[]} from @param {Hunk} cut
- */
+/** A change that holds without the others made with it: whole things put in or taken out, or the same tags with something else in them. @param {string[]} from @param {Hunk} cut */
 function alone(from, cut) {
   const was = from.slice(cut.start, cut.end), now = tokens(cut.text);
-  if (now.some(one => !one.startsWith("<") && one.trim() && !was.includes(one) && from.includes(one))) return false;
-  if (was.length === now.length && was.every((one, i) => tagOf(one) === tagOf(now[i]) && one.startsWith("</") === now[i].startsWith("</"))) return now.every((one, i) => one === was[i] || !from.includes(one));
-  return nested(was) && nested(now);
-}
-/**
- * Every tag and every text is there as often as the two changes together leave it, or, where theirs was not taken, as mine alone does. A thing moved is
- * one change here and one there: were only one of the two taken, or words written into what now stands in its place, something would be gone or there twice.
- * @param {string[]} base @param {string[]} mine @param {string[]} theirs @param {string[]} made
- */
-function evens(base, mine, theirs, made) {
-  const count = (/** @type {string[]} */ list) => { const all = /** @type {Map<string, number>} */ (new Map()); for (const one of list) if (one.trim()) all.set(one, (all.get(one) ?? 0) + 1); return all; };
-  const was = count(base), a = count(mine), b = count(theirs), now = count(made);
-  for (const one of new Set([...was.keys(), ...a.keys(), ...b.keys()])) {
-    const m = a.get(one) ?? 0, t = b.get(one) ?? 0, both = m + t - (was.get(one) ?? 0), n = now.get(one) ?? 0;
-    if (n < Math.min(m, both) || n > Math.max(m, both)) return false;
-  }
-  return true;
+  return was.length === now.length && was.every((one, i) => tagOf(one) === tagOf(now[i]) && one.startsWith("</") === now[i].startsWith("</")) || nested(was) && nested(now);
 }
 /**
  * The same element after someone else changed the text round it. Ids are places, so one put in above moves them all: the opening tag is followed from

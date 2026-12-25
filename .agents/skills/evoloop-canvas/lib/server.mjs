@@ -1,5 +1,6 @@
 // The canvas as a page on this machine: http://127.0.0.1:<port>. Serves the wall, the canvas's files and the changes to them, and tells every open page when
 // something on disk changed. Only this machine reaches it, and only its own page may write: another site open in the same browser cannot.
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -15,6 +16,9 @@ const home = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pagePolicy = (/** @type {string} */ from) => `default-src 'none'; script-src ${from}/app/ ${from}/lib/; frame-ancestors 'self' http://localhost:* http://*.localhost:* http://127.0.0.1:* https://localhost:*; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; form-action 'none'; base-uri 'self'; object-src 'none'`;
 const loopback = (/** @type {string} */ host) => /^(localhost|[a-z0-9-]+\.localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?$/i.test(host);
 
+/** Shown in the computer's own window of files, with nothing opened. @param {string} at */
+const reveal = at => new Promise((done, failed) => { const [run, ...words] = process.platform === "darwin" ? ["open", "-R", at] : process.platform === "win32" ? ["explorer", `/select,${at}`] : ["xdg-open", dirname(at)]; execFile(run, words, error => error && process.platform !== "win32" ? failed(error) : done(undefined)); });
+
 /** Everything a running board needs in one text. */
 export async function runtimeText() {
   const [source, runtime] = await Promise.all([readFile(join(home, "lib/source.mjs"), "utf8"), readFile(join(home, "lib/runtime.js"), "utf8")]);
@@ -27,6 +31,8 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   /** @type {Set<import("node:http").ServerResponse>} */
   const open = new Set();
   let used = Date.now(), last = await folder.read(), origin = "";
+  /** What pages wrote since `last` was read. @type {{ files: Map<string, string>, index: string | null }} */
+  const saved = { files: new Map(), index: null };
   const studio = new Studio(folder, () => origin, pass);
   const tell = (/** @type {string} */ kind, /** @type {unknown} */ data) => { for (const answer of open) answer.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`); };
 
@@ -37,8 +43,10 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       const now = await folder.read(), files = /** @type {Record<string, { text: string, hash: string } | null>} */ ({});
       for (const [path, file] of Object.entries(now.files)) if (last.files[path]?.hash !== file.hash) files[path] = file;
       for (const path of Object.keys(last.files)) if (!now.files[path]) files[path] = null;
-      const moved = now.indexHash !== last.indexHash || Object.values(files).some(file => file === null) || Object.keys(files).some(path => !last.files[path]) || now.broken !== last.broken;
-      last = now;
+      // Written by a page and undone by someone else before it was looked at: nothing seems to have changed, but the page thinks it stands.
+      for (const [path, wrote] of saved.files) if (now.files[path]?.hash !== wrote) files[path] = now.files[path] ?? null;
+      const moved = now.indexHash !== last.indexHash || saved.index !== null && saved.index !== now.indexHash || Object.values(files).some(file => file === null) || Object.keys(files).some(path => !last.files[path]) || now.broken !== last.broken;
+      last = now; saved.files.clear(); saved.index = null;
       if (moved || Object.keys(files).length) tell("files", { seq: folder.saves, files, ...moved ? { index: now.index, indexHash: now.indexHash } : {}, trouble: now.trouble, broken: now.broken });
     });
     if (what.side) { const [comments, versions] = await Promise.all([folder.comments(), folder.versions()]); tell("side", { threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest) }); }
@@ -47,12 +55,13 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
   const writes = {
-    "/api/save": body => folder.save(body),
+    "/api/save": async body => { const said = await folder.save(body); for (const [path, wrote] of Object.entries(said.hashes)) if (wrote) saved.files.set(path, wrote); if (body.index && said.indexHash) saved.index = said.indexHash; return said; },
     "/api/say": body => folder.say(body, "使用者"),
     "/api/reply": body => folder.reply(Number(body.id), String(body.text ?? ""), "使用者"),
     "/api/settle": body => folder.settle(Number(body.id), body.state === "done" ? "done" : "open"),
     "/api/unsay": body => folder.unsay(Number(body.id)),
     "/api/keep": async body => { const made = await folder.keep(String(body.say ?? ""), "使用者"); return made ? { n: made.n } : { n: null }; },
+    "/api/where": async body => { const at = await folder.taken(String(body.name ?? "")); await reveal(at).catch(() => { throw new CanvasError(`它在 ${at}`, "SHOW"); }); return { ok: true }; },
     "/api/view": async body => { await folder.look(body); return { ok: true }; },
   };
 
@@ -108,7 +117,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       const body = await take(ask, path === "/api/upload" ? LIMITS.asset : 32 * 1024 * 1024);
       if (path === "/api/upload") return json({ path: await folder.addAsset(url.searchParams.get("name") ?? "", body) });
       const given = JSON.parse(body.toString("utf8") || "{}");
-      if (path === "/api/picture") { const made = await studio.picture(given); return send(200, made.body, made.type, { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(made.name)}` }); }
+      if (path === "/api/picture") { const made = await studio.picture(given), kept = given.keep ? await folder.takeOut(made.name, made.body).catch(error => { log(`没有留下一份：${error.message}`); return null; }) : null; return send(200, made.body, made.type, { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(made.name)}`, ...kept ? { "x-canvas-kept": encodeURIComponent(kept) } : {} }); }
       if (path === "/api/stop" && given.key === key) { json({ ok: true }); setTimeout(onIdle, 30); return; }
       const work = writes[path];
       if (!work) return send(404, "not here", "text/plain");

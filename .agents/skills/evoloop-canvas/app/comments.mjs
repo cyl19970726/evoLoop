@@ -1,5 +1,5 @@
 // Pointing at a place and saying something about it. What was said stays in the folder, where any agent finds it, and its answer comes back to the same place.
-import { nameOf, numbers } from "/lib/format.mjs";
+import { nameOf, numbered, numbers } from "/lib/format.mjs";
 import { S, emit, on, select } from "./store.mjs";
 import { fit, stageBox, toStage } from "./camera.mjs";
 import { boxOf, callIt, elOf, isGround, markOf, owner, wordsOf } from "./frames.mjs";
@@ -56,7 +56,7 @@ export function sayAt(at) {
   const thread = /** @type {any} */ ({ page: S.page ?? S.index.pages[0]?.id });
   if (note) { const area = areaOf(note), item = S.index.notes[note]; Object.assign(thread, { note, quote: String(item.text ?? item.name ?? "").slice(0, 400) }); about = item.text ?? item.name ?? "墙上的一样东西"; spot = { x: area.x + area.w, y: area.y }; }
   else if (board && at.file) {
-    const label = `${numbers(S.index).get(at.file)}　${nameOf(S.index, at.file)}`;
+    const label = numbered(numbers(S.index).get(at.file), nameOf(S.index, at.file));
     thread.file = at.file; about = label;
     if (el && !isGround(at.file, el)) {
       const area = boxOf(at.file, el);

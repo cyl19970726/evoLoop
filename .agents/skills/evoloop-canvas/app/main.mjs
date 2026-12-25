@@ -16,7 +16,7 @@ import { canLook, canSwap, copy, copyAs, copyLook, copyNow, dropFiles, paste, pa
 import { keep } from "./compare.mjs";
 import { crop, cropping, endCrop } from "./crop.mjs";
 import { net } from "./net.mjs";
-import { askLine, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toast, writing } from "./ui.mjs";
+import { askLine, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, writing } from "./ui.mjs";
 import { bounds } from "/lib/format.mjs";
 import { areaOf, kindOf } from "./notes.mjs";
 
@@ -34,6 +34,8 @@ setCamera(stage, world); startFrames(world); startNotes(world); startOverlay(sta
 const pageName = h("b"), zoomNum = h("span.num"), bars = { left: h("div.bar.left"), right: h("div.bar.right"), tools: h("div.bar.tools", { role: "toolbar", "aria-label": "工具" }), corner: h("div.bar.corner") };
 app.append(bars.left, bars.right, bars.tools, bars.corner);
 startPanel(app, () => drawBars());
+// The name keeps clear of the bar on the right, whatever that holds.
+new ResizeObserver(() => app.style.setProperty("--bar", `${bars.right.offsetWidth}px`)).observe(bars.right);
 
 const SHAPES = /** @type {Array<[string, string, string]>} */ ([["rect", "square", "方框"], ["oval", "circle", "圆"], ["line", "line", "线"], ["arrow", "arrow", "箭头"], ["table", "table", "表格"], ["section", "section", "一片"]]);
 export function setTool(/** @type {string} */ tool, shape = S.shape) { S.tool = tool; S.shape = shape; if (tool !== "select") setHover(null); emit("tool"); drawBars(); emit("select-moved"); }
@@ -45,8 +47,8 @@ function drawBars() {
   bars.right.replaceChildren(
     iconButton("play", `演示 ${keysSaid("⌘⏎")}`, () => { const [file] = plays; if (file) void play(file, { still: true }); else toast("这一页还空着"); }),
     iconButton("sliders", "样子、图层、代码", () => togglePanel("look"), { class: isOpen() && !["said", "versions"].includes(openTab()) ? "on" : "" }),
-    iconButton("history", "留下的版本", () => togglePanel("versions"), { class: openTab() === "versions" ? "on" : "" }),
-    h("span.sep"), h("button.tb", { type: "button", title: "看多大", onclick: (/** @type {Event} */ event) => zoomMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, zoomNum, icon("down", 14)));
+    iconButton("history", "留下的版本", () => togglePanel("versions"), { data: { tab: "versions" }, class: openTab() === "versions" ? "on" : "" }),
+    h("span.sep"), h("button.tb.all", { type: "button", title: `把这一页一眼看全 ${keysSaid("⇧1")}`, onclick: () => fitAll() }, "看全部"), h("button.tb", { type: "button", title: "看多大", onclick: (/** @type {Event} */ event) => zoomMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, zoomNum, icon("down", 14)));
   const tool = (/** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ label) => iconButton(name, label, () => setTool(id), { class: S.tool === id ? "on" : "", "aria-pressed": String(S.tool === id) }), shape = SHAPES.find(([id]) => id === S.shape) ?? SHAPES[0];
   bars.tools.replaceChildren(tool("select", "pointer", "选 V"), tool("hand", "hand", "拖着看 H"), h("span.sep"), tool("text", "text", "写字 T"), tool("frame", "frame", "加一块 F"), tool("note", "note", "便签 N"), tool("pen", "pen", "手画 P"),
     iconButton(shape[1], shape[2], () => setTool("shape", S.shape), { class: S.tool === "shape" ? "on" : "" }), iconButton("down", "别的形状", event => menu(event.currentTarget, SHAPES.map(([id, name, label]) => ({ label, icon: name, keys: { rect: "R", oval: "O", line: "L", arrow: "A" }[id], run: () => setTool("shape", id) })), { up: true }), { size: 12, class: "thin" }),
@@ -81,10 +83,10 @@ const saveItems = (/** @type {string[]} */ files, whole = false) => [
   { label: "PNG 两倍大", run: () => void save({ format: "png", scale: 2, files }) }, { label: "PNG 原大", run: () => void save({ format: "png", scale: 1, files }) }, { label: "PDF", run: () => void save({ format: "pdf", files }) }, { label: "HTML 网页", run: () => void save({ format: "html", files }) },
   ...whole ? [{ label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }] : []];
 function zoomMenu(/** @type {HTMLElement} */ at) {
-  menu(at, [{ label: "放大", icon: "plus", keys: "⌘+", run: () => zoomMiddle(S.cam.z * 1.5) }, { label: "缩小", icon: "minus", keys: "⌘−", run: () => zoomMiddle(S.cam.z / 1.5) }, { line: true }, { label: "看全", icon: "expand", keys: "⇧1", run: () => fitAll() }, { label: "看选中的", keys: "⇧2", off: nothing(), run: seeChosen }, { label: "50%", run: () => zoomMiddle(0.5) }, { label: "100%", keys: "⇧0", run: () => zoomMiddle(1) }, { label: "200%", run: () => zoomMiddle(2) }, { line: true }, { label: "显示说过的话", on: S.showPins, run: () => { S.showPins = !S.showPins; emit("said"); } }], { right: true, width: 220 });
+  menu(at, [{ label: "放大", icon: "plus", keys: "⌘+", run: () => zoomMiddle(S.cam.z * 1.5) }, { label: "缩小", icon: "minus", keys: "⌘−", run: () => zoomMiddle(S.cam.z / 1.5) }, { line: true }, { label: "看全部", icon: "expand", keys: "⇧1", run: () => fitAll() }, { label: "看选中的", keys: "⇧2", off: nothing(), run: seeChosen }, { label: "50%", run: () => zoomMiddle(0.5) }, { label: "100%", keys: "⇧0", run: () => zoomMiddle(1) }, { label: "200%", run: () => zoomMiddle(2) }, { line: true }, { label: "显示说过的话", on: S.showPins, run: () => { S.showPins = !S.showPins; emit("said"); } }], { right: true, width: 220 });
 }
 const seeChosen = () => { const area = bounds(chosen().map(one => one.area)); if (area) fit(area, { most: 2, pad: 90 }); };
-async function address(/** @type {{ page?: string, file?: string }} */ to) { const url = `${net.origin}/#${to.file ? `board=${encodeURIComponent(to.file)}` : `page=${encodeURIComponent(to.page ?? "")}`}`; try { await navigator.clipboard.writeText(url); toast("地址已复制"); } catch { toast(url); } }
+async function address(/** @type {{ page?: string, file?: string }} */ to) { const url = `${net.origin}/#${to.file ? `board=${encodeURIComponent(to.file)}` : `page=${encodeURIComponent(to.page ?? "")}`}`; if (await toClipboard(url)) toast("地址已复制"); else toast(url); }
 
 function chosenMenu(/** @type {MouseEvent} */ event) {
   const at = { x: event.clientX, y: event.clientY }, els = S.sel.els.length > 0, boards = [...S.sel.boards], one = boards.length === 1 && !S.sel.notes.size ? boards[0] : null, locked = chosen().some(item => item.locked);
@@ -110,7 +112,7 @@ function chosenMenu(/** @type {MouseEvent} */ event) {
 
 function shortcuts() {
   const rows = /** @type {Array<[string, Array<[string, string]>]>} */ ([
-    ["看", [["拖着看", "空格 + 拖"], ["近一点、远一点", "⌘ + 滚"], ["看全", "⇧1"], ["看选中的", "⇧2"], ["原大", "⇧0"], ["下一块、上一块", "Tab"], ["演示", "⌘⏎"]]],
+    ["看", [["拖着看", "空格 + 拖"], ["近一点、远一点", "⌘ + 滚"], ["看全部", "⇧1"], ["看选中的", "⇧2"], ["原大", "⇧0"], ["下一块、上一块", "Tab"], ["演示", "⌘⏎"]]],
     ["工具", [["选", "V"], ["拖着看", "H"], ["写字", "T"], ["加一块", "F"], ["便签", "N"], ["手画", "P"], ["方框、圆", "R  O"], ["线、箭头", "L  A"], ["说一句", "C"]]],
     ["改", [["改字", "双击 / ⏎"], ["选外面一层", "Esc"], ["退回去", "⌘Z"], ["再做一次", "⇧⌘Z"], ["再来一份", "⌘D"], ["挪一点、挪多点", "方向键 / ⇧"], ["放前、放后", "⌘]  ⌘["], ["合、拆", "⌘G  ⇧⌘G"], ["锁住", "⇧⌘L"], ["复制样子、贴样子", "⌥⌘C  ⌥⌘V"], ["量距离", "按住 ⌥"], ["不吸附", "拖时按住 ⌘"]]],
     ["说和找", [["就选中的说一句", "⌥⌘M"], ["找和换", "⌘F"], ["复制这一块的地址", "⌥⌘L"], ["旁边的面板", "⌘\\"]]],
@@ -251,7 +253,7 @@ on("drawn", (/** @type {string} */ file) => drawnOnce.add(file));
 try {
   await load();
   emit("index"); emit("page"); drawBars();
-  if (!goTo(location.hash)) { const first = plain ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = boardsOn(S.index, S.page).length ? reading(S.index, S.page) : []; if (top && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
+  if (!goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");

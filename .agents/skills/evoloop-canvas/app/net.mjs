@@ -26,8 +26,10 @@ export const net = {
     const answer = await fetch("/api/picture", { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify(ask) });
     if (!answer.ok) throw new Error((await answer.json().catch(() => null))?.error ?? "没有做出来");
     const name = /filename\*=UTF-8''([^;]+)/.exec(answer.headers.get("content-disposition") ?? "")?.[1];
-    return { blob: await answer.blob(), name: name ? decodeURIComponent(name) : "画布" };
+    const kept = answer.headers.get("x-canvas-kept");
+    return { blob: await answer.blob(), name: name ? decodeURIComponent(name) : "画布", kept: kept && decodeURIComponent(kept) };
   },
+  where: (/** @type {string} */ name) => post("/api/where", { name }),
   /** @param {string} file @param {"play" | "still"} mode @param {{ version?: number, values?: object }} [more] */
   run: (file, mode, more = {}) => `/run/${pass}/${path(file)}?mode=${mode}${more.version ? `&version=${more.version}` : ""}${more.values ? `&values=${encodeURIComponent(JSON.stringify(more.values))}` : ""}`,
   files: (/** @type {string} */ file) => `${origin}/files/${pass}/${file.includes("/") ? `${path(file.replace(/\/[^/]*$/, ""))}/` : ""}`,

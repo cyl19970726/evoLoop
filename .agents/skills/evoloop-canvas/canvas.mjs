@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The canvas from the command line, for the agent that draws: open it for the person, look at what was drawn, read what was said, keep versions, and make
 // it a Document. No dependency and nothing to build; Chrome is needed only for pictures and the check.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, openSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -194,6 +194,8 @@ const pause = (/** @type {number} */ ms) => new Promise(done => setTimeout(done,
 const whole = (/** @type {unknown} */ said, /** @type {number} */ other) => Number.isFinite(Number(said)) && said !== undefined && said !== "" ? Math.round(Number(said)) : other;
 const changeSaid = (/** @type {{ added: string[], changed: string[], removed: string[] }} */ change) => [change.changed.length && `改了 ${change.changed.join("、")}`, change.added.length && `加了 ${change.added.join("、")}`, change.removed.length && `去了 ${change.removed.join("、")}`].filter(Boolean).join("；") || "没有变";
 const addPage = (/** @type {import("./lib/format.mjs").Index} */ index, /** @type {string} */ name) => { const id = `p${randomUUID().slice(0, 6)}`; if (!index.pages.length && Object.keys(index.boards).length) index.pages.push({ id: "p1", name: "第 1 页" }); index.pages.push({ id, name }); return id; };
+/** In a repository, and not left out of it. @param {string} root @returns {Promise<boolean>} */
+const followsCommits = root => new Promise(done => { const real = realpathSync(root); execFile("git", ["-C", real, "check-ignore", "-q", join(real, INDEX)], error => done(error?.code === 1)); });
 /** By file, by name or by number. @param {Folder} folder @param {string[]} words */
 async function chosen(folder, words) {
   if (!words.length) return [];
@@ -224,7 +226,9 @@ async function main() {
     await mkdir(root, { recursive: true });
     await writeFile(join(root, INDEX), writeIndex({ v: 3, title: String(values.title || basename(root)), pages: [], boards: {}, order: [], notes: {} }), { flag: "wx" });
     await new Folder(realpathSync(root)).ownSide();
-    say(root); return 0;
+    say(root);
+    if (await followsCommits(root)) say("这个文件夹会跟着 git 提交。不想交上去就放到 git 不收的地方，比如工作目录的 .local/canvas/ 下面");
+    return 0;
   }
   const work = commands[name];
   if (!work) { process.stderr.write(`没有 ${name} 这个命令\n\n${HELP}`); return 2; }

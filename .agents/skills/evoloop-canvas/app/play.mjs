@@ -38,10 +38,16 @@ export async function play(file, how = {}) {
   };
   const step = (/** @type {number} */ by) => { const all = list(), next = all[all.indexOf(now) + by]; if (next) { been.push(now); show(next); } };
   const go = (/** @type {string} */ to) => { if (S.index.boards[to]) { been.push(now); show(to); } };
-  const box = h("div.play", { role: "dialog", "aria-label": "演示" }, h("div.top", null, back, on, iconButton("reset", "从头来", () => show(now)), name, size, iconButton("full", "全屏", () => { if (document.fullscreenElement) void document.exitFullscreen(); else void box.requestFullscreen(); }), iconButton("x", "关上", () => close())), hold);
+  const box = h("div.play", { role: "dialog", "aria-label": "演示" }, h("div.top", null, back, on, iconButton("reset", "从头来", () => show(now)), name, size, iconButton("full", "全屏", () => void whole()), iconButton("x", "关上", () => close())), hold);
   const keys = (/** @type {KeyboardEvent} */ event) => { if (writing(event.target)) return; event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if (event.key === "ArrowRight" || event.key === "PageDown") step(1); else if (event.key === "ArrowLeft" || event.key === "PageUp") step(-1); else if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey) show(now); };
   const heard = (/** @type {MessageEvent} */ event) => { if (!frame || event.source !== frame.contentWindow || !event.data?.canvas) return; if (event.data.type === "go") go(event.data.file); else if (event.data.type === "back") { const last = been.pop(); if (last) show(last); } else if (event.data.type === "open") { leave(event.data.href); } else if (event.data.type === "key") { if (event.data.key === "Escape") close(); else if (event.data.key === "ArrowRight") step(1); else if (event.data.key === "ArrowLeft") step(-1); } };
   const watch = new ResizeObserver(lay);
+  const whole = async () => {
+    if (document.fullscreenElement) return void document.exitFullscreen();
+    // A program that shows this page inside itself may say no by saying nothing.
+    const done = await Promise.race([Promise.resolve(box.requestFullscreen?.() ?? Promise.reject()).then(() => true, () => false), new Promise(late => setTimeout(() => late(!!document.fullscreenElement), 2000))]);
+    if (!done && box.isConnected) toast("这里不能全屏");
+  };
   const close = () => { if (document.fullscreenElement) void document.exitFullscreen(); watch.disconnect(); removeEventListener("keydown", keys, true); removeEventListener("message", heard); box.remove(); playing = null; document.querySelector(/** @type {any} */ (".stage"))?.focus({ preventScroll: true }); emit("playing"); };
   addEventListener("keydown", keys, true); addEventListener("message", heard);
   document.body.append(box); watch.observe(hold); playing = { close }; show(file); emit("playing");

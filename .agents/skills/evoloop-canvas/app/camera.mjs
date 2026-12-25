@@ -3,7 +3,7 @@ import { bounds, noteBox } from "/lib/format.mjs";
 import { S, emit, shownBoards, shownNotes } from "./store.mjs";
 import { clamp } from "./ui.mjs";
 
-export const ZOOM = { min: 0.02, max: 8 };
+export const ZOOM = { min: 0.01, max: 8 };
 /** @type {HTMLElement} */ let stage;
 /** @type {HTMLElement} */ let world;
 let settle = 0, flying = 0, waiting = 0;

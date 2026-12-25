@@ -47,11 +47,12 @@ node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，
 
 ```bash
 C=.agents/skills/evoloop-canvas/canvas.mjs
-node $C new 画布目录 --title "退款改版"
-node $C add 画布目录 Main.dc.html --title "退款要走三步"
-node $C open 画布目录     # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
-node $C check 画布目录    # 裁掉、叠住、太小、看不清
-node $C said 画布目录     # 人在墙上说的话
+D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
+node $C new $D --title "退款改版"
+node $C add $D Main.dc.html --title "退款要走三步"
+node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
+node $C check $D          # 裁掉、叠住、太小、看不清
+node $C said $D           # 人在墙上说的话
 ```
 
 它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome。定稿用 `pack` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。

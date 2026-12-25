@@ -11,7 +11,7 @@ import { chosen, setHover } from "./overlay.mjs";
 import { threadList } from "./comments.mjs";
 import { versionList } from "./compare.mjs";
 import { save } from "./clip.mjs";
-import { clearToast, h, icon, iconButton, later, toast } from "./ui.mjs";
+import { clearToast, copyWords, h, icon, iconButton, later, toast } from "./ui.mjs";
 
 /** @type {HTMLElement} */ let panel;
 /** @type {HTMLElement} */ let tabs;
@@ -242,7 +242,7 @@ function code() {
   const area = h("textarea", { spellcheck: false, value: said, "aria-label": "代码", style: { height: "calc(100vh - 170px)", width: "100%" } });
   const put = (first = false) => {
     if (area.value === said) return;
-    if (!S.files.has(file)) return void toast("这一块已经拿掉了", { label: "复制", run: () => void navigator.clipboard.writeText(area.value).catch(() => undefined) });
+    if (!S.files.has(file)) return void toast("这一块已经拿掉了", { label: "复制", run: () => void copyWords(area.value) });
     // Put together with what was written into the file since this was opened.
     const mine = id ? replace(html, id, area.value) : area.value, now = textOf(file), both = merge(html, mine, now, first), made = both ?? (first ? mine : null);
     // Kept in the field until one of the two is chosen; what is written there meanwhile goes in with it.

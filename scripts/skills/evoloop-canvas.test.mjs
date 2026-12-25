@@ -47,44 +47,66 @@ test("two edits in different places are put together, in the same place they are
   assert.equal(source.merge(base, base, theirs), theirs);
 });
 
-test("whatever two do to one list at the same time, no card is lost, doubled or given another's words", () => {
+test("whatever two do to one list at the same time, nothing lands on the wrong card, though cards share their looks, a phrase and a state", () => {
   let seed = 777;
-  const any = n => (seed = seed * 48271 % 2147483647) % n;
-  const html = cards => `<div>${cards.map(card => `<section style="${card.look}"><h3>${card.name}</h3><p>${card.text}</p></section>`).join("\n")}</div>`;
-  const fresh = n => Array.from({ length: n }, (_, k) => ({ k, name: `标${k} 前，中间，后`, text: `文${k}`, look: `color: c${k}; top: 1px; left: 2px` }));
-  let whole = 0;
-  for (let round = 0; round < 4000; round++) {
-    const cards = fresh(3 + any(4)), gone = new Set(), said = new Set();
-    const work = (who, times) => {
-      const list = cards.map(card => ({ ...card }));
+  const any = n => (seed = seed * 48271 % 2147483647) % n, look = "color: #111; top: 1px; left: 2px";
+  const html = cards => `<div>${cards.map(card => `<section style="${card.look}"><h3>${card.name}</h3><p>${card.text}</p><i>${card.state}</i></section>`).join("\n")}</div>`;
+  const fresh = n => Array.from({ length: n }, (_, k) => ({ name: `第${k}步`, text: `先找到第${k}步的单子，再打款`, state: any(2) ? "未完成" : "已完成", look }));
+  const read = text => [...text.matchAll(/<section style="([^"]*)"><h3>([^<]*)<\/h3><p>([^<]*)<\/p><i>([^<]*)<\/i><\/section>/g)].map(([, look, name, text, state]) => ({ look, name, text, state }));
+  const cases = new Set(); let whole = 0;
+  for (let round = 0; round < 6000; round++) {
+    const cards = fresh(2 + any(4)), work = (who, times) => {
+      // One that takes a card away and puts a like one in its place has, as far as the text says, written it anew: not both here.
+      const list = cards.map(card => ({ ...card })), last = 4 + any(2);
       while (times--) {
-        const at = any(list.length || 1), card = list[at], what = any(7);
+        const at = any(list.length || 1), card = list[at], what = any(5) === 4 ? last : any(4);
         if (!card) continue;
-        if (what === 0) card.text += who; else if (what === 1) card.look = who === "人" ? card.look.replace("1px", "9px") : card.look.replace("2px", "8px");
-        else if (what < 4) { card.name = who === "人" ? card.name.replace("前", "前人") : card.name.replace("，后", "，机后"); if (who === "人" && card.k !== undefined) said.add(card.k); }
-        else if (what === 4) list.splice(any(list.length), 0, ...list.splice(at, 1)); else if (what === 5) { list.splice(at, 1); if (card.k !== undefined) gone.add(card.k); }
-        else list.splice(at, 0, { name: `新标${who}${times}`, text: `新文${who}${times}`, look: "color: n" });
+        if (what === 0) card.state = card.state === "未完成" ? "已完成" : "未完成"; else if (what === 1) card.look = who === "人" ? card.look.replace("1px", "9px") : card.look.replace("2px", "8px");
+        else if (what === 2) card.text = who === "人" ? card.text.replace("先找", "人找") : card.text.replace("打款", "机款");
+        else if (what === 3) list.splice(any(list.length), 0, ...list.splice(at, 1)); else if (what === 4) list.splice(at, 1);
+        else list.splice(at, 0, { name: `新${who}${times}`, text: "先找到单子，再打款", state: "未完成", look });
       }
-      return html(list);
+      return list;
     };
-    const base = html(cards), mine = work("人", 1 + any(2)), theirs = work("机", 1 + any(3));
+    const mine = work("人", 1 + any(2)), theirs = work("机", 1 + any(3)), [base, a, b] = [cards, mine, theirs].map(html);
+    if (a === b || cases.has(base + a + b)) continue;
+    cases.add(base + a + b);
     for (const first of [false, true]) {
-      const both = source.merge(base, mine, theirs, first), about = `round ${round}, ${first}\n${base}\n${mine}\n${theirs}\n${both}`;
+      const both = source.merge(base, a, b, first), about = `${first}\n${base}\n${a}\n${b}\n${both}`;
       if (both === null) continue;
       whole++;
-      const found = [...both.matchAll(/<section style="color: c(\d)[^"]*"><h3>([^<]*)<\/h3><p>([^<]*)<\/p><\/section>/g)];
-      for (const { k } of cards) if (!gone.has(k)) {
-        const own = found.filter(one => Number(one[1]) === k);
-        assert.equal(own.length, 1, about); assert.ok(own[0][2].startsWith(`标${k} `) && own[0][3].startsWith(`文${k}`), about);
-        if (said.has(k)) assert.ok(own[0][2].includes("前人"), about);
+      const found = read(both), of = (list, name) => list.filter(one => one.name === name);
+      assert.equal(found.length, both.split("<section").length - 1, about);
+      for (const was of cards) {
+        const [me] = of(mine, was.name), [it] = of(theirs, was.name), own = of(found, was.name);
+        if (!me) { assert.equal(own.length, 0, about); continue; }
+        if (!it && !own.length) { assert.deepEqual(me, was, about); continue; }
+        assert.equal(own.length, 1, about); assert.ok(own[0].text.includes(was.name), about);
+        // The person's stands; the agent's is there as well, or, only where the person's is put first, is not.
+        for (const what of ["state", "text", "look"]) {
+          if (me[what] === was[what]) assert.ok(own[0][what] === it?.[what] || first && own[0][what] === was[what], about);
+          else if (what === "state" || !it || it[what] === was[what]) assert.equal(own[0][what], me[what], about);
+          else assert.ok(own[0][what].includes(what === "text" ? "人找" : "9px"), about);
+        }
       }
     }
   }
-  assert.ok(whole > 4000, "most of it is put together");
+  assert.ok(cases.size > 5000 && whole > cases.size / 2, `${whole} of ${cases.size} put together`);
   // Different words of one text, different sides of one style: both stay.
   const base = html(fresh(3));
-  assert.equal(source.merge(base, base.replace("标1 前", "标1 人前"), base.replace("标1 前，中间，后", "标1 前，中间，机后")), base.replace("标1 前，中间，后", "标1 人前，中间，机后"));
-  assert.equal(source.merge(base, base.replace("c1; top: 1px", "c1; top: 9px"), base.replace("c1; top: 1px; left: 2px", "c1; top: 1px; left: 8px")), base.replace("c1; top: 1px; left: 2px", "c1; top: 9px; left: 8px"));
+  assert.equal(source.merge(base, base.replace("先找到第1步", "人找到第1步"), base.replace("第1步的单子，再打款", "第1步的单子，再机款")), base.replace("先找到第1步的单子，再打款", "人找到第1步的单子，再机款"));
+  assert.equal(source.merge(base, base.replace("1px", "9px"), base.replace("2px", "8px")), base.replace("1px; left: 2px", "9px; left: 8px"));
+  // One card is moved while the other's state is set: which of the two the state is for cannot be told, so it is asked.
+  const two = [["收单", "未完成"], ["打款", "未完成"]].map(([name, state]) => ({ name, text: "再打款", state, look }));
+  assert.equal(source.merge(html(two), html([two[1], two[0]]), html([two[0], { ...two[1], state: "已完成" }])), null);
+  // Moved and reworded by the agent: with the person's put first it would stand twice, or not at all. Then it is the whole board, not a guess.
+  const p = (...all) => `<div>${all.map(one => `<p>${one}</p>`).join("")}</div>`;
+  assert.equal(source.merge(p("标题", "正文", "末尾"), p("人标题", "正文", "末尾"), p("正文", "机标题", "末尾"), true), null);
+  assert.equal(source.merge(p("三天到账", "核对", "联系"), p("三天到账", "核对", "联系", "人加的"), p("核对", "联系", "三天内到账"), true), null);
+  // The agent's new one, elsewhere, stays with the person's title.
+  assert.equal(source.merge(p("标题", "正文"), p("人标题", "正文"), p("机标题", "正文", "机加的"), true), p("人标题", "正文", "机加的"));
+  // Items that are not closed: the colour of the one taken away does not go to the next.
+  assert.equal(source.merge("<ul><li>甲<li>乙</ul>", '<ul><li class="red">甲<li>乙</ul>', "<ul><li>乙</ul>"), null);
 });
 
 test("a piece is found again after someone wrote around it, and is not mistaken for another when it is gone", () => {
@@ -103,6 +125,23 @@ test("the index is made whole and keeps what it does not know", () => {
   assert.deepEqual(index.order, ["a.html", "new.html"]);
   assert.equal(trouble.length, 2);
   assert.ok(!format.overlap(index.boards["a.html"], index.boards["new.html"]), "a board nobody placed is put where nothing is");
+});
+
+test("a board is called by the number its title starts with, and no two by the same", () => {
+  const titles = ["67 · 谁来做", "3 步退款", "2.5 倍", "10:30 开会", "2 · 乙", "67 · 副本", "5、丙", "没有编号"], files = titles.map((_, i) => `b${i}.html`);
+  const index = { pages: [], order: files, boards: Object.fromEntries(files.map((file, i) => [file, { x: i * 200, y: 0, w: 100, h: 100, title: titles[i] }])), notes: {} };
+  assert.deepEqual([...format.numbers(index)], files.map((file, i) => [file, [67, 1, 3, 4, 2, 6, 5, 7][i]]), "read from left to right");
+});
+
+test("what is taken out is kept beside the canvas, and nothing of the same name is lost", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
+  const folder = await Folder.open(dir), out = name => join(folder.side, "out", name);
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("二")), "退款 2.png");
+  assert.equal(await readFile(out("退款.png"), "utf8"), "一"); assert.equal(await readFile(out("退款 2.png"), "utf8"), "二");
+  assert.deepEqual(await folder.list(), ["canvas.json"], "no part of the canvas");
+  await assert.rejects(folder.taken("../../canvas.json"), /不在了/); assert.equal(await folder.taken("退款.png"), out("退款.png"));
 });
 
 test("names and links do not lead out of the folder", async () => {
@@ -174,6 +213,24 @@ test("only this page may write: other sites and other names for this machine get
     assert.equal(await ask("GET", "/files/a.dc.html", { host: own.host }) >= 400, true, "without the word only this page has");
     assert.equal(await ask("GET", `${files}/%2e%2e/%2e%2e/etc/passwd`, { host: own.host }) >= 400, true);
     assert.equal(await ask("GET", `${files}/.canvas/comments.json`, { host: own.host }) >= 400, true);
+  } finally { await made.close(); }
+});
+
+test("what a page wrote and someone undid in the same moment is told to the page", { timeout: 20_000 }, async () => {
+  const dir = await fresh(), was = board(), heard = [];
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), was);
+  const made = await serve(new Folder(dir)), { port, origin } = new URL(made.url), stop = new AbortController();
+  try {
+    const lines = (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream());
+    const hears = (async () => { let text = ""; for await (const more of lines) { text += more; const ends = text.split("\n\n"); text = ends.pop(); for (const one of ends) if (one.startsWith("event: files")) heard.push(JSON.parse(one.slice(one.indexOf("data: ") + 6)).files); } })().catch(() => undefined);
+    const { files } = await (await fetch(`${origin}/api/state`)).json(), wrote = was.replace("</", "！</");
+    const said = await (await fetch(`${origin}/api/save`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ files: [{ path: "a.dc.html", text: wrote, base: files["a.dc.html"].hash, from: was }, { path: "b.dc.html", text: was, base: null }] }) })).json();
+    assert.equal(said.ok, true, JSON.stringify(said));
+    await writeFile(join(dir, "a.dc.html"), was); await rm(join(dir, "b.dc.html"));
+    const last = path => heard.filter(all => path in all).at(-1)?.[path];
+    for (let i = 0; i < 100 && !(last("b.dc.html") === null && last("a.dc.html")?.text === was); i++) await new Promise(done => setTimeout(done, 50));
+    assert.equal(last("b.dc.html"), null, "the board that is gone"); assert.equal(last("a.dc.html")?.text, was, "the text that is as before");
+    stop.abort(); await hears;
   } finally { await made.close(); }
 });
 

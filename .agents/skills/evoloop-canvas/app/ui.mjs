@@ -90,6 +90,17 @@ export function toast(text, act = null, ms = act ? 9000 : 3600, kind = act ? act
   return made;
 }
 export const clearToast = (/** @type {string} */ kind) => { for (const one of [...lines.children]) if (/** @type {HTMLElement} */ (one).dataset.kind === kind) one.remove(); };
+/** Words to the clipboard, under one or more types; says whether they got there. A page shown inside another program may be refused the first way. @param {string | Record<string, string>} said */
+export async function toClipboard(said) {
+  const all = typeof said === "string" ? { "text/plain": said } : said;
+  try { await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(all).map(([type, value]) => [type, new Blob([value], { type })])))]); return true; } catch { /* the other way */ }
+  let went = false;
+  const put = (/** @type {ClipboardEvent} */ event) => { event.preventDefault(); event.stopImmediatePropagation(); for (const [type, value] of Object.entries(all)) event.clipboardData?.setData(type, value); went = true; };
+  addEventListener("copy", put, true);
+  try { return document.execCommand("copy") && went; } finally { removeEventListener("copy", put, true); }
+}
+/** The same from a button: it says how that went. @param {string} said @param {string} [done] */
+export const copyWords = async (said, done = "已复制") => { if (await toClipboard(said)) toast(done); else toast(said.length < 200 ? `这里不让复制：${said}` : "这里不让复制", null, 60_000); };
 /** A choice that cannot be taken back, or a page over the page. @param {string} title @param {any[]} inside @param {{ wide?: boolean, onclose?: () => void }} [how] */
 export function dialog(title, inside, how = {}) {
   const close = () => { back.remove(); removeEventListener("keydown", keys, true); how.onclose?.(); };

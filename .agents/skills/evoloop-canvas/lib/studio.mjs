@@ -5,11 +5,11 @@ import { extname } from "node:path";
 import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
 import { CanvasError, TYPES } from "./folder.mjs";
-import { PAPER, INDEX, boardsOn, nameOf, numbers, safePath, writeIndex } from "./format.mjs";
+import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath, writeIndex } from "./format.mjs";
 import { resolve, stillPage, stillParts } from "./page.mjs";
 import { zip } from "./zip.mjs";
 
-const clean = (/** @type {string} */ name) => name.replace(/[\\/:*?"<>|\n\r]+/g, " ").trim().slice(0, 80) || "画布";
+const clean = (/** @type {string} */ name) => name.replace(/[\\/:*?"<>|\n\r]+/g, " ").trim().replace(/^((?:.){80}).*$/su, "$1").toWellFormed() || "画布";
 
 export class Studio {
   /** @param {import("./folder.mjs").Folder} folder @param {() => string} origin where the canvas is served @param {string} pass the way to what boards read */
@@ -76,15 +76,15 @@ export class Studio {
     const files = (ask.files?.length ? ask.files : boardsOn(index, ask.page)).filter(path => index.boards[path]);
     if (!files.length) throw new CanvasError("这一页没有画", "EMPTY");
     const scale = Math.min(4, Math.max(1, Number(ask.scale) || 2)), many = numbers(index);
-    files.sort((a, b) => (many.get(a) ?? 0) - (many.get(b) ?? 0));
+    const order = [...many.keys()]; files.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     if (ask.format === "zip" && !ask.files?.length) {
       const assets = (await this.folder.list()).filter(path => path !== INDEX && !now.files[path]);
       return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: writeIndex(index) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) })))]) };
     }
     if (ask.format === "png") {
       const type = ask.type === "jpeg" ? "jpeg" : "png", ending = type === "jpeg" ? "jpg" : "png";
-      const shots = await pool(files, 3, async path => ({ name: `${many.get(path)} ${clean(nameOf(index, path))}.${ending}`, body: (await this.shot(path, scale, { el: ask.el, type, clear: ask.clear })).body }));
-      return shots.length === 1 ? { ...shots[0], name: shots[0].name.replace(/^\d+ /, ""), type: `image/${type}` } : { name: `${title} 图片.zip`, type: "application/zip", body: zip(shots) };
+      const shots = await pool(files, 3, async path => ({ name: `${clean(files.length === 1 ? nameOf(index, path) : numbered(many.get(path), nameOf(index, path), " "))}.${ending}`, body: (await this.shot(path, scale, { el: ask.el, type, clear: ask.clear })).body }));
+      return shots.length === 1 ? { ...shots[0], type: `image/${type}` } : { name: `${title} 图片.zip`, type: "application/zip", body: zip(shots) };
     }
     if (ask.format === "html") return { name: `${files.length === 1 ? clean(nameOf(index, files[0])) : title}.html`, type: TYPES[".html"], body: Buffer.from(files.length === 1 ? await this.alone(files[0], now.files[files[0]].text) : await this.wall(files, index)) };
     if (ask.format === "pdf") {
@@ -165,7 +165,7 @@ export class Studio {
    */
   async wall(files, index) {
     const many = numbers(index), shots = await pool(files, 4, async path => ({ path, body: (await this.shot(path, 1, { type: "webp" })).body }));
-    const items = shots.map(({ path, body }) => `<section id="b${many.get(path)}"><h2>${many.get(path)}　${esc(nameOf(index, path))}</h2><img alt="${esc(nameOf(index, path))}" width="${index.boards[path].w}" src="data:image/webp;base64,${body.toString("base64")}"></section>`);
+    const items = shots.map(({ path, body }) => `<section id="b${many.get(path)}"><h2>${esc(numbered(many.get(path), nameOf(index, path)))}</h2><img alt="${esc(nameOf(index, path))}" width="${index.boards[path].w}" src="data:image/webp;base64,${body.toString("base64")}"></section>`);
     return `<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width">\n<title>${esc(index.title ?? "画布")}</title>\n<style>\nbody{margin:0 auto;padding:32px 24px;max-width:1280px;font-family:system-ui,"PingFang SC",sans-serif;color:#1a1d24;background:#eeeff1}\nh1{font-size:28px;margin:0 0 24px}\nh2{font-size:18px;margin:0 0 10px}\nsection{margin:0 0 40px}\nimg{display:block;max-width:100%;height:auto;background:#fff}\n@media (prefers-color-scheme: dark){body{color:#e8eaee;background:#141519}}\n</style>\n</head>\n<body>\n<h1>${esc(index.title ?? "画布")}</h1>\n${items.join("\n")}\n</body>\n</html>\n`;
   }
 }

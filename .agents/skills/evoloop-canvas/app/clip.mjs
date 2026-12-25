@@ -8,7 +8,7 @@ import { addBoard, addNote, addToBoard, askInstead, chosenLoose, spotOf, freeNam
 import { newId } from "./notes.mjs";
 import { boardAt, paper, pointerAt } from "./pointer.mjs";
 import { net } from "./net.mjs";
-import { toast } from "./ui.mjs";
+import { copyWords, toClipboard, toast } from "./ui.mjs";
 
 const MARK = "evoloop-canvas-1 ";
 /** The look of an element, kept to be put on another. @type {Record<string, string> | null} */
@@ -39,12 +39,8 @@ export async function copyNow(cut = false) {
   const said = packed();
   if (!said) return;
   kept = said;
-  await write({ "text/plain": plain(said), "text/html": `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->` });
+  if (!await toClipboard({ "text/plain": plain(said), "text/html": `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->` })) toast("这里只能贴回这张画布，带不出去");
   if (cut) removeChosen();
-}
-async function write(/** @type {Record<string, string | Blob>} */ what) {
-  try { await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(what).map(([type, value]) => [type, value instanceof Blob ? value : new Blob([value], { type })])))]); return true; }
-  catch { if (typeof what["text/plain"] === "string") try { await navigator.clipboard.writeText(what["text/plain"]); return true; } catch { /* said below */ } toast("浏览器不让写剪贴板"); return false; }
 }
 /** What was copied takes the place of the one thing chosen. */
 const keptPieces = () => { const data = kept ? JSON.parse(kept) : null; return data?.kind === "els" ? /** @type {string[]} */ (data.html) : null; };
@@ -180,27 +176,31 @@ export function pasteLook() {
 export async function copyAs(how) {
   const { board, els } = S.sel, file = board ?? [...S.sel.boards][0];
   if (!file) return;
-  if (how === "html") { const said = board && els.length ? els.map(mark => { const at = owner(board, mark); return outer(textOf(at.file), at.id); }).join("\n") : textOf(file); if (await write({ "text/plain": said })) toast("HTML 已复制"); return; }
+  if (how === "html") { const said = board && els.length ? els.map(mark => { const at = owner(board, mark); return outer(textOf(at.file), at.id); }).join("\n") : textOf(file); return copyWords(said, "HTML 已复制"); }
   if (how === "svg") {
     // A drawing that fills its board is the board's ground: with the board chosen, that one is meant.
     const el = board && els.length === 1 ? elOf(board, els[0]) : null, large = docOf(file)?.querySelector("svg"), svg = el ? el.localName === "svg" ? el : el.querySelector("svg") : large && large.getBoundingClientRect().width * large.getBoundingClientRect().height > S.index.boards[file].w * S.index.boards[file].h / 2 ? large : null;
     if (!svg) return toast(el ? "这一件不是图形，没有 SVG" : "这一块不是一张图形，没有 SVG");
     const copyOf = /** @type {Element} */ (svg.cloneNode(true)); copyOf.setAttribute("xmlns", "http://www.w3.org/2000/svg"); for (const one of [copyOf, ...copyOf.querySelectorAll("*")]) one.removeAttribute("data-cv");
-    if (await write({ "text/plain": copyOf.outerHTML })) toast("SVG 已复制");
-    return;
+    return copyWords(copyOf.outerHTML, "SVG 已复制");
   }
   await flush();
   try { await navigator.clipboard.write([new ClipboardItem({ "image/png": net.picture({ format: "png", files: [file], el: board && els.length === 1 ? els[0] : undefined, scale: 2 }).then(made => made.blob) })]); toast("图片已复制"); }
-  catch (error) { toast(`没有复制上：${/** @type {Error} */ (error).message}`); }
+  catch (error) {
+    // Refused where the page is shown inside another program: a picture has no second way there.
+    if (/** @type {Error} */ (error).name === "NotAllowedError") toast("这里不让复制图片", { label: "存成图片", run: () => void save({ format: "png", files: [file], el: board && els.length === 1 ? els[0] : undefined }) });
+    else toast(`没有复制上：${/** @type {Error} */ (error).message}`);
+  }
 }
-/** Made by the service and saved where the browser saves things. @param {any} ask */
+/** Made by the service, kept beside the canvas, and given to the browser to save: it never says whether it did, and a page shown inside another program often may not. @param {any} ask */
 export async function save(ask) {
   await flush();
   toast(ask.format === "pdf" ? "在做 PDF" : ask.format === "zip" ? "在打包" : "在画图", null, 60_000);
   try {
-    const { blob, name } = await net.picture({ page: S.page ?? S.index.pages[0]?.id, ...ask }), url = URL.createObjectURL(blob), link = document.createElement("a");
+    const { blob, name, kept } = await net.picture({ page: S.page ?? S.index.pages[0]?.id, keep: true, ...ask }), url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    toast(`存好了：${name}`);
+    if (kept) toast(`存好了：${kept}`, { label: "看它在哪", run: () => void net.where(kept).catch(error => toast(error.message, null, 60_000)) }, 15_000, "said");
+    else toast(`交给浏览器去存了：${name}。没看到文件，就在浏览器里打开 ${location.origin} 再存`, null, 20_000);
   } catch (error) { toast(`没有做出来：${/** @type {Error} */ (error).message}`); }
 }
 export { boardsOn, parse };
