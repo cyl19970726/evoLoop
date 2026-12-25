@@ -1121,6 +1121,7 @@ test("an agent's page opens its right half: what it changed and what it serves",
 
     // The lines of a step: each file of it; one outside the project only opens the changes.
     await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await page.getByRole("button", { name: /改了 6 个文件/ }).click();
     await page.getByRole("button", { name: /改了几个文件/ }).click();
     const row = page.getByRole("listitem").getByRole("button", { name: /src\/a\/index\.js/ });
     await row.click();
