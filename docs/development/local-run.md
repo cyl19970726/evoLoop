@@ -456,6 +456,29 @@ git diff --check
 
 **新工作树不再各带一份依赖。** 用 `node scripts/ops/new-worktree.mjs --path 绝对路径 --branch 名字 --seed 装好依赖的克隆`（`--seed` 默认读 `EVOLOOP_DEPS_SEED`）：seed 的 `package-lock.json` 与新工作树一致时，把它的 `node_modules` 用 APFS 写时复制克隆过来（`cp -c`，共享磁盘块，文件被改时才各占各的），否则回退 `npm ci`；不在 macOS 上、克隆失败也回退。本机实测（APFS）：普通复制 `node_modules` 约占用 960 MB，克隆约 40 MB；克隆出的工作树 `npm run build:packages` 与测试可正常运行。依赖在工作树里被 `npm install` 改过之后，被改的文件才会额外占用空间。在工作树里构建或预览工作台之前，先在这个工作树里 `npm run build:packages`；依赖用上面的脚本克隆，不要用符号链接共用 `node_modules`（包链接会指回共享检出，vite 报 `MISSING_EXPORT`）。
 
+### 看一个 PR 那一版的网页
+
+独立体验要用的是 PR 里的那一版，不是装着的那一版。`scripts/ops/try-pr.mjs` 一条命令把它开起来，看完一条命令收掉。用装好的那一版里的这条命令，不用 PR 里的：PR 不能决定自己怎么被试。
+
+```bash
+export EVOLOOP_TRY_PR_CONFIG=<仓库外的配置文件>
+node scripts/ops/try-pr.mjs up <PR 号> --head <40 位提交>
+node scripts/ops/try-pr.mjs status
+node scripts/ops/try-pr.mjs down
+```
+
+`up` 依次做：看磁盘，核 PR，比依赖，占重活位，取代码，克隆依赖，打包，起试场（`stand.ts up --own`，自己的数据库、假的引擎和假的 GitHub，不连任何实例）。做完打印网页地址、提交号和令牌文件在哪，令牌本身不打印。
+
+- **配置**（都是本机路径，不进仓库）：`github`（`owner/name`）、`repo`（一份克隆）、`seed`（装好依赖的工作树）、`workspace`（可以建东西的目录，路径要短）、`lock`（重活位那个目录，和人在外面占的是同一个）、`pgBinDir`（PostgreSQL 18 的程序目录）。
+- **不开的**，开之前就拒，什么都没建：别的仓库来的 PR；PR 现在的提交不是要看的那个；关了没合并的（合并了的可以看）；磁盘不到 10 GB；重活位被占着（退出码 75，等它放开再来，不算没过）。
+- **依赖只借不装。** 拿 PR 的锁文件逐个比 `seed` 里装着的包，对不上就不开，话分三种：这个 PR 改了依赖；PR 落后主线、主线后来改了依赖；借用的那份依赖旧了，不是 PR 的事。
+- **哪一步失败都先收干净再报错。** 要建的东西在建之前先记进 `workspace/try-pr.json`。开到一半被杀掉的，下一次 `up` 或 `down` 认得出是自己留下的，先收掉；没记过的目录、进程和别人占的位子不动，只说出来。
+- **收不掉就停在那里说清楚**：目录留着，位子也不放，`status` 写着哪里没收掉。弄好以后再 `down` 一次。
+- 开着的时候另有一个进程每 5 秒看一次：磁盘低于 7 GB，或开了两小时，自己收。上一趟为什么收的，`status` 会说；各步的输出留在 `workspace/try-pr-last.log`，里面的令牌抹掉了。
+- PR 的代码拿不到这台机器的登录：环境变量只给路径和语言，家目录是这一趟自己的。它仍是以你的用户身份在跑，所以只开自己仓库里的 PR。
+
+现在只管网页。桌面端还不能这样开。
+
 ### 每日边界核对
 
 谁能做什么只写在 Role 的文字里；11-12 一天里，一个 Session 用另一个 Session 的私有合并配置合并了 13 个 PR，改了正式私有配置，另一个 Session 以使用者身份发了输入，都是事后从原始记录里查出来的。`npm run boundary:check` 每天（随 CI/CD 的 12 小时例行任务）把这些在当天读出来，**只读，不拦截、不改任何配置**，输出写进例行报告：
