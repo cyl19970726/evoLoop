@@ -7,11 +7,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
-import { ExternalLink } from "lucide-react";
+import { Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
 import { dayOf } from "../../shared/day";
+import { goalTitle } from "../../shared/goal-map";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import { AgentPage } from "./AgentPage";
@@ -23,7 +24,8 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { newest, asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { resultsOf } from "./task/results";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
@@ -100,14 +102,16 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
   const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
   const delivery = currentDelivery(detail);
+  // What there is to show as handed in: of a closed Task, what it was closed on.
+  const handed = deliveryOf(detail);
   // The pull request of this hand-in is the one its delivery names; a linked one that it does not name is the Task's, not what was handed in.
   // Its address: as the delivery wrote it, which may be in another repository than the number alone would find; else as the service read it.
-  const written = delivery ? pullRequestUrl(delivery.artifactRef) : null;
-  const number = delivery ? pullRequestNumberOf(delivery.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
+  const written = handed ? pullRequestUrl(handed.artifactRef) : null;
+  const number = handed ? pullRequestNumberOf(handed.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
   const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
   const handedPull = number === null ? null : { number, url: written && pullRequestNumberOf(written) === number ? written : linked.find(item => item.number === number)?.url ?? null };
-  // Before anything is handed in there is only the Task's own, and the head opens that.
-  const headPull = delivery ? handedPull : linked.at(-1) ?? null;
+  // With nothing handed in of the Task as it stands there is only the Task's own, and the head opens that.
+  const headPull = handedPull ?? (delivery ? null : linked.at(-1) ?? null);
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
@@ -193,12 +197,15 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const asksUse = mayRecordUse(detail, me);
   // What did not serve stays on top of what the Task is until somebody says it served; said of an earlier delivery, that is written on it.
   const lastUse = newest(records);
-  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== newest(detail.deliveries)?.id} /> : null;
+  const latest = newest(detail.deliveries)?.id;
+  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== latest} /> : null;
+  // Said to serve, and nothing more is asked of the person: one line over what the Task is says so, and the rest is among the records.
+  const served = shown === "done" && !asksUse && lastUse?.result === "good" ? lastUse : null;
 
-  const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
+  const acceptanceCount = places.length;
 
   // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
-  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
+  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) && !served ? "use" : "spec";
   // Another delivery in the place of the one this page has shown for acceptance is said, unless the person handed it in themselves.
   const [seen, setSeen] = useState<string | null>(null);
   const [replaced, setReplaced] = useState(false);
@@ -207,15 +214,19 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
     setSeen(delivery.id);
   }
   const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
-  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
+  const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
-    ...shown !== "draft" && delivery ? [["handed", "交来的"] as [string, string]] : [],
+    ...shown !== "draft" && handed ? [["handed", "交来的"] as [string, string]] : [],
     ...worker ? [["chat", "对话"] as [string, string]] : [],
     ["records", "记录"],
   ];
   const steps = stepsOf(detail, me, name, waitingFor, standing, revisions, zone);
+  // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
+  const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
+    : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
+      : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? `等${standing.waitingOn ?? "负责的人"}写明要你验收还是给意见`
@@ -251,7 +262,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {changed && <span role="status" className="text-warning">{changed}</span>}
-        {goal && !changed && <span className="truncate">{goal.outcome}</span>}
+        {goal && !changed && <span className="truncate">{goalTitle(goal)}</span>}
         {shown === "cancelled" && <span>已经取消</span>}
         {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
         {age}
@@ -273,15 +284,23 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           ) : lead === "use" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
-              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
+              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
-            <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
-              <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
-              <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
-            </Tabs>
+            <>
+              {served && (
+                <p role="status" className="flex flex-none items-center gap-2 px-5 pt-3 font-semibold">
+                  <Check size={16} aria-hidden="true" className="text-(--role-green)" />{name(served.actorId)} {day(served.createdAt)} 说好用
+                  {served.deliveryId !== latest && <span className="text-label font-normal text-muted-foreground">上一版的</span>}
+                </p>
+              )}
+              <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
+                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} />
+                <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
+                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
+              </Tabs>
+            </>
           )}
         </section>
         {/* What is asked stands first: stacked, the column it is in goes above the other. */}
@@ -295,9 +314,9 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
-          <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
+          <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
