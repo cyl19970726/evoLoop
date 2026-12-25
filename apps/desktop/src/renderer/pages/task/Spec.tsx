@@ -1,5 +1,6 @@
 /** What the Task is and what counts as done: the same words at every time. */
 import { useMemo, type CSSProperties } from "react";
+import { leadFirst } from "./side";
 import { Markdown } from "../agent/Markdown";
 import { Check, X } from "lucide-react";
 import { acceptanceConditions, acceptanceLayout } from "@evoloop/contracts";
@@ -7,10 +8,10 @@ import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import { itemsOf, type Facts } from "./model";
 import { resultsOf, type Mark, type Results } from "./results";
 
-export function Story({ detail }: { detail: Facts }) {
+export function Story({ detail, big = false }: { detail: Facts; /** A short first paragraph is set larger, where it stands. */ big?: boolean }) {
   // The table the service writes into the body is drawn by `Acceptance`, once.
   const words = useMemo(() => stripAcceptanceBlock(detail.revision.content), [detail.revision.content]);
-  return <div className="text-body"><Markdown source={words} /></div>;
+  return <div className={`text-body ${big && leadFirst(words) ? "[&>div>p:first-child]:text-[17px] [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
 }
 
 /** What was last seen of each condition, by whoever tried it. */

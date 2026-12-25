@@ -1,0 +1,45 @@
+/** What stands beside a Task spread over the window: whose turn it is, who has to do with it, and whether its first words are set larger. */
+import type { GoalMapTask } from "../../../shared/goal-map";
+import type { TeamMember } from "../../../shared/team";
+import { askedOf } from "../today/order";
+import type { Facts } from "./model";
+
+export interface Turn { who: string; /** What the person is to do, when it is theirs and something says what. */ what: string | null; mine: boolean; /** Another Task that is waited for. */ taskId: string | null }
+
+/**
+ * One only, the first that holds. `standing` is the goal map's entry, null when the map is not read or older than the Task: then nothing is said.
+ * `asked`: a question or a decision of this Task waits for an answer.
+ */
+export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: boolean): Turn | null {
+  const { state } = detail.task;
+  if (!standing || state === "done" || state === "cancelled" || standing.closed || standing.place === "used" || standing.place === "cancelled") return null;
+  if (standing.forYou) return { who: "你", mine: true, taskId: null,
+    what: asked ? "回答问题" : detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : askedOf(detail, me, standing) };
+  const other = standing.waitingTaskId ? titleOf(standing.waitingTaskId) : undefined;
+  if (other) return { who: other, what: null, mine: false, taskId: standing.waitingTaskId };
+  return standing.waitingOn ? { who: standing.waitingOn, what: null, mine: false, taskId: null } : null;
+}
+
+const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+/** As the sidebar calls it. Null: nobody here answers to it, and an identifier is not written. */
+export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>): string | null {
+  if (id === me) return "你";
+  const member = members.find(each => each.roleId === id || each.sessionIds.includes(id));
+  if (member) return member.name;
+  // A schedule writes under an identifier of its own.
+  if (id.startsWith("schedule:")) return "日程";
+  return identifier.test(id) ? null : id.replace(/^(?:role|agent)-/, "");
+}
+
+/** Who wrote it down (by the first wording: not read, not told), who does it, who is to try it. A row without a name is left out. */
+export function peopleOf(detail: Facts, revisions: ReadonlyArray<{ actorId: string }> | null, name: (id: string) => string | null): Array<[string, string]> {
+  const rows: Array<[string, string | undefined | null]> = [["登记", revisions?.[0]?.actorId], ["做", detail.task.owner], ["来试", detail.proposal?.consumer]];
+  return rows.flatMap(([label, id]) => { const who = id ? name(id) : null; return who ? [[label, who] as [string, string]] : []; });
+}
+
+/** One short paragraph at the start is set larger, where it stands; nothing is summed up for anybody. */
+export function leadFirst(content: string): boolean {
+  const first = content.trim().split(/\n\s*\n/)[0] ?? "";
+  return first.length > 0 && first.length <= 80 && !first.includes("\n") && !/^(#|[-*+] |\d+[.)、] ?|>|```|~~~|\||!\[|<)/.test(first);
+}

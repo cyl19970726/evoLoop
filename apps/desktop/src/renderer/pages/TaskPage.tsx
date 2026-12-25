@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
-import { Check, ExternalLink } from "lucide-react";
+import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
@@ -22,6 +22,8 @@ import { useHeld } from "./today/held";
 import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
+import { Full } from "./task/Full";
+import { knownName, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
@@ -44,10 +46,12 @@ type Back = { name: string; go: () => void };
 
 export function TaskPage({ taskId, back, onOpenAgent, onOpenTask }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
   const read = useResource("task", taskId);
-  useEsc(back.go);
+  // Spread over the window: of this Task only, and not remembered.
+  const [spread, setSpread] = useState<string | null>(null), full = spread === taskId;
+  useEsc(full ? () => setSpread(null) : back.go);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
-      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} />
+      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={on => setSpread(on ? taskId : null)} />
         : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
     </div>
   );
@@ -76,7 +80,8 @@ function useNow(): number {
   return now;
 }
 
-function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
+function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void;
+  full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const { task, proposal } = detail, taskId = task.id;
   const members = useResource("team").data?.members ?? [];
@@ -250,11 +255,15 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const run: Run = send;
 
   const column = "min-h-0 flex-1 overflow-y-auto px-5 py-5";
+  const spread = <button type="button" aria-label="铺满" title="铺满" onClick={() => onFull(true)} className="window-still ml-auto flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground">
+    <ArrowUpRight size={16} aria-hidden="true" /></button>;
+  /** Back to the two columns, with the right one at what was asked for. */
+  const two = (side?: string) => { onFull(false); if (side) setChosen(side); };
   return (
     <TaskImages taskId={taskId} detail={detail}>
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
-      <PageHead key={taskId} back={back} title={task.title} long
-        actions={<>
+      <PageHead key={taskId} back={back} title={full ? goal ? goalTitle(goal) : "任务" : task.title} long
+        actions={full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button> : <>
           {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
@@ -262,12 +271,14 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {changed && <span role="status" className="text-warning">{changed}</span>}
-        {goal && !changed && <span className="truncate">{goalTitle(goal)}</span>}
+        {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
         {shown === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
+        {heldBy && !changed && !full && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
-      <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
+      <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
+      {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
+      <div className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
         : closing && delivery && <Close key={delivery.id} situation={situation} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
@@ -296,7 +307,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
                 </p>
               )}
               <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
-                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} />
+                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} end={spread} />
                 <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
                 <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
               </Tabs>
@@ -309,7 +320,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <Asks asks={asks} memberOf={sessionId => members.find(member => member.sessionIds.includes(sessionId))}
               onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} />
           </div>
-          <Bar tabs={rights} />
+          <Bar tabs={rights} end={lead !== "spec" ? spread : null} />
           <TabsContent value="before" className={column}>
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
@@ -320,15 +331,23 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
+      </div>
+      {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
+        turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title, asks.state === "asked")}
+        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
     </TaskImages>
   );
 }
 
-function Bar({ tabs }: { tabs: ReadonlyArray<readonly [string, string]> }) {
+/** `end`: what stands at the right of the row and is not one of its tabs. */
+function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, string]>; end?: ReactNode }) {
   return (
-    <TabsList className="flex h-11 w-full flex-none justify-start gap-1 rounded-none border-0 border-b border-border bg-transparent px-3 py-0 shadow-none">
-      {tabs.map(([id, words]) => <TabsTrigger key={id} value={id}
-        className="h-full rounded-none border-b-2 border-solid border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none">{words}</TabsTrigger>)}
-    </TabsList>
+    <div className="flex h-11 flex-none items-center border-b border-border pr-2">
+      <TabsList className="flex h-full min-w-0 flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
+        {tabs.map(([id, words]) => <TabsTrigger key={id} value={id}
+          className="h-full rounded-none border-b-2 border-solid border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none">{words}</TabsTrigger>)}
+      </TabsList>
+      {end}
+    </div>
   );
 }
