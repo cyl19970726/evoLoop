@@ -190,9 +190,16 @@ export interface ChildLossSenderNotice { messageId: string; sessionId: string; s
  * has not been told yet. The notice's message and operation ids are derived from the interrupted message, so a notice is posted once however
  * often this is read. A sender that is no Session (a person, a script) is never told this way.
  */
+/** SQL: a fixed UUID (version 8, RFC variant, as command schemas require) derived from `kind` and the text `expr`. */
+const derivedUuidSql = (kind: string, expr: string) => {
+  if (!/^[a-z-]+$/.test(kind)) throw new Error("kind must be plain");
+  const h = `md5('${kind}:'||${expr})`;
+  return `(substr(${h},1,8)||'-'||substr(${h},9,4)||'-8'||substr(${h},14,3)||'-8'||substr(${h},18,3)||'-'||substr(${h},21,12))::uuid`;
+};
+
 export async function listChildLossSenderNotices(db: Queryable, projectId: string): Promise<ChildLossSenderNotice[]> {
   const rows = (await db.query(`SELECT m.message_id,m.session_id,sender.session_id AS sender_session_id,a.created_at,
-      md5('child-loss-sender-message:'||m.message_id::text)::uuid AS notice_message_id,md5('child-loss-sender-operation:'||m.message_id::text)::uuid AS notice_operation_id
+      ${derivedUuidSql("child-loss-sender-message", "m.message_id::text")} AS notice_message_id,${derivedUuidSql("child-loss-sender-operation", "m.message_id::text")} AS notice_operation_id
     FROM session_recovery_decision d
     JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.cause_id AND m.state='failed'
     JOIN session_attention a ON a.project_id=d.project_id AND a.event_id=d.cause_id AND a.cause='connection_unavailable'
@@ -201,7 +208,7 @@ export async function listChildLossSenderNotices(db: Queryable, projectId: strin
     WHERE d.project_id=$1 AND d.actor_id='system:runtime-recovery' AND d.created_at > now() - interval '7 days'
       AND ${teamSessionSql("sender.project_id", "sender.session_id")}
       AND (SELECT count(*) FROM runtime_session y WHERE y.project_id=m.project_id AND y.actor_id=m.sender_actor_id AND y.state='ready') = 1
-      AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=d.project_id AND n.message_id=md5('child-loss-sender-message:'||m.message_id::text)::uuid)
+      AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=d.project_id AND n.message_id=${derivedUuidSql("child-loss-sender-message", "m.message_id::text")})
     ORDER BY d.created_at LIMIT 20`, [projectId])).rows;
   return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),
     noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), lostAt: iso(row.created_at) }));
