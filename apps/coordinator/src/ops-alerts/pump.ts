@@ -2,7 +2,7 @@ import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessi
 import type { Pool } from "pg";
 import { endedSessionQuotaAlerts, listQuotaBlockedSessions, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
   resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
-import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss } from "@evoloop/adapter-postgres/child-loss";
+import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
@@ -174,8 +174,7 @@ export class OpsAlertPump {
     for (const ended of await endedChildLossBlockAlerts(pool, projectId)) {
       const details = { ...ended.details, ...(ended.closed ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
         ...(ended.reason ? { releaseReason: ended.reason } : {}) };
-      await pool.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND kind='child_loss_block' AND state='open'",
-        [projectId, ended.alertKey, now, JSON.stringify(details)]);
+      await resolveChildLossBlockAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: now, details });
     }
     for (const block of await listChildLossBlocks(pool, projectId, RECOVERABLE_CHILD_LOSSES, holdMs, childLossUndatedHoldMs(holdMs)))
       await openChildLossBlockAlert(pool, { projectId, block, openedAt: now });

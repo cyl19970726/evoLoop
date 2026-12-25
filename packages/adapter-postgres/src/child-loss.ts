@@ -116,6 +116,12 @@ export async function openChildLossBlockAlert(db: Queryable, value: { projectId:
     [value.projectId, childLossBlockKey(block.sessionId, block.originalId), block.sessionId, value.openedAt, JSON.stringify(block)]);
 }
 
+/** Resolves an open `child_loss_block` alert and replaces its details with how the block ended. */
+export async function resolveChildLossBlockAlert(db: Queryable, value: { projectId: string; alertKey: string; resolvedAt: string; details: unknown }): Promise<void> {
+  await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND kind='child_loss_block' AND state='open'",
+    [value.projectId, value.alertKey, value.resolvedAt, JSON.stringify(value.details)]);
+}
+
 /**
  * Open `child_loss_block` alerts whose Session no longer waits on that original (its gate was resumed or the original settled and the gate is
  * not closed by it), or whose Session is closed; with the recovery decision on the original, when one is recorded.
