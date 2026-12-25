@@ -605,6 +605,8 @@ export interface PullRequestDetails extends PullRequestNow {
   title: string; body: string; base: string;
   /** Whether it can be merged with the main line as it is; null while GitHub has not worked it out. */
   mergeable: boolean | null;
+  /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
+  mergeCommit: string | null;
   files: string[];
   /** False when there are more files than `gh` names. */
   allFiles: boolean;
@@ -623,11 +625,12 @@ export async function pullRequestState(repository: string, url: string, timeoutM
 }
 export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
   const found = await askPullRequest(repository, url,
-    "state,headRefOid,mergedAt,isDraft,title,body,baseRefName,mergeable,files,changedFiles,statusCheckRollup", timeoutMs, signal);
+    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,statusCheckRollup", timeoutMs, signal);
   const text = (value: unknown) => typeof value === "string" ? value : "", list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [];
   const files = list(found.files).map(value => text((value as { path?: unknown } | null)?.path)).filter(Boolean);
   return { ...pullRequestNow(found), title: text(found.title), body: text(found.body), base: text(found.baseRefName),
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null,
+    mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
     files, allFiles: found.changedFiles === files.length, checks: list(found.statusCheckRollup).map(checkOf) };
 }
 async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
@@ -652,12 +655,15 @@ function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
  * Whether `to` is `from` and nothing but the main line merged into it, however often: then it was tried already. The rule is the
  * merge gate's (scripts/release/merge-lineage.mjs): two parents, the second one on the main line, and the tree that merging them
  * gives. What cannot be told is not taken for it: it is tried again.
+ *
+ * `merged` is the commit it was merged as: whatever else came in with it is on the main line by then too, so it is the main line before
+ * that commit that is asked about.
  */
-export async function onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string): Promise<boolean> {
+export async function onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null = null): Promise<boolean> {
   const fetch = (ref: string) => git(repository, ["fetch", "--no-tags", "origin", ref], { timeoutMs: 30_000 }).catch(() => undefined);
   const commit = (sha: string) => attempt(repository, ["rev-list", "--parents", "-n", "1", `${sha}^{commit}`]);
-  const main = `refs/remotes/origin/${defaultBranch}`, onMain = async (sha: string) => await attempt(repository, ["merge-base", "--is-ancestor", sha, main]) !== null;
-  if (![from, to].every(sha => /^[0-9a-f]{40}$/.test(sha))) return false;
+  const main = merged ? `${merged}^1` : `refs/remotes/origin/${defaultBranch}`, onMain = async (sha: string) => await attempt(repository, ["merge-base", "--is-ancestor", sha, main]) !== null;
+  if (![from, to, merged ?? to].every(sha => /^[0-9a-f]{40}$/.test(sha))) return false;
   if (await commit(to) === null) await fetch(`refs/pull/${number}/head`);
   for (let at = to, steps = 0; steps < 50; steps++) {
     if (at === from) return true;

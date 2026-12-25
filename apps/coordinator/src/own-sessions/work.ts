@@ -34,7 +34,7 @@ export interface PullRequestWorkDeps {
   say(projectId: string, sessionId: string, words: string, messageId: string, operationId: string): Promise<{ ok: boolean; reason?: string }>;
   /** True once it was told, or can never be. */
   tellLeader(projectId: string, about: string, words: string): Promise<boolean>;
-  onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string): Promise<boolean>;
+  onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null): Promise<boolean>;
   now(): string;
 }
 
@@ -104,6 +104,7 @@ const failedNames = (pr: PullRequestDetails) => {
 const sameCommit = (last: Handed, pr: PullRequestDetails, same: Seen["same"]) => last.head === pr.headRefOid || same?.only === true && same.from === last.head && same.to === pr.headRefOid;
 /** Why one that was merged was not tried through, null when it was. Which commit was merged is not known until it was asked about again. */
 const untried = (last: Handed | undefined, pr: PullRequestDetails | null, same: Seen["same"]) => last?.answer !== "right" ? "没等试完就合了。"
+  : !last.current ? "试过以后任务重开或者改过，那一次不算数了。"
   : pr?.headRefOid && !sameCommit(last, pr, same) ? "试过以后又推了新的，新的没试就合了。" : null;
 
 /**
@@ -200,14 +201,15 @@ export class PullRequestWork {
     const { record, project, pr } = look, { projectId } = record;
     let task = await this.task(projectId, record.pullRequest!);
     if (task && !task.ours || !task && pr.state !== "open") return true;
-    const [leader, author] = await Promise.all([this.leader(projectId), this.writer(projectId, project.actorId)]);
+    const [leader, author] = await Promise.all([this.standIn(projectId, await this.deps.leader(projectId), "组长"), this.standIn(projectId, project.actorId, "收话身份")]);
+    const no = typeof leader === "string" ? leader : typeof author === "string" ? author : null;
     if (!task) {
-      if (!leader || typeof leader === "string" || !author) { look.trouble = { step: "not_registered", why: typeof leader === "string" ? leader : leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。" }; return true; }
+      if (!leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "not_registered", why: no ?? (leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。") }; return true; }
       if (!await this.register(look, leader)) return true;
       task = await this.task(projectId, record.pullRequest!);
     }
     if (!task) return false;
-    if (!leader || typeof leader === "string" || !author) { look.trouble = { step: "leader", why: typeof leader === "string" ? leader : "登记任务的身份或者收话身份现在用不了。" }; return pr.state === "open"; }
+    if (!leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "leader", why: no ?? "登记任务的身份或者收话身份现在用不了。" }; return pr.state === "open"; }
     // Opened again and merged between two looks, too.
     if (pr.state !== "closed" && task.state === "cancelled" && task.reason === CLOSED_REASON) task = await this.act(look, leader, task, { type: "task.reopen", taskId: task.id, expectedVersion: task.version, reason: REOPENED_REASON });
     if (pr.state !== "open") return task ? this.over(look, leader, task) : !!look.trouble && look.told;
@@ -303,10 +305,12 @@ export class PullRequestWork {
 
   /** Whether only the main line came in since what was handed in last. */
   private async compare({ record, project, pr, seen }: Look, last: Handed | undefined): Promise<void> {
-    const to = pr.headRefOid ?? "", from = last?.head;
-    if (!from || from === to || !/^[0-9a-f]{40}$/.test(to) || seen.same?.from === from && seen.same.to === to) return;
+    const to = pr.headRefOid ?? "", from = last?.head, open = pr.state === "open";
+    // What was found while it was open is asked again once it is merged: it can have been merged while that was being found out.
+    if (!from || from === to || !/^[0-9a-f]{40}$/.test(to) || open && seen.same?.from === from && seen.same.to === to) return;
     const branch = project.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
-    seen.same = { from, to, only: !!branch && await this.deps.onlyMainAdded(record.repository!.path, branch, record.pullRequest!.number, from, to) };
+    seen.same = { from, to, only: !!branch && (open || !!pr.mergeCommit)
+      && await this.deps.onlyMainAdded(record.repository!.path, branch, record.pullRequest!.number, from, to, open ? null : pr.mergeCommit) };
   }
 
   /** The pull request is merged or closed: what is left to do before it is not looked at any more. */
@@ -388,11 +392,11 @@ export class PullRequestWork {
     return { messageId, sent: "later" };
   }
 
-  /** The Leader's identity; the words why not when it is a person's or the owner's, null when there is none. */
-  private async leader(projectId: string): Promise<Principal | string | null> {
-    const actorId = await this.deps.leader(projectId), found = actorId ? await this.writer(projectId, actorId) : null;
+  /** An identity the service does steps in the name of; the words why not when it is a person's or the owner's, null when there is none. */
+  private async standIn(projectId: string, actorId: string | null, called: string): Promise<Principal | string | null> {
+    const found = actorId ? await this.writer(projectId, actorId) : null;
     if (!found || found.identityKind !== "human" && actorId !== await this.deps.owner(projectId)) return found;
-    return "配置里的组长是真人或者项目所有者。服务不用这个身份替他登记，请配成一个智能体。";
+    return `配置里的${called}是真人或者项目所有者。服务不用这个身份替他登记、交付，请配成一个智能体。`;
   }
   private async writer(projectId: string, actorId: string): Promise<Principal | null> {
     const found = await this.deps.principal(projectId, actorId);

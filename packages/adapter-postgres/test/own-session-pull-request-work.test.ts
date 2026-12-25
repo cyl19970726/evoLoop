@@ -34,7 +34,7 @@ const projectId = randomUUID();
 const permissions = ["task", "document", "session", "management"] as const;
 const person = (actorId: string, human = false, held: readonly string[] = permissions) => ({ token: actorId.padEnd(40, "x"), actorId, projectIds: [projectId],
   permissions: [...held], identityKind: human ? "human" : "agent", decisions: true });
-const identities = [person("owner", true), person("receiver"), person("lead"), person("notices"), person("tester"), person("reader", false, [])] as unknown as AuthConfig;
+const identities = [person("owner", true), person("receiver"), person("lead"), person("notices"), person("tester"), person("reader", false, []), person("colleague", true)] as unknown as AuthConfig;
 const principalOf = (actorId: string): Principal | null => (identities as unknown as Principal[]).find(value => value.actorId === actorId) ?? null;
 const owner = { ...principalOf("owner")!, decisions: [{ projectId, permissions: [...permissions] }] } as unknown as Principal;
 
@@ -42,7 +42,7 @@ const directory = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-own-work-")))
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnv }).trim();
 const repository = join(directory, "repo");
-const configured = (acceptorActorId?: string) => ownSessionsConfigurationSchema.parse({ projects: [{ projectId, actorId: "receiver", root: join(directory, "trees"),
+const configured = (acceptorActorId?: string) => ownSessionsConfigurationSchema.parse({ projects: [{ projectId, actorId: state.receiver, root: join(directory, "trees"),
   repositories: [{ id: "app", name: "示例", path: repository, defaultBranch: "main" }], ...acceptorActorId ? { acceptorActorId } : {},
   models: [{ model: "gpt-6-sol", name: "Sol", runtime: "codex" }], maxOpen: 50 }] });
 
@@ -59,17 +59,17 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const, parts: ["pull_request" as const] } : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver" };
 const told: Array<{ about: string; words: string }> = [], said: string[] = [], ran: string[] = [];
 const onlyMain = new Set<string>();
-const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => "owner",
+const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner,
   execute: (principal, command) => { ran.push(command.type); return workflow.execute(principal, command as unknown as Command); },
   mirrors: async (_, asked) => { assert.equal(asked, "example.invalid/o/r"); return state.mirrors; }, unreachable: async () => state.unreachable,
   say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf("notices"), project, sessionId, words, messageId, operationId);
     if (answer.ok) said.push(words); return answer; },
   // As onceToLeader does.
   tellLeader: async (_, about, words) => { if (state.hears && !told.some(value => value.about === about)) told.push({ about, words }); return state.hears; },
-  onlyMainAdded: async (path, branch, number, from, to) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}`); } };
+  onlyMainAdded: async (path, branch, number, from, to, merged) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}${merged ? `@${merged}` : ""}`); } };
 
 const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
   workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, undefined, true),
@@ -112,7 +112,7 @@ const body = (extra = "") => `导出的文件名带上日期。\n\n怎么试：�
 const check = (name: string, status: string) => ({ name, status, detailsUrl: null }) as PullRequestDetails["checks"][number];
 const green = [check("unit", "success"), check("lint", "skipped")];
 const sha = () => createHash("sha1").update(randomUUID()).digest("hex");
-const pullRequest = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({ state: "open", headRefOid: sha(), mergedAt: null, isDraft: false, title: "导出的文件名带日期",
+const pullRequest = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({ state: "open", headRefOid: sha(), mergedAt: null, mergeCommit: null, isDraft: false, title: "导出的文件名带日期",
   body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, checks: green, ...over });
 
 let numbers = 100;
@@ -301,7 +301,8 @@ test("what the description lacks is asked for once; without an answer it is regi
   const silent = await opened({ body: "怎么试：打开 A；应该看到：甲\n改页面：不改\n说完了" });
   await look(silent);
   await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, silent.sessionId]);
-  await look(silent, {}, 2);
+  await look(silent); assert.equal((await task(silent.taskId)).task, null, "registered at the very look that saw the Turn over");
+  await look(silent);
   assert.deepEqual((await task(silent.taskId)).proposal!.acceptanceItems, [{ how: "打开 A", expect: "甲" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
   // Never answered at all.
   const never = await opened({ body: "改页面：不改" });
@@ -322,7 +323,7 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
     [/看不全有没有动页面/, { allFiles: false }, {}], [/有 0 个对得上/, {}, { mirrors: 0 }], [/有 2 个对得上/, {}, { mirrors: 2 }],
     [/试的人就是做的人/, {}, { acceptor: "receiver" }], [/试的人不对/, {}, { acceptor: "nobody" }], [/试的人不对/, {}, { acceptor: "owner" }], [/试的人不对/, {}, { acceptor: "reader" }],
     [/现在收不到活：没开/, {}, { unreachable: "没开" }], [/没有配组长/, {}, { leader: null }],
-    [/组长是真人或者项目所有者/, {}, { leader: "owner" }], [/动了页面文件（apps\/desktop\/src\/renderer\/words\.ts）/, { files: ["a.ts", "apps/desktop/src/renderer/words.ts"] }, {}], [/动了页面文件（logo\.svg）/, { files: ["logo.svg"] }, {}] ];
+    [/收话身份是真人或者项目所有者/, {}, { receiver: "colleague" }], [/组长是真人或者项目所有者/, {}, { leader: "owner" }], [/组长是真人或者项目所有者/, {}, { leader: "colleague" }], [/组长是真人或者项目所有者/, {}, { owner: "lead" }], [/动了页面文件（apps\/desktop\/src\/renderer\/words\.ts）/, { files: ["a.ts", "apps/desktop/src/renderer/words.ts"] }, {}], [/动了页面文件（logo\.svg）/, { files: ["logo.svg"] }, {}] ];
   const good = { ...says.get(one.number)! }, usual = { ...state };
   for (const [why, over, turned] of refusals) {
     Object.assign(state, turned);
@@ -331,6 +332,14 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
     Object.assign(state, usual);
   }
   assert.deepEqual([(await task(one.taskId)).task, ran, said, told], [null, [], [], []]);
+  // Registered already, and then the one who hands in is made a person or the owner: nothing is handed in under that name.
+  for (const turned of [{ receiver: "colleague" }, { owner: "receiver" }]) {
+    const later = await opened({ checks: [check("unit", "pending")] }); assert.equal((await look(later)).step, "checks_running");
+    Object.assign(state, turned);
+    try { const at = await look(later, { checks: green }, 3); assert.equal(at.step, "leader"); assert.match(at.why!, /收话身份是真人或者项目所有者/); assert.equal((await deliveries(later)).length, 0); }
+    finally { Object.assign(state, usual); }
+    assert.equal((await look(later)).step, "trying");
+  }
   // Its checks were seen passed often enough meanwhile.
   assert.equal((await look(one, good)).step, "trying"); assert.equal((await task(one.taskId)).task!.state, "in_progress");
 });
@@ -372,6 +381,10 @@ test("closed without being merged: the Task is cancelled before that is written,
   const back = await opened(); await look(back); await look(back, { state: "closed" }); assert.equal((await task(back.taskId)).task!.state, "cancelled"); told.length = 0;
   at = await look(back, { state: "merged", mergedAt: now() }, 1, 10 * MINUTE);
   assert.deepEqual([(await task(back.taskId)).task!.state, at.step, at.why, told.length, await recordedState(back)], ["todo", "to_install", "没等试完就合了。", 1, "merged"], "open again, and the Leader decides");
+  // So does one that had been tried through: opened again, the Task is a new one to be handed in, and nobody hands it in any more.
+  const right = await opened(); await look(right, {}, 2); await answer(right, "used"); assert.equal((await look(right)).step, "to_merge"); await look(right, { state: "closed" }); told.length = 0;
+  at = await look(right, { state: "merged", mergedAt: now() }, 1, 10 * MINUTE);
+  assert.deepEqual([(await task(right.taskId)).task!.state, at.step, at.why, told.length, await recordedState(right)], ["todo", "to_install", "试过以后任务重开或者改过，那一次不算数了。", 1, "merged"]);
   // Cancelling is refused: it is looked at until the Leader has heard of it, for afterwards nobody looks.
   const stuck = await opened(), held = workDeps.execute; await look(stuck);
   workDeps.execute = async (principal, command) => command.type === "task.cancel" ? { status: "rejected", operationId: command.operationId, code: "FORBIDDEN", message: "不许" } as CommandResult : held(principal, command);
@@ -393,9 +406,16 @@ test("merged before it was tried through: the Leader is told once, and the Task 
   // Tried, and then something else was merged than what was tried; with the main line alone taken in it is what was tried.
   for (const only of [false, true]) {
     const two = await opened(); await look(two, {}, 2); await answer(two, "used"); assert.equal((await look(two)).step, "to_merge");
-    const from = says.get(two.number)!.headRefOid!, to = sha(); if (only) onlyMain.add(`${from}>${to}`);
-    const merged = await look(two, { state: "merged", mergedAt: now(), headRefOid: to });
+    const from = says.get(two.number)!.headRefOid!, to = sha(), mergeCommit = sha(); if (only) onlyMain.add(`${from}>${to}@${mergeCommit}`);
+    const merged = await look(two, { state: "merged", mergedAt: now(), headRefOid: to, mergeCommit });
     assert.deepEqual([merged.step, merged.why, told.length], ["to_install", only ? null : "试过以后又推了新的，新的没试就合了。", only ? 0 : 1]);
+  }
+  // What was found while it was open is asked again: by then the main line can have what came in with it. Not known as which commit it was merged: not taken for tried.
+  for (const mergeCommit of [sha(), null]) {
+    const three = await opened(); await look(three, {}, 2); await answer(three, "used"); await look(three);
+    const from = says.get(three.number)!.headRefOid!, to = sha(); onlyMain.add(`${from}>${to}`);
+    assert.equal((await look(three, { headRefOid: to })).step, "to_merge");
+    assert.deepEqual([(await look(three, { state: "merged", mergedAt: now(), mergeCommit })).why, told.length], ["试过以后又推了新的，新的没试就合了。", 1]);
   }
   // The Leader cannot be told yet: it is not written that it was merged, and so it is looked at again.
   const late = await opened(); await look(late, {}, 3); state.hears = false;
