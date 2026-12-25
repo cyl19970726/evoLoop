@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { taskOpinionPrompt } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { isProjectPerson, personsWhereReadable, type AuthConfig } from "../src/auth.ts";
 import { mendAcceptance } from "../src/work-management/unsignable.ts";
 
 const isPerson = (id: string) => id === "person";
@@ -34,4 +35,12 @@ test("everything else is given as it was read", () => {
     // A Flow's own members sign, not the consumer.
     task("person", "independent_agent", { flowSteps: [{ actorId: "check", state: "waiting" }] })])
     assert.equal(mendAcceptance(item, isPerson), item);
+});
+
+test("an identity file that cannot be read makes nobody a person, says so once, and keeps nothing from being read", async () => {
+  const identities = [{ actorId: "person", projectIds: ["p"], identityKind: "human" }] as unknown as AuthConfig, said: unknown[] = [];
+  let broken = false; const personsOf = personsWhereReadable(async () => { if (broken) throw new SyntaxError("half written"); return identities; }, error => said.push(error));
+  assert.equal((await personsOf("p"))("person"), true); assert.equal((await personsOf("p"))("person"), isProjectPerson(identities, "p", "person"));
+  broken = true; assert.equal((await personsOf("p"))("person"), false); await personsOf("p"); assert.equal(said.length, 1, "not with every reading");
+  broken = false; assert.equal((await personsOf("p"))("person"), true); broken = true; await personsOf("p"); assert.equal(said.length, 2, "broken once more");
 });

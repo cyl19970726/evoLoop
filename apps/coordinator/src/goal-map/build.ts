@@ -32,6 +32,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   person: (id: string) => boolean;
 }, asOf: string): GoalMapTask {
   const task = facts.task, { phase, responsible } = task;
+  // The reader says it of itself, also where the identity file does not hold it (a Hub account).
+  const isPerson = (id: string) => lookup.person(id) || reader.human && id === reader.actorId;
   const closed = task.taskState === "done" || phase === "closed";
   const personal = task.personalHandoff !== undefined && (task.personalHandoff.reviewBy !== undefined ||
     ["assigned", "accepted"].includes(task.personalHandoff.state) && ["awaiting_assignment", "ready"].includes(phase));
@@ -39,7 +41,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
 
   // Whether what the Task waits for is this reader.
   const named = personKinds.has(responsible.kind) && responsible.id === reader.actorId;
-  const held = phase === "awaiting_acceptance" && notDue(task, lookup.person);
+  const held = phase === "awaiting_acceptance" && notDue(task, isPerson);
   let mine = named;
   if (phase === "awaiting_acceptance") {
     const judged = judgeMyDelivery(task, reader.actorId, reader.human), spoken = facts.myResult === "used" || facts.myResult === "failed";

@@ -89,6 +89,9 @@ const accepted = (acceptanceMode: string | null, change: Partial<LeaderWorkTask>
 test("an old Task that names a person where only an agent may sign waits for its owner, whoever reads it", () => {
   notDue(accepted("independent_agent"), "职责 role");
   assert.equal(read(accepted("independent_agent"), consumer).forYouTo, null);
+  // A person this machine's identity file does not hold (a Hub account) is known for one as they read it themselves.
+  const hub = { ...lookup, person: () => false }, itself = goalMapTask(accepted("independent_agent"), reader(consumer), hub, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual([itself.place, itself.waitingOn, itself.forYou], ["waiting_other", "职责 role", false]);
   // The same words naming an agent wait for that agent.
   const named = accepted("independent_agent", { responsible: { kind: "consumer", id: "check", label: "验收者 check" } as never });
   named.task.delivery!.consumer = "check";

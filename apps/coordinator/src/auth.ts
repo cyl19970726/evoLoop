@@ -28,6 +28,14 @@ export const isProjectPerson = (credentials: AuthConfig, projectId: string, acto
   credentials.some(entry => entry.actorId === actorId && entry.projectIds.includes(projectId) && entry.identityKind === "human");
 /** Reads the identity file once and answers for every member of one project. */
 export type PersonsOf = (projectId: string) => Promise<(actorId: string) => boolean>;
+/** For what is only read: a file that cannot be read makes nobody known for a person, and is told to `failed` once until it can be read again. */
+export function personsWhereReadable(identities: () => Promise<AuthConfig>, failed: (error: unknown) => void): PersonsOf {
+  let told = false;
+  return async projectId => {
+    try { const read = await identities(); told = false; return actorId => isProjectPerson(read, projectId, actorId); }
+    catch (error) { if (!told) failed(error); told = true; return () => false; }
+  };
+}
 /** The generic current-writer check: membership plus at least one object-write class. Object-specific gates follow. */
 export const isProjectWriter = (credentials: AuthConfig, projectId: string, actorId: string): boolean =>
   credentials.some(entry => {

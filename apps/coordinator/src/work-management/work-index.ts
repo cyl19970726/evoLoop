@@ -24,20 +24,21 @@ export const BLOCKED_PACKET_HINT = "这包通知读到的那一轮失败，恢�
 /** Read-only work discovery. Project and object authorization happens in the route. */
 export function createLeaderWorkIndexReader(pool: Pool, personsOf?: PersonsOf): LeaderWorkIndexReader {
   const writer = new PgLeaderWorkWriter(pool);
-  const persons = async (projectId: string) => await personsOf?.(projectId) ?? (() => false);
+  /** The reader says it of itself, also where the identity file does not hold it (a Hub account). */
+  const persons = async (projectId: string, reader: Principal) => { const known = await personsOf?.(projectId); return (id: string) => known?.(id) === true || reader.identityKind === "human" && id === reader.actorId; };
   return {
-    index: async (_principal, projectId, query) => {
+    index: async (principal, projectId, query) => {
       const page = await readLeaderWorkIndex(pool, projectId, query);
       if (query.view !== "tasks") return page;
-      const isPerson = await persons(projectId);
+      const isPerson = await persons(projectId, principal);
       return { ...page, items: page.items.map(item => item.kind === "task" ? mendAcceptance(item, isPerson) : item) };
     },
     blockedNoticePackets: async projectId => (await pool.query(
       "SELECT packet_id,session_id,item_count,ended_at FROM leader_notice_packet WHERE project_id=$1 AND state='blocked' ORDER BY created_at LIMIT 50", [projectId])).rows
       .map(row => ({ packetId: row.packet_id, sessionId: row.session_id, itemCount: row.item_count, blockedAt: row.ended_at ? new Date(row.ended_at).toISOString() : null, hint: BLOCKED_PACKET_HINT })),
-    task: async (_principal, projectId, taskId) => {
+    task: async (principal, projectId, taskId) => {
       const task = await readLeaderWorkTask(pool, projectId, taskId);
-      return task && mendAcceptance(task, await persons(projectId));
+      return task && mendAcceptance(task, await persons(projectId, principal));
     },
     changes: (_principal, projectId, limit, cursor) => readLeaderWorkChanges(pool, projectId, limit, cursor),
     setPlan: (principal, projectId, command) => writer.setTaskPlan(principal, projectId, command),
