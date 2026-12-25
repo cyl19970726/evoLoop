@@ -223,8 +223,9 @@ export class PullRequestWork {
     const record = await this.deps.uow.read(input.projectId, reader => reader.ownSessions!.get(input.id)) ?? input, seen = this.at(input);
     const head = pr.headRefOid ?? "", passed = checksOf(pr) === "passed" ? pr.checks.length : 0;
     seen.pr = pr;
-    if (passed) this.failed.delete(pullRequestTaskId(record.projectId, url));
     seen.passed = !passed ? null : seen.passed?.head === head && seen.passed.checks === passed ? { ...seen.passed, times: seen.passed.times + 1 } : { head, checks: passed, times: 1 };
+    // Passed is seen so twice, here as where it is handed in.
+    if ((seen.passed?.times ?? 0) > 1) this.failed.delete(pullRequestTaskId(record.projectId, url));
     const look: Look = { record, project, pr, seen, url, startedAt: this.clock(), trouble: null, told: true, next, unsure: false };
     let done = false;
     try { done = await this.step(look); }
@@ -358,7 +359,10 @@ export class PullRequestWork {
     // What it is to do next is said before anything else, and what it pushes counts once the Turn that heard it is over.
     if (task.approach && !task.round.length && !await this.approached(look, task, task.approach)) return false;
     if (last?.answer === "back" && !await this.sentBack(look, task, last, same)) return false;
+    const failed = this.failedOnEnd(task);
     if (pr.mergeable === false) {
+      // The Leader was told that the Session is left alone: with a conflict on top of it, too.
+      if (failed.size >= FAILED_COMMITS) return this.failsOn(look, task, failed);
       return this.untilPushed(look, task, "conflict", "和主线冲突这件事", `PR #${number} 和主线冲突了（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`,
         `PR #${number} 没有新的提交，和主线还是冲突（提交 ${short}）。把主线并进来，解决冲突，再推上来。检查会自己再跑。`, `提交 ${short} 和主线冲突。`);
     }
@@ -366,8 +370,8 @@ export class PullRequestWork {
     if (checks === "failed") {
       // Said when all of them are over, so that it hears of every one that failed at once.
       if (pr.checks.some(check => check.status === "pending")) return false;
-      const names = failedNames(pr), commits = this.failedOnEnd(task, head, names);
-      if (commits.length >= FAILED_COMMITS) return this.failsOn(look, task, commits);
+      const names = failedNames(pr);
+      if (failed.set(head, names).size >= FAILED_COMMITS) return this.failsOn(look, task, failed);
       return this.untilPushed(look, task, "checks", "检查没过这件事", `PR #${number} 的检查没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`,
         `PR #${number} 没有新的提交，检查还是没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`, `提交 ${short} 没过的检查：${names}。`);
     }
@@ -384,21 +388,22 @@ export class PullRequestWork {
   private async untilPushed(look: Look, task: TaskNow, kind: "conflict" | "checks", called: string, first: string, again: string, forLeader: string): Promise<false> {
     const what = `${look.pr.headRefOid}`;
     if (await this.heard(look, `${kind}:${what}`, first) !== "over" || await this.heard(look, `${kind}-again:${what}`, `${again}${OR_SAY_WHY}`) !== "over") return false;
-    // His new way of doing it, with nothing pushed for that either, is another thing to tell him.
-    return this.silent(look, task, `own-pr-silent:${task.approach?.id ?? task.id}:${kind}:${what}`, called, forLeader);
+    // His new way of doing it, with nothing pushed for that either, is another thing to tell him; but not before it was heard.
+    const approach = task.round.length ? null : task.approach;
+    if (approach && !await this.took(look, `approach:${approach.id}`)) { await this.heard(look, `approach:${approach.id}`, this.newWay(look, approach.words)); return false; }
+    return this.silent(look, task, `own-pr-silent:${task.approach?.id ?? task.id}:${kind}:${what}`, called, approach ? `${forLeader}上次写的新做法它听过了。` : forLeader);
   }
-  /** With this one, the commits on end whose checks failed, oldest first. */
-  private failedOnEnd(task: TaskNow, head: string, names: string): Array<[head: string, names: string]> {
+  /** The commits on end whose checks failed, oldest first, with what failed. */
+  private failedOnEnd(task: TaskNow): Map<string, string> {
     const approach = task.approach?.id ?? null;
     let since = this.failed.get(task.id);
-    if (since?.approach !== approach) this.failed.set(task.id, since = { approach, commits: new Map() });
-    since!.commits.set(head, names);
-    return [...since!.commits];
+    if (!since || since.approach !== approach) this.failed.set(task.id, since = { approach, commits: new Map() });
+    return since.commits;
   }
   /** The Session is not told of it any more. What passes, or is pushed by itself, goes on all the same. */
-  private async failsOn(look: Look, task: TaskNow, commits: Array<[head: string, names: string]>): Promise<false> {
-    look.trouble = { step: "leader", why: `连着 ${commits.length} 个提交检查都没过，要换个做法。` };
-    const first = commits.slice(0, FAILED_COMMITS);
+  private async failsOn(look: Look, task: TaskNow, commits: Map<string, string>): Promise<false> {
+    look.trouble = { step: "leader", why: `连着 ${commits.size} 个提交检查都没过，要换个做法。` };
+    const first = [...commits].slice(0, FAILED_COMMITS);
     await this.deps.tellLeader(look.record.projectId, `own-pr-checks:${task.id}:${first.at(-1)![0]}`, `任务「${look.pr.title.slice(0, 200)}」（${task.id}）连着 ${FAILED_COMMITS} 个提交检查都没过，服务不再叫会话改了，要换个做法：${look.url}\n\n${first
       .map(([head, names]) => `- 提交 ${head.slice(0, 8)}：${names}`).join("\n")}\n\n想好了用 task.reopen 退回待办，reason 就写新做法：服务把这句话原样发给会话，次数从头数。检查自己过了的，照样接着走。不做了就取消。`);
     return false;
@@ -427,13 +432,14 @@ export class PullRequestWork {
     if (heard !== "over" || await this.heard(look, `back-again:${last.id}`, `PR #${number} 上还是试过的那个提交 ${short}，没有新的改动，所以没有再试。没过的是：\n\n${last.found}\n\n${AGAIN}${OR_SAY_WHY}`) !== "over") return false;
     return this.silent(look, task, `own-pr-silent:${last.id}`, "没过的原因", last.found);
   }
+  private newWay(look: Look, words: string): string { return `组长定了，换个做法接着改 PR #${look.record.pullRequest!.number}（${look.url}）：\n\n${words}\n\n${AGAIN}`; }
   /** The Leader wrote another way of doing it: the Session is told before anything is handed in again, and once more when it pushed nothing. */
   private async approached(look: Look, task: TaskNow, approach: { id: string; words: string }): Promise<boolean> {
     const { record, pr, seen, url } = look, number = record.pullRequest!.number;
     // One that heard it and is over has done what it was going to do.
     const what = `approach:${approach.id}`, refused = seen.refusedHead === pr.headRefOid;
     const heard = !refused && isGone(record) && await this.took(look, what) ? "over"
-      : await this.heard(look, what, `组长定了，换个做法接着改 PR #${number}（${url}）：\n\n${approach.words}\n\n${AGAIN}`, refused);
+      : await this.heard(look, what, this.newWay(look, approach.words), refused);
     if (heard === "no") { look.trouble ??= { step: "fixing", why: "组长定了新做法，等会话听完再接着。" }; return false; }
     // Not known before it was handed in again and refused, so the first look after that Turn goes on.
     if (!refused) return true;
