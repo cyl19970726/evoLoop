@@ -53,5 +53,6 @@ test("a conflict solved by hand, commits written anew and what cannot be read ar
   assert.equal(await only(tried, push()), false);
   assert.equal(await only(tried, "f".repeat(40)), false);
   assert.equal(await only("--all", tried), false, "not a commit at all");
+  assert.equal(await only("main", "main"), false, "a name can stand for another commit a moment later");
   assert.equal(await onlyMainAdded(join(directory, "nothing"), "main", 7, tried, mine), false);
 });
