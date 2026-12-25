@@ -642,10 +642,10 @@ test("the Task page: what only the person can do is said there, only on what is 
     await until([current, started, served, lost]);
     await push(page, `resource:task:${other}`, { data: null, readAt: null, freshness: "failed", error: { code: "NOT_FOUND", message: "Task was not found" } });
     await until([current, started, served]);
-    // Closed: nothing will offer these again, but for saying how it served.
+    // Closed: nothing will offer any of them again. Closing words the Task anew, so what was taken of its delivery goes with the rest.
     await push(page, resource, read(detail({ deliveries: [delivery], task: { ...detail().task, state: "done", currentRevisionId: "rev2" }, revision: { ...detail().revision, id: "rev2" },
       closures: [{ id: uuid(800), deliveryId: delivery.id, actorId: "owner", createdAt: at(8), acceptanceEvidence: "看到了" }] })));
-    await until([served]);
+    await until([]);
   });
 
   await t.test("turned back to whoever gave it, a Task is not set going; let go, it can be again", async t => {
@@ -1015,7 +1015,8 @@ test("the Task page: what the person pressed there changes it without a word, wh
   });
 
   await t.test("said to serve: one line over what the Task is; the cards, the hand-in's own words and 好了 are gone, and the right half is not empty", async t => {
-    const made = scene(detail({ task: state, deliveries: [delivery, again], observations: [saw("used", "owner", { deliveryId: again.id })], completion: toUse([bad, used(701, "good", "对得上了", 9, again.id)]) }));
+    const made = scene(detail({ task: state, revision: { ...detail().revision, actorId: "owner", reason: "照着改" }, deliveries: [delivery, again],
+      observations: [saw("used", "owner", { deliveryId: again.id })], completion: toUse([bad, used(701, "good", "对得上了", 9, again.id)]) }));
     made.resources!["resource:goalMap"] = map("used", false);
     const { page } = await open(t, dist, made);
     await toTask(page);
