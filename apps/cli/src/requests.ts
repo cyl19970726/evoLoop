@@ -358,7 +358,8 @@ export function prepareRequest(name: string, projectIdInput: string, bodyInput: 
     try {
       const artifact = parseArtifactReference(parsed.deliveryIntent.artifactRef,
         parsed.deliveryIntent.artifactRevision, projectId);
-      savedBody = { ...parsed, deliveryIntent: { ...parsed.deliveryIntent, artifactRef: artifact.artifactRef } };
+      const parts = parsed.deliveryIntent.parts?.map(part => ({ ...part, artifactRef: parseArtifactReference(part.artifactRef, part.artifactRevision, projectId).artifactRef }));
+      savedBody = { ...parsed, deliveryIntent: { ...parsed.deliveryIntent, artifactRef: artifact.artifactRef, ...(parts && { parts }) } };
     } catch (error) {
       if (error instanceof ArtifactReferenceError) throw new RequestInputError(`${error.code}: ${error.message}`);
       throw error;

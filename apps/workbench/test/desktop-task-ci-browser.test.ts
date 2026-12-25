@@ -1050,8 +1050,10 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await left.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
     assert.doesNotMatch(await left.getByRole("status").filter({ hasText: "说好用" }).innerText(), /3\/5/);
     // The line takes no height of its own: the two rows of tabs stand level.
-    const top = async (region: any) => (await region.getByRole("tablist").first().boundingBox())!.y;
-    assert.equal(await top(left), (await page.getByRole("tab", { name: "记录" }).boundingBox())!.y);
+    // Both in one look: the page rises a few pixels as it comes in, and two looks can find it in two places.
+    const [leftTop, rightTop] = await page.evaluate(() => [document.querySelector('section[aria-label="说明和验收"] [role="tablist"]')!,
+      [...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === "记录")!].map(row => row.getBoundingClientRect().y));
+    assert.equal(leftTop, rightTop);
     assert.equal(await left.getByRole("group").filter({ hasText: "用" }).count(), 0);
     assert.equal(await left.getByRole("region", { name: "你交过的" }).count(), 0);
     assert.equal(await page.getByText("好了", { exact: true }).count(), 0);

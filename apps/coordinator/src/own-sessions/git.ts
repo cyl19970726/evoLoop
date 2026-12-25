@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
+import { NO_INDEX } from "../scene/git.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -179,7 +180,7 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     const tree = (await git(cwd, ["write-tree"], { env })).trim();
     const head = await line(cwd, ["rev-parse", "HEAD"]);
     let files = bare.length, added = 0, removed = 0;
-    for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree])).split("\0")) {
+    for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree], { env: NO_INDEX })).split("\0")) {
       const [plus, minus, path] = row.split("\t");
       if (path === undefined) continue;
       files++; added += Number(plus) || 0; removed += Number(minus) || 0;
@@ -280,7 +281,7 @@ export async function workingState(cwd: string): Promise<WorkingState> {
 
 /** The files that differ between two trees `workingState` wrote. */
 export async function changedBetween(cwd: string, from: string, to: string): Promise<string[]> {
-  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to], { env: NO_INDEX })).split("\0").filter(Boolean);
 }
 
 /** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */

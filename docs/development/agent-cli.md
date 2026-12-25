@@ -359,6 +359,8 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 **被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。那条观察只是没核到时同样拒绝，但写明产物还在等验收、没有被退回，由验收者对同一份交付重新登记。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
 
+**要交几样的任务（`DELIVERY_PARTS_MISSING`）。** 任务的约定里有 `parts` 时，任务输入里会写“要交的几样”。一样当主件，有 PR 的，PR 当主件；别的写进 `ordinary.submit` 的 `deliveryIntent.parts` 或 `delivery.record` 的 `parts`，`name` 照抄任务上的名字。少一样交不上，拒绝里写着缺哪一样和要填的那一行。受管 worker 的 `worker.submit` 带不了 `parts`，要交两样以上的任务用普通 Run。每一种怎么算交了，见[一件任务交几样](../architecture/contracts.md#一件任务交几样)。
+
 **签了 `used` 却关不掉时怎样走下去。** `task.close` 只认当前任务修订上最新的、技术结果为 `passed`、约定验收者最新结论为 `used` 的交付。两种拒绝各有走法，错误信息里也写着：
 
 - `STALE_DELIVERY`：`used` 签在旧修订的交付上（例如退回后返工没有产出新交付）。作者用 `delivery.record` 在当前修订重新登记，可以不开新 Run；验收者在新交付上登记 `used`，再关闭。同一产物因曾被退回而报 `RESUBMIT_REJECTED_ARTIFACT` 时，作者改产物，或需求把验收条件写清，形成新修订后再交。

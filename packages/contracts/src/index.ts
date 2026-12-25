@@ -40,6 +40,7 @@ export type { ContextPressureState, ContextBudgetConfig, ContextObservation, Con
 export * from "./stage-projection.js";
 import { acceptancePurposes } from "./task-opinion.js";
 import { capabilityNeedsSchema } from "./capabilities.js";
+import { taskPartsSchema } from "./task-parts.js";
 import { acceptanceItemsSchema, liveUseCommands, liveUsePlanSchema, notPassSchema, taskSizeSchema } from "./live-use.js";
 export { type AcceptancePurpose, taskOpinionPrompt, taskOpinionReason, taskOpinionHandoff, type TaskReaderState } from "./task-opinion.js";
 export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, ConditionResult, ConditionReview, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
@@ -84,7 +85,7 @@ export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: id
 const taskFields = { title, content: z.string().min(1).max(65536), acceptance: text.optional(), taskSize: taskSizeSchema.optional(), completionBoundary, owner: text,
   kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"),
   method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(),
-  documentIds: z.array(idSchema).max(20).optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional() };
+  documentIds: z.array(idSchema).max(20).optional(), parts: taskPartsSchema.optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional() };
 // Only the implemented command surface is exported; a missing integration is not a no-op command.
 export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("project.create"), title }),

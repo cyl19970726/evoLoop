@@ -214,6 +214,25 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["queue"]);
   });
 
+  await t.test("what words do while it is busy, chosen by the box: Enter at once sends them so", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()], { session: "working" }), resources: own });
+    await enter(page, "核对口径");
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("顺便看看登出");
+    await page.getByRole("button", { name: "忙的时候：排在后面" }).click();
+    await page.getByRole("menuitem", { name: "马上告诉它" }).click();
+    // The menu hands the focus on a moment after it has shut. The box itself is not touched.
+    await page.waitForFunction(() => document.activeElement !== document.body);
+    await page.keyboard.press("Enter");
+    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["interject"]);
+    await box.fill("再看看登录");
+    await page.getByRole("button", { name: "忙的时候：马上告诉它" }).press("Enter");
+    await page.getByRole("menuitem", { name: "排在后面" }).press("Enter");
+    await page.waitForFunction(() => document.activeElement !== document.body);
+    await page.keyboard.press("Enter");
+    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["interject", "queue"]);
+  });
+
   await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {
     const begun = [session(5, "核对口径", { firstMessage: { messageId: uuid(900), text: "把登录页的提示改清楚" } })];
     const { page } = await open(t, dist, { chat: chatOf([], []), resources: { ...own, "resource:ownSessions": read(begun) } });
@@ -301,6 +320,52 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "模型：另一个模型" }).waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: "怎么开：接着已有的分支改" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("textbox", { name: "第一句话" }).inputValue(), "");
+  });
+
+  await t.test("a model chosen in its menu, then Enter at once: the words go", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("textbox", { name: "第一句话" }).fill("金额换行了，修一下");
+    await page.getByRole("button", { name: "模型：示例模型" }).click();
+    await page.getByRole("menuitem", { name: "另一个模型" }).click();
+    // The menu hands the focus on a moment after it has shut. The box itself is not touched.
+    await page.waitForFunction(() => document.activeElement !== document.body);
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create"))[0].create.model, "n");
+  });
+
+  await t.test("whatever is chosen in its menus the writing goes on where it was; a menu shut with nothing chosen gives the focus back to its button", async t => {
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await box.fill("金额换行了，修一下");
+    for (const key of ["Home", "ArrowRight", "ArrowRight"]) await box.press(key);
+    /** What has the focus once the menu is gone and has handed it on, and where the cursor is in it. */
+    const at = async () => {
+      await page.waitForFunction(() => !document.querySelector("[role=menu]") && document.activeElement !== document.body, undefined, { timeout: 5_000 });
+      return page.evaluate(() => [document.activeElement!.getAttribute("aria-label"), (document.activeElement as HTMLTextAreaElement).selectionStart ?? null]);
+    };
+    const menu = (name: RegExp) => page.getByRole("button", { name }), item = (name: string | RegExp) => page.getByRole("menuitem", { name });
+    // By the pointer.
+    await menu(/^仓库：/).click(); await item("示例仓库").click();
+    assert.deepEqual(await at(), ["第一句话", 2]);
+    await menu(/^怎么开：/).click(); await item("只看代码，不改").click();
+    assert.deepEqual(await at(), ["第一句话", 2]);
+    // By the keys.
+    await menu(/^怎么开：/).press("Enter"); await item(/接着已有的分支改/).press("Enter"); await item(/fix\/a/).press("Enter");
+    assert.deepEqual(await at(), ["第一句话", 2]);
+    await menu(/^模型：/).press("Enter"); await item("另一个模型").press("Enter");
+    assert.deepEqual(await at(), ["第一句话", 2]);
+    // Shut with nothing chosen.
+    for (const name of [/^仓库：/, /^怎么开：/, /^模型：/]) {
+      await menu(name).click();
+      await page.getByRole("menu").waitFor({ timeout: 5_000 });
+      await page.keyboard.press("Escape");
+      assert.match((await at())[0] as string, name);
+    }
   });
 
   await t.test("with no answer the words stay, and sent again they go under the same numbers", async t => {
