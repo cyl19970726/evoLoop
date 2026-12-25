@@ -261,7 +261,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const personal = detail.personalHandoff;
   const given = personal && task.state !== "done" && task.state !== "cancelled" ? givenWords(personal, me, name) : null;
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
-  const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me) === "关闭";
+  const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me, standing) === "关闭";
   const passed = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
   const situation = useMemo(() => situationOf(detail), [detail]);

@@ -45,6 +45,16 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.equal(turn(facts({ completion: { liveUse: { plan: { by: "me" } } } }), on({ place: "handed_over", forYou: false, waitingOn: "我自己" })), null);
 });
 
+test("whose turn it is says what the map says it waits for me to do; where an opinion is asked it is still that", () => {
+  const what = (detail: never, forYouTo: "accept" | "use" | null) => whoseTurn(detail, "me", on({ forYouTo }), titles, null)!.what;
+  // Nothing in the record shows a delivery, and the map says it is to be accepted.
+  const bare = facts({ deliveries: [] });
+  assert.equal(what(bare, "accept"), "验收");
+  assert.equal(what(bare, "use"), "去用一次");
+  assert.equal(what(facts({ deliveries: [], proposal: { acceptancePurpose: "opinion", consumer: "role-tester" } }), "accept"), "给意见");
+  assert.equal(what(facts(), null), "验收");
+});
+
 const id = "0b7e6c1a-1111-4222-8333-944444444444";
 const members = [{ name: "开发甲", roleId: "role-dev", sessionIds: ["s1"] }] as never;
 
