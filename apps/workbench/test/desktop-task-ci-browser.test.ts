@@ -1024,6 +1024,9 @@ test("the Task page: what the person pressed there changes it without a word, wh
     const left = page.getByRole("region", { name: "说明和验收" });
     await left.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
     assert.doesNotMatch(await left.getByRole("status").filter({ hasText: "说好用" }).innerText(), /3\/5/);
+    // The line takes no height of its own: the two rows of tabs stand level.
+    const top = async (region: any) => (await region.getByRole("tablist").first().boundingBox())!.y;
+    assert.equal(await top(left), (await page.getByRole("tab", { name: "记录" }).boundingBox())!.y);
     assert.equal(await left.getByRole("group").filter({ hasText: "用" }).count(), 0);
     assert.equal(await left.getByRole("region", { name: "你交过的" }).count(), 0);
     assert.equal(await page.getByText("好了", { exact: true }).count(), 0);
@@ -1128,6 +1131,8 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     assert.deepEqual(await marks(found), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "untried"]]);
     await found.getByText("第 3 次才对", { exact: false }).waitFor({ timeout: 5_000 });
     await found.getByText("还没换上", { exact: false }).waitFor({ timeout: 5_000 });
+    // What was not tried was not seen either: it is not headed as though it had been.
+    assert.deepEqual(await found.getByRole("row").evaluateAll((rows: Element[]) => rows.slice(1).map(row => row.querySelector('[role="cell"].col-span-full span')?.textContent ?? null)), [null, "实际看到", "没试成"]);
     // Not a word of what stands around the conditions is lost.
     const region = page.getByRole("region", { name: "说明和验收" });
     await region.getByText("由没参与改的人来试。").waitFor({ timeout: 5_000 });
