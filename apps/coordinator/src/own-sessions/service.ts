@@ -8,7 +8,7 @@ import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type
   type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { SceneCheck, SceneRunning, SceneService } from "@evoloop/contracts/scene";
+import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
 import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
@@ -17,6 +17,7 @@ import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
  * The owner's own Sessions (docs/architecture/own-sessions.md). Every request is written down first; making the worktree,
@@ -34,7 +35,7 @@ export interface OwnSessionHooks {
   latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
   /** What the Session's commands left running in its worktree; throws while that cannot be told. */
-  leftRunning?(projectId: string, sessionId: string): Promise<SceneRunning[]>;
+  leftRunning?(projectId: string, sessionId: string): Promise<LeftRunning[]>;
   /** Told of a new worktree; never awaited. */
   warm?(worktree: string): Promise<void>;
   /** The worktree is gone: what was kept about it can go. */
@@ -476,12 +477,12 @@ export class OwnSessionService {
       if (left && !left.length) return stopped;
       if (Date.now() - since > COMMAND_STOP_MS || this.halt.signal.aborted)
         fail("STILL_RUNNING", left
-          ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}。这次什么都没办，会话还在。`
-          : "没看清它开的命令停没停，这次什么都没办，过一会儿再点。");
-      for (const one of left ?? []) {
+          ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}。会话没有结束，改动都还在。`
+          : "没看清它开的命令停没停，会话没有结束，改动都还在；过一会儿再点。");
+      if (left) {
         stopped = true;
-        // Listed a moment ago; one that does not leave when asked is ended.
-        try { process.kill(one.pid, Date.now() - since > COMMAND_STOP_MS / 2 ? "SIGKILL" : "SIGTERM"); } catch { /* gone */ }
+        // What could not be told halfway is looked at again.
+        await stopCommands(left, COMMAND_STOP_MS / 2).catch(() => {});
       }
       await delay(200);
     }

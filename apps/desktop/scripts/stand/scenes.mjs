@@ -17,6 +17,7 @@ export const SCENES = {
   "开服务": "开一个开发服务（网页和 WebSocket），一直开着",
   "停服务": "停掉这个工作树里开过的服务和长命令",
   "跑长命令": "一条不会自己结束的命令，每秒往工作树里写一行。中途按停住：这一轮结束了，命令还在跑",
+  "跑脚本": "照试场里 command.sh 写的跑一段 shell。中途按停住：这一轮结束了，整条命令还在跑",
   "慢慢改": "一个一个改二十个文件，两秒一个，好让你中途停住、断网、停服务",
   "改坏了": "改出一处语法错误，测试不过，这一轮以出错结束",
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
@@ -138,11 +139,12 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     }
     return done(count ? `停掉了 ${count} 个。` : "这个工作树里没有开着的服务或长命令。");
   }
-  if (name === "跑长命令") {
+  if (name === "跑长命令" || name === "跑脚本") {
     // As a real engine can: interrupted, the Turn ends and the command does not. It ends by itself when the working tree is gone.
     const program = "const fs = require('fs'), home = process.cwd(); setInterval(() => { if (!fs.existsSync(home)) process.exit(0); fs.appendFileSync('后台命令.log', new Date().toISOString() + '\\n'); console.log('还在跑'); }, 1000)";
     const log = join(root, "codex", `long-${randomUUID()}.log`), out = openSync(log, "a");
-    const child = spawn(process.execPath, ["-e", program], { cwd: thread.cwd, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
+    const [command, args] = name === "跑脚本" ? ["/bin/bash", ["-c", readFileSync(join(root, "command.sh"), "utf8")]] : [process.execPath, ["-e", program]];
+    const child = spawn(command, args, { cwd: thread.cwd, detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
     child.unref(); closeSync(out);
     writeDown(root, child.pid, "长命令");
     const id = `run-${randomUUID()}`, value = { type: "commandExecution", id, command: "npm run watch", cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };

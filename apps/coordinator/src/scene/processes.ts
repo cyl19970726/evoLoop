@@ -134,6 +134,47 @@ async function helpers(engines: Map<number, number>, parentOf: (pid: number) => 
   for (const [one, engine] of engines) { const reads = ends.get(one)?.get("0"), writes = ends.get(one)?.get("1"); if (reads && writes && held.get(engine)!.has(reads.other) && held.get(engine)!.has(writes.other)) out.add(one); }
   return out;
 }
+/** A command left running: what is said of it, and all its processes, each after the one that started it. The processes are not for a page. */
+export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }> }
+/** The start of one process told twice differs by less than this. */
+const SAME_START_MS = 500;
+/** How long a process with others under it gets to leave when asked. It is waited for by nothing: what is under it is held. */
+const OUTER_MS = 500;
+/**
+ * Stops these commands as a whole. Everything of them is held still first, so that no shell takes its next step when another of its
+ * processes ends, whether or not it ignores or traps what it is asked with. Then from the outside in each is asked to end and, when
+ * it stays, ended; the innermost, which do the work, have until `graceMs` is over. A process is signalled only while it is still the
+ * one that was listed (same start).
+ */
+export async function stopCommands(commands: LeftRunning[], graceMs: number): Promise<void> {
+  type One = LeftRunning["group"][number];
+  const held = new Map<number, One>(), parents = new Map<number, number>();
+  const send = (pid: number, signal: NodeJS.Signals) => { try { process.kill(pid, signal); } catch { /* gone */ } };
+  const same = (what: Known | undefined, one: One) => !!what && !what.zombie && Math.abs(Date.parse(what.since) - Date.parse(one.since)) < SAME_START_MS;
+  const remaining = async (list: One[]) => { const now = await listProcesses(list.map(one => one.pid)); return list.filter(one => same(now.get(one.pid), one)); };
+  const end = async (list: One[], until: number) => {
+    let left = await remaining(list);
+    for (const one of left) { send(one.pid, "SIGTERM"); send(one.pid, "SIGCONT"); }
+    while ((left = await remaining(left)).length && Date.now() < until) await new Promise(done => setTimeout(done, 40));
+    for (const one of left) send(one.pid, "SIGKILL");
+  };
+  try {
+    // What was forked while they were being held is found under what is held by then, and held as well.
+    for (let found = commands.flatMap(command => command.group), round = 0; found.length && round < 20; round++) {
+      const before = await listProcesses("all");
+      for (const one of found) if (one.pid > 1 && one.pid !== process.pid && same(before.get(one.pid), one)) { send(one.pid, "SIGSTOP"); held.set(one.pid, one); }
+      const after = await listProcesses("all");
+      for (const [pid, what] of after) parents.set(pid, what.ppid);
+      found = [...after].filter(([pid, what]) => held.has(what.ppid) && !held.has(pid) && !what.zombie && pid !== process.pid).map(([pid, what]) => ({ pid, since: what.since }));
+    }
+    const deadline = Date.now() + graceMs, over = new Set([...held.keys()].map(pid => parents.get(pid)!));
+    for (const one of held.values()) if (over.has(one.pid)) await end([one], Math.min(deadline, Date.now() + OUTER_MS));
+    await end([...held.values()].filter(one => !over.has(one.pid)), Math.max(deadline, Date.now() + OUTER_MS));
+  } finally {
+    // Nothing is ever left held, also when what runs could not be told halfway.
+    for (const pid of held.keys()) send(pid, "SIGCONT");
+  }
+}
 /**
  * What the agent's commands left running in the working tree: they may go on writing after its Turn has ended, also when it was stopped. A process is one of
  * them when it began while a tool of the agent's ran, belongs to the engine or lost its parent, and it or something it started is at work in here. So the
@@ -141,7 +182,7 @@ async function helpers(engines: Map<number, number>, parentOf: (pid: number) => 
  * while a tool ran: then the system is its parent, as it is of a command that lost its own, and only what it is tells them apart.
  * Throws when this cannot be told: a list that is not whole, or a process of which nothing says where it is at work.
  */
-export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number }): Promise<SceneRunning[]> {
+export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number }): Promise<LeftRunning[]> {
   const root = await realpath(worktree).catch(() => null);
   if (!root) return [];
   const all = await listProcesses("all"), self = options.servicePid ?? process.pid, terminals = new Set(options.terminalPids ?? []), children = new Map<number, number[]>();
@@ -186,12 +227,13 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
     const again = await whereabouts(still); for (const [pid, cwd] of again) if (pid !== process.pid) where.set(pid, cwd);
     missing = still.filter(pid => !again.has(pid)); if (missing.length) await new Promise(done => setTimeout(done, 40));
   }
-  const out: SceneRunning[] = [], services = await listServices(worktree, { ...options, terminalPids: [...terminals] }) ?? [];
+  const out: LeftRunning[] = [], services = await listServices(worktree, { ...options, terminalPids: [...terminals] }) ?? [];
   for (const group of groups) {
     const here: number[] = []; for (const pid of group) { const cwd = where.get(pid); if (cwd && await belongs(cwd, root)) here.push(pid); }
     // The one that does the work, not the shells around it.
     const pid = here.find(one => !(children.get(one) ?? []).some(child => here.includes(child)));
-    if (pid !== undefined) out.push({ pid, name: nameOf(all.get(pid)!.args), since: all.get(pid)!.since, port: services.find(service => group.includes(service.pid))?.port ?? null });
+    if (pid !== undefined) out.push({ pid, name: nameOf(all.get(pid)!.args), since: all.get(pid)!.since, port: services.find(service => group.includes(service.pid))?.port ?? null,
+      group: group.flatMap(one => { const what = all.get(one)!; return what.zombie ? [] : [{ pid: one, since: what.since }]; }) });
   }
   return out.sort((a, b) => a.pid - b.pid);
 }
