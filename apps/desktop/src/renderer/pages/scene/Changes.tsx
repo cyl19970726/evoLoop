@@ -176,7 +176,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const [sent, askedForPr] = useAskedForPr(props.sessionId, props.own?.activity === "working");
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const pr = own ? prButton(own, sent, pressedPr(props.sessionId)) : null;
-  const canCommit = !!own && offersPr(own, sent, !!pr?.again);
+  const canCommit = !!own && offersPr(own, sent || pressedPr(own.id) !== undefined, !!pr?.again);
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;

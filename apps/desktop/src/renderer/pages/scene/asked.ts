@@ -21,11 +21,11 @@ export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "vers
 }
 
 /**
- * Whether the files tab offers it: with something to commit; while it was asked for, so that the button does not vanish under the press; or to
- * ask again for one that was not made.
+ * Whether the files tab offers it: with something to commit; once it was asked for here, so that the button does not vanish while nothing says
+ * yet what became of it; or to ask again for one that was not made.
  */
-export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, sent: boolean, again: boolean): boolean =>
-  !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || sent || again);
+export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, pressed: boolean, again: boolean): boolean =>
+  !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || pressed || again);
 
 export const pressedPr = (sessionId: string): number | undefined => pressedAt.get(sessionId);
 

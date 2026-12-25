@@ -30,6 +30,9 @@ export function tasksUnread(read: { data: GoalMap | null; freshness: string; err
 }
 
 export type Asked = "验收" | "关闭" | "接手" | "核对" | `到${string}用一次`;
+/** A place as a small row has room for it: its Task's page says it whole. */
+const short = (where: string): string => { const all = [...where]; return all.length > 8 ? `${all.slice(0, 8).join("")}…` : where; };
+
 /**
  * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for; of one
  * handed over that is for them now it says it is real use. Null: the record does not show it, and then no word is put there.
@@ -37,7 +40,7 @@ export type Asked = "验收" | "关闭" | "接手" | "核对" | `到${string}用
 export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff" | "completion">, me: string,
   standing: Pick<GoalMapTask, "place" | "forYou"> | null = null): Asked | null {
   const plan = detail.completion?.liveUse?.plan;
-  if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? `到${plan.where}用一次` : null;
+  if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? `到${short(plan.where)}用一次` : null;
   const delivery = detail.deliveries?.at(-1);
   if (delivery && delivery.taskRevisionId === detail.revision.id) {
     const seen = (detail.observations ?? []).filter(item => item.deliveryId === delivery.id && item.observer === detail.proposal?.consumer)

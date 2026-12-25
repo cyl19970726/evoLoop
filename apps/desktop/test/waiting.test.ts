@@ -272,8 +272,9 @@ test("a service whose clock is behind is asked again in a while for a day it has
   const app = client(t, tempDir(t), testCipher, quiet()), seen = seeApp(app), spaceId = await signedIn(app, from);
   await seen.until(item => item.waiting[spaceId] === all);
   const first = maps(from, projectId);
-  await pause(700);
+  await pause(1200);
   const more = maps(from, projectId) - first;
-  assert.ok(more >= 2 && more <= 6, `asked ${more} more times`);
+  // After 150, 300 and 600 more, not every 150.
+  assert.ok(more >= 2 && more <= 4, `asked ${more} more times`);
   assert.equal(seen.last!.waiting[spaceId], all, "and the number stays meanwhile");
 });

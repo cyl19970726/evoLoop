@@ -18,7 +18,7 @@ test("a pull request that was asked for and not made can be asked again at once"
   assert.equal(prButton({ ...own(failed), pullRequest: { number: 1, url: "u", state: "open" } }, false, undefined).again, false);
 });
 
-test("the files tab keeps the button while it was asked for, though the problem is cleared and nothing is left to commit", () => {
+test("the files tab keeps the button once it was asked for, though the problem is cleared and nothing is left to commit", () => {
   const session = (files: number, mode = "branch_new") => ({ mode, pullRequest: null, changes: { files, added: 0, removed: 0 } }) as never;
   assert.equal(offersPr(session(0), false, false), false);
   assert.equal(offersPr(session(2), false, false), true);

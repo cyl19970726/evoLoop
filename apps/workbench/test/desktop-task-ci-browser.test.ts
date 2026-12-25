@@ -106,16 +106,18 @@ test("the Task page: what is asked is answered there, and words half typed stay"
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page } = await open(t, dist, scene(used));
     await toTask(page);
-    const box = page.getByRole("textbox", { name: "用的时候看到了什么" });
+    const bad = page.getByRole("button", { name: "不好用" }), box = page.getByRole("textbox", { name: "哪里不对" });
+    await bad.click();
     await box.fill("第三列还是英文");
     await page.evaluate("window.slow = true");
     await stood(page);
-    await page.getByRole("button", { name: "不好用" }).click();
+    await page.getByRole("button", { name: "让它接着改" }).click();
     await toToday(page);
     await toTask(page);
     await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "版本变了" }, currentVersion: null }));
     await page.locator("main form [role=alert]").waitFor({ timeout: 5_000 });
     assert.equal(await box.inputValue(), "第三列还是英文");
+    assert.equal(await bad.getAttribute("aria-pressed"), "true");
   });
 
   await t.test("a question is not answered from a reading that could not be had again", async t => {
@@ -318,19 +320,41 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.deepEqual((await sent("external.open")).map(input => input.url), [address]);
   });
 
-  await t.test("used with nothing written: the buttons take the press and show which box is wanted", async t => {
+  await t.test("real use: what did not serve is asked for and never recorded as what served; what served is recorded as pressed", async t => {
     const done = detail({ task: { id: taskId, title, state: "in_progress", owner: uuid(100), content: "做好了", currentRevisionId: "rev", version: 4 },
       deliveries: [{ id: "d1", projectId: uuid(1), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(6), technicalResult: "passed", technicalEvidence: "跑过了", artifactRef: "repo:docs/export.md", artifactRevision: "1" }],
       completion: { boundary: "used", met: false, handedOver: { deliveryId: "d1", handedOverAt: at(7) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(done));
     await toTask(page);
-    const main = page.locator("main"), box = main.getByRole("textbox", { name: "用的时候看到了什么" });
-    await main.getByRole("button", { name: "好用", exact: true }).click();
+    const main = page.locator("main"), box = main.getByRole("textbox", { name: "哪里不对" }), bad = main.getByRole("button", { name: "不好用" }),
+      good = main.getByRole("button", { name: "好用", exact: true }), go = main.getByRole("button", { name: "让它接着改" });
+    await bad.click();
     assert.equal(await box.evaluate((element: HTMLElement) => element === element.ownerDocument.activeElement), true);
+    await stood(page);
+    await go.click();
+    await main.getByText("写一句哪里不对，再按").waitFor({ timeout: 5_000 });
     assert.equal(await box.getAttribute("aria-invalid"), "true");
-    await box.fill("对得上");
+    await box.fill("第三列还是英文");
     assert.equal(await box.getAttribute("aria-invalid"), "false");
+    // Left and come back to, it is still a complaint, and 好用 does not take it for what was seen.
+    await toToday(page);
+    await toTask(page);
+    assert.equal(await box.inputValue(), "第三列还是英文");
+    assert.equal(await bad.getAttribute("aria-pressed"), "true");
+    await stood(page);
+    await good.click();
+    await main.getByText("框里写的是哪里不对，清掉再按“好用”").waitFor({ timeout: 5_000 });
     assert.equal((await sent("command.run")).length, 0);
+    // Taken back and pressed with nothing written, it is recorded as pressed.
+    await box.fill("");
+    await stood(page);
+    await bad.click();
+    assert.equal(await bad.getAttribute("aria-pressed"), "false");
+    await stood(page);
+    await good.click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    const [command] = (await sent("command.run")).map(input => input.command);
+    assert.deepEqual([command.result, command.seen], ["good", "没写字，按了‘好用’"]);
   });
 
   await t.test("after the hand-in the page says which it was: sent back, or passed", async t => {

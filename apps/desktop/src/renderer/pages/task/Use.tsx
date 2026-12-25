@@ -40,16 +40,17 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "use");
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`), [said, setSaid] = useState(false);
   const settles = useSettles();
-  // 不好用 is not recorded at once: what was wrong is asked first. And what a press still lacks is said under the box.
-  const [wrong, setWrong] = useState(false), [missing, setMissing] = useState<string | null>(null);
+  // 不好用 is not recorded at once: what was wrong is asked first. The choice is kept as the words are: left and come back to, they are still
+  // what was wrong. What a press still lacks is said under the box.
+  const unserved = `unserved:${taskId}:${deliveryId}`, [marked, setMarked] = useDraft(unserved), [missing, setMissing] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const seen = kept ? ownWords(kept.said[1]!) : typed, no = wrong || kept?.said[0] === "bad", locked = busy || kept !== null || taken !== null;
+  const seen = kept ? ownWords(kept.said[1]!) : typed, no = marked !== "" || kept?.said[0] === "bad", locked = busy || kept !== null || taken !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
     if (standing.state !== "applied") writeDraft(spaceId, at, seen);
     else if (kept) take(kept);
     keep(null);
-    if (standing.state === "applied") setSaid(true);
+    if (standing.state === "applied") { writeDraft(spaceId, unserved, ""); setSaid(true); }
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const tell = async (result: "good" | "bad", words: string) => {
@@ -62,7 +63,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
       if (!(answer.ok && answer.value.status === "applied")) writeDraft(spaceId, at, ownWords(words));
       else take({ operationId, said: [result, words, JSON.stringify(mine)] });
       keep(null);
-      if (answer.ok && answer.value.status === "applied") setSaid(true);
+      if (answer.ok && answer.value.status === "applied") { writeDraft(spaceId, unserved, ""); setSaid(true); }
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
     });
     setBusy(false);
@@ -70,15 +71,16 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   const hold = useWhenCurrent<["good" | "bad", string]>(current, situation, args => void tell(...args));
   const press = (result: "good" | "bad") => {
     if (locked || !online) return;
-    setWrong(result === "bad");
-    const record = recordOf(result, typed, human);
+    const record = recordOf(result, typed, human, no);
     setMissing("missing" in record ? record.missing : null);
-    if ("missing" in record) box.current?.focus();
-    else hold.press([result, record.words]);
+    if ("missing" in record) return box.current?.focus();
+    if (result === "good") setMarked("");
+    hold.press([result, record.words]);
   };
   const askWrong = () => {
     if (locked || !online) return;
-    setWrong(true); setMissing(null); box.current?.focus();
+    // Pressed again, it is taken back.
+    setMarked(no ? "" : "1"); setMissing(null); box.current?.focus();
   };
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);
@@ -103,7 +105,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
       {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
       {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
-          <h2 className="text-heading">{tryWords(plan, { forYou: due }, zone)}</h2>
+          <h2 className="text-heading [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
           {no && <p className="font-semibold">哪里不对？</p>}
           <textarea ref={box} aria-label={no ? "哪里不对" : "用的时候看到了什么"} aria-invalid={!!missing} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding}
             onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={no ? "" : "看到了什么"}

@@ -118,5 +118,8 @@ test("a Task whose day of real use has come says where to use it, not that it is
   const due = record({ task: { state: "in_progress" }, deliveries: [{ ...delivery(), actorId: "worker" }], observations: [seen("used", 2)],
     completion: { boundary: "used", handedOver: { handedOverAt: at(3) }, liveUse: { plan: { by: "me", dueAt: at(4), where: "订单页" }, records: [] } } });
   assert.equal(askedOf(due, "me", { place: "handed_over", forYou: true }), "到订单页用一次");
+  // A long place is cut in the small row; the Task's page says it whole.
+  const far = { ...(due as any), completion: { ...(due as any).completion, liveUse: { ...(due as any).completion.liveUse, plan: { by: "me", where: "订单页右上角导出按钮旁边的那个菜单" } } } } as never;
+  assert.equal(askedOf(far, "me", { place: "handed_over", forYou: true }), "到订单页右上角导出…用一次");
   assert.equal(askedOf(due, "me", { place: "waiting_you", forYou: false }), "关闭");
 });

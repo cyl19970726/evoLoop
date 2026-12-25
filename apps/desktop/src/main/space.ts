@@ -124,7 +124,7 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
-  private asked: { due: number; at: number } | null = null;
+  private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
   private listed: readonly string[] | undefined;
@@ -453,10 +453,12 @@ export class Space {
     // Those the map could not have counted yet: its own time was before their day.
     const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
     if (!Number.isFinite(due)) return;
-    // At the day; and where the service's clock is behind this one and its map still from before it, once more in a while, not without end.
-    const at = this.asked?.due === due ? this.asked.at + (this.deps.overAgainMs ?? 15_000) : due + 50, wait = at - Date.now();
+    // At the day; and where the service's clock is behind this one and its map still from before it, again after longer each time, up to a
+    // quarter of an hour or so.
+    const before = this.asked?.due === due ? this.asked : null;
+    const at = before ? before.at + (this.deps.overAgainMs ?? 15_000) * 2 ** Math.min(before.times - 1, 6) : due + 50, wait = at - Date.now();
     if (wait > 0) { this.day = setTimeout(() => this.comes(), Math.min(wait, 2 ** 31 - 1)); return; }
-    this.asked = { due, at: Date.now() };
+    this.asked = { due, at: Date.now(), times: (before?.times ?? 0) + 1 };
     this.touched(mapRef);
   }
   /** Counted once for all that changed together, after it has. */

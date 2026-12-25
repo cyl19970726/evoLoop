@@ -154,8 +154,10 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
  * it saw, as the service asks of it.
  */
 const pressedGood = "没写字，按了‘好用’";
-export function recordOf(result: "good" | "bad", typed: string, human: boolean): { words: string } | { missing: string } {
+export function recordOf(result: "good" | "bad", typed: string, human: boolean, unserved = false): { words: string } | { missing: string } {
   const words = typed.trim();
+  // Written under 哪里不对, the words are a complaint: they are never recorded as what served.
+  if (words && unserved && result === "good") return { missing: "框里写的是哪里不对，清掉再按“好用”" };
   if (words) return { words };
   if (result === "bad") return { missing: "写一句哪里不对，再按" };
   return human ? { words: pressedGood } : { missing: "写一句你看到了什么，再按" };
@@ -210,7 +212,9 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     const records = (completion?.liveUse?.records ?? []).filter(record => !delivery || record.deliveryId === delivery.id);
     const good = records.filter(record => record.result === "good").at(-1), bad = records.some(record => record.result === "bad");
     const plan = completion?.liveUse?.plan ?? null;
-    if (standing ? standing.place === "used" : good && !bad) add("真用过", "done", "", "idle", good?.usedAt ?? null);
+    if (standing?.place === "used") add("真用过", "done", "", "idle", good?.usedAt ?? null);
+    // Handed over or recorded on the Task, and the map not read: neither that it was used nor whom it waits for is guessed.
+    else if (!standing && (completion?.handedOver || good)) add("真用过", "ahead", "还没读到");
     else if (completion?.handedOver) {
       // It waits for the person only once its day has come: until then it is shown as anybody else's turn is, with no time it has waited.
       const early = plan?.by === me && !!plan.dueAt && !standing?.forYou;
