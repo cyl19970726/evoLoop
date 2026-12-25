@@ -159,7 +159,7 @@ export function othersWrote(detail: Facts, me: string): string[] {
     detail.task.id,
     ...detail.revision.actorId === me ? [] : [detail.revision.id],
     ...theirs(detail.deliveries, item => item.submittedByActorId ?? item.actorId),
-    ...theirs(detail.observations, item => item.observer),
+    ...theirs(detail.observations, item => item.actorId),
     ...theirs(detail.completion?.liveUse?.records, item => item.actorId),
     ...theirs(detail.closures, item => item.actorId),
     ...detail.completion?.fact?.state === "merged" ? ["merged"] : [],

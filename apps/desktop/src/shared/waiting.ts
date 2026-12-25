@@ -15,12 +15,16 @@ type Missing = { code: string } | null | undefined;
 /** The goal map says it waits for the person, or is for them now. */
 export const forThePerson = (task: Pick<GoalMapTask, "place" | "forYou">): boolean => task.place === "waiting_you" || task.forYou;
 
+/** The Tasks a decision or a question is listed for: each stands there as the card of it. */
+export const carded = (decisions: DecisionsForMe | null | undefined): Set<string> =>
+  new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
+
 /**
  * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them or are for them now (real use
  * agreed with them, its day come), without the ones a decision or a question about them is listed for. A question a Turn stopped to ask names no Task, so it takes none off the list.
  */
 export function waitingTasks<T extends Counted>(map: { tasks: T[] } | null | undefined, decisions: DecisionsForMe | null | undefined): T[] {
-  const listed = new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
+  const listed = carded(decisions);
   // The longest wait first; one the service gives no time for comes last.
   return (map?.tasks ?? []).filter(task => forThePerson(task) && !listed.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
 }

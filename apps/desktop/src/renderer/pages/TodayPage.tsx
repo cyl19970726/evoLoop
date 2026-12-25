@@ -5,7 +5,7 @@
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { AlertTriangle, Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
-import { forThePerson } from "../../shared/waiting";
+import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
 import { ask, useLink, useListIf, useResource, useSpace, useZone } from "../data/hooks";
@@ -80,9 +80,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // With two seats of one role a Task does not say whose it is: nobody is named rather than the first.
   const memberOfRole = (roleId: string): TeamMember | undefined => { const of = members.filter(member => member.roleId === roleId); return of.length === 1 ? of[0] : undefined; };
 
-  // What waits for the person stands under 等你, or as the card of its question, and is not listed or counted a second time.
+  // The Tasks that wait, with those a decision or a question is listed for left out.
+  const asked = useWaitingTasks(decisions, mapRead), askedIds = asked?.map(task => task.id) ?? [];
+  // What stands under 等你, as a row or as the card of its question, is not listed or counted a second time. Only what stands there now:
+  // the two readings may disagree for a while, and a Task must be in one place or the other.
+  const asCard = carded(open), yours = new Set([...askedIds, ...(mapRead.data?.tasks ?? []).filter(task => forThePerson(task) && asCard.has(task.id)).map(task => task.id)]);
   const inProgress = work?.tasks.filter(task => task.state === "in_progress") ?? [];
-  const yours = new Set(mapRead.data?.tasks.filter(forThePerson).map(task => task.id));
   const underWay = inProgress.filter(task => !yours.has(task.id));
   const closed = closings && !past ? closings : null;
   const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false), [allSaid, setAllSaid] = useState(false);
@@ -91,8 +94,6 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const onSeen = useCallback((id: string) => setSeen(before => before.has(id) ? before : new Set(before).add(id)), []);
   const finished = (allDone ? closed?.tasks : closed?.tasks.slice(0, doneShown)) ?? [];
   const details = useTaskDetails([...new Set([...underWay.slice(0, doingShown).map(task => task.id), ...seen])]);
-  // The Tasks that wait, with those a decision or a question is listed for left out.
-  const asked = useWaitingTasks(decisions, mapRead), askedIds = asked?.map(task => task.id) ?? [];
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
   // Come back from a Task opened here: the page as far down as it was, and that Task's row where it was, even if it no longer waits.
   const [left, setLeft] = useState(() => leftAt(spaceId)), scroll = useRef<HTMLDivElement>(null), restored = useRef(false);

@@ -116,6 +116,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const asks = useTaskAsks(taskId);
   // While the person is reading or pressing here, what is under their hand stays: the change is offered instead. What their own press here
   // changes is no news to them: from that press on, the page goes straight along until somebody else has written something of the Task.
+  // A press made while a change is already on offer does not take the offer away, and one the service turns down changed nothing.
   const [held, watch] = useHeld();
   const [shown, setShown] = useState(phase);
   const theirs = othersWrote(detail, me);
@@ -124,7 +125,12 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   if (shown !== phase && (own || !held)) setShown(phase);
   const waitingToShow = shown !== phase;
   /** Every press on this page that records something goes through here. */
-  const send = (command: Parameters<Run>[0]) => { setPressed(theirs); return ask("command.run", { spaceId, command }); };
+  const send = async (command: Parameters<Run>[0]) => {
+    if (!waitingToShow) setPressed(theirs);
+    const answer = await ask("command.run", { spaceId, command });
+    if (!answer.ok || answer.value.status === "rejected") setPressed(null);
+    return answer;
+  };
 
   // ---- Who can be told something ---------------------------------------------------------------------------------------------------------------
   const tellMember = (member: TeamMember | undefined): Tell | null => member?.chat && mayMessage ? { to: member.name, target: member.chat } : null;
@@ -164,7 +170,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   useStanding(out && !handing ? out.operationId : null, "command", standing => {
     if (standing.state === "pending" || !out) return;
     if (standing.state === "applied") settle(out);
-    else { marks.mark(sentPlace, null); setHandTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); }
+    else { setPressed(null); marks.mark(sentPlace, null); setHandTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); }
   });
   const submit = async (said: Said[]) => {
     const record = delivery && observationOf(detail, delivery, conditions.length ? places : [], me, said);
@@ -227,7 +233,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead key={taskId} back={back} title={task.title} long
         actions={<>
-          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你真用" : ""}
+          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
           {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
