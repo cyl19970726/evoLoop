@@ -387,6 +387,53 @@ async function sweep(page: any, on: any, length: number) {
   await page.mouse.move(a.x + 2, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + length, a.y + a.height / 2, { steps: 5 }); await page.mouse.up();
 }
 
+test("folders shut and opened by hand stay so over a turn to another tab; another file opened is shown in the tree all the same", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "files" }, {
+    "tree:": { items: [{ name: "src", kind: "directory", change: null }, { name: "web", kind: "directory", change: null }] },
+    "tree:web": { items: [{ name: "pay.js", kind: "file", change: null }] },
+  }));
+  const tree = page.getByRole("navigation", { name: "文件" });
+  const folder = (name: string) => tree.getByRole("treeitem", { name, exact: true });
+  const isOpen = async (name: string) => (await folder(name).getAttribute("aria-expanded")) === "true";
+  // It begins down to the first changed file.
+  await tree.getByRole("treeitem", { name: /^LoginPage\.tsx/ }).waitFor();
+  await folder("src").click();
+  await folder("web").click();
+  await tree.getByRole("treeitem", { name: "pay.js" }).waitFor();
+  await page.getByRole("tab", { name: /改动/ }).click();
+  await page.getByRole("tab", { name: "文件" }).click();
+  await folder("web").waitFor();
+  assert.deepEqual([await isOpen("src"), await isOpen("web")], [false, true]);
+  // Another file chosen from the list of the changed ones: the tree is open down to it again.
+  await tree.getByRole("button", { name: /改过的/ }).click();
+  await tree.getByRole("treeitem", { name: /LoginPage\.tsx/ }).click();
+  await tree.getByRole("button", { name: "全部" }).click();
+  await tree.getByRole("treeitem", { name: /^LoginPage\.tsx/ }).waitFor();
+  assert.deepEqual([await isOpen("src"), await isOpen("web")], [true, true]);
+});
+
+test("the span picked in the changes stays over a turn to another tab, and the number on the tab is its; the files are as they are now", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  const tab = () => page.getByRole("tab", { name: /改动/ });
+  const span = (name: string) => page.getByRole("button", { name: `看哪些改动：${name}` });
+  await until(async () => /4/.test(await tab().innerText()), "not committed: four");
+  await span("还没提交的").click();
+  await page.getByRole("menuitem", { name: "本轮改动" }).click();
+  await until(async () => /6/.test(await tab().innerText()), "this turn: six");
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.getByRole("button", { name: "改过的 4" }).waitFor();
+  assert.match(await tab().innerText(), /6/);
+  await tab().click();
+  await span("本轮改动").waitFor();
+  assert.match(await tab().innerText(), /6/);
+  // A file that the span picked does not have, asked to be seen changed: the span it is in is turned to.
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.getByRole("button", { name: "改过的 4" }).click();
+  await page.getByRole("treeitem", { name: /gone\.ts/ }).click();
+  await page.getByRole("button", { name: "看改动" }).click();
+  await span("还没提交的").waitFor();
+});
+
 test("words marked by the mouse bring the box but not the cursor: they can still be copied; a press on a line number goes straight to typing", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "files" }));
   await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /LoginPage/ }).click();
@@ -1005,7 +1052,8 @@ test("files: a turn's list picked on the changes does not follow to the files, w
   await page.getByRole("tab", { name: /改动\s*6$/ }).waitFor();
   await page.getByRole("tab", { name: "文件" }).click();
   await page.getByRole("button", { name: "改过的 4" }).waitFor({ timeout: 5_000 });
-  await page.getByRole("tab", { name: /改动\s*4$/ }).waitFor({ timeout: 5_000 });
+  // The number on the tab is of what is picked there, which is still picked.
+  await page.getByRole("tab", { name: /改动\s*6$/ }).waitFor({ timeout: 5_000 });
 });
 
 test("changes: a span that moved on under a pick is offered, and lines picked meanwhile are said to be of what is on screen", { skip, timeout: 60_000 }, async t => {
