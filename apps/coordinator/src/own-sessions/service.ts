@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
-import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionCreateRequest, type OwnSessionEndRequest,
+import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
   type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
@@ -61,6 +61,10 @@ export interface OwnSessionServiceDeps {
   /** Looks at once at what is waiting: held words, reserved Sessions. */
   nudge(): void;
   hooks?: OwnSessionHooks;
+  /** What became of a recorded pull request, asked in its repository; throws when that cannot be told. `gh` unless a test gives one. */
+  pullRequestState?(repository: string, number: number): Promise<repo.PullRequestNow>;
+  /** How long between two looks at one pull request; a minute unless a test says otherwise. */
+  pullRequestEveryMs?: number;
 }
 
 /** A stable UUID for a step of the work, so that doing it again after a restart is the same operation. */
@@ -84,6 +88,8 @@ const IGNORED_NAMED = 100;
 /** An ending waits this long for the Turn, then for the commands: together less than a client waits for the answer. */
 const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
+/** Each pull request that may still change is looked at once a minute; which ones those are is read at most this often. */
+const PULL_REQUEST_EVERY_MS = 60_000, PULL_REQUEST_SCAN_MS = 5_000;
 
 export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
@@ -97,6 +103,12 @@ export class OwnSessionService {
   private readonly shown = new Map<string, string>();
   /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
   private readonly unkept = new Map<string, { at: number; version: number }>();
+  /** Pull requests being followed, by Session: when each was last asked about, which are being asked now, which could not be. */
+  private readonly prAsked = new Map<string, number>();
+  private readonly prAsking = new Set<string>();
+  private readonly prUnknown = new Set<string>();
+  private prScanning = false;
+  private prScannedAt = 0;
   constructor(private readonly deps: OwnSessionServiceDeps) {}
 
   start(intervalMs = 2000): void {
@@ -554,6 +566,8 @@ export class OwnSessionService {
 
   async tick(): Promise<void> {
     if (this.stopped || !this.deps.canWrite()) return;
+    // Not waited for: a `gh` that hangs for one repository holds up nothing else.
+    void this.followPullRequests();
     try {
       const records = await this.deps.records();
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)
@@ -696,6 +710,70 @@ export class OwnSessionService {
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
     else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
+  }
+
+  /**
+   * What became of the pull requests already recorded (docs/architecture/own-sessions.md §7): an open one is asked about once a
+   * minute, also after the Session ended; a closed one while the Session is not ended; a merged one never again. Each lookup runs on
+   * its own, at most one per Session, so a slow repository holds up neither the others nor the tick. Resolves when the lookups it
+   * began are over.
+   */
+  async followPullRequests(): Promise<void> {
+    const every = this.deps.pullRequestEveryMs ?? PULL_REQUEST_EVERY_MS;
+    if (this.prScanning || this.stopped || Date.now() - this.prScannedAt < Math.min(PULL_REQUEST_SCAN_MS, every)) return;
+    this.prScanning = true;
+    this.prScannedAt = Date.now();
+    const begun: Array<Promise<void>> = [], seen = new Set<string>();
+    try {
+      for (const { projectId } of (await this.deps.configuration()).ownSessions?.projects ?? []) {
+        const records = await this.read(projectId, store => store.following()).catch((error: unknown) => {
+          console.warn(`Own session pull requests could not be read: ${said(error)}`);
+          return [];
+        });
+        for (const record of records) {
+          const key = `${projectId}\u0000${record.id}`;
+          seen.add(key);
+          if (!record.repository || !record.pullRequest || this.prAsking.has(key) || Date.now() - (this.prAsked.get(key) ?? -Infinity) < every) continue;
+          begun.push(this.askPullRequest(record, key));
+        }
+      }
+      for (const key of this.prAsked.keys()) if (!seen.has(key) && !this.prAsking.has(key)) { this.prAsked.delete(key); this.prUnknown.delete(key); }
+    } catch (error) { console.warn(`Own session pull requests could not be looked at: ${said(error)}`); }
+    finally { this.prScanning = false; }
+    await Promise.all(begun);
+  }
+  private async askPullRequest(record: OwnSessionRecord, key: string): Promise<void> {
+    const recorded = record.pullRequest!;
+    this.prAsking.add(key);
+    this.prAsked.set(key, Date.now());
+    try {
+      let state: OwnSessionPullRequest["state"];
+      try { ({ state } = await (this.deps.pullRequestState ?? repo.pullRequestState)(record.repository!.path, recorded.number)); }
+      catch (error) {
+        // Not known is not closed: the state stays as it was and the owner is shown no problem. Said once until it can be told again.
+        if (!this.prUnknown.has(key)) console.warn(`Own session pull request #${recorded.number} could not be looked at: ${said(error)}`);
+        this.prUnknown.add(key);
+        return;
+      }
+      this.prUnknown.delete(key);
+      if (this.stopped || state === recorded.state) return;
+      // Written when no other work on the Session is going on, over what is there now.
+      for (let busy = this.running.get(key); busy; busy = this.running.get(key)) await busy;
+      if (this.stopped) return;
+      const write = this.deps.uow.transaction(record.projectId, async tx => {
+        const current = await store(tx).get(record.id);
+        const pullRequest = current?.pullRequest;
+        if (!current || !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state
+          || current.pullRequestMessageId) return true;
+        // The change of the row is what tells the clients (the seat's event, 209_own_session.sql).
+        return store(tx).update({ ...current, pullRequest: { ...pullRequest, state }, version: current.version + 1 });
+      }).then(written => { if (!written) this.prAsked.delete(key); }, (error: unknown) => {
+        this.prAsked.delete(key);
+        console.warn(`Own session pull request #${recorded.number} could not be written: ${said(error)}`);
+      }).finally(() => this.running.delete(key));
+      this.running.set(key, write);
+      await write;
+    } finally { this.prAsking.delete(key); }
   }
 
   /** A problem the owner should see, written once however often it recurs. */

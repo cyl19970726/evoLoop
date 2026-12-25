@@ -576,3 +576,25 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   const first = found[0];
   return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark } : nothing("这条分支还没有开着的 PR。");
 }
+
+/** What `gh` says of a pull request now. Only `state` is used so far; the head, the merge time and the draft flag come in the same call. */
+export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean }
+
+/**
+ * What became of a pull request already recorded, asked in the repository itself: the worktree is gone once the Session ends.
+ * Throws when it cannot be told (no network, `gh` not logged in, cut off): then nothing is known, closed least of all.
+ */
+export async function pullRequestState(repository: string, number: number, timeoutMs = 20_000): Promise<PullRequestNow> {
+  const said = await new Promise<string>((resolve, reject) => {
+    // Killed outright when it takes too long: a `gh` that ignores the polite signal must not hold the lookup for ever.
+    execFile("gh", ["pr", "view", String(number), "--json=state,headRefOid,mergedAt,isDraft"], { cwd: repository, timeout: timeoutMs,
+      killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8",
+      env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
+    (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
+  });
+  const found = JSON.parse(said) as { state?: unknown; headRefOid?: unknown; mergedAt?: unknown; isDraft?: unknown };
+  const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
+  const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
+  if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
+  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true };
+}

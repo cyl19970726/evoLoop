@@ -82,6 +82,12 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = await this.client.query("SELECT * FROM own_session WHERE project_id=$1 ORDER BY last_at DESC,own_session_id", [this.projectId]);
     return r.rows.map(record);
   }
+  async following() {
+    const r = await this.client.query(`SELECT * FROM own_session WHERE project_id=$1 AND pull_request_number IS NOT NULL
+      AND pull_request_message_id IS NULL AND (pull_request_state='open' OR pull_request_state='closed' AND state<>'ended')
+      ORDER BY own_session_id`, [this.projectId]);
+    return r.rows.map(record);
+  }
   openers(ids: readonly string[]) { return ownOpeners(this.client, this.projectId, ids); }
   async operation(operationId: string): Promise<OwnSessionOperation | null> {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
