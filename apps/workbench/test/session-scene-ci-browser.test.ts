@@ -1027,7 +1027,7 @@ test("preview: where the view is, what it would not follow, and a dialog that op
 
 test("a team agent's Session is only read, and the PR tab of an own one", { skip, timeout: 60_000 }, async t => {
   const team = await open(t, scene({ own: null }));
-  assert.deepEqual(await team.getByRole("tab").allInnerTexts(), ["改动\n4", "文件"]);
+  assert.deepEqual(await team.getByRole("tab").allInnerTexts(), ["预览", "改动\n4", "文件"]);
   assert.equal(await team.getByRole("button", { name: "撤销本轮" }).count(), 0);
   assert.equal(await team.getByRole("button", { name: "提交并创建 PR" }).count(), 0);
   const made = await open(t, scene({ tab: "pr", own: { ...own, pullRequest: { number: 12, url: "https://example.test/pr/12", state: "open" } } }));

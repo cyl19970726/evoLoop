@@ -19,6 +19,8 @@ export class OwnSessionSnapshot {
    * there), and the service reads them all once before it starts, so no Thread of one is opened unseen.
    */
   private readonly lookOnly = new Set<string>();
+  /** The directory of every own Session seen since the service started; never taken out either: only its opener reads it (docs/architecture/own-sessions.md §3). */
+  private readonly places = new Set<string>();
   constructor(private readonly pool: Pick<Pool, "query">) {}
   readonly records = (): readonly OwnSessionRecord[] => this.current;
   /** Throws when the records cannot be read; what was there before then no longer stands for anything. */
@@ -27,6 +29,7 @@ export class OwnSessionSnapshot {
     catch (error) { this.current = []; throw error; }
     for (const value of this.current) {
       this.openers.set(`${value.projectId}/${value.sessionId}`, value.owner);
+      this.places.add(value.cwd);
       if (value.mode === "look") this.lookOnly.add(`${value.projectId}/${value.sessionId}`);
     }
   };
@@ -47,6 +50,8 @@ export class OwnSessionSnapshot {
   instructionsOf(projectId: string, sessionId: string): string | null {
     return this.lookOnly.has(`${projectId}/${sessionId}`) ? LOOK_ONLY_INSTRUCTIONS : null;
   }
+  /** Those directories, also while the records cannot be read: a team seat's Session never leads there. */
+  directories(): string[] { return [...this.places]; }
   hasDirectory(projectId: string, cwd: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.cwd === cwd);
   }

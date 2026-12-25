@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { seatMainSession } from "@evoloop/adapter-postgres";
 import type { Principal } from "@evoloop/contracts";
 import type { RuntimeEvent } from "@evoloop/contracts/runtime";
 import type { SceneCommand } from "@evoloop/contracts/scene";
@@ -8,7 +9,7 @@ import { SceneService, type SceneDeps } from "./service.js";
 
 type Timeline = { page(principal: Principal, projectId: string, key: string, query: { limit: number; source: "native" }): Promise<SessionTimelinePage> };
 type Diffs = { read(principal: Principal, projectId: string, sessionId: string, turnId: string): Promise<TurnDiffRead> };
-type Rest = Omit<SceneDeps, "session" | "busy" | "shared" | "turnDiff" | "commands">;
+type Rest = Omit<SceneDeps, "session" | "busy" | "others" | "turnDiff" | "commands">;
 
 /** The commands of the latest part of the record, oldest first. The text is the timeline's: one line, cut, without credentials. */
 export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCommand[] {
@@ -27,7 +28,8 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       FROM runtime_session s, LATERAL (SELECT ARRAY(SELECT state FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state IN ('requested','dispatching','running','unknown')
         UNION ALL SELECT state FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state IN ('dispatching','running','unknown')) AS open) w
       WHERE s.project_id=$1 AND s.session_id=$2`, [projectId, sessionId])).rows.map(row => row.busy).concat("unknown")[0]!,
-    shared: async (projectId, sessionId, cwd) => (await pool.query("SELECT 1 FROM runtime_session WHERE cwd=$3 AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2) LIMIT 1", [projectId, sessionId, cwd])).rows.length > 0,
+    others: async (projectId, sessionId, dirs, sessionIds) => (await pool.query<{ projectId: string; sessionId: string; cwd: string }>(`SELECT project_id AS "projectId",session_id AS "sessionId",cwd FROM runtime_session
+      WHERE (cwd=ANY($3::text[]) OR session_id::text=ANY($4::text[])) AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2)`, [projectId, sessionId, dirs, sessionIds])).rows,
     commands: async (principal, projectId, sessionId) => commandsOf(await page(principal, projectId, sessionId, 50)),
     turnDiff: async (principal, projectId, sessionId) => {
       const { turns } = await page(principal, projectId, sessionId, 5), turn = turns.reduce<typeof turns[number] | null>((last, t) => !last || (t.startedAt ?? "") >= (last.startedAt ?? "") ? t : last, null);
@@ -37,6 +39,11 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
     },
   });
 }
+/** For the preview's gate: a seat's main Session with the directory it is at work in, the one its ports are listed from. */
+export const seatSessionIn = (pool: Parameters<typeof seatMainSession>[0], scene: SceneService) => async (projectId: string, sessionId: string): ReturnType<typeof seatMainSession> => {
+  const seat = await seatMainSession(pool, projectId, sessionId);
+  return seat && { ...seat, cwd: await scene.directory(projectId, sessionId, seat.cwd) };
+};
 /** What the runtimes report, for the scene. */
 export function followRuntimes(scene: SceneService, runner: {
   onWorkspaceUpdate(listener: (event: WorkspaceRuntimeUpdate) => void): () => void;
@@ -52,13 +59,20 @@ export function followRuntimes(scene: SceneService, runner: {
           running: event.entry.kind === "tool" && event.entry.state === "running", durationMs: event.entry.kind === "tool" ? event.entry.durationMs : null });
     }),
     runner.onWorkspaceDisconnect(() => scene.runtimeLost()),
-    // The whole command and its own exit code; the timeline only has the first line of it.
-    runner.onRuntimeEvent(event => {
-      const params = event.params as { turnId?: unknown; item?: { type?: unknown; command?: unknown; exitCode?: unknown; changes?: unknown } } | null, item = params?.item;
-      if (event.method === "item/completed" && event.projectId && event.sessionId && item?.type === "fileChange" && typeof params?.turnId === "string" && Array.isArray(item.changes))
-        scene.onFiles(event.projectId, event.sessionId, params.turnId, (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string"));
-      if (event.method === "item/completed" && event.projectId && event.sessionId && item?.type === "commandExecution" && typeof item.command === "string")
-        scene.onCommand(event.projectId, event.sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null);
+    // As the engine said it: the timeline has only the first line of a command, and no path outside the directory the Session was given.
+    runner.onRuntimeEvent(({ method, projectId, sessionId, turnId: turn, params: raw }) => {
+      if (!projectId || !sessionId) return;
+      if (method === "turn/started" && turn) scene.onTurnBegun(projectId, sessionId, turn);
+      const params = raw as { turnId?: unknown; item?: { type?: unknown; id?: unknown; status?: unknown; command?: unknown; cwd?: unknown; exitCode?: unknown; changes?: unknown } } | null, item = params?.item, turnId = params?.turnId, done = method === "item/completed";
+      if (!item || !done && method !== "item/started") return;
+      // Told as it begins too: one that serves a page does not end.
+      if (item.type === "commandExecution" && typeof turnId === "string" && typeof item.id === "string" && typeof item.cwd === "string") scene.onCommandAt(projectId, sessionId, turnId, item.id, item.cwd);
+      if (done && item.type === "commandExecution" && typeof item.command === "string") scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null);
+      if (done && item.type === "fileChange" && typeof turnId === "string" && Array.isArray(item.changes)) {
+        const paths = (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string");
+        scene.onFiles(projectId, sessionId, turnId, paths);
+        if (item.status !== "failed" && item.status !== "declined") scene.onFilesAt(projectId, sessionId, turnId, paths);
+      }
     }),
   ];
   return () => { for (const stop of off) stop(); };

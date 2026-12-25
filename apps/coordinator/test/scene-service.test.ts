@@ -196,7 +196,7 @@ test("the latest check: its own command, whether it passed, and whether somethin
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };
-  const recorded = await world(t, undefined, { turnDiff: async () => ({ files: [file], truncated: false }), shared: async () => true }), { body } = await recorded.get<SceneChanges>("changes", team);
+  const recorded = await world(t, undefined, { turnDiff: async () => ({ files: [file], truncated: false }), others: async (project, _session, dirs) => [{ projectId: project, sessionId: randomUUID(), cwd: dirs[0]! }] }), { body } = await recorded.get<SceneChanges>("changes", team);
   assert.deepEqual([body.files, body.unavailable, body.undo.available], [[file], null, false]);
   assert.match((await recorded.get<SceneProcesses>("processes", team)).body.unavailable!, /共用这个目录/);
   const none = await world(t); assert.equal((await none.get<SceneChanges>("changes", team)).body.unavailable, "没有记录到改动");

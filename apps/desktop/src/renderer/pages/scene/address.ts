@@ -12,3 +12,13 @@ export function readAddress(value: string, port: number): { port: number; path: 
   // Another machine is not to be had here.
   return /^[^/:?]+\.[^/]*(?:\/|$)|^[^/]+:\d+/.test(text) ? null : { port, path: `/${text}` };
 }
+
+/** A link in a chat to a development server of the service's machine, as the preview shows it. Any other link is the browser's. */
+export function localAddress(href: string): { port: number; path: string } | null {
+  let url: URL;
+  try { url = new URL(href); } catch { return null; }
+  // Over plain http alone: that is what the preview's way out carries for a name of this machine.
+  if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].includes(url.hostname)) return null;
+  const port = Number(url.port || 80);
+  return port > 0 ? { port, path: url.pathname + url.search + url.hash } : null;
+}

@@ -1,10 +1,11 @@
 /** The head of the page: the agent's name, one sentence about what it is doing now, and behind it the steps of that stretch of work. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
 import { useResource } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
+import { useFloating } from "../scene/cover";
 import { sessionStates, waitingForYou } from "../../shell/state";
 import { duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
 
@@ -21,13 +22,13 @@ const stretchOf = (entries: readonly WorkspaceEntry[], turns: readonly Workspace
   return { turn: turns.find(turn => turn.id === id) ?? null, entries: id ? entries.filter(entry => entry.turnId === id) : [] };
 };
 
-export function Header({ name, state, offline, asks, asked, stopped, entries, turns }: { name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
+export function Header({ name, state, offline, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
   const { turn, entries: own } = stretchOf(entries, turns);
   const running = !offline && !stopped && state === "working" && turn?.state === "running";
   const taskId = turn?.origin?.taskId;
   const rows = own.filter((entry): entry is Step | Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "tool" || entry.kind === "message" && entry.role === "assistant" && entry.body !== "");
   return (
-    <PageHead title={name}>
+    <PageHead title={name} actions={actions}>
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
       {running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
@@ -62,7 +63,8 @@ type Row = Step | Extract<WorkspaceEntry, { kind: "message" }>;
 const shownSteps = 14;
 
 function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[] }) {
-  const [open, setOpen] = useState(false);
+  // The list drops over the right half, where the preview is a view of its own: that is put out of the way before the list opens.
+  const [open, setOpen] = useFloating();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -70,7 +72,7 @@ function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); root.current?.querySelector("button")?.focus(); } };
     window.addEventListener("pointerdown", outside); window.addEventListener("keydown", escape);
     return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape); };
-  }, [open]);
+  }, [open, setOpen]);
   const mark = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span></>;
   if (!steps.length) return <p role="status" className="flex min-w-0 items-center gap-2">{mark}</p>;
   return (

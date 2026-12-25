@@ -28,7 +28,7 @@ export class FakeEngine {
 export async function world(t: TestContext, files?: Record<string, string>, over: Partial<SceneDeps> = {}) {
   const repo = sceneWorld(t, files), root = join(repo.root, "copies"); let lock = new SessionSteerLock(); const busy = { now: null as "working" | "unknown" | null }, notes: string[] = [];
   const deps: SceneDeps = { root, session: async (_p, id) => id === own || id === team ? { cwd: repo.wt } : null, own: (p, id) => p === projectId && id === own ? { worktree: repo.wt, base: "main" } : null,
-    isOwner: async (_p, actor) => actor === "owner", canWrite: () => true, lock: (p, s) => lock.tryAcquire(p, s), busy: async () => busy.now, shared: async () => false, turnDiff: async () => ({ reason: "没有记录到改动" }),
+    isOwner: async (_p, actor) => actor === "owner", canWrite: () => true, lock: (p, s) => lock.tryAcquire(p, s), busy: async () => busy.now, others: async () => [], ownDirectories: () => [], turnDiff: async () => ({ reason: "没有记录到改动" }),
     commands: async () => [], redact: text => text.replace(/TOKEN=\S+/, "[redacted]"), now: () => new Date().toISOString(), note: words => { notes.push(words); }, ...over };
   const make = () => { const scene = new SceneService(deps); t.after(() => scene.close()); return scene; };
   const state = { scene: make(), engine: new FakeEngine() }, runtime = () => withTurnCopies(state.engine as never, state.scene) as unknown as FakeEngine;
@@ -47,8 +47,10 @@ export async function world(t: TestContext, files?: Record<string, string>, over
   const command = async (turnId: string, work: () => unknown) => { const id = randomUUID(); report(turnId, id, "tool", "running"); await work(); report(turnId, id, "tool", "completed"); };
   /** Files the engine says it changed itself. */
   const patched = (turnId: string, paths: string[]) => { for (const l of on.event) l({ method: "item/completed", projectId, sessionId: own, params: { turnId, item: { id: randomUUID(), type: "fileChange", status: "completed", changes: paths.map(path => ({ path: join(repo.wt, path), kind: { type: "update" }, diff: "" })) } } } as never); };
+  /** Anything the engine says of itself, as the adapter passes it on: for the team's Session unless another is named. */
+  const said = (method: string, turnId: string, item?: object, sessionId = team) => { for (const l of on.event) l({ method, projectId, sessionId, turnId, params: item ? { turnId, item } : { turn: { id: turnId } } } as never); };
   const base = `/api/projects/${projectId}/sessions`;
-  return { ...repo, root, /** A service that died holds nothing. */ freed: () => { lock = new SessionSteerLock(); }, get lock() { return lock; }, report, command, patched, busy, notes, state, app, as: (p: Principal | null) => { principal = p; },
+  return { ...repo, root, /** A service that died holds nothing. */ freed: () => { lock = new SessionSteerLock(); }, get lock() { return lock; }, report, command, patched, said, busy, notes, state, app, as: (p: Principal | null) => { principal = p; },
     get: async <T>(path: string, id = own) => { const r = await app.inject({ url: `${base}/${id}/scene/${path}` }); return { status: r.statusCode, body: r.json() as T & { code?: string; message?: string } }; },
     post: async <T>(path: string, payload: object, id = own) => { const r = await app.inject({ method: "POST", url: `${base}/${id}/scene/${path}`, payload }); return { status: r.statusCode, body: r.json() as T & { code?: string; message?: string } }; },
     /** The coordinator dies and comes back; the engine it had is gone with it. */
