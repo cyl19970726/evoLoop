@@ -180,6 +180,48 @@ test("each of the four picks says while its box stands on the tab, and draws non
   await goes("an element of the page");
 });
 
+test("a file asked for by name: a span that cannot be read or was cut short is stood on and not called missing; otherwise the person is left where they were", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "changes" }, { "changes:turn": changes([], { unavailable: "还没有跑过一轮" }) }));
+  const asks = (path: string) => page.evaluate((wanted: string) => (window as any).h.setProps({ file: { path: wanted } }), path);
+  const set = (key: string, value: unknown) => page.evaluate(([name, read]: [string, unknown]) => (window as any).h.set(name, read), [key, value] as [string, unknown]);
+  const span = (name: string) => page.getByRole("button", { name: `看哪些改动：${name}` });
+  const pick = async (from: string, to: string) => { await span(from).click(); await page.getByRole("menuitem", { name: to }).click(); await span(to).waitFor(); };
+  const none = page.getByText("现在的改动里没有");
+
+  // From a turn that cannot be read, what is not committed is looked in.
+  await pick("还没提交的", "本轮改动");
+  await asks("src/login/LoginPage.tsx");
+  await span("还没提交的").waitFor();
+  await page.getByRole("button", { name: /src\/login\/LoginPage\.tsx/ }).waitFor();
+  assert.equal(await none.count(), 0);
+
+  // In neither: said, on the span the person was on; gone once the file is there, with nothing jumping to it.
+  await asks("docs/nowhere.md");
+  await page.getByRole("status").filter({ hasText: "现在的改动里没有 nowhere.md" }).waitFor();
+  await span("还没提交的").waitFor();
+  const list = page.getByRole("region", { name: "改了哪些行" });
+  await list.evaluate((element: Element) => { element.scrollTop = 0; });
+  await set("changes:uncommitted", changes([css, tsx, file("docs/nowhere.md", patchOf(1, ["+here"]))]));
+  await page.getByRole("button", { name: /docs\/nowhere\.md/ }).waitFor();
+  await none.waitFor({ state: "detached" });
+  assert.equal(await list.evaluate((element: Element) => element.scrollTop), 0);
+
+  // The branch was cut short: it may hold the file, so the page stands on it, where that is written.
+  await set("changes:branch", changes([css], { truncated: true }));
+  await asks("docs/elsewhere.md");
+  await span("这条分支的").waitFor();
+  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  assert.equal(await none.count(), 0);
+
+  // What is not committed cannot be read: the page stands there and says why.
+  await set("changes:uncommitted", changes([], { unavailable: "这一版还读不到" }));
+  await set("changes:branch", changes([css]));
+  await asks("docs/third.md");
+  await span("还没提交的").waitFor();
+  await page.getByText("这一版还读不到").waitFor();
+  assert.equal(await none.count(), 0);
+});
+
 test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx]) }));
   const pick = (words: string) => number(page, "src/login/LoginPage.tsx", words).click();

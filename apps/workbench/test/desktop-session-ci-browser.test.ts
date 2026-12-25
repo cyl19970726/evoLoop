@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -144,6 +144,16 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await push(page, "resource:ownSessions", read([failed]));
       await again.waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("one that only talks has no changes to open: the files of a step are only names", async t => {
+    const edit = { ...step(1), name: "Edit", summary: "Changed", preview: "改了一个文件", detailAvailable: false, changeTotals: { files: 1, added: 1, removed: 0 }, files: [{ path: "notes.md", kind: "add", added: 1, removed: 0 }] };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "记一下"), edit], [turn()]), resources: { ...own, "resource:ownSessions": read([session(5, "核对口径", { mode: "talk", branch: null })]) } });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: /改了 1 个文件/ }).click();
+    await page.getByRole("button", { name: /改了一个文件/ }).click();
+    await page.getByText("notes.md", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("listitem").getByRole("button").filter({ hasText: "notes.md" }).count(), 0);
   });
 
   await t.test("a place pointed at is shown above the box and goes with the next words", async t => {
