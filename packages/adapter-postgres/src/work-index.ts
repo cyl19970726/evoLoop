@@ -445,7 +445,7 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
 /** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. Or that the Session is stuck. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
   if (row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework") return null;
-  if (row.follow_up_action === ownSessionIsStuck) return "会话接着做不下去，原因已经发给组长：等组长定换什么做法，或者取消";
+  if (row.follow_up_action === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
   if (row.follow_up_action !== ownSessionIsDoingIt) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
