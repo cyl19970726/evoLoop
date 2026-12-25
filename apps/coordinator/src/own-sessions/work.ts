@@ -26,6 +26,8 @@ export interface PullRequestWorkDeps {
   leader(projectId: string): Promise<string | null>;
   /** The one the project belongs to: nothing is registered, started or cancelled in their name. */
   owner(projectId: string): Promise<string | null>;
+  /** The one `say` and `tellLeader` speak as, from the project's Leader notices; null when there is none. */
+  speaker(projectId: string): Promise<string | null>;
   /** Why work cannot be given to the one who tries it, in plain words; null when it can. */
   unreachable(projectId: string, actorId: string): Promise<string | null>;
   /** How many registered mirrors of the project are of this repository (`host/owner/name`): whether it was merged is read in exactly one. */
@@ -201,15 +203,16 @@ export class PullRequestWork {
     const { record, project, pr } = look, { projectId } = record;
     let task = await this.task(projectId, record.pullRequest!);
     if (task && !task.ours || !task && pr.state !== "open") return true;
-    const [leader, author] = await Promise.all([this.standIn(projectId, await this.deps.leader(projectId), "组长"), this.standIn(projectId, project.actorId, "收话身份")]);
-    const no = typeof leader === "string" ? leader : typeof author === "string" ? author : null;
+    const [leader, author, speaker] = await Promise.all([this.standIn(projectId, await this.deps.leader(projectId), "组长"), this.standIn(projectId, project.actorId, "收话身份"),
+      this.standIn(projectId, await this.deps.speaker(projectId), "发话身份")]);
+    const no = [leader, author, speaker].find(value => typeof value === "string") ?? null;
     if (!task) {
-      if (!leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "not_registered", why: no ?? (leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。") }; return true; }
+      if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "not_registered", why: no ?? (leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。") }; return true; }
       if (!await this.register(look, leader)) return true;
       task = await this.task(projectId, record.pullRequest!);
     }
     if (!task) return false;
-    if (!leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "leader", why: no ?? "登记任务的身份或者收话身份现在用不了。" }; return pr.state === "open"; }
+    if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "leader", why: no ?? "登记任务的身份或者收话身份现在用不了。" }; return pr.state === "open"; }
     // Opened again and merged between two looks, too.
     if (pr.state !== "closed" && task.state === "cancelled" && task.reason === CLOSED_REASON) task = await this.act(look, leader, task, { type: "task.reopen", taskId: task.id, expectedVersion: task.version, reason: REOPENED_REASON });
     if (pr.state !== "open") return task ? this.over(look, leader, task) : !!look.trouble && look.told;
@@ -392,11 +395,13 @@ export class PullRequestWork {
     return { messageId, sent: "later" };
   }
 
-  /** An identity the service does steps in the name of; the words why not when it is a person's or the owner's, null when there is none. */
+  /** An identity the service does steps or speaks in the name of; the words why not when it is a person's or the owner's, null when there is none that may write Tasks. */
   private async standIn(projectId: string, actorId: string | null, called: string): Promise<Principal | string | null> {
-    const found = actorId ? await this.writer(projectId, actorId) : null;
-    if (!found || found.identityKind !== "human" && actorId !== await this.deps.owner(projectId)) return found;
-    return `配置里的${called}是真人或者项目所有者。服务不用这个身份替他登记、交付，请配成一个智能体。`;
+    if (!actorId) return null;
+    // A person who may not write Tasks can still be spoken as.
+    if ((await this.deps.principal(projectId, actorId))?.identityKind === "human" || actorId === await this.deps.owner(projectId))
+      return `配置里的${called}是真人或者项目所有者。服务不用这个身份替他登记、交付、说话，请配成一个智能体。`;
+    return this.writer(projectId, actorId);
   }
   private async writer(projectId: string, actorId: string): Promise<Principal | null> {
     const found = await this.deps.principal(projectId, actorId);
