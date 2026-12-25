@@ -1114,10 +1114,10 @@ test('a supplier telling our colleague it is done stays timed until the assistan
   assert.doesNotMatch(JSON.stringify([f.logs, storage(f.c).state]), /verified|Member-S|Supplier/);
 });
 
-test('without the mark the same message is retried and reported', t => {
+test('counter-example: a question to our staff is not silenced; with no mark it is retried and reported', t => {
   const f = markedFixture(t, { selfNames, staffNames });
   f.state = 'replied';
-  f.add(quoteFrom(customerSender, 'Supplier One', 'we verified it yesterday @Member-S\u2005'));
+  f.add(quoteFrom(customerSender, 'Supplier One', 'is this one still 10 per account? @Member-S\u2005'));
   f.tick();
   f.time += 10_000; f.tick();
   f.time += 10_000; f.tick();
@@ -1141,10 +1141,10 @@ test('a supplier talking only to a third party starts no wait, retry or decision
   assert.deepEqual({ customerMessages, unanswered }, { customerMessages: 0, unanswered: 0 });
 });
 
-test('a real question to the assistant that nobody answers is still retried and reported', t => {
+test('counter-example: a question to the assistant with its @ right after Chinese text is retried and reported', t => {
   const f = fixture(t, 'live', undefined, { internalSenderIds: [ownerSender], selfNames, staffNames });
   const wake = stableId('doorbell-jun-2');
-  f.add(textFrom(customerSender, 'thanks @Member-X\u2005'), textFrom(customerSender, '你好，价格多少？麻烦@helper\u2005看下'));
+  f.add(textFrom(customerSender, 'thanks @Member-X\u2005'), textFrom(customerSender, '@张三\u2005你好，价格多少？麻烦@helper\u2005看下'));
   f.tick();
   assert.equal(storage(f.c).state.unanswered.cursor, 2);
   f.inputStates.set(wake, 'replied');
@@ -1153,6 +1153,18 @@ test('a real question to the assistant that nobody answers is still retried and 
   f.inputStates.set(stableId('doorbell-jun-2-retry'), 'replied');
   f.time += 10_000; f.tick();
   assert.deepEqual(f.decisions.map(d => [d.type, d.requestId]), [['decision.request.create', stableId('doorbell-jun-2-unanswered')]]);
+});
+
+test('counter-example: a question quoting the assistant under a name not in selfNames is retried and reported', t => {
+  const f = fixture(t, 'live', undefined, { selfNames, staffNames });
+  f.state = 'replied';
+  f.add(quoteFrom(customerSender, 'Renamed assistant', 'is this link right? @Member-X\u2005', 'wxid_fixture_assistant'));
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered.cursor, 1);
+  f.time += 10_000; f.tick();
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-1'), stableId('doorbell-jun-1-retry')]);
+  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-1-unanswered')]);
 });
 
 test('a later message to a third party keeps the earlier customer wait and its deadline', t => {
@@ -1199,7 +1211,7 @@ test('a mark through an earlier cursor leaves a later question waiting', t => {
   assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-2-unanswered')]);
 });
 
-test('a mark past the channel cursor is never cut down: the real question is still reported and later lines wait behind it', t => {
+test('counter-example: a mark past the channel cursor is never cut down, so the real question is still reported', t => {
   const f = markedFixture(t);
   f.state = 'replied';
   f.add(textFrom(customerSender, 'can you check order 12?'));
