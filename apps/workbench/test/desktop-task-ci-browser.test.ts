@@ -1224,3 +1224,99 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     assert.equal(await page.getByText("不该出现在页头", { exact: false }).count(), 0);
   });
 });
+
+test("the Task page spread over the window", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const lead = "导出对不上，对账的人要自己删。";
+  const revision = { id: "rev", content: `${lead}\n\n## 出了什么事\n订单只能整年导出。`, acceptance: "1. 重放一遍", createdAt: at(1), basisSetId: null, actorId: uuid(101), reason: "Initial task" };
+  const state = { id: taskId, title: "把导出改对", state: "in_progress", owner: uuid(100), content: "导出对不上", currentRevisionId: "rev", version: 4 };
+  const proposal = { consumer: uuid(999), acceptanceMode: "independent_agent", completionBoundary: "delivered" };
+  const made = (more: Record<string, unknown> = {}) => detail({ task: state, revision, proposal, completion: undefined, deliveries: [delivery], ...more });
+  /** Where the map has it, and what it is read with. */
+  const spread = (task: unknown, place: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const of = waitingMap(), made_ = scene(task, more);
+    made_.resources!["resource:goalMap"] = read({ ...of, tasks: [{ ...of.tasks[0]!, forYou: false, ...place }] });
+    made_.resources![`resource:taskRevisions:${taskId}`] = read([{ revision, basis: null }]);
+    return made_;
+  };
+  const waiting = { place: "waiting_other", waitingOn: "独立体验" };
+  const whole = (page: any) => page.getByRole("region", { name: "铺开" });
+  const beside = (page: any, name: string) => page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name });
+  const two = (page: any) => page.getByRole("region", { name: "说明和验收" });
+  const open_ = async (page: any) => { await two(page).getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); };
+
+  await t.test("title, where it stands, the words and the table; beside them only what there is", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await toTask(page);
+    await open_(page);
+    await whole(page).getByRole("heading", { name: "把导出改对", level: 2 }).waitFor({ timeout: 5_000 });
+    await whole(page).getByText("等别人", { exact: true }).waitFor({ timeout: 5_000 });
+    await whole(page).getByRole("table", { name: "验收" }).or(whole(page).getByText("重放一遍")).first().waitFor({ timeout: 5_000 });
+    const size = (words: string) => whole(page).getByText(words).evaluate((element: Element) => parseFloat(getComputedStyle(element).fontSize));
+    assert.ok(await size(lead) > await size("订单只能整年导出。"));
+    await beside(page, "走到哪").getByText("写清").waitFor({ timeout: 5_000 });
+    await beside(page, "轮到谁").getByText("独立体验").waitFor({ timeout: 5_000 });
+    // Who tries it is an identifier nobody here answers to: that row is not written.
+    assert.equal((await beside(page, "谁").innerText()).replace(/\s+/g, " ").trim(), "谁 登记 统筹 做 开发甲");
+    await beside(page, "成果").getByRole("button", { name: /docs\/export\.md/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await two(page).count(), 0);
+  });
+
+  await t.test("Esc goes back to the two columns first, then leaves", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await toTask(page);
+    await open_(page);
+    await page.keyboard.press("Escape");
+    await two(page).waitFor({ timeout: 5_000 });
+    assert.equal(await whole(page).count(), 0);
+    await page.keyboard.press("Escape");
+    await two(page).waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("聊这件 and 全部记录 and what was handed in go back to the two columns at that side", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await toTask(page);
+    for (const [press, side] of [[() => page.getByRole("button", { name: "聊这件" }), "对话"], [() => beside(page, "更多").getByRole("button", { name: "全部记录" }), "记录"],
+      [() => beside(page, "成果").getByRole("button", { name: /docs\/export\.md/ }), "交来的"]] as const) {
+      await open_(page);
+      await press().click();
+      await page.getByRole("tab", { name: side, selected: true }).waitFor({ timeout: 5_000 });
+      await two(page).waitFor({ timeout: 5_000 });
+    }
+  });
+
+  await t.test("half done on the two columns is all there after spreading and coming back", async t => {
+    const review = detail({ task: state, revision, completion: undefined, deliveries: [delivery], proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "delivered" } });
+    const { page } = await open(t, dist, spread(review, { place: "waiting_you", forYou: true }));
+    await toTask(page);
+    const asked = page.getByRole("region", { name: "请你看" });
+    await asked.getByRole("button", { name: "不对" }).click();
+    await asked.getByRole("textbox", { name: "第 1 处哪里不对" }).fill("第三列还是英");
+    await page.getByRole("button", { name: "铺满" }).click();
+    await whole(page).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("textbox", { name: "第 1 处哪里不对" }).count(), 0);
+    await beside(page, "轮到谁").getByRole("button", { name: /你.*验收/ }).click();
+    assert.equal(await asked.getByRole("textbox", { name: "第 1 处哪里不对" }).inputValue(), "第三列还是英");
+  });
+
+  await t.test("a change while it is spread is shown, not offered", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await toTask(page);
+    await open_(page);
+    await push(page, `resource:task:${taskId}`, read(made({ revision: { ...revision, content: "改过的话。" } })));
+    await whole(page).getByText("改过的话。").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("这件任务往下走了").count(), 0);
+  });
+
+  await t.test("narrow: the column goes under the words, and the bar stays at the head", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await toTask(page);
+    await open_(page);
+    await page.getByRole("list", { name: "走到哪一步" }).first().waitFor({ timeout: 5_000 });
+    const words = (await whole(page).getByRole("heading", { name: "把导出改对" }).boundingBox())!;
+    const column = (await page.getByRole("complementary", { name: "这件任务" }).boundingBox())!;
+    assert.ok(column.y > words.y && column.x <= words.x + 1);
+  });
+});
