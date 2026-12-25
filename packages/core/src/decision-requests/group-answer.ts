@@ -14,8 +14,11 @@ export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_RE
 
 /** Trailing punctuation, tildes, closing brackets, spaces, emoji (and their variation selector) and WeChat's [表情] tokens. */
 const TRAILING = /(?:\s|[。.，,、!！~～…·)）\]】」』》]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D}|\[[^[\]\s]{1,8}\])+$/u;
-/** X不X with X a real character (not 不 itself, 没, a space or punctuation), not followed by 都 (“要不要都行” answers). */
-const A_NOT_A = /([^\s不没\p{P}\p{S}])不\1(?!都)/u;
+/**
+ * X不X with X a real character (not 不 itself, 没, a space or punctuation), not after 不 (“不用不用” is a repeated no) and not followed by 都
+ * (“要不要都行” answers).
+ */
+const A_NOT_A = /(?<!不)([^\s不没\p{P}\p{S}])不\1(?!都)/u;
 /** 有没有, not inside 没有没有 (a firm no). */
 const HAS_OR_NOT = /(?<!没)有没有/u;
 /** Question words that ask without a question mark; 什么 not after 没 (“没什么” answers). */
