@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSyn
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { start as startDatabase, stop as stopDatabase } from "../../../../scripts/ops/test-pg.mjs";
+import { serverOn, start as startDatabase, stop as stopDatabase } from "../../../../scripts/ops/test-pg.mjs";
 import { makePrograms, makeRepository, type Repository } from "./repo.ts";
 import { SCENES } from "./scenes.mjs";
 import { note, same, startedAt } from "./pids.mjs";
@@ -210,12 +210,11 @@ ${stand.model ? `真引擎，模型 ${stand.model}。直接对开发席位说要
 /** test-pg deletes the database's directory whether or not the server stopped, so that is looked at first. */
 function stopStandDatabase(): void {
   if (!existsSync(at("database/stand"))) return;
-  const data = at("database/stand/data"), file = join(data, "postmaster.pid");
-  try { execFileSync(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
-  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : 0;
-  let command = "";
-  try { if (pid > 0) command = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString(); } catch { /* no such process */ }
-  if (command.includes("postgres")) throw new Error(`数据库没停下（进程 ${pid}），目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down`);
+  // The way test-pg writes it: a number left by a server that was killed may be another one's by now, and that one is left alone.
+  const data = join(realpathSync(at("database")), "stand", "data");
+  if (serverOn(data)) try { execFileSync(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
+  const pid = serverOn(data);
+  if (pid) throw new Error(`数据库没停下（进程 ${pid}），目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down`);
   stopDatabase({ root: at("database"), name: "stand", binDir });
 }
 

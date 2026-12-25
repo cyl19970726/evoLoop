@@ -364,6 +364,14 @@ test("group send: assistants of two groups sharing one journal (one HOME) may us
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("a send command that ended when it was told to is not killed afterwards: its number may be somebody else's by then", async t => {
+  const sent: Array<[number, unknown]> = [], kill = process.kill.bind(process);
+  t.mock.method(process, "kill", (pid: number, signal?: string | number) => { if (signal !== 0) sent.push([pid, signal]); return kill(pid, signal); });
+  const since = Date.now(), run = await runGroupSendCommand("sleep 30 & wait", { conversationId: "c", groupId: "g" }, "x", 200, 3_000);
+  assert.equal(run.timedOut, true); assert.ok(Date.now() - since < 2_000, "nobody is left to wait for"); await new Promise(done => setTimeout(done, 3_200));
+  assert.deepEqual(sent.map(([, signal]) => signal), ["SIGTERM"]);
+});
+
 test("at the deadline the whole send command stops, not only /bin/sh: a program it started is stopped too, and one that ignores SIGTERM is killed", async () => {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-group-send-"));
   try {

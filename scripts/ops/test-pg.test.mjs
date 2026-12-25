@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { MARKER, currentBranch, databaseName, instanceName, instancePath, list, start, stop } from "./test-pg.mjs";
+import { MARKER, currentBranch, databaseName, instanceName, instancePath, list, serverOn, start, stop } from "./test-pg.mjs";
 import { repoRoot } from "./disk-reclaim.mjs";
 
 test("instance names map to the worktree and to a database name the integration guard accepts", () => {
@@ -38,6 +38,23 @@ test("start writes the owner marker and returns the URL; stop and list work on t
   assert.equal(stop({ root, name: "wt-a", binDir: "/pg/bin", exec }), result.dir);
   assert.ok(!existsSync(result.dir));
   assert.ok(calls[0].startsWith("initdb") && calls.some(call => call.startsWith("pg_ctl")));
+});
+
+test("only the server that runs on this directory is stopped: the number left there by one that was killed may be another server's by now", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [command, ours] of [[data => `/pg/bin/postgres -D ${data} -p 5555 -k /x`, true], [data => `/pg/bin/postgres -D ${data}`, true], [() => "/pg/bin/postgres -D /srv/real/data -p 5432", false], [data => `/pg/bin/postgres -D ${data}2 -p 5555`, false],
+    [data => `tail -f ${data}/log`, false], [data => `/Applications/My Tools/postgres -D ${data} -p 5555`, true], [() => { throw Object.assign(new Error("no such process"), { status: 1 }); }, false]]) {
+    const dir = join(root, "wt-a"), data = join(dir, "data"), calls = [];
+    mkdirSync(data, { recursive: true }); writeFileSync(join(data, "postmaster.pid"), `4321\n${data}\n`);
+    const exec = (file, args) => { calls.push(`${file.split("/").pop()} ${args.join(" ")}`); return file === "ps" ? `${command(data)}\n` : ""; };
+    assert.equal(serverOn(data, exec), ours ? 4321 : null); assert.deepEqual(calls.splice(0), ["ps -ww -o command= -p 4321"]);
+    assert.equal(stop({ root, name: "wt-a", binDir: "/pg/bin", exec }), dir); assert.equal(calls.some(call => call.startsWith("pg_ctl")), ours); assert.ok(!existsSync(dir));
+  }
+  // Nobody could be asked: that is not "nobody runs there", and nothing is removed.
+  const data = join(root, "wt-b", "data"); mkdirSync(data, { recursive: true }); writeFileSync(join(data, "postmaster.pid"), "4321\n");
+  assert.throws(() => stop({ root, name: "wt-b", binDir: "/pg/bin", exec: () => { throw new Error("spawn ps EPERM"); } }), /EPERM/); assert.ok(existsSync(data));
+  assert.equal(serverOn(join(root, "never-started"), () => assert.fail("nobody to ask about")), null);
 });
 
 test("the owner marker records the branch of the worktree, or an explicit one, so a scoped reclaim can find the instance after the worktree is gone", async () => {

@@ -87,6 +87,8 @@ async function nothingLeft(f, but = []) {
   assert.deepEqual(readdirSync(f.at("w")).filter(name => !/^try-pr-last\./.test(name) && !but.includes(name)), []);
   assert.equal(f.git(f.at("repo"), "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
   assert.equal(existsSync(f.config.lock), false, "the place is free");
+  // One written down without it would be neither ended nor missed.
+  assert.ok(f.processes().every(one => one.started), "when each process it started began is known");
   await until("every process it started is gone", () => !f.processes().some(still));
 }
 

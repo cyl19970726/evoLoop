@@ -22,8 +22,9 @@ export interface GroupSendRun {
 
 /**
  * Run the send command. It runs in its own process group so that at the deadline the whole of it stops, not only /bin/sh: the program sh starts
- * (wechat.py) would otherwise keep running and might still send after the run was reported uncertain. SIGTERM first, SIGKILL after `graceMs`;
- * this process waits for the SIGKILL, so a program that ignores SIGTERM is never left behind by an early exit.
+ * (wechat.py) would otherwise keep running and might still send after the run was reported uncertain. SIGTERM first, SIGKILL after `graceMs`
+ * to whoever of it is still there; this process waits until nobody is or the SIGKILL is sent, so a program that ignores SIGTERM is never left
+ * behind by an early exit.
  * Its own group is also out of reach of a signal sent to this CLI: when the CLI gets SIGTERM, SIGINT or SIGHUP while the command runs, it stops
  * the group the same way and reports the run as uncertain. A SIGKILL to the CLI cannot be caught: then the command may run on unwatched.
  */
@@ -41,20 +42,30 @@ export function runGroupSendCommand(command: string, target: { conversationId: s
       for (const signal of signals) process.off(signal, onSignal);
       resolve(result);
     };
-    // Stop the whole group: SIGTERM now, SIGKILL after the grace period; resolve only once the SIGKILL is sent.
+    // The number of a group is not given out while anybody is left in it. Once nobody is, it may be another program's, and is not signalled again.
+    const left = () => { try { process.kill(-child.pid!, 0); return true; } catch { return false; } };
+    // Stop the whole group: SIGTERM now, SIGKILL after the grace period; resolve only once nobody is left or the SIGKILL is sent.
     const stop = (result: GroupSendRun) => {
       if (settled || stopping) return;
       stopping = true;
       clearTimeout(timer);
       stopGroup("SIGTERM");
-      setTimeout(() => { stopGroup("SIGKILL"); finish(result); }, graceMs);
+      const until = Date.now() + graceMs;
+      const look = (): void => {
+        if (left()) {
+          if (Date.now() < until) { setTimeout(look, 50); return; }
+          stopGroup("SIGKILL");
+        }
+        finish(result);
+      };
+      look();
     };
     for (const signal of signals) process.on(signal, onSignal);
     const timer = setTimeout(() => stop({ exitCode: null, detail: `发送命令 ${timeoutMs / 1000} 秒没有结束，已停止；群里是否已发出要人工核对`, timedOut: true }), timeoutMs);
     child.stdout.on("data", chunk => { out = (out + chunk).slice(-4000); });
     child.stderr.on("data", chunk => { err = (err + chunk).slice(-4000); });
     child.on("error", error => !stopping && finish({ exitCode: null, detail: error.message.slice(0, 500) }));
-    // Once stopping, the end of sh says nothing: the run is reported as stopped, after the SIGKILL.
+    // Once stopping, the end of sh says nothing: the run is reported as stopped, once the whole group is.
     child.on("close", code => { if (!stopping) finish({ exitCode: code, detail: code === 0 ? lastLine(out) ?? lastLine(err) : lastLine(err) ?? lastLine(out) }); });
     child.stdin.on("error", () => {});
     child.stdin.end(text);
