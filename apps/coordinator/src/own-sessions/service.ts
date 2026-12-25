@@ -61,10 +61,10 @@ export interface OwnSessionServiceDeps {
   /** Looks at once at what is waiting: held words, reserved Sessions. */
   nudge(): void;
   hooks?: OwnSessionHooks;
-  /** What became of a recorded pull request, asked in its repository; throws when that cannot be told. `gh` unless a test gives one. */
-  pullRequestState?(repository: string, number: number): Promise<repo.PullRequestNow>;
-  /** How long between two looks at one pull request; a minute unless a test says otherwise. */
-  pullRequestEveryMs?: number;
+  /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
+  pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
+  /** The clock the pull requests are followed by; `Date.now` unless a test gives one. */
+  pullRequestClock?(): number;
 }
 
 /** A stable UUID for a step of the work, so that doing it again after a restart is the same operation. */
@@ -88,8 +88,18 @@ const IGNORED_NAMED = 100;
 /** An ending waits this long for the Turn, then for the commands: together less than a client waits for the answer. */
 const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
-/** Each pull request that may still change is looked at once a minute; which ones those are is read at most this often. */
-const PULL_REQUEST_EVERY_MS = 60_000, PULL_REQUEST_SCAN_MS = 5_000;
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/**
+ * Following pull requests (docs/architecture/own-sessions.md §7): which ones may still change is read at most every 5 s; a lookup that
+ * failed is tried again no sooner than 5 min later; across all projects at most 4 run at once and at most 10 begin in a minute.
+ */
+const PR_SCAN_MS = 5_000, PR_RETRY_MS = 5 * MINUTE, PR_AT_ONCE = 4, PR_PER_MINUTE = 10;
+/** How long after the last look a pull request is looked at again: often while it is likely to change, seldom later, never stopping. */
+export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastAt" | "pullRequest">, now: number): number {
+  if (record.state !== "ended") return record.pullRequest?.state === "closed" ? 10 * MINUTE : MINUTE;
+  const since = now - Date.parse(record.lastAt);
+  return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
+}
 
 export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
@@ -104,7 +114,9 @@ export class OwnSessionService {
   /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
   private readonly unkept = new Map<string, { at: number; version: number }>();
   /** Pull requests being followed, by Session: when each was last asked about, which are being asked now, which could not be. */
-  private readonly prAsked = new Map<string, number>();
+  private readonly prAsked = new Map<string, { at: number; failed: boolean }>();
+  /** When the lookups of the last minute began. */
+  private prStarts: number[] = [];
   private readonly prAsking = new Set<string>();
   private readonly prUnknown = new Set<string>();
   private prScanning = false;
@@ -713,44 +725,59 @@ export class OwnSessionService {
   }
 
   /**
-   * What became of the pull requests already recorded (docs/architecture/own-sessions.md §7): an open one is asked about once a
-   * minute, also after the Session ended; a closed one while the Session is not ended; a merged one never again. Each lookup runs on
-   * its own, at most one per Session, so a slow repository holds up neither the others nor the tick. Resolves when the lookups it
+   * What became of the pull requests already recorded (docs/architecture/own-sessions.md §7). An open one is looked at, also after
+   * the Session ended, a closed one while the Session is not ended, a merged one never again; how often is `pullRequestEvery`. Each
+   * lookup runs on its own, at most one per Session, so a slow repository holds up neither the others nor the tick. What does not fit
+   * under the caps waits for the next round: open Sessions first, then the one looked at longest ago. Resolves when the lookups it
    * began are over.
    */
   async followPullRequests(): Promise<void> {
-    const every = this.deps.pullRequestEveryMs ?? PULL_REQUEST_EVERY_MS;
-    if (this.prScanning || this.stopped || Date.now() - this.prScannedAt < Math.min(PULL_REQUEST_SCAN_MS, every)) return;
+    const clock = this.deps.pullRequestClock ?? Date.now, now = clock();
+    if (this.prScanning || this.stopped || now - this.prScannedAt < PR_SCAN_MS) return;
     this.prScanning = true;
-    this.prScannedAt = Date.now();
+    this.prScannedAt = now;
     const begun: Array<Promise<void>> = [], seen = new Set<string>();
     try {
+      const due: Array<{ record: OwnSessionRecord; key: string; at: number }> = [];
       for (const { projectId } of (await this.deps.configuration()).ownSessions?.projects ?? []) {
+        if (this.stopped) break;
         const records = await this.read(projectId, store => store.following()).catch((error: unknown) => {
           console.warn(`Own session pull requests could not be read: ${said(error)}`);
           return [];
         });
         for (const record of records) {
-          const key = `${projectId}\u0000${record.id}`;
+          const key = `${projectId}\u0000${record.id}`, last = this.prAsked.get(key);
           seen.add(key);
-          if (!record.repository || !record.pullRequest || this.prAsking.has(key) || Date.now() - (this.prAsked.get(key) ?? -Infinity) < every) continue;
-          begun.push(this.askPullRequest(record, key));
+          if (!record.repository || !record.pullRequest || this.prAsking.has(key)) continue;
+          if (last && now - last.at < Math.max(pullRequestEvery(record, now), last.failed ? PR_RETRY_MS : 0)) continue;
+          due.push({ record, key, at: last?.at ?? -Infinity });
         }
       }
       for (const key of this.prAsked.keys()) if (!seen.has(key) && !this.prAsking.has(key)) { this.prAsked.delete(key); this.prUnknown.delete(key); }
+      due.sort((a, b) => Number(a.record.state === "ended") - Number(b.record.state === "ended") || (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
+      this.prStarts = this.prStarts.filter(at => now - at < MINUTE);
+      for (const { record, key } of due) {
+        if (this.stopped || this.prAsking.size >= PR_AT_ONCE || this.prStarts.length >= PR_PER_MINUTE) break;
+        this.prStarts.push(now);
+        begun.push(this.askPullRequest(record, key, now));
+      }
     } catch (error) { console.warn(`Own session pull requests could not be looked at: ${said(error)}`); }
     finally { this.prScanning = false; }
     await Promise.all(begun);
   }
-  private async askPullRequest(record: OwnSessionRecord, key: string): Promise<void> {
+  private async askPullRequest(record: OwnSessionRecord, key: string, now: number): Promise<void> {
     const recorded = record.pullRequest!;
     this.prAsking.add(key);
-    this.prAsked.set(key, Date.now());
+    this.prAsked.set(key, { at: now, failed: false });
     try {
       let state: OwnSessionPullRequest["state"];
-      try { ({ state } = await (this.deps.pullRequestState ?? repo.pullRequestState)(record.repository!.path, recorded.number)); }
+      const ask = this.deps.pullRequestState
+        ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestState(path, pullRequest.url, undefined, signal));
+      try { ({ state } = await ask(record.repository!.path, recorded, this.halt.signal)); }
       catch (error) {
         // Not known is not closed: the state stays as it was and the owner is shown no problem. Said once until it can be told again.
+        this.prAsked.set(key, { at: now, failed: true });
+        if (this.stopped) return;
         if (!this.prUnknown.has(key)) console.warn(`Own session pull request #${recorded.number} could not be looked at: ${said(error)}`);
         this.prUnknown.add(key);
         return;
@@ -765,7 +792,8 @@ export class OwnSessionService {
         const pullRequest = current?.pullRequest;
         if (!current || !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state
           || current.pullRequestMessageId) return true;
-        // The change of the row is what tells the clients (the seat's event, 209_own_session.sql).
+        // The change of the row is what tells the clients (the seat's event, 209_own_session.sql). An end dialog opened before it
+        // is refused with VERSION_CONFLICT and reads the Session again.
         return store(tx).update({ ...current, pullRequest: { ...pullRequest, state }, version: current.version + 1 });
       }).then(written => { if (!written) this.prAsked.delete(key); }, (error: unknown) => {
         this.prAsked.delete(key);

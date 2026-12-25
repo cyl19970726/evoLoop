@@ -51,8 +51,15 @@ const standGh = fileURLToPath(new URL("../../../apps/desktop/scripts/stand/gh.mj
 const ghSays = (cwd: string, ...args: string[]) => execFileSync(gh, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnv }).trim();
 /** `stand.ts pr <dir> merged|closed <number>`. */
 const standPr = (how: "merged" | "closed", number: number) => ghSays(repository, "pr", how === "merged" ? "merge" : "close", String(number));
-const lookups = (number: number) => (existsSync(join(stand, "gh", "calls.log")) ? readFileSync(join(stand, "gh", "calls.log"), "utf8") : "")
-  .split("\n").filter(line => line.includes(`["pr","view","${number}"`)).length;
+const standUrl = (number: number) => `https://example.invalid/stand/pull/${number}`;
+/** The lookups of this pull request the stand's `gh` was asked for: by its address, as the service asks. */
+const lookupLines = (number: number) => (existsSync(join(stand, "gh", "calls.log")) ? readFileSync(join(stand, "gh", "calls.log"), "utf8") : "")
+  .split("\n").filter(line => line.includes(`["pr","view",${JSON.stringify(standUrl(number))}`));
+const lookups = (number: number) => lookupLines(number).length;
+/** The clock pull requests are followed by: it moves only when a test moves it. */
+let clock = Date.now();
+const later = (ms: number) => { clock += ms; };
+const MINUTE = 60_000, HOUR = 60 * MINUTE, PR_SCAN = 5_000;
 
 const uow = new PostgresUnitOfWork(pool);
 const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomUUID },
@@ -68,9 +75,7 @@ const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: ran
   identities: async () => identities, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
   say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
   unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
-  records: () => liveOwnSessions(pool), providers: ["codex"], roots: null,
-  // Every pull request is due at once, so a test need not wait a minute for the next look.
-  pullRequestEveryMs: 0 };
+  records: () => liveOwnSessions(pool), providers: ["codex"], roots: null, pullRequestClock: () => clock };
 /** Asks the stand's `gh`, as the service does by default. */
 let service = new OwnSessionService(deps);
 const services: OwnSessionService[] = [service];
@@ -150,17 +155,24 @@ const recorded = (id: string, number: number, state: OwnSessionPullRequest["stat
   SET pull_request_number=$3,pull_request_url=$4,pull_request_state=$5,version=version+1 WHERE project_id=$1 AND own_session_id=$2`,
   [projectId, id, number, `https://example.invalid/pull/${number}`, state]);
 
+/** Only these Sessions' pull requests are still followed: the others of earlier tests are taken out of the way. */
+const onlyThese = (ids: string[]) => pool.query(`UPDATE own_session SET pull_request_state='merged',version=version+1 WHERE project_id=$1
+  AND pull_request_number IS NOT NULL AND pull_request_state<>'merged' AND NOT (own_session_id = ANY($2::uuid[]))`, [projectId, ids]);
+const endedAgo = (id: string, ms: number) => pool.query(`UPDATE own_session SET state='ended',last_at=$3,version=version+1
+  WHERE project_id=$1 AND own_session_id=$2`, [projectId, id, new Date(clock - ms).toISOString()]);
+
 test("merged, then the Session is ended: it reads merged, keeps it, and the pull request is not looked at again", async () => {
   const { view, tree } = await started("先合再结束");
   await service.pullRequest(owner, projectId, view.id, randomUUID());
   const number = await agentOpensPullRequest(view.sessionId, tree, view.branch!);
   await service.kick(projectId, view.id);
-  assert.deepEqual(await pullRequestOf(view.id), { number, url: `https://example.invalid/stand/pull/${number}`, state: "open" },
-    String((await row(view.id)).problem));
+  assert.deepEqual(await pullRequestOf(view.id), { number, url: standUrl(number), state: "open" }, String((await row(view.id)).problem));
   await service.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "open");
+  assert.equal(lookups(number), 1, "not asked by its address");
 
   standPr("merged", number);
+  later(MINUTE + 1);
   await service.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "merged");
   await finishWith(view.id, "plain");
@@ -168,11 +180,11 @@ test("merged, then the Session is ended: it reads merged, keeps it, and the pull
   assert.equal(ended.state, "ended", ended.problem ?? "");
   assert.equal(ended.pullRequest?.state, "merged");
   const asked = lookups(number);
-  for (let round = 0; round < 3; round++) await service.followPullRequests();
+  for (let round = 0; round < 3; round++) { later(MINUTE + 1); await service.followPullRequests(); }
   assert.equal(lookups(number), asked, "a merged pull request was looked at again");
 });
 
-test("the Session is ended with its pull request, then merged: the lookup runs in the repository, keeps the state while gh is down, then reads merged", async () => {
+test("the Session is ended with its pull request, then merged: the lookup keeps the state while gh is down, then reads merged", async () => {
   const { view, tree } = await started("先结束再合");
   await finishWith(view.id, "pull_request");
   const number = await agentOpensPullRequest(view.sessionId, tree, view.branch!);
@@ -185,19 +197,27 @@ test("the Session is ended with its pull request, then merged: the lookup runs i
   // No network: nothing is known, so nothing changes and no problem is shown.
   writeFileSync(join(stand, "switch", "gh"), "down");
   const before = await row(view.id);
+  later(MINUTE + 1);
   await service.followPullRequests();
-  assert.ok(lookups(number) > 0, "the pull request was not looked at");
+  assert.equal(lookups(number), 1, "the pull request was not looked at");
   assert.deepEqual(await row(view.id), before);
   writeFileSync(join(stand, "switch", "gh"), "ok");
+  later(2 * MINUTE);
+  await service.followPullRequests();
+  assert.equal(lookups(number), 1, "a failed lookup was tried again within 5 minutes");
+  later(3 * MINUTE + 1);
   await service.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "merged");
   assert.equal((await row(view.id)).problem, null);
+  const last = lookupLines(number).at(-1)!;
+  assert.ok(last.endsWith(` in ${repository}`), `not asked in the repository: ${last}`);
   // One call says the head, the merge time and the draft flag too, for what comes next.
   const head = git(repository, "ls-remote", "origin", `refs/heads/${view.branch}`).split("\t")[0];
-  assert.deepEqual(await pullRequestState(repository, number), { state: "merged", headRefOid: head, mergedAt: null, isDraft: false });
-  const last = readFileSync(join(stand, "gh", "calls.log"), "utf8").split("\n").filter(line => line.includes(`["pr","view","${number}"`)).at(-1)!;
-  assert.ok(last.endsWith(` in ${repository}`), `not asked in the repository: ${last}`);
+  const told = await pullRequestState(repository, standUrl(number));
+  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false });
+  assert.ok(!Number.isNaN(Date.parse(told.mergedAt!)), `mergedAt: ${told.mergedAt}`);
   const asked = lookups(number);
+  later(HOUR);
   await service.followPullRequests();
   assert.equal(lookups(number), asked, "a merged pull request was looked at again");
 });
@@ -205,21 +225,28 @@ test("the Session is ended with its pull request, then merged: the lookup runs i
 test("closed and reopened while the Session is open is followed both ways; once ended, a closed one is no longer looked at", async () => {
   const { view } = await started("关了又开");
   await recorded(view.id, 101);
-  let answer: OwnSessionPullRequest["state"] = "open", asked = 0;
-  const following = another({ pullRequestState: async (path, number) => { assert.equal(path, repository); if (number === 101) asked++; return answers(answer); } });
-  answer = "closed";
+  await onlyThese([view.id]);
+  let answer: OwnSessionPullRequest["state"] = "closed", asked = 0;
+  const following = another({ pullRequestState: async (path, pullRequest) => { assert.equal(path, repository); if (pullRequest.number === 101) asked++; return answers(answer); } });
   await following.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "closed");
   answer = "open";
+  // A closed one of an open Session is looked at every 10 minutes.
+  later(MINUTE + 1);
+  await following.followPullRequests();
+  assert.equal(asked, 1, "a closed pull request was looked at within 10 minutes");
+  later(10 * MINUTE);
   await following.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "open");
   answer = "closed";
+  later(MINUTE + 1);
   await following.followPullRequests();
   assert.equal((await pullRequestOf(view.id))?.state, "closed");
 
-  await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, view.id]);
+  await endedAgo(view.id, 0);
   const before = asked;
   answer = "open";
+  later(HOUR);
   await following.followPullRequests();
   assert.equal(asked, before, "a closed pull request of an ended Session was looked at");
   assert.equal((await pullRequestOf(view.id))?.state, "closed");
@@ -228,31 +255,128 @@ test("closed and reopened while the Session is open is followed both ways; once 
 test("a lookup that fails keeps the state, writes no problem and is never taken as closed", async () => {
   const { view } = await started("查不到");
   await recorded(view.id, 102);
+  await onlyThese([view.id]);
   const before = await row(view.id);
-  const failing = another({ pullRequestState: async () => { throw new Error("error connecting to api.github.com"); } });
-  for (let round = 0; round < 3; round++) await failing.followPullRequests();
+  let asked = 0;
+  const failing = another({ pullRequestState: async () => { asked++; throw new Error("error connecting to api.github.com"); } });
+  for (let round = 0; round < 3; round++) { await failing.followPullRequests(); later(5 * MINUTE + 1); }
+  assert.equal(asked, 3);
   assert.deepEqual(await row(view.id), before);
   assert.equal((await pullRequestOf(view.id))?.state, "open");
 });
 
-test("a lookup that hangs for one repository holds up neither the tick nor another Session, and is not asked twice", async () => {
+test("a lookup that hangs for one repository holds up neither the tick nor another Session, and is not asked twice", { timeout: 30_000 }, async () => {
   const slow = await started("这个仓库的 gh 卡住"), quick = await started("这个照常");
   const stuck = join(directory, "stuck-repo");
   await recorded(slow.view.id, 103);
   await pool.query("UPDATE own_session SET repository_path=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, slow.view.id, stuck]);
   await recorded(quick.view.id, 104);
+  await onlyThese([slow.view.id, quick.view.id]);
   let hanging = 0;
-  const ticking = another({ pullRequestState: (path, number) => {
+  const ticking = another({ pullRequestState: (path, { number }) => {
     if (path === stuck) { hanging++; return new Promise(() => {}); }
     return Promise.resolve(answers(number === 104 ? "merged" : "open"));
   } });
+  later(PR_SCAN);
   const began = Date.now();
   await ticking.tick();
   assert.ok(Date.now() - began < 3000, "the tick waited for the lookups");
   for (let tries = 0; tries < 50 && (await pullRequestOf(quick.view.id))?.state !== "merged"; tries++) await new Promise(done => setTimeout(done, 100));
   assert.equal((await pullRequestOf(quick.view.id))?.state, "merged");
-  await ticking.tick();
-  await ticking.tick();
+  for (let round = 0; round < 2; round++) { later(HOUR); await ticking.tick(); }
   assert.equal(hanging, 1, "a Session had two lookups at once");
   assert.equal((await pullRequestOf(slow.view.id))?.state, "open");
+});
+
+test("a pull request being asked for is not looked at until that is written", async () => {
+  const { view } = await started("正在建 PR");
+  await recorded(view.id, 105);
+  await onlyThese([view.id]);
+  await pool.query("UPDATE own_session SET pull_request_message_id=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, view.id, randomUUID()]);
+  let asked = 0;
+  const waiting = another({ pullRequestState: async (_, { number }) => { if (number === 105) asked++; return answers("merged"); } });
+  await waiting.followPullRequests();
+  assert.equal(asked, 0, "looked at while a pull request is being asked for");
+  assert.equal((await pullRequestOf(view.id))?.state, "open");
+  await pool.query("UPDATE own_session SET pull_request_message_id=NULL,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, view.id]);
+  later(PR_SCAN);
+  await waiting.followPullRequests();
+  assert.equal((await pullRequestOf(view.id))?.state, "merged");
+});
+
+test("an answer gh gives that is not understood keeps the state", async () => {
+  const { view } = await started("gh 回了怪的");
+  await recorded(view.id, 106);
+  await onlyThese([view.id]);
+  const odd = join(directory, "odd-gh");
+  mkdirSync(odd, { recursive: true });
+  writeFileSync(join(odd, "gh"), `#!/bin/sh\necho '{"state":"SOMETHING_NEW","headRefOid":null,"mergedAt":null,"isDraft":false}'\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${odd}:${path}`;
+  try {
+    const before = await row(view.id);
+    await another({}).followPullRequests();
+    assert.deepEqual(await row(view.id), before);
+  } finally { process.env.PATH = path; }
+});
+
+test("a Session ended two days ago is looked at once an hour", async () => {
+  const { view } = await started("两天前结束的");
+  await recorded(view.id, 107);
+  await onlyThese([view.id]);
+  await endedAgo(view.id, 2 * 24 * HOUR);
+  let asked = 0;
+  const hourly = another({ pullRequestState: async () => { asked++; return answers("open"); } });
+  await hourly.followPullRequests();
+  assert.equal(asked, 1);
+  for (const step of [MINUTE + 1, 10 * MINUTE, 30 * MINUTE]) { later(step); await hourly.followPullRequests(); }
+  assert.equal(asked, 1, "looked at again within the hour");
+  later(20 * MINUTE);
+  await hourly.followPullRequests();
+  assert.equal(asked, 2);
+});
+
+test("twelve due at once: at most 10 begin in a minute and never more than 4 run together", async () => {
+  const ids: string[] = [];
+  for (let n = 0; n < 12; n++) { const { view } = await started(`一起到期 ${n}`); await recorded(view.id, 200 + n); ids.push(view.id); }
+  await onlyThese(ids);
+  let running = 0, most = 0;
+  const begun: number[] = [];
+  const capped = another({ pullRequestState: async (_, { number }) => {
+    begun.push(number); running++; most = Math.max(most, running);
+    await new Promise(done => setTimeout(done, 30));
+    running--;
+    return answers("open");
+  } });
+  const start = clock;
+  while (clock - start < MINUTE - PR_SCAN) { await capped.followPullRequests(); later(PR_SCAN); }
+  assert.equal(begun.length, 10, `begun within a minute: ${begun.length}`);
+  assert.ok(most <= 4, `${most} ran together`);
+  later(2 * PR_SCAN);
+  await capped.followPullRequests();
+  assert.equal(new Set(begun).size, 12, "the rest waited for the next minute and were not dropped");
+});
+
+test("open Sessions are looked at before ended ones", async () => {
+  const open: string[] = [], ended: string[] = [];
+  for (let n = 0; n < 4; n++) { const { view } = await started(`开着的 ${n}`); await recorded(view.id, 300 + n); open.push(view.id); }
+  await onlyThese(open);
+  const order: number[] = [];
+  const ordered = another({ pullRequestState: async (_, { number }) => {
+    order.push(number);
+    await new Promise(done => setTimeout(done, 30));
+    return answers("open");
+  } });
+  await ordered.followPullRequests();
+  for (let n = 0; n < 4; n++) {
+    const { view } = await started(`结束了的 ${n}`);
+    await recorded(view.id, 400 + n);
+    await endedAgo(view.id, 2 * 24 * HOUR);
+    ended.push(view.id);
+  }
+  // Now both are due: the ended ones were never looked at, the open ones a minute ago. Four fit at once.
+  order.length = 0;
+  later(MINUTE + 1);
+  await ordered.followPullRequests();
+  assert.deepEqual(order.slice().sort(), [300, 301, 302, 303]);
 });

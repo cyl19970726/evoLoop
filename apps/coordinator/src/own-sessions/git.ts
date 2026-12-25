@@ -581,13 +581,17 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
 export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean }
 
 /**
- * What became of a pull request already recorded, asked in the repository itself: the worktree is gone once the Session ends.
- * Throws when it cannot be told (no network, `gh` not logged in, cut off): then nothing is known, closed least of all.
+ * What became of a pull request already recorded. It is asked by its address, which names the host and the repository, so a
+ * re-pointed `origin` or another `gh repo set-default` cannot make it read another repository's pull request of the same number.
+ * `gh` runs in the repository while it is there (the worktree is gone once the Session ends), else in the temporary directory.
+ * Throws when it cannot be told (no network, `gh` not logged in, cut off, an answer not understood): then nothing is known,
+ * closed least of all.
  */
-export async function pullRequestState(repository: string, number: number, timeoutMs = 20_000): Promise<PullRequestNow> {
+export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
+  const cwd = await directoryExists(repository) ? repository : tmpdir();
   const said = await new Promise<string>((resolve, reject) => {
-    // Killed outright when it takes too long: a `gh` that ignores the polite signal must not hold the lookup for ever.
-    execFile("gh", ["pr", "view", String(number), "--json=state,headRefOid,mergedAt,isDraft"], { cwd: repository, timeout: timeoutMs,
+    // Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever.
+    execFile("gh", ["pr", "view", url, "--json=state,headRefOid,mergedAt,isDraft"], { cwd, timeout: timeoutMs, signal,
       killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8",
       env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
     (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));

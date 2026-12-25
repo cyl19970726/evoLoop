@@ -56,5 +56,5 @@ else if (group === "pr" && action === "list") {
 } else if (group === "pr" && (action === "merge" || action === "close")) {
   const pr = find(operand);
   if (!pr) fail("no such pull request");
-  save(all().map(row => row.number === pr.number ? { ...row, state: action === "merge" ? "MERGED" : "CLOSED" } : row));
+  save(all().map(row => row.number === pr.number ? { ...row, state: action === "merge" ? "MERGED" : "CLOSED", ...(action === "merge" ? { mergedAt: new Date().toISOString() } : {}) } : row));
 } else fail(`the stand's gh does not know: gh ${args.join(" ")}`);
