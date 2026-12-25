@@ -32,6 +32,9 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.deepEqual(turn(facts(), on({ place: "waiting_other", forYou: false, waitingTaskId: "t2", waitingOn: "开发" })), { who: "门铃第 2 版", what: null, mine: false, taskId: "t2" });
   assert.deepEqual(turn(facts(), on({ place: "waiting_other", forYou: false, waitingOn: "独立体验" })), { who: "独立体验", what: null, mine: false, taskId: null });
   assert.equal(turn(facts(), on({ place: "doing", forYou: false })), null);
+  // Never an identifier; and a use of mine that is not due yet names nobody.
+  assert.equal(turn(facts(), on({ place: "waiting_other", forYou: false, waitingOn: id })), null);
+  assert.equal(turn(facts({ completion: { liveUse: { plan: { by: "me" } } } }), on({ place: "handed_over", forYou: false, waitingOn: "我自己" })), null);
 });
 
 const id = "0b7e6c1a-1111-4222-8333-944444444444";

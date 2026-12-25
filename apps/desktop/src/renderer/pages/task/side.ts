@@ -6,6 +6,8 @@ import type { Facts } from "./model";
 
 export interface Turn { who: string; /** What the person is to do, when it is theirs and something says what. */ what: string | null; mine: boolean; /** Another Task that is waited for. */ taskId: string | null }
 
+const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
 /**
  * One only, the first that holds. `standing` is the goal map's entry, null when the map is not read or older than the Task: then nothing is said.
  * `asked`: a question or a decision of this Task waits for an answer.
@@ -17,10 +19,11 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
     what: asked ? "回答问题" : detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : askedOf(detail, me, standing) };
   const other = standing.waitingTaskId ? titleOf(standing.waitingTaskId) : undefined;
   if (other) return { who: other, what: null, mine: false, taskId: standing.waitingTaskId };
-  return standing.waitingOn ? { who: standing.waitingOn, what: null, mine: false, taskId: null } : null;
+  // A real use of mine whose day has not come is nobody's turn yet: the step says when and where, and my own name is not waited for.
+  if (standing.place === "handed_over" && detail.completion?.liveUse.plan?.by === me) return null;
+  // The map falls back to the identifier where it has no name.
+  return standing.waitingOn && !identifier.test(standing.waitingOn) ? { who: standing.waitingOn, what: null, mine: false, taskId: null } : null;
 }
-
-const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
 /** As the sidebar calls it. Null: nobody here answers to it, and an identifier is not written. */
 export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>): string | null {
