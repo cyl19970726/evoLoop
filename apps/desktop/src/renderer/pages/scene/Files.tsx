@@ -146,7 +146,7 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, sh
   // Why the list cannot say what changed, when it cannot.
   const untold = listed ? listed.unavailable : error ?? "正在读…";
   const patch = listed?.files.find(file => file.path === chosen) ?? null;
-  // Not left empty: the first changed one is open when the list is first read.
+  // Not left empty: while nothing is open, the first changed one is.
   const first = openFirst(changed);
   useEffect(() => { if (chosen === null && first !== null) choose(first); }, [chosen, first, choose]);
   return (

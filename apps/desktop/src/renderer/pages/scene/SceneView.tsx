@@ -27,7 +27,9 @@ function Side(props: SceneProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
-  const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  // A span picked holds while the changes are looked at. Elsewhere, on the files above all, it is the files as they are now: a turn's list is of
+  // how they were when it ended.
+  const to = (next: SceneTab) => { setFocus(null); if (next !== tab) setPicked(null); props.onTab(next); };
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"

@@ -54,8 +54,8 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
   const data = saying ? pick.on : fresh.data;
   // The span of what is on screen: it may have moved on by itself under a pick.
   const showing = saying ? pick.of : range;
-  // The same work tree read again is nothing new.
-  const newer = saying && !!fresh.data && (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree);
+  // The same work tree read again is nothing new; another span of it is, as after a commit.
+  const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
   const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
@@ -71,8 +71,8 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
     if (!file || !data) return;
     const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
     if (!chosen.length) return;
-    const pointed = pointedFromDiff(picked.group, chosen, range);
-    setPick({ range: picked, on: data, of: range, pointed, focus: byNumber });
+    const pointed = pointedFromDiff(picked.group, chosen, showing);
+    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);

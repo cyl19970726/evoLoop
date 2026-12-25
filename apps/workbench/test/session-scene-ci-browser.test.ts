@@ -997,3 +997,33 @@ test("preview: in a narrow half the picture moves left of centre, and the box li
   const frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
   assert.equal(Math.round(((await calls(page, "show")).at(-1) as any)[0].rect.x), Math.round(frame.x) + 1);
 });
+
+test("files: a turn's list picked on the changes does not follow to the files, which are as they are now", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await page.getByRole("button", { name: "看哪些改动：还没提交的" }).click();
+  await page.getByRole("menuitem", { name: "本轮改动" }).click();
+  await page.getByRole("tab", { name: /改动\s*6$/ }).waitFor();
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.getByRole("button", { name: "改过的 4" }).waitFor({ timeout: 5_000 });
+  await page.getByRole("tab", { name: /改动\s*4$/ }).waitFor({ timeout: 5_000 });
+});
+
+test("changes: a span that moved on under a pick is offered, and lines picked meanwhile are said to be of what is on screen", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  // Committed: nothing waits any more, and the span moves on by itself.
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([]));
+  await page.getByRole("button", { name: "有新改动" }).waitFor({ timeout: 5_000 });
+  await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor();
+  await number(page, "src/login/LoginPage.tsx", "noValidate").click();
+  assert.equal(((await calls(page, "point")).at(-1)![0] as any).where.at(-1), "看的是：还没提交的");
+  await page.getByRole("button", { name: "有新改动" }).click();
+  await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
+});
+
+test("changes: a session without a branch has none to fall back on", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ own: { ...own, mode: "look", branch: null, changes: null } }, { "changes:uncommitted": changes([]) }));
+  await page.getByText("这一段没有改动。").waitFor();
+  await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor({ timeout: 5_000 });
+});
