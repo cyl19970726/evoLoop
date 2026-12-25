@@ -111,20 +111,36 @@ test("over the wire: a web page, a wrong Host, no token are refused before the u
     ws.send(Buffer.from("echo wire-$((6*7))\r"), { binary: true });
     assert.ok(await until(() => ready && out.includes("wire-42")), out.slice(-200));
     ws.close();
-    // The tunnel: a port this process listens on (its directory is the Session's here) passes bytes; the same port for another directory does not.
+    // The tunnel: a dev server started in the Session's directory passes bytes; the same port for another directory does not.
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["-e", "const s=require('net').createServer(c=>c.pipe(c)).listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
+      { cwd, stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      // A child that fails to start fails the test at once, not at its time limit.
+      const childPort = await new Promise<number>((resolve, reject) => {
+        child.stdout!.once("data", d => resolve(Number(String(d).trim())));
+        child.once("error", reject);
+        child.once("exit", code => reject(new Error(`the dev server exited before listening (${code})`)));
+      });
+      sessionCwd = await realpath(cwd);
+      const tunnel = new WebSocket(`${base}/scene/ports/${childPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
+      let back = "";
+      tunnel.on("message", data => { back += data.toString(); });
+      await new Promise(r => tunnel.once("open", r));
+      tunnel.send(Buffer.from("ping-through"), { binary: true });
+      assert.ok(await until(() => back === "ping-through"), back);
+      tunnel.close();
+      sessionCwd = await realpath(process.cwd());
+      assert.equal(await status(`/scene/ports/${childPort}/tunnel`, { authorization: `Bearer ${token}` }), 403, "not a port of this Session's directory");
+    } finally { child.kill(); }
+    // A Session working in the directory the service runs in: a port the service itself listens on is never passed through, though it is
+    // not in the denied list and its directory is the Session's.
     echo = createServer(socket => socket.pipe(socket));
     await new Promise<void>(r => echo!.listen(0, "127.0.0.1", () => r()));
     const echoPort = (echo.address() as { port: number }).port;
     sessionCwd = await realpath(process.cwd());
-    const tunnel = new WebSocket(`${base}/scene/ports/${echoPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
-    let back = "";
-    tunnel.on("message", data => { back += data.toString(); });
-    await new Promise(r => tunnel.once("open", r));
-    tunnel.send(Buffer.from("ping-through"), { binary: true });
-    assert.ok(await until(() => back === "ping-through"), back);
-    tunnel.close();
+    assert.equal(await status(`/scene/ports/${echoPort}/tunnel`, { authorization: `Bearer ${token}` }), 403, "the service itself, in its own directory");
     sessionCwd = cwd;
-    assert.equal(await status(`/scene/ports/${echoPort}/tunnel`, { authorization: `Bearer ${token}` }), 403, "not a port of this Session's directory");
     assert.equal(await status(`/scene/ports/${port}/tunnel`, { authorization: `Bearer ${token}` }), 403, "the service's own port");
   } finally {
     echo?.close(); await m.stopAll(); detach(); await app.close(); await rm(cwd, { recursive: true, force: true });
