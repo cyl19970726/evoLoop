@@ -9,7 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
-import { Unclear, leftRunning, listServices } from "./processes.js";
+import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
 import type { TurnStarts } from "./runtime.js";
@@ -289,7 +289,7 @@ export class SceneService implements TurnStarts {
     return now;
   }
   /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
-  async leftRunning(projectId: string, sessionId: string): Promise<SceneRunning[]> {
+  async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
     const place = this.ownPlace(projectId, sessionId);
     if (!place) return [];
     const settling = place.marks.doings.settling(Date.now());
@@ -299,7 +299,7 @@ export class SceneService implements TurnStarts {
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
-    let all: SceneRunning[]; const settling = place.marks.doings.settling(Date.now());
+    let all: LeftRunning[]; const settling = place.marks.doings.settling(Date.now());
     try {
       all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
       if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
@@ -311,7 +311,7 @@ export class SceneService implements TurnStarts {
       return { services: [], reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看" };
     }
     const others = all.filter(one => one.port === null), names = others.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、");
-    return { services: all.filter(one => one.port !== null), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
+    return { services: all.filter(one => one.port !== null).map(({ group: _, ...said }) => said), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
   }
   private readonly again = new Map<string, NodeJS.Timeout>();
   /** Tells whoever has the page open to read it once more. */

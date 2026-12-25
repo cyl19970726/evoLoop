@@ -201,6 +201,7 @@ test("a command that goes on after the Turn was stopped: nothing is undone under
   await agent.stop(watch); const { undo: offer } = await seen(w); assert.deepEqual(offer.available && [offer.paths, offer.running], [["a.txt"], []]); assert.deepEqual((await undo(w)).undone, ["a.txt"]); assert.equal(w.read("a.txt"), "agent\n");
   const w2 = await world(t); await w2.turn(async id => { await w2.command(id, async () => { w2.put("a.txt", "agent\n"); await agent.start(w2.wt, "/bin/sh", "-c", `"${process.execPath}" -e "require('http').createServer().listen(0, '127.0.0.1')" & wait`); await pause(500); }); }, "startTurn", randomUUID(), true);
   const { undo: beside } = await seen(w2); assert.ok(beside.available, (beside as { reason?: string }).reason); assert.deepEqual([beside.running.length, beside.running[0]?.name], [1, "node"]); assert.deepEqual((await undo(w2)).undone, ["a.txt"]);
+  assert.deepEqual(Object.keys((beside.available && beside.running[0]) || {}).sort(), ["name", "pid", "port", "since"], "the other processes of the command stay in the service");
 });
 test("a command whose step is told late is recognised all the same", async t => {
   const w = await world(t, { "ticks.txt": "0\n", "a.txt": "1\n" }), agent = await hands(t); let watch = 0;

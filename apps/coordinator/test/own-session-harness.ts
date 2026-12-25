@@ -70,7 +70,7 @@ dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute
 `);
   boot = async () => {
     server = spawn(process.execPath, ["--import", at("routes.mjs"), join(repository, "apps/coordinator/dist/main.js")], { cwd: at("work"), stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
+      env: { PATH: `${at("bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
         EVOLOOP_DATABASE_URL: url.href, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"), EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(port) } });
     server.stdout!.on("data", chunk => { log += chunk; }); server.stderr!.on("data", chunk => { log += chunk; });
     for (let tries = 0; !await fetch(`${origin}/health`).then(reply => reply.ok, () => false); tries += 1) {
@@ -101,6 +101,11 @@ const halt = async () => {
   const gone = new Promise(done => server!.once("exit", done));
   server.kill("SIGTERM"); await Promise.race([gone, wait(10_000)]);
   if (server.exitCode === null) server.kill("SIGKILL");
+};
+/** Killed where it stands, with no chance to put anything in order, and started again. */
+export const crash = async () => {
+  const gone = new Promise(done => server!.once("exit", done));
+  server!.kill("SIGKILL"); await gone; await boot();
 };
 /** The same service started again on what it has written so far, as after an upgrade. */
 export const restart = async () => { await halt(); await boot(); };
