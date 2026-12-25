@@ -477,7 +477,7 @@ test("ended after it had heard: what it pushed is tried, another goes on where n
 
 test("words that were taken back before anybody heard them are said again", async () => {
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one);
-  const taken = () => pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, one.sessionId, now()]);
+  const taken = (from = one) => pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, from.sessionId, now()]);
   for (let n = 2; n < 4; n++) { await taken(); await look(one, {}, 2); assert.deepEqual((await queued(one)).map(row => row.state), [...Array<string>(n - 1).fill("cancelled"), "queued"]); }
   restart(); await look(one, {}, 2); const words = await heard(one); assert.equal(words.length, 3); assert.equal(words[0], words[2]);
   await turnsOver(one); await look(one, {}, 2); assert.equal((await heard(one)).length, 4); assert.equal(told.length, 0, "heard once, and not twice");
@@ -485,6 +485,10 @@ test("words that were taken back before anybody heard them are said again", asyn
   for (let n = 0; n < 5; n++) { await taken(); await look(one); }
   assert.deepEqual([(await heard(one)).length, told.length, (await shown(one)).step], [6, 1, "leader"]); assert.match(told[0]!.words, /收回了三次/);
   await look(one, { headRefOid: sha() }, 3); assert.equal((await deliveries(one)).length, 2);
+  // Even when it never heard a word of it.
+  const deaf = await opened(); await look(deaf, {}, 3); await answer(deaf, "failed"); for (let n = 0; n < 4; n++) { await look(deaf); await taken(deaf); }
+  assert.deepEqual([(await heard(deaf)).length, told.length, (await deliveries(deaf)).length], [3, 1, 1]);
+  await look(deaf, { headRefOid: sha() }, 3); assert.equal((await deliveries(deaf)).length, 2);
 });
 
 test("the Session was set aside, or none may be opened: the Leader is told once, with what was to be said", async () => {
