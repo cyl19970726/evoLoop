@@ -23,7 +23,7 @@ const tried = commit("b", "b");
 const main = (file: string, text: string) => { git(work, "checkout", "main"); const sha = commit(file, text); git(work, "push", "origin", "main"); git(work, "checkout", "change"); return sha; };
 const push = () => { const sha = git(work, "rev-parse", "HEAD"); git(work, "push", "-f", "origin", "change", "HEAD:refs/pull/7/head"); return sha; };
 const at = (sha: string) => git(work, "reset", "--hard", sha);
-const only = (from: string, to: string) => onlyMainAdded(service, "main", 7, from, to);
+const only = (from: string, to: string, merged?: string) => onlyMainAdded(service, "main", 7, from, to, merged);
 
 test("the main line merged in, once or more, is nothing new; anything else is", async () => {
   main("c", "c"); git(work, "merge", "--no-edit", "main");
@@ -43,6 +43,19 @@ test("the main line merged in, once or more, is nothing new; anything else is", 
 
   at(twice); git(work, "checkout", "-b", "other", "main"); const other = commit("e", "e"); git(work, "checkout", "change"); git(work, "merge", "--no-edit", other);
   assert.equal(await only(twice, push()), false, "another branch than the main line");
+});
+
+test("once it was merged, what it brought is on the main line too: it is the main line before that is asked about", async () => {
+  const land = (...how: string[]) => { git(work, "checkout", "main"); git(work, "merge", "--no-edit", ...how, "change"); if (how.includes("--squash")) git(work, "commit", "-m", "squashed"); const sha = git(work, "rev-parse", "HEAD"); git(work, "push", "origin", "main"); git(work, "checkout", "change"); return sha; };
+  const start = (file: string) => { git(work, "checkout", "-B", "change", "main"); return commit(file, file); };
+  const mine = start("f"); git(work, "checkout", "-b", "aside", "main"); const aside = commit("g", "g"); git(work, "checkout", "change"); git(work, "merge", "--no-edit", aside);
+  const both = push(), landed = land("--no-ff");
+  assert.equal(await only(mine, both, landed), false, "another branch came in with it, and nobody tried that");
+  const plain = start("h"); main("i", "i"); git(work, "merge", "--no-edit", "main"); const caught = push();
+  assert.equal(await only(plain, caught, land("--no-ff")), true, "only the main line");
+  const squashed = start("j"); main("k", "k"); git(work, "merge", "--no-edit", "main"); const up = push();
+  assert.equal(await only(squashed, up, land("--squash")), true, "squashed, too");
+  assert.equal(await only(squashed, up, "e".repeat(40)), false, "the commit it was merged as is not there");
 });
 
 test("a conflict solved by hand, commits written anew and what cannot be read are tried again", async () => {

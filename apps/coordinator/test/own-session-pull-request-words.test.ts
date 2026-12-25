@@ -78,7 +78,7 @@ test("the files a user would see the change of are told from tests, stories and 
   assert.deepEqual(pageFiles(["apps/desktop/src/renderer/pages/agent/words.ts", "apps/web/logo.svg", "src/components/README.md", "src/pages/a.test.ts", "apps/desktop/src/main/index.ts", "packages/pagesize/a.ts"]),
     ["apps/desktop/src/renderer/pages/agent/words.ts", "apps/web/logo.svg"]);
   // However its lines end, none of them stands outside the quotation.
-  assert.equal(readPullRequestWords("改页面：不改\r怎么试：打开；应该看到：有\r在哪用：甲页").changesPages, false);
+  const old = readPullRequestWords("改页面：不改\r怎么试：打开；应该看到：有\r在哪用：甲页"); assert.deepEqual([old.changesPages, old.items, old.where], [false, [{ how: "打开", expect: "有" }], "甲页"]);
   assert.ok(taskContent("https://example.invalid/o/r/pull/1", "一\r二\r\n三", null).endsWith("> 一\n> 二\n> 三"));
 });
 
