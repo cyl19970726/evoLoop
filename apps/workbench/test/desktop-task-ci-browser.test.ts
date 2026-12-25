@@ -1014,6 +1014,64 @@ test("the Task page: what the person pressed there changes it without a word, wh
     assert.deepEqual(await listed.evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["好用", "不好用"]);
   });
 
+  await t.test("said to serve: one line over what the Task is; the cards, the hand-in's own words and 好了 are gone, and the right half is not empty", async t => {
+    const made = scene(detail({ task: state, deliveries: [delivery, again], observations: [saw("used", "owner", { deliveryId: again.id })], completion: toUse([bad, used(701, "good", "对得上了", 9, again.id)]) }));
+    made.resources!["resource:goalMap"] = map("used", false);
+    const { page } = await open(t, dist, made);
+    await toTask(page);
+    const left = page.getByRole("region", { name: "说明和验收" });
+    await left.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
+    assert.equal(await left.getByRole("group").filter({ hasText: "用" }).count(), 0);
+    assert.equal(await left.getByRole("region", { name: "你交过的" }).count(), 0);
+    assert.equal(await page.getByText("好了", { exact: true }).count(), 0);
+    await page.getByRole("tab", { name: "交来的", selected: true }).waitFor({ timeout: 5_000 });
+    const listed = await records(page);
+    assert.deepEqual(await listed.evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["好用", "不好用"]);
+  });
+
+  await t.test("pressed 好用 here: once read back the page goes to the one line", async t => {
+    const waiting = detail({ task: state, deliveries: [delivery], completion: toUse([]) });
+    const made = scene(waiting);
+    made.resources!["resource:goalMap"] = map("waiting_you", true);
+    const { page, sent } = await open(t, dist, made);
+    await toTask(page);
+    await page.getByRole("tab", { name: "说明" }).click();
+    await stood(page);
+    await page.locator("main").getByRole("button", { name: "好用", exact: true }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    assert.equal((await sent("command.run")).length, 1);
+    await push(page, resource, read({ ...(waiting as object), completion: toUse([used(702, "good", "对得上了", 9)]) }));
+    await page.getByRole("region", { name: "说明和验收" }).getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: "交来的", selected: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("waiting to be used again: what did not serve before is said to be of the one before", async t => {
+    const made = scene(detail({ task: state, deliveries: [delivery, again], completion: toUse([bad]) }));
+    made.resources!["resource:goalMap"] = map("waiting_you", true);
+    const { page } = await open(t, dist, made);
+    await toTask(page);
+    const shown = card(page, "真用下来");
+    await shown.getByText("第三列还是英文", { exact: true }).waitFor({ timeout: 5_000 });
+    await shown.getByText("上一版的", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what the service wrote of a wording is said in Chinese, with no identifier", async t => {
+    const id = "0b7e6c1a-1111-4222-8333-944444444444";
+    const reasons: Array<[string, string, string?]> = [["Initial task", "todo"], ["Runtime dispatch reserved", "in_progress"], [`Managed dispatch ${id}`, "in_progress"],
+      [`schedule ${id} at ${at(4)}`, "in_progress", `schedule:${uuid(100)}`], [`Task timing series ${id} at ${at(5)}`, "in_progress"],
+      ["Task content updated for future occurrences", "in_progress"], ["照着人写的理由改", "in_progress"]];
+    const made = rework([delivery], []);
+    made.resources![`resource:taskRevisions:${taskId}`] = read(reasons.map(([reason, stateOf, actorId], index) => ({ basis: null,
+      revision: { ...detail().revision, id: `r${index}`, state: stateOf, reason, actorId: actorId ?? "owner", createdAt: at(index + 1) } })));
+    const { page } = await open(t, dist, made);
+    await toTask(page);
+    await records(page).catch(() => undefined);
+    const list = page.getByRole("list", { name: "记录" });
+    for (const told of ["写下任务", "开始做一轮", "自动派出去做", "按日程生成的", "按每天重复生成的", "以后各次也照这样改", "照着人写的理由改"])
+      await list.getByText(told, { exact: true }).waitFor({ timeout: 5_000 });
+    assert.doesNotMatch(await list.innerText(), /Initial|dispatch|schedule|series|occurrences|0b7e6c1a|00000000-/i);
+  });
+
   await t.test("nothing recorded of its use: no card anywhere", async t => {
     const { page } = await open(t, dist, rework([delivery], []));
     await toTask(page);
