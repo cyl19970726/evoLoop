@@ -237,8 +237,6 @@ export class PullRequestWork {
     // Opened again and merged between two looks, too.
     if (pr.state !== "closed" && task.state === "cancelled" && task.reason === CLOSED_REASON) task = await this.act(look, leader, task, { type: "task.reopen", taskId: task.id, expectedVersion: task.version, reason: REOPENED_REASON });
     if (pr.state !== "open") return task ? this.over(look, leader, task) : !!look.trouble && look.told;
-    // Another Session carries on where this one was ended: what is to be said and handed in is looked at there.
-    if (record.state !== "open" && (await this.sameOnes(record)).some(value => value.state === "open" || value.state === "preparing")) return true;
     if (task?.state === "todo") task = await this.act(look, leader, task, { type: "task.start", taskId: task.id, expectedVersion: task.version, reason: "PR 开着，会话在做，服务代办开工。" });
     if (!task || task.state !== "in_progress") return true;
     const last = task.round.at(-1);
@@ -313,7 +311,7 @@ export class PullRequestWork {
     const { record, pr, seen, url } = look, head = pr.headRefOid ?? "", last = task.round.at(-1);
     const number = record.pullRequest!.number, short = head.slice(0, 8);
     if (!/^[0-9a-f]{40}$/.test(head)) return;
-    if (backs(task) >= TRIES) return this.deps.tellLeader(record.projectId, `own-pr-tries:${last!.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）${TRIES} 次没过，服务不再叫会话改了，要换个做法：${url}\n\n${task.round
+    if (backs(task) >= TRIES) return void await this.deps.tellLeader(record.projectId, `own-pr-tries:${last!.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）${TRIES} 次没过，服务不再叫会话改了，要换个做法：${url}\n\n${task.round
       .filter(item => item.answer === "back").map((item, index) => `第 ${index + 1} 次（提交 ${item.head.slice(0, 8)}）：\n${item.found}`).join("\n\n").slice(0, 8000)}\n\n想好了用 task.reopen 退回待办，reason 就写新做法：服务把这句话原样发给会话，次数从头数。不做了就取消。`);
     if (last?.answer === "unseen") return this.lookAgain(look, task, last);
     // What it was registered as is fixed; a page changed later would be tried as if none had been.
