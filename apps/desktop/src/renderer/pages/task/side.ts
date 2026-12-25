@@ -8,6 +8,10 @@ export interface Turn { who: string; /** What the person is to do, when it is th
 
 const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
+/** The map falls back to an identifier where it has no name: written into a sentence, that is 别人. */
+export const named = (standing: GoalMapTask | null): GoalMapTask | null =>
+  standing?.waitingOn && identifier.test(standing.waitingOn) ? { ...standing, waitingOn: "别人" } : standing;
+
 /**
  * One only, the first that holds. `standing` is the goal map's entry, null when the map is not read or older than the Task: then nothing is said.
  * `asked`: a question or a decision of this Task waits for an answer.
@@ -15,8 +19,12 @@ const identifier = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
 export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: boolean): Turn | null {
   const { state } = detail.task;
   if (!standing || state === "done" || state === "cancelled" || standing.closed || standing.place === "used" || standing.place === "cancelled") return null;
-  if (standing.forYou) return { who: "你", mine: true, taskId: null,
-    what: asked ? "回答问题" : detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : askedOf(detail, me, standing) };
+  // A question waits for me wherever the map has the Task: sent back, it says the turn is somebody else's.
+  if (asked) return { who: "你", what: "回答问题", mine: true, taskId: null };
+  if (standing.forYou) {
+    const todo = askedOf(detail, me, standing), look = todo === "验收" || todo === null;
+    return { who: "你", what: look && detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : todo, mine: true, taskId: null };
+  }
   const other = standing.waitingTaskId ? titleOf(standing.waitingTaskId) : undefined;
   if (other) return { who: other, what: null, mine: false, taskId: standing.waitingTaskId };
   // A real use of mine whose day has not come is nobody's turn yet: the step says when and where, and my own name is not waited for.

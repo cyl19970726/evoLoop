@@ -23,8 +23,7 @@ import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full } from "./task/Full";
-import { knownName, peopleOf, whoseTurn } from "./task/side";
-import { coverPreview } from "./scene/cover";
+import { knownName, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
@@ -52,12 +51,6 @@ export function TaskPage({ taskId, back, onOpenAgent, onOpenTask }: { taskId: st
   // The same function from one drawing to the next: what else listens for Esc keeps its turn before this.
   const close = useCallback(() => setSpread(null), []);
   useEsc(full ? close : back.go);
-  // A web preview is a native view that lies over what the page draws: it is put away while the Task is spread.
-  useEffect(() => {
-    if (!full) return;
-    const holding = coverPreview();
-    return () => { void holding.then(release => release()); };
-  }, [full]);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
       {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={on => setSpread(on ? taskId : null)} />
@@ -236,15 +229,16 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
     ...worker ? [["chat", "对话"] as [string, string]] : [],
     ["records", "记录"],
   ];
-  const steps = stepsOf(detail, me, name, waitingFor, standing, revisions, zone);
+  // The bar writes names into sentences: one nobody here answers to is 别人, never its identifier.
+  const steps = stepsOf(detail, me, id => knownName(id, me, members) ?? "别人", waitingFor, named(standing), revisions, zone);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
     : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
       : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
-    : work?.reader?.kind === "purpose-unspecified" ? `等${standing.waitingOn ?? "负责的人"}写明要你验收还是给意见`
-      : standing.waitingOn && !steps.some(step => step.state === "now") ? `等${standing.waitingOn}` : null;
+    : work?.reader?.kind === "purpose-unspecified" ? `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见`
+      : standing.waitingOn && !steps.some(step => step.state === "now") ? `等${named(standing)!.waitingOn}` : null;
 
   const [chosen, setChosen] = useState<string | null>(null);
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
@@ -272,17 +266,19 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
     <TaskImages taskId={taskId} detail={detail}>
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead key={taskId} back={back} title={full ? goal ? goalTitle(goal) : "任务" : task.title} long
-        actions={full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button> : <>
-          {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
+        actions={<>
+          {/* Spread, the page goes along with what is written: there is nothing to offer. */}
+          {waitingToShow && !full && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse && standing?.forYou ? "，等你去用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
-          {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
-            <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
+          {full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button>
+            : headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
+              <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {changed && <span role="status" className="text-warning">{changed}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
-        {shown === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && !full && <span className="flex-none">{heldBy}</span>}
+        {(full ? phase : shown) === "cancelled" && <span>已经取消</span>}
+        {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
@@ -346,7 +342,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title, asks.state === "asked")}
-        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
+        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
     </TaskImages>
   );
 }

@@ -3,7 +3,6 @@
  * whose turn it is and what came of it. What is done about it stays in the two columns, which this goes back to.
  */
 import type { ReactNode } from "react";
-import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
@@ -18,11 +17,13 @@ import { Acceptance, Story } from "./Spec";
 import { Track } from "./Track";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
+type Pull = { number: number; url: string | null };
 
-export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, pulls, complaint, onTwo, onOpenTask }: {
+export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, onTwo, onOpenTask }: {
   detail: TaskDetail; standing: GoalMapTask | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
   turn: Turn | null; people: ReadonlyArray<readonly [string, string]>; handed: Delivery | null;
-  /** The pull request of the hand-in, and how each linked one stands where that was read. */ pull: { number: number; url: string | null } | null; pulls: PullRequestsView | null | undefined;
+  /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
+  pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
   complaint: ReactNode;
   /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records") => void;
   onOpenTask: (taskId: string) => void;
@@ -59,7 +60,10 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
             {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{who}</dd></div>)}
           </dl>
         </Part>}
-        {handed && <Part name="成果"><Outcome handed={handed} pull={pull} pulls={pulls} onHanded={() => onTwo("handed")} /></Part>}
+        {(handed || linked.length > 0) && <Part name="成果">
+          {pull ? <PullRow pull={pull} pulls={pulls} onNoAddress={() => onTwo("handed")} /> : handed && <HandedRow handed={handed} onPress={() => onTwo("handed")} />}
+          {linked.map(each => <PullRow key={each.number} pull={each} pulls={pulls} />)}
+        </Part>}
         <Part name="更多">
           <button type="button" onClick={() => onTwo("records")} className={row}><History size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">全部记录</span><ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" /></button>
@@ -69,7 +73,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
   );
 }
 
-const row = "flex w-full items-center gap-2 rounded-md border border-border px-3 py-2 text-left hover:bg-selected";
+const plain = "flex w-full items-center gap-2 rounded-md border border-border px-3 py-2 text-left", row = `${plain} hover:bg-selected`;
 
 function Part({ name, className = "", children }: { name: string; className?: string; children: ReactNode }) {
   return (
@@ -81,23 +85,31 @@ function Part({ name, className = "", children }: { name: string; className?: st
 }
 
 const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
+const repository = (address: string) => address.replace(/^https?:\/\//, "").split("/").slice(0, 3).join("/").toLowerCase();
 
-/** What came of it: the pull request and how it stands where that was read, else what was handed in, by its name. */
-function Outcome({ handed, pull, pulls, onHanded }: { handed: Delivery; pull: { number: number; url: string | null } | null; pulls: PullRequestsView | null | undefined; onHanded: () => void }) {
-  const ref = referenceOf(handed), number = pull?.number ?? pullRequestNumberOf(handed.artifactRef);
-  if (number !== null) {
-    const state = pulls?.items.find(item => item.number === number)?.snapshot?.state, url = pull?.url;
-    return (
-      <button type="button" onClick={() => url ? void ask("external.open", { url }) : onHanded()} className={row}>
-        <GitBranch size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">PR {number}</span>
-        {state && <span className={`flex-none text-label ${states[state][1]}`}>{states[state][0]}</span>}
-      </button>
-    );
-  }
+/**
+ * A pull request, and how it stands where that was read of this very one: the service reads by number in this Project's repository, and the
+ * hand-in may name another's. An address that cannot be opened goes to what was handed in, which says so.
+ */
+function PullRow({ pull, pulls, onNoAddress }: { pull: Pull; pulls: PullRequestsView | null | undefined; onNoAddress?: () => void }) {
+  const read = pulls?.items.find(item => item.number === pull.number)?.snapshot, url = pull.url?.startsWith("https://") ? pull.url : null;
+  const state = read && (!pull.url || repository(pull.url) === repository(read.url)) ? read.state : null;
+  const open = url ? () => void ask("external.open", { url }) : onNoAddress;
+  const words = <>
+    <GitBranch size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">PR {pull.number}</span>
+    {state && <span className={`flex-none text-label ${states[state][1]}`}>{states[state][0]}</span>}
+  </>;
+  return open ? <button type="button" onClick={open} className={row}>{words}</button> : <div className={plain}>{words}</div>;
+}
+
+/** What was handed in that is no pull request, by its name. */
+function HandedRow({ handed, onPress }: { handed: Delivery; onPress: () => void }) {
+  const ref = referenceOf(handed);
   return (
-    <button type="button" onClick={onHanded} className={row}>
+    <button type="button" onClick={onPress} className={row}>
       <FileText size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">{ref?.kind === "document" ? <DocumentName documentId={ref.documentId} /> : handed.artifactRef}</span>
+      {/* An address made of identifiers says nothing to a person. */}
+      <span className="min-w-0 flex-1 truncate">{ref?.kind === "document" ? <DocumentName documentId={ref.documentId} /> : /[0-9a-f]{8}-[0-9a-f]{4}-/i.test(handed.artifactRef) ? "交来的东西" : handed.artifactRef}</span>
       <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
     </button>
   );
