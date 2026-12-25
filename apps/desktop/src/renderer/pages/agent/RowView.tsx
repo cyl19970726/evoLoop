@@ -1,7 +1,7 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
-import { useEffect, useState, type ReactNode, useMemo } from "react";
+import { useContext, useEffect, useState, type ReactNode, useMemo } from "react";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -11,7 +11,7 @@ import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
-import { useChatActions } from "./context";
+import { OpenFile, useChatActions } from "./context";
 import { Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
@@ -182,7 +182,7 @@ function mark(step: Step) {
 
 function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const { toggle, readDetail } = useChatActions();
-  const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning";
+  const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning", openFile = useContext(OpenFile);
   const files = step.kind === "tool" ? step.files : undefined;
   const openable = thought || !!files?.length || step.kind === "tool" && step.detailAvailable;
   const onToggle = () => {
@@ -209,11 +209,17 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
       {row.open && <div className="appear pb-2 pl-[30px] pr-2">
         {thought ? <div className="text-label leading-[1.7] text-text-secondary"><Markdown source={step.body} /></div>
           : files?.length ? <ul className="overflow-hidden rounded-lg border border-border">
-            {files.map((file, index) => <li key={index} className="flex items-center gap-2 border-t border-border px-3 py-1.5 text-label first:border-t-0">
-              <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate font-mono">{file.path ?? "项目外的文件"}</span>
-              <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
-            </li>)}
+            {files.map((file, index) => {
+              const said = <>
+                <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate font-mono group-hover/file:underline">{file.path ?? "项目外的文件"}</span>
+                <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
+              </>;
+              const line = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-label";
+              return <li key={index} className="border-t border-border first:border-t-0">
+                {openFile ? <button type="button" onClick={() => openFile(file.movedTo ?? file.path)} className={`group/file underline-offset-4 hover:bg-selected ${line}`}>{said}</button> : <div className={line}>{said}</div>}
+              </li>;
+            })}
           </ul>
           : <Detail row={row} />}
       </div>}

@@ -1,5 +1,5 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { Check, ChevronDown, ChevronRight, Redo2, Undo2, X } from "lucide-react";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
@@ -12,7 +12,7 @@ import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
-import { SayBox } from "./SayBox";
+import { SayBox, useBoxed } from "./SayBox";
 import { useSteadyRead } from "./steady";
 
 type Row =
@@ -46,8 +46,12 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
   return all;
 }
 
-export function Changes({ props, range, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; choose(range: SceneRange): void; read: Read<SceneChanges>; focus: string | null }) {
+export function Changes({ props, range, picked, bare, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
+  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
+  const [opened, setOpened] = useState<{ path: string } | null>(null);
+  if (focus !== opened) { setOpened(focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
   const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
@@ -57,8 +61,38 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
   // The same work tree read again is nothing new; another span of it is, as after a commit.
   const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
+  // As the scene service says it; not in the shared contract here yet. A folder ends with "/".
+  const unread = (data as (SceneChanges & { unread?: string[] }) | null)?.unread;
+  const notRead = (path: string) => !!unread?.some(entry => entry === path || entry.endsWith("/") && path.startsWith(entry));
+
+  // It is looked for in the span on screen, then in what is not committed, then in the branch.
+  const search = useRef<{ of: { path: string }; from: SceneRange | null; seen: Set<SceneRange>; untold: SceneRange | null; over: boolean } | null>(null);
+  // Given up on: nothing goes there later by itself, and `say`: whether it is said that the changes do not have it.
+  const [lost, setLost] = useState<{ of: { path: string }; say: boolean } | null>(null);
+  useEffect(() => {
+    if (!focus || !data) return;
+    // Asked for again, or another one, before the search is over: the person was where that one started from.
+    if (search.current?.of !== focus) search.current = { of: focus, from: search.current && !search.current.over ? search.current.from : picked, seen: new Set(), untold: null, over: false };
+    const now = search.current;
+    if (now.over) return;
+    if (!data.unavailable && data.files.some(file => file.path === focus.path)) { now.over = true; return; }
+    // What is held still under a pick is put down: what was picked stays, on the chat's box.
+    if (saying) return setPick(null);
+    now.seen.add(showing);
+    // One that cannot be read, was cut short, or did not read this file may hold it: then nothing is said of what it has. A turn's changes are looked in again below.
+    if (showing !== "turn" && (data.unavailable || data.truncated || notRead(focus.path))) now.untold ??= showing;
+    const next = (bare ? ["uncommitted"] as const : ["uncommitted", "branch"] as const).find(span => !now.seen.has(span));
+    if (next) return choose(next);
+    now.over = true;
+    // Stand where it says why it could not be told; otherwise where the person was.
+    choose(now.untold ?? now.from);
+    setLost({ of: focus, say: !now.untold });
+  }, [focus, data, saying, showing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
-  const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
+  const under = saying && !props.away ? pick.range : null;
+  useBoxed(props, !!under && !shut.has(under.group));
+  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under), [data, lines, shut, under]);
   const { isCut, show, whole } = useWhole<string>();
   const width = useMemo(() => {
     let widest = 0;
@@ -105,9 +139,7 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
     );
   }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const file = focus ? `f:${focus}` : null;
-  // As the scene service says it; not in the shared contract here yet.
-  const unread = (data as (SceneChanges & { unread?: string[] }) | null)?.unread;
+  const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
   return (
     <section aria-label="改动" className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 flex-none items-center gap-3 border-b border-border px-3.5">
@@ -119,7 +151,7 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { choose(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
                 {key === showing && <Check size={13} aria-label="已选" />}
               </DropdownMenuItem>
@@ -130,10 +162,11 @@ export function Changes({ props, range, choose, read: fresh, focus }: { props: S
         <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
       </div>
       {fresh.error && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{fresh.error}</p>}
+      {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <p className="px-4 py-3 text-small text-text-secondary">{fresh.error ? null : "正在读改动…"}</p>
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
         : !data.files.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small text-text-secondary">这一段没有改动。</p>
-        : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={file} /></div>}
+        : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={top} /></div>}
       {!!unread?.length && <p role="status" className="max-h-20 flex-none overflow-y-auto border-t border-border px-4 py-1.5 text-small text-warning">没读到：{unread.join("、")}</p>}
       {data?.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">改动太多，这里只列了一部分。</p>}
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
