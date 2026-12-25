@@ -140,3 +140,40 @@ test("only the named human can change a human-required Schedule acceptance contr
   assert.equal(revisions[0]?.revision.template.acceptanceMode, "human_required");
   assert.equal(revisions[0]?.revision.template.consumer, namedHuman.actorId);
 });
+
+test("a schedule that keeps making Tasks a person is named for and only an agent may accept is refused, unless it is being paused or stopped", async () => {
+  const isHuman = async (project: string, actorId: string) => project === projectId && actorId === "actual-user";
+  const initial = create();
+  initial.authorization.expiresAtUtc = null;
+  let current: ScheduleDefinition | null = null;
+  const tx = { getSchedule: async () => current, insertSchedule: async (value: ScheduleDefinition) => { current = value; },
+    updateSchedule: async (value: ScheduleDefinition) => { current = value; } } as unknown as SchedulingTransaction;
+  for (const acceptanceMode of [undefined, "independent_agent"] as const) {
+    const command = { ...initial, template: { ...initial.template, consumer: "actual-user", ...(acceptanceMode && { acceptanceMode }) } };
+    await assert.rejects(() => applySchedule(tx, principal, command, now, isHuman), error => {
+      const { code, message } = error as { code?: string; message: string };
+      assert.equal(code, "ACCEPTANCE_UNSIGNABLE");
+      assert.match(message, /actual-user.*真人/);
+      assert.ok(message.includes(`"acceptanceMode": "human_required"`), "a template has its own field name");
+      assert.ok(!message.includes("acceptancePurpose"), "a template has no purpose to copy");
+      return true;
+    });
+    assert.equal(current, null, "nothing is saved");
+  }
+  // An agent, someone nobody can place, and the person asked in person are saved as before.
+  for (const template of [{ consumer: "dev-check" }, { consumer: "nobody-knows" }, { consumer: "actual-user", acceptanceMode: "human_required" as const }]) {
+    current = null;
+    await applySchedule(tx, principal, { ...initial, template: { ...initial.template, ...template } }, now, isHuman);
+    assert.ok(current, JSON.stringify(template));
+  }
+  // One saved before the rule can still be paused and stopped; it is refused when it would go on.
+  current = null;
+  const old = { ...initial, template: { ...initial.template, consumer: "actual-user" } };
+  await applySchedule(tx, principal, old, now);
+  const revise = (state: ScheduleDefinition["state"]): Extract<ScheduleCommand, { type: "schedule.revise" }> => ({ ...old, type: "schedule.revise", state,
+    expectedVersion: current!.version, revisionId: randomUUID(), operationId: randomUUID(), reason: "change" });
+  await applySchedule(tx, principal, revise("paused"), now, isHuman);
+  await assert.rejects(() => applySchedule(tx, principal, revise("active"), now, isHuman), error => (error as { code?: string }).code === "ACCEPTANCE_UNSIGNABLE");
+  await applySchedule(tx, principal, revise("stopped"), now, isHuman);
+  assert.equal((current as ScheduleDefinition | null)?.state, "stopped");
+});
