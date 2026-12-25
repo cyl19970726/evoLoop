@@ -531,12 +531,15 @@ export class RuntimeRunner {
     this.attachRuntime();
     await this.runtime.open();
     await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+    await this.writable();
     if (this.stopped || !this.deps.canWrite()) throw new Error("The service stops, or may not write any more");
     for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, this.providers());
     this.available = true;
     await this.pump();
     this.ensureTimer();
   }
+  /** The lock may be lost again after a wait for it was over. That is no fault of the engine that was just opened: wait once more. */
+  private async writable(): Promise<void> { if (!this.deps.canWrite()) await this.deps.whenWritable?.(); }
   /**
    * Saves how an engine ended as soon as this service may write, once more when the database went away on the way, and then gives it up:
    * a record that failed would keep that engine from ever being replaced.
@@ -667,6 +670,8 @@ export class RuntimeRunner {
       this.setAuto({ state: "recovering", attempts: this.autoAttempts.length, nextAttemptAtUtc: null });
       try {
         await this.recover();
+        // It may have ended again while it was put to use. Its loss was told while this loop was at work, so nobody else sees to it.
+        if (!this.autoSettled()) throw new Error("The new connection ended while it was put to use");
         this.setAuto({ state: "idle", reason: null, lastError: null });
         return;
       } catch (error) {
@@ -727,6 +732,7 @@ export class RuntimeRunner {
       else { await this.runtime.open(); replaced = this.providers(); }
       // Together: each waits until this service may write, and what the new connection says is listened to from the start.
       await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+      await this.writable();
       // Meanwhile this service may have begun to stop, and the new connection may be gone too: then this was no recovery, and the next attempt is due.
       if (this.stopped || !this.deps.canWrite() || !this.runtime.isReady()) throw new Error("The new connection ended, or this service may not write any more");
       for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, replaced);

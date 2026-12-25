@@ -2132,6 +2132,38 @@ test("the new child ends too while the service waits to write: that attempt fail
   }
 });
 
+test("the lock is lost for a moment while a new engine is waited for: that is waited out, no engine is given up for it", async () => {
+  const codex = new FakeRuntime(), claude = new FakeRuntime(), built: FakeRuntime[] = []; let writable = true, closed = 0, blinks = 0; claude.close = async () => { closed++; };
+  const routed = new ProviderRoutedRuntime(new Map<RuntimeProvider, ManagedRuntime>([["codex", codex as unknown as ManagedRuntime], ["claude", claude as unknown as ManagedRuntime]]), "codex", () => { const one = new FakeRuntime(); built.push(one); return one as never; });
+  const runner = new RuntimeRunner({ runtimeFactory: () => routed as unknown as ManagedRuntime,
+    workflow: { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [], listRuntimeRuns: async () => [] } as unknown as WorkflowService,
+    trusted: { recoverDispatching: async () => { assert.ok(writable); return { sessions: [], runs: [] }; } } as unknown as RuntimeWorkflowService, principals: [{ actorId, projectIds: [projectId], permissions: ["session"], decisions: true }],
+    nativeObservation: { attach() {}, detach() {}, drain: async () => {}, pump: async () => {}, opened: async () => { blinks++; writable = false; setTimeout(() => { writable = true; }, 30); } } as never,
+    canWrite: () => writable, whenWritable: async () => { while (!writable) await new Promise(done => setTimeout(done, 5)); return true; },
+    allowedCwd: async () => true, hasGrant: () => true, autoRecover: { enabled: true, delaysMs: [20, 20, 20], windowMs: 60_000, exitEvidenceWaitMs: 300 } });
+  try {
+    await runner.start(); assert.deepEqual([runner.status().available, blinks], [true, 1]);
+    assert.equal(await runner.replaceProvider("codex", async () => false), true); assert.deepEqual([runner.status().available, runner.status().error, built.length], [true, null, 1]);
+    Object.assign(built[0]!, { listChildDiagnostics: () => [lostChild(true)] }); built[0]!.disconnect("stdout closed");
+    await waitFor("the replacement", () => runner.status().available); assert.deepEqual([built.length, closed, runner.status().autoRecover.attempts, runner.status().error], [2, 0, 1, null]);
+  } finally { await runner.stop(); }
+});
+
+test("the new child ends while it is put to use, before that attempt is over: the next one is made", async () => {
+  for (const when of ["dispatching", "first look"]) {
+    const built: FakeRuntime[] = []; let ended = 0;
+    const end = () => { const one = built[1]; if (built.length !== 2 || !one?.ready) return; ended++; Object.assign(one, { listChildDiagnostics: () => [lostChild(true)] }); one.disconnect("stdout closed"); };
+    const runner = new RuntimeRunner({ runtimeFactory: () => { const one = new FakeRuntime(); built.push(one); return one as unknown as ManagedRuntime; },
+      workflow: { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => { if (when === "first look") end(); return []; }, listRuntimeRuns: async () => [] } as unknown as WorkflowService,
+      trusted: { recoverDispatching: async () => { if (when === "dispatching") end(); return { sessions: [], runs: [] }; } } as unknown as RuntimeWorkflowService, principals: [{ actorId, projectIds: [projectId], permissions: ["session"], decisions: true }],
+      canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true, autoRecover: { enabled: true, delaysMs: [20, 20, 20], windowMs: 60_000, exitEvidenceWaitMs: 300 } });
+    try {
+      await runner.start(); Object.assign(built[0]!, { listChildDiagnostics: () => [lostChild(true)] }); built[0]!.disconnect("stdout closed");
+      await waitFor(`the one after it (${when})`, () => built.length === 3 && runner.status().available); assert.deepEqual([ended, runner.status().error, runner.status().autoRecover.state], [1, null, "idle"]);
+    } finally { await runner.stop(); }
+  }
+});
+
 test("a lost Claude runtime, a disabled policy and an explicit recovery in the meantime are never recovered automatically", async () => {
   const claudeOnly = new FakeRuntime(); Object.assign(claudeOnly, { capabilities: () => ({ provider: "claude" }) });
   let builds = 0;
