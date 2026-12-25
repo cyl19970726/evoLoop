@@ -1072,6 +1072,71 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.match(await sends("收起以后"), /src\/money\.js[\s\S]*收起以后$/);
   });
 
+  await t.test("a changed file's name in the chat opens the changes at that file", async t => {
+    const file = (path: string, lines: number) => ({ path, change: "update", added: lines, removed: 0, patch: `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, n) => `+${path} line ${n}\n`).join("")}`, patchTruncated: false });
+    const span = (range: string, files: unknown[]) => ({ ...sceneReads.changes, range, files });
+    const touched = (path: string | null) => ({ path, kind: "update", added: 1, removed: 0 });
+    const edit = { ...step(1), name: "Edit", summary: "Changed", preview: "改了几个文件", detailAvailable: false, changeTotals: { files: 6, added: 6, removed: 0 },
+      files: ["src/money.js", "src/a/index.js", "src/b/index.js", "docs/old.md", "src/gone.js", null].map(touched) };
+    const answer = { ...said, id: "b", nativeItemId: "b", body: "改好了 `money.js:12` 和 `src/money.js`，见[说明](docs/old.md)。`index.js` 有两个，`nothing.js` 没动，`gone.js` 又改回去了。" };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), edit, answer], [turn()]), resources, sceneReads: { ...sceneReads,
+      "changes:uncommitted": span("uncommitted", [file("big.txt", 60), file("src/money.js", 40), file("src/a/index.js", 60)]),
+      "changes:branch": span("branch", [file("big.txt", 60), file("docs/old.md", 60)]) } });
+    const named = (name: string) => page.getByRole("button", { name, exact: true });
+    await named("src/money.js").waitFor({ timeout: 5_000 });
+    for (const name of ["index.js", "nothing.js"]) assert.equal(await named(name).count(), 0, name);
+
+    const list = side(page).getByRole("region", { name: "改了哪些行" });
+    const head = (path: string) => side(page).locator("button[aria-expanded]").filter({ hasText: path });
+    const atTop = async (path: string) => {
+      await page.waitForFunction((wanted: string) => {
+        const region = document.querySelector('[aria-label="改了哪些行"]'), header = [...document.querySelectorAll('[aria-label="现场"] button[aria-expanded]')].find(item => item.textContent!.includes(wanted));
+        return !!region && !!header && Math.abs(header.getBoundingClientRect().top - region.getBoundingClientRect().top) < 2;
+      }, path, { timeout: 5_000 });
+    };
+    const scrollAway = () => list.evaluate((element: Element) => { element.scrollTop = 0; });
+
+    await named("money.js:12").click();
+    await side(page).getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });
+    await atTop("src/money.js");
+    await scrollAway();
+    await named("money.js:12").click();
+    await atTop("src/money.js");
+    // Folded, it is opened.
+    await head("src/money.js").click();
+    assert.equal(await head("src/money.js").getAttribute("aria-expanded"), "false");
+    await scrollAway();
+    await named("src/money.js").press("Enter");
+    await atTop("src/money.js");
+    assert.equal(await head("src/money.js").getAttribute("aria-expanded"), "true");
+
+    // Only in the branch: that span is turned to.
+    await named("说明").click();
+    await side(page).getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor({ timeout: 5_000 });
+    await atTop("docs/old.md");
+
+    // In neither: it is said, and nothing else is gone to.
+    await named("gone.js").click();
+    await side(page).getByRole("status").filter({ hasText: "现在的改动里没有 gone.js" }).waitFor({ timeout: 5_000 });
+
+    // The lines of a step: each file of it; one outside the project only opens the changes.
+    await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await page.getByRole("button", { name: /改了几个文件/ }).click();
+    const row = page.getByRole("listitem").getByRole("button", { name: /src\/a\/index\.js/ });
+    await row.click();
+    await atTop("src/a/index.js");
+    await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await page.getByRole("button", { name: /项目外的文件/ }).click();
+    await side(page).getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await side(page).getByText("现在的改动里没有").count(), 0);
+
+    // Where there is no right half, a name is only a name.
+    await to(page, "还没有会话");
+    await page.getByText("改好了").waitFor({ timeout: 5_000 });
+    assert.equal(await named("src/money.js").count(), 0);
+    assert.equal(await named("money.js:12").count(), 0);
+  });
+
   await t.test("another agent and back: the right half is as it was left, and each has its own", async t => {
     const { page } = await opened();
     await page.getByRole("button", { name: "打开右边" }).click();
