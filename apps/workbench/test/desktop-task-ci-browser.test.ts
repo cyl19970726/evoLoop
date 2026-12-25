@@ -929,4 +929,40 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await push(page, "resource:goalMap", map("rework", false));
     await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
   });
+
+  const redelivered = (by = uuid(100)) => read(detail({ task: state, completion: toUse([], null),
+    deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(9), actorId: by, artifactRevision: "2" }] }));
+  const replaced = (page: any) => page.getByRole("status").filter({ hasText: "要看的换成新的一版了" });
+  const voided = (page: any) => page.getByRole("status").filter({ hasText: "之前点的没交，作废了" });
+
+  await t.test("delivered again while it is being looked at, nothing pressed: said beside the title, and not after leaving and coming back", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    assert.equal(await replaced(page).count(), 0);
+    await page.getByRole("region", { name: "请你看" }).hover();
+    await push(page, resource, redelivered());
+    await replaced(page).waitFor({ timeout: 5_000 });
+    await toToday(page);
+    await toTask(page);
+    assert.equal(await replaced(page).count(), 0);
+  });
+
+  await t.test("delivered again with one press not handed in: that the presses are void is what is said", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await page.getByRole("button", { name: "看到了", exact: true }).click();
+    await stood(page);
+    await push(page, resource, redelivered());
+    await voided(page).waitFor({ timeout: 5_000 });
+    assert.equal(await replaced(page).count(), 0);
+  });
+
+  await t.test("what the person delivered themselves is no news to them", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await push(page, resource, redelivered("owner"));
+    await page.getByRole("button", { name: "看到了", exact: true }).waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.equal(await replaced(page).count(), 0);
+  });
 });
