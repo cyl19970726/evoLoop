@@ -303,9 +303,10 @@ test("done: a program the settings left in the shell's group never holds it back
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(20));
     made.push(...madeHere);
     const link = m.attach(projectId, t.id, quiet);
-    // Typed before the first prompt: the settings' program, started after this line, is still theirs.
-    const settings = { id: "9001@b", pid: 9001, startedAt: at(1000), slack: 1000 };
+    // Its first prompt is seen before anything is typed (watched from the start): the settings' program there is theirs.
+    const settings = { id: "9001@b", pid: 9001, startedAt: at(-30_000), slack: 1000 };
     others = [settings];
+    await delay(500);
     link.input(Buffer.from("ls\r"));
     assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
     // x=$(sleep 3): started in the shell's group after the line: at work until it is gone.
@@ -354,4 +355,27 @@ test("a run cut short is not used: stopped at its time limit or past its output 
   assert.equal(usable(failed({ code: 1 }), ""), false);
   assert.equal(usable(failed({ killed: true, signal: "SIGTERM", code: null }), "half a lis"), false, "its time limit");
   assert.equal(usable(failed({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }), "too much"), false, "its output limit");
+});
+
+test("a line typed before the first prompt: only what started before it is the settings' own; the rest may be the line's (later, not early)", async () => {
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, others }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(22));
+    made.push(...madeHere);
+    others = [{ id: "9200@e", pid: 9200, startedAt: new Date(Date.now() - 30_000).toISOString(), slack: 1000 }];
+    // Typed at once, before two looks have seen the first prompt; then something starts in the shell's group.
+    m.attach(projectId, t.id, quiet).input(Buffer.from("x=$(sleep 7)\r"));
+    await delay(20);
+    others = [...others, { id: "9201@f", pid: 9201, startedAt: new Date().toISOString(), slack: 1000 }];
+    await delay(1500);
+    assert.deepEqual(told, [true], "what started after the line is not taken for the settings' own");
+    others = others.slice(0, 1);                 // it ends; the settings' own stays
+    assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
 });

@@ -311,6 +311,42 @@ test("not done while $(…) runs: x=$(sleep 3) stays at work until it finishes (
   }
 });
 
+test("the very first line x=$(sleep 7): not done until it has finished (bash, zsh)", { skip }, async () => {
+  for (const [i, shell] of calmShells.entries()) {
+    const s = await calmShell(shell, "\n", 30 + i);
+    try {
+      await new Promise(r => setTimeout(r, 2000));     // at its prompt; nothing typed yet
+      s.link.input(Buffer.from("x=$(sleep 7); echo first-$((40+2))\r"));
+      assert.ok(await until(() => s.out().includes("first-42"), 12000), `${shell}: ${s.out().slice(-300)}`);
+      const finished = Date.now() - s.at;
+      await until(() => s.told.length === 2, 8000);
+      assert.equal(s.told.length, 2, `${shell}: ${JSON.stringify(s.told)}`);
+      assert.ok(s.told[1]![1] >= finished - 200, `${shell}: done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
+    } finally { await s.done(); }
+  }
+});
+
+test("after a re-run, the first line typed into the shell that follows: x=$(sleep 5) not done until it has finished", { skip }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "term-rerun-first-"));
+  await writeFile(join(home, ".bashrc"), "\n"); await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: Array<[boolean, number]> = [];
+  const at = Date.now();
+  const m = realManager(async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, { ...process.env, HOME: home, SHELL: "/bin/bash" });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", home, { operationId: "40000000-0000-4000-8000-000000000901", cols: 100, rows: 30, command: "true" });
+    const got = collect();
+    const link = m.attach(projectId, t.id, got.a);
+    assert.ok(await until(() => told.length === 2, 10000), `the re-run is done: ${JSON.stringify(told)}`);
+    told.length = 0;
+    link.input(Buffer.from("x=$(sleep 5); echo after-$((40+2))\r"));
+    assert.ok(await until(() => got.got.out.includes("after-42"), 10000));
+    const finished = Date.now() - at;
+    await until(() => told.length === 2, 8000);
+    assert.equal(told.length, 2, JSON.stringify(told));
+    assert.ok(told[1]![1] >= finished - 200, `done at ${told[1]![1]} ms, the line finished at ${finished} ms`);
+  } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
+});
+
 test("the same under dash (Linux's /bin/sh): a shell killed with kill -9 leaves no \"Killed\" on the page", { skip: skip || (!existsSync("/bin/dash") && "no dash") }, async () => {
   const { execFileSync } = await import("node:child_process");
   const { shellLaunch } = await import("../src/terminal/pty.ts");
@@ -349,7 +385,7 @@ test("bash whose settings leave a program in the shell's own group: done still c
   } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
 });
 
-test("bash whose settings leave programs in its group, a line typed before the first prompt: done still comes once it has finished", { skip }, async () => {
+test("bash whose settings leave programs in its group, a line typed before the first prompt: never done early (what started after the line cannot be told from the line's)", { skip }, async () => {
   const home = await mkdtemp(join(tmpdir(), "term-bash-ahead-"));
   await writeFile(join(home, ".bashrc"), "sleep 620 &\n(sleep 621 &)\nnohup sleep 622 >/dev/null 2>&1 & disown\nexec 2> >(tee /dev/null >&2)\n");
   await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
@@ -361,7 +397,7 @@ test("bash whose settings leave programs in its group, a line typed before the f
     const link = m.attach(projectId, t.id, got.a);
     link.input(Buffer.from("sleep 2; echo ahead-$((40+2))\r"));            // before the settings have run
     assert.ok(await until(() => got.got.out.includes("ahead-42"), 10000), got.got.out.slice(-200));
-    assert.ok(await until(() => told.length === 2, 10000), `done never came: ${JSON.stringify(told)}`);
-    assert.deepEqual(told, [true, false]);
+    await new Promise(r => setTimeout(r, 4000));
+    assert.deepEqual(told, [true], "still at work: later, never early (see the document)");
   } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
 });

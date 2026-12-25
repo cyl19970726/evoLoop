@@ -53,8 +53,11 @@ export async function mixedPaths(shadow: Shadow, marks: Mark[]): Promise<Set<str
 export class TurnMarks {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly terminals = new Set<string>();
-  /** Terminals whose "done" is still being saved: taken off `terminals` only once it is, unless they begin working again meanwhile. */
-  private readonly closing = new Set<string>();
+  /**
+   * Terminals whose "done" is still being saved, each with that "done"'s own token: taken off `terminals` only once it is, unless they began
+   * working again meanwhile. An earlier "done" finishing late never takes off for a later one.
+   */
+  private readonly closing = new Map<string, symbol>();
   /** The Turn under way, as this process saw it start. */
   private current: TurnRecord | null = null;
   readonly doings: Doings;
@@ -163,10 +166,11 @@ export class TurnMarks {
     } else {
       // Not at work, or its "done" is already under way.
       if (!this.terminals.has(terminalId) || this.closing.has(terminalId)) return;
-      this.closing.add(terminalId);
     }
-    // Taken off only if no "at work" came since this "done".
-    const off = () => { if (this.closing.delete(terminalId)) this.terminals.delete(terminalId); };
+    const token = Symbol(terminalId);
+    if (!active) this.closing.set(terminalId, token);
+    // Taken off only if this "done" is still the one under way: no "at work" since, and no later "done" in its place.
+    const off = () => { if (this.closing.get(terminalId) === token) { this.closing.delete(terminalId); this.terminals.delete(terminalId); } };
     const turn = this.current;
     if (!turn || endOf(turn) || !startOf(turn)) { if (!active) off(); return; }
     let late = false;
