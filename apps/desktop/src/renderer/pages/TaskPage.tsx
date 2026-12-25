@@ -291,7 +291,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <>
               {served && (
                 <p role="status" className="flex flex-none items-center gap-2 px-5 pt-3 font-semibold">
-                  <Check size={16} aria-hidden="true" className="text-(--role-green)" />{name(served.actorId)} {day(served.usedAt)} 说好用
+                  <Check size={16} aria-hidden="true" className="text-(--role-green)" />{name(served.actorId)} {day(served.createdAt)} 说好用
                   {served.deliveryId !== latest && <span className="text-label font-normal text-muted-foreground">上一版的</span>}
                 </p>
               )}

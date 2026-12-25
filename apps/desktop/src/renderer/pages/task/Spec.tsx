@@ -38,9 +38,10 @@ function Cell({ mark }: { mark: Mark | null }) {
 function Table({ detail, results, name }: { detail: Facts; results: Results; name: (id: string) => string }) {
   const items = itemsOf(detail), written = items.some(item => item.expect !== null);
   const layout = acceptanceLayout(detail.revision.acceptance), { before } = layout;
-  // The service ends the words it makes of the entries with what does not count, which stands in its own box under the table.
+  // The service puts what does not count after the words it makes of the entries; it stands in its own box under the table. A rule of the
+  // project may be written after that line, so the line is taken out wherever it is.
   const notPass = detail.proposal?.notPass?.replace(/\s+/g, " ").trim(), said = `什么不算过：${notPass}`;
-  const after = notPass && layout.after.endsWith(said) ? layout.after.slice(0, -said.length).trim() : layout.after;
+  const after = notPass ? layout.after.split("\n").filter(line => line.trim() !== said).join("\n").trim() : layout.after;
   const { columns, rows } = results;
   const first = Math.max(0, columns.length - 3), shown = columns.slice(first);
   const template = (count: number) => `minmax(0,1fr) ${written ? "minmax(0,1fr) " : ""}repeat(${count}, 52px)`;

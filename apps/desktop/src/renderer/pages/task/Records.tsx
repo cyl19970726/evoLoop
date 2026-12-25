@@ -1,6 +1,6 @@
 /** 记录: what happened, in the order it happened. */
 import type { LiveUseRecord, TaskRevision } from "@evoloop/contracts";
-import { toldByService, wordsOf, type Facts } from "./model";
+import { personsWords, toldByService, wordsOf, type Facts } from "./model";
 import { UseRecord } from "./Use";
 
 const result = { used: "试过，通过", failed: "试过，没通过", notUsed: "试过，还有没核到的" } as const;
@@ -14,7 +14,7 @@ const written = (item: TaskRevision, before: TaskRevision | undefined): string |
 function wording(item: Pick<TaskRevision, "actorId" | "reason">, what: string, name: (id: string) => string) {
   const told = what === "取消了" ? null : toldByService(item.reason);
   // A schedule writes under an identifier of its own.
-  return { who: item.actorId.startsWith("schedule:") ? "日程" : name(item.actorId), what: told ?? what, why: told ? "" : item.reason };
+  return { who: item.actorId.startsWith("schedule:") ? "日程" : name(item.actorId), what: told ?? what, why: told ? "" : personsWords(item.reason) };
 }
 
 export function Records({ detail, revisions, unread, name, day }: { detail: Facts; revisions: readonly TaskRevision[] | null; /** The wordings could not be read; not so while they are being read. */ unread: boolean;

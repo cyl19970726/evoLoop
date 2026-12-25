@@ -569,7 +569,11 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
   if (remote === null) return nothing("连不上 GitHub，不知道推上去没有。");
-  if (remote !== head) return nothing(remote ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上还没有这条分支。");
+  if (remote !== head) {
+    // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
+    const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
+    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上有本地没有的改动。");
+  }
   let found: Array<{ number: number; url: string; state: string }>;
   try {
     found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
