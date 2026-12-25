@@ -37,7 +37,7 @@ export interface CapabilityTrialDeps {
   standsInTheWay(): Promise<string | null>;
   projects(): Promise<string[]>;
   /** Tells the project's Leader; the same `about` once to each Leader, however often it is said. Never throws. */
-  tellLeader?(projectId: string, about: string, words: string): Promise<void>;
+  tellLeader?(projectId: string, about: string, words: string): Promise<unknown>;
   now(): string;
   onError?(error: unknown): void;
 }

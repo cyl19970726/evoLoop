@@ -7,6 +7,8 @@ import type { RuntimeProvider } from "./runtime.js";
  * work, or lists the team's Sessions, leaves those with this scope out.
  */
 export const ownSessionScope = (id: string) => `own-session:${id}`;
+/** What the service writes on a Task that such a Session is doing. The work list knows its own words by them: anybody else's stay as they are. */
+export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");
 
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */
