@@ -175,7 +175,7 @@ test("cut short while it clears, it says so, and the one that watches, the next 
     const f = fixture(); await f.up(); const { id } = f.record(); f.mode("stand", "slow"); const child = spawn(process.execPath, [driver, JSON.stringify(f.config)], { stdio: "ignore", env: process.env });
     const downs = () => existsSync(f.at("control/downs")) ? readFileSync(f.at("control/downs"), "utf8").split("\n").filter(Boolean) : [];
     await until("the stand is being ended", () => downs().length === 1); assert.match(f.status(), /正在收/); assert.doesNotMatch(f.status(), /开着/);
-    child.kill("SIGKILL"); await until("it is gone", () => !alive(child.pid)); assert.match(f.status(), /收到一半断了/); assert.ok(f.pids().some(alive), "the one that watches is not ended first");
+    child.kill("SIGKILL"); await until("it is gone", () => !alive(child.pid)); assert.match(f.status(), /收到一半断了/); assert.ok(f.record().processes.some(one => one.why === WATCHING && alive(one.pid)), "the one that watches is not ended first");
     const goes = next === "watch" ? watch({ config: f.config, id, limits: { ...LIMITS, lookEveryMs: 20 }, free: plenty }) : f[next](); await wait(400); assert.deepEqual(downs().length, 1, "the one ending the stand is waited for, not started twice");
     f.mode("stand", ""); await goes; if (next === "up") { assert.equal(f.record().state, "open"); await f.down(); } await nothingLeft(f);
   }
