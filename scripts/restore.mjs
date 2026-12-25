@@ -1,6 +1,5 @@
 import { lstat, mkdtemp, readFile, rename, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import pg from "pg";
 import { copyTree, externalPath, listFiles, overlaps, pgEnvironment, runPg, safeErrorMessage, sha256File } from "./backup.mjs";
 
@@ -96,7 +95,7 @@ function argumentsFrom(argv) {
   return options;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   try {
     const result = await restore({ ...argumentsFrom(process.argv.slice(2)), databaseUrl: process.env.EVOLOOP_DATABASE_URL });
     console.log(`Restored empty database ${result.database} and blobs at ${result.blobRoot}.`);
