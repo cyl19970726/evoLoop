@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { countClientBackends, formatReport, instanceDir, instanceSkipReasons, loadConfig, makeAdapters, reclaim, repoRoot, worktreeSkipReasons } from "./disk-reclaim.mjs";
 import { MARKER } from "./test-pg.mjs";
 import { symlinkSync as linkTo, utimesSync as touchAt, mkdirSync as mkdirP, writeFileSync as writeF } from "node:fs";
@@ -15,6 +15,7 @@ const GB = 1024 ** 3;
 /** A real origin + main clone + workspace root in a temp directory; worktrees are real git worktrees. */
 function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "disk-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const origin = join(root, "origin.git"), ws = join(root, "ws"), main = join(ws, "main");
   mkdirSync(ws);
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
@@ -530,7 +531,6 @@ test("D7. builtInProtection reads the markers only: receipts or a database for t
 
 test("worktrees-only verifies the live main, preserves dirty and unmerged worktrees and leaves everything else alone", async t => {
   const w = world();
-  t.after(() => rmSync(w.root, { recursive: true, force: true }));
   const clean = w.worktree("clean"), dirty = w.worktree("dirty"), unmerged = w.worktree("unmerged", { merged: false });
   const squashed = w.worktree("squashed", { merged: false });
   w.git(w.main, "merge", "--squash", "squashed");

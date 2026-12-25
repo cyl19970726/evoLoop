@@ -558,6 +558,8 @@ async function rollbackRelease({ config, id, execute = false, log = console.log,
   }
 }
 
+// Undefined, and not false, on a Node that does not have it yet: then this would do nothing and exit 0.
+if (import.meta.main === undefined) throw new Error(`Node 24.2 or a later 24 is needed, this is ${process.version}`);
 if (import.meta.main) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     id: { type: "string" }, ref: { type: "string", default: "HEAD" }, execute: { type: "boolean", default: false },
