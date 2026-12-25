@@ -26,8 +26,8 @@ test("how long something has waited, in the largest unit that fits", () => {
   assert.deepEqual([after(0), after(4), after(16 * 60), after(9 * 24 * 60)], ["不到 1 分钟", "4 分钟", "16 小时", "9 天"]);
 });
 
-const facts = (task: string, more: object = {}, place: string | null = null, closed = false) =>
-  taskFacts({ task: { state: task }, ...more } as never, place ? { place, closed } as never : null);
+const facts = (task: string, more: object = {}, place: string | null = null, closed = false, forYou = false) =>
+  taskFacts({ task: { state: task }, revision: { id: "r1" }, ...more } as never, place ? { place, closed, forYou } as never : null);
 const handedIn = { deliveries: [{ id: "d1", createdAt: at(1), technicalResult: "passed" }] };
 
 test("the words of where a Task stands are the goal map's, never guessed from its own record", () => {
@@ -62,6 +62,29 @@ test("waiting for the acceptance is not yet real use, and only a Task that asks 
   assert.deepEqual(shown("used", "rework", unserved), ["验收:done", "真用过:bad", "完成:ahead"]);
   // The goal map not read: neither is lit.
   assert.deepEqual(shown("used", null), ["验收:ahead", "真用过:ahead", "完成:ahead"]);
+});
+
+test("a Task that asks only for delivery is past its acceptance once this delivery is accepted, by the rule its page goes by", () => {
+  const delivery = { id: "d1", taskRevisionId: "r1", createdAt: at(1), technicalResult: "passed" };
+  const seen = (result: string, more: object = {}) => ({ deliveryId: "d1", observer: "owner", result, createdAt: at(3), ...more });
+  const steps = (more: object, place: string | null = "waiting_other") => facts("in_progress", { proposal: { useRequired: true, consumer: "owner" }, completion: { boundary: "delivered" },
+    deliveries: [delivery], observations: [], ...more }, place).steps.map(step => `${step.name}:${step.state}`).slice(3);
+  const open = ["验收:now", "完成:ahead"], passed = ["验收:done", "完成:now"];
+  assert.deepEqual(steps({}), open);
+  assert.deepEqual(steps({ observations: [seen("used")] }), passed);
+  // Before the goal map has been read after it, too.
+  assert.deepEqual(steps({ observations: [seen("used")] }, null), passed);
+  // Somebody else's word, a word on another delivery, or one on the Task as it was worded before is not this delivery's acceptance.
+  assert.deepEqual(steps({ observations: [seen("used", { observer: "someone" })] }), open);
+  assert.deepEqual(steps({ observations: [seen("used", { deliveryId: "d0" })] }), open);
+  assert.deepEqual(steps({ observations: [seen("used")], revision: { id: "r2" } }), open);
+  // Sent back since, it is not passed.
+  assert.deepEqual(steps({ observations: [seen("used"), seen("failed", { observer: "someone", createdAt: at(4) })] }, "rework"), ["验收:bad", "完成:ahead"]);
+});
+
+test("when it is the person's turn to use it, the card of a Task says so as every other place does", () => {
+  assert.equal(facts("in_progress", handedIn, "handed_over", false, true).status.words, "等你去用");
+  assert.equal(facts("in_progress", handedIn, "handed_over").status.words, "交了，还没真用");
 });
 
 test("a task says only what is stored about it", () => {
