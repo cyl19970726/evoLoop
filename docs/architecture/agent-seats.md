@@ -2,7 +2,7 @@
 
 这一页回答：使用者跟“一个智能体”聊天时，服务记什么、给哪些接口；换了主会话，聊天怎样连着。读者是做客户端这一页和改这部分服务的开发者。
 
-**状态：服务端和 CLI 已实现**（[DEC-072](../decisions.md#用户已确定的方向)）；客户端的智能体页另做。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
+**状态：服务端和 CLI 已实现，桌面客户端的智能体页已接上**（[DEC-072](../decisions.md#用户已确定的方向)）。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
 
 ## 1. 三样东西
 
@@ -191,4 +191,4 @@
 
 ## 6. 这一批不做
 
-使用者自己开的会话、重开关掉的会话、`openedBy`、发给席位时带附件（普通消息本来不带附件，只有即时输入带）。
+使用者自己开的会话（后来另做了，见[自己开的会话](own-sessions.md)）、重开关掉的会话、`openedBy`、发给席位时带附件（普通消息本来不带附件，只有即时输入带）。

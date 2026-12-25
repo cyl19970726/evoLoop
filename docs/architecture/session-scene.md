@@ -2,7 +2,7 @@
 
 这一页回答：一个会话的工作目录里改了什么、有哪些文件、在跑什么、最近一次检查过没过，从哪里读；一轮改坏了怎样退回去，什么时候退不了，会不会退掉使用者自己写的东西。读者是写客户端的人，和要在服务里用到这些的人。
 
-**状态：服务这边已实现，已接上[自己开的会话](own-sessions.md)。** “撤销本轮”只给使用者自己开的会话，读取对所有会话都能用（自开会话只有开的人读得到）。终端“正在干活、干完了”那条线（`terminalActive`）还没接。代码在 `apps/coordinator/src/scene/`，类型在 `packages/contracts/src/scene.ts`（`@evoloop/contracts/scene`）。
+**状态：服务这边已实现，已接上[自己开的会话](own-sessions.md)。** “撤销本轮”只给使用者自己开的会话，读取对所有会话都能用（自开会话只有开的人读得到）。终端“正在干活、干完了”那条线（`terminalActive`）也接上了。代码在 `apps/coordinator/src/scene/`，类型在 `packages/contracts/src/scene.ts`（`@evoloop/contracts/scene`）。
 
 ## 1. 接口
 
