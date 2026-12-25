@@ -16,6 +16,8 @@ export interface AcceptanceJob extends AcceptanceRoute {
   content?: string;
   operationId: string; relayId: string; messageId: string; messageOperationId: string;
   acceptance: string; artifactRef: string; publicationRef: string | null;
+  /** The Delivery was recorded by its Run's recipient after the Run (213); false on a database before that. */
+  recordedAfterRun?: boolean;
 }
 
 async function transaction<T>(pool: Pool, work: (c: PoolClient) => Promise<T>) {
@@ -81,6 +83,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
   return transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [route.projectId]);
     const { rows } = await c.query(`SELECT q.*,t.version AS current_version,d.task_revision_id,r.acceptance,d.artifact_ref,
+      COALESCE((to_jsonb(d)->>'recorded_after_run')::boolean,false) AS recorded_after_run,
       CASE WHEN (f.publication->>'publishedAt')::timestamptz >= d.created_at THEN f.publication->>'publicationRef' END AS publication_ref,
       source.obsolete,source.ready,
       (COALESCE(d.submitted_by_actor_id,d.actor_id)=q.recipient OR author.session_id=$3) AS same_author
@@ -153,7 +156,8 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
       taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId, ...(content && { content }),
       operationId: item.operation_id, relayId: item.relay_id, messageId: item.message_id, messageOperationId: item.message_operation_id,
-      acceptance: item.acceptance, artifactRef: item.artifact_ref, publicationRef: item.publication_ref };
+      acceptance: item.acceptance, artifactRef: item.artifact_ref, publicationRef: item.publication_ref,
+      recordedAfterRun: item.recorded_after_run === true };
   });
 }
 

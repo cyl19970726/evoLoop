@@ -4,6 +4,7 @@ import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import { sendsBack } from "./live-use.js";
 import { flowRecipients } from "./flow.js";
+import { RUN_COMPLETED_UNDELIVERED, undeliveredRunGuidance } from "./undelivered-run.js";
 
 const blockingRunState = new Set(["requested", "dispatching", "running", "unknown", "completed"]);
 
@@ -103,6 +104,25 @@ export function assertCapable(tx: Transaction, mayWait: boolean | "always" = fal
 }
 
 /**
+ * Why a dispatch entry is refused. A completed Run without a Delivery is its own case (RUN_COMPLETED_UNDELIVERED): the way on
+ * is the Run's recipient recording the Delivery, not another Run. TASK_ALREADY_DELIVERED stays for a Delivery or a live Run.
+ */
+async function refuseDispatch(tx: Transaction, task: Task, conflict: TaskDispatchConflict): Promise<never> {
+  const run = conflict.run;
+  if (!conflict.delivery && run?.state === "completed" && task.state === "in_progress")
+    throw new DomainError(RUN_COMPLETED_UNDELIVERED,
+      `Task 修订 ${task.currentRevisionId}：${undeliveredRunGuidance(run, await tx.getRunDeliveryFacts?.(run.id) ?? null)}`,
+      task.version);
+  const source = [
+    conflict.delivery ? `delivery ${conflict.delivery.id}` : null,
+    run ? `run ${run.id} (${run.state})` : null,
+  ].filter(Boolean).join(", ");
+  throw new DomainError("TASK_ALREADY_DELIVERED",
+    `Task revision ${task.currentRevisionId} already has ${source}; only its existing internal rework entry may continue`,
+    task.version);
+}
+
+/**
  * Shared server-side guard for the three ordinary dispatch entries. Only the exact operation owned by a live rework
  * entry created from a failed consumer observation may proceed.
  */
@@ -113,13 +133,7 @@ export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, o
   if (!conflict.delivery && !conflict.run) return;
   const reworkEntry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
   if (isReworkInternalStep(reworkEntry, operationId)) return;
-  const source = [
-    conflict.delivery ? `delivery ${conflict.delivery.id}` : null,
-    conflict.run ? `run ${conflict.run.id} (${conflict.run.state})` : null,
-  ].filter(Boolean).join(", ");
-  throw new DomainError("TASK_ALREADY_DELIVERED",
-    `Task revision ${task.currentRevisionId} already has ${source}; only its existing internal rework entry may continue`,
-    task.version);
+  return refuseDispatch(tx, task, conflict);
 }
 
 /** The guarded reserve entry's only additional allowance: one still-current fixed Task-answer continuation. */
@@ -132,13 +146,7 @@ export async function assertRunReserveAvailable(tx: Transaction, task: Task, ope
   if (await isTaskAnswerContinuation(tx, task, conflict, continuation)) return;
   const reworkEntry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
   if (isReworkInternalStep(reworkEntry, operationId)) return;
-  const source = [
-    conflict.delivery ? `delivery ${conflict.delivery.id}` : null,
-    conflict.run ? `run ${conflict.run.id} (${conflict.run.state})` : null,
-  ].filter(Boolean).join(", ");
-  throw new DomainError("TASK_ALREADY_DELIVERED",
-    `Task revision ${task.currentRevisionId} already has ${source}; only its existing internal rework entry may continue`,
-    task.version);
+  return refuseDispatch(tx, task, conflict);
 }
 
 export interface ObservationReworkInput {

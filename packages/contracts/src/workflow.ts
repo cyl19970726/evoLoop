@@ -370,6 +370,11 @@ export interface Delivery {
   sourceRunVersion?: number | null;
   /** Trusted submission signer. Null for historical or manually registered Run deliveries. */
   submittedByActorId?: string | null;
+  /**
+   * True: the Run's fixed recipient recorded this Delivery after the Run had completed, with no signed submission. Its artifact
+   * and result were declared after the Run, not sealed from it while it ran (docs/architecture/contracts.md). Absent: not so.
+   */
+  recordedAfterRun?: boolean;
   artifactRef: string;
   artifactRevision: string;
   contentHash: string;

@@ -6,8 +6,10 @@ import { after, before, test, type TestContext } from "node:test";
 import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
+import { submitOrdinaryRun } from "@evoloop/core/ordinary-run-submission";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { PgOrdinaryRunSubmissionStore } from "../src/ordinary-run-submission.ts";
 import { SessionLinePump } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
 
@@ -375,7 +377,7 @@ test("an ordinary reserve cannot bypass the delivery guard with a forged or malf
   assert.deepEqual(await counts(taskId), before);
 });
 
-test("failed and interrupted Runs stay retryable, while an active or completed Run and a closed Task are refused in their own way", async () => {
+test("failed and interrupted Runs stay retryable, while an active Run, a completed Run without Delivery and a closed Task are refused in their own way", async () => {
   const failedTask = await createTask("Failed Run");
   const failedSession = await newSession();
   const failedRun = await startAndRun(failedTask, "failed", failedSession);
@@ -410,7 +412,7 @@ test("failed and interrupted Runs stay retryable, while an active or completed R
     taskId: completedTask,
     expectedTaskVersion: (await currentTask(completedTask)).version,
     reason: "A completed Run without a Delivery is unresolved",
-  })).code, "TASK_ALREADY_DELIVERED");
+  })).code, "RUN_COMPLETED_UNDELIVERED");
 
   const closedTask = await createTask("Closed Task");
   const closedSession = await newSession();
@@ -701,4 +703,169 @@ test("a Delivery recorded as failed and then used says how to go on, and that wa
   await apply(observe(taskId, passed, "used"), consumer);
   await apply(await closeWith(taskId, passed));
   assert.equal((await currentTask(taskId)).state, "done");
+});
+
+/** A started, assigned Task whose Run completed without its recipient ever saving ordinary.submit (no Delivery). */
+async function completedWithoutDelivery(title: string) {
+  const taskId = await createTask(title);
+  const session = await newSession();
+  await apply({ type: "task.start", projectId, operationId: randomUUID(), taskId,
+    expectedVersion: (await currentTask(taskId)).version, reason: "Start the fixed work" });
+  await apply({ type: "task.assignment.set", projectId, operationId: randomUUID(), taskId,
+    expectedTaskVersion: (await currentTask(taskId)).version, target: { kind: "owned", sessionId: session },
+    recipientActorId: worker.actorId, expectedVersion: 0, reason: "Fix the recipient before the Run" });
+  const runId = randomUUID();
+  await apply({ type: "runtime.run.reserve", projectId, operationId: randomUUID(), runId, taskId, sessionId: session,
+    expectedVersion: (await currentTask(taskId)).version, input: "Execute the fixed Task and report the result." });
+  await finishRun(runId, "completed");
+  return { taskId, session, runId };
+}
+
+const undeliveredIntent = {
+  artifactRef: "repo:completed-run", artifactRevision: "r1", contentHash: hash("completed-run"),
+  technicalResult: "passed" as const, technicalEvidence: "Checks of the completed Run", reason: "Record the missing Delivery",
+};
+
+test("a completed Run without a Delivery: all four entries point to the recipient's delivery.record, and only that recipient can record it", async () => {
+  const { taskId, session, runId } = await completedWithoutDelivery("Completed, never submitted");
+  const task = await currentTask(taskId);
+  assert.equal(task.state, "in_progress");
+  const before = await counts(taskId);
+  const guidance = (code: string | undefined, message: string) => {
+    assert.equal(code, "RUN_COMPLETED_UNDELIVERED", message);
+    assert.match(message, /已完成、还没有交付记录/);
+    assert.match(message, new RegExp(`由原承担者 ${worker.actorId} 用 delivery\\.record 补记：带 runId ${runId}`));
+    assert.doesNotMatch(message, /already has|internal rework entry/, "not the delivered wording");
+  };
+  const append = await reject({ type: "line.append", projectId, operationId: randomUUID(), sessionId: session, taskId,
+    expectedTaskVersion: task.version, reason: "The Leader tries to queue the Task again" });
+  const assignment = await reject({ type: "task.assignment.set", projectId, operationId: randomUUID(), taskId,
+    expectedTaskVersion: task.version, target: { kind: "owned", sessionId: session }, recipientActorId: worker.actorId,
+    expectedVersion: (await workflow.getTaskAssignment(lead, projectId, taskId))!.version, reason: "Rebind the Task" });
+  const reserve = await reject({ type: "runtime.run.reserve", projectId, operationId: randomUUID(), runId: randomUUID(),
+    taskId, sessionId: session, expectedVersion: task.version, input: "Open another Run" });
+  for (const refusal of [append, assignment, reserve]) {
+    guidance(refusal.code, refusal.message);
+    assert.match(refusal.message, new RegExp(task.currentRevisionId));
+  }
+  const run = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  const client = await pool.connect();
+  try {
+    await assert.rejects(submitOrdinaryRun(new PgOrdinaryRunSubmissionStore(client, projectId), worker, {
+      projectId, operationId: randomUUID(), submissionId: randomUUID(), runId, taskId, sessionId: session,
+      taskRevisionId: run.taskRevisionId, runInputHash: run.inputHash, deliveryOperationId: randomUUID(),
+      deliveryIntent: undeliveredIntent }, new Date().toISOString(), { hash }), (error: Error & { code?: string }) => {
+      guidance(error.code, error.message);
+      return true;
+    });
+  } finally { client.release(); }
+  assert.deepEqual(await counts(taskId), before, "no refusal writes an entry, assignment, Run or confirmation");
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM ordinary_run_submission WHERE project_id=$1 AND run_id=$2",
+    [projectId, runId])).rows[0].n, 0);
+
+  const record = { type: "delivery.record" as const, projectId, taskId, runId, expectedVersion: task.version, ...undeliveredIntent };
+  for (const other of [lead, consumer])
+    assert.equal((await reject({ ...record, operationId: randomUUID() }, other)).code, "DELIVERY_ORIGIN_UNVERIFIED", other.actorId);
+  assert.equal((await uow.read(projectId, reader => reader.listDeliveries(taskId))).length, 0);
+  const recorded = await apply({ ...record, operationId: randomUUID() }, worker);
+  const delivery = (await uow.read(projectId, reader => reader.getDelivery(recorded.revisionId!)))!;
+  assert.equal(delivery.runId, runId);
+  assert.equal(delivery.submittedByActorId, worker.actorId);
+  assert.equal(delivery.sourceRunVersion, run.version);
+  assert.equal(delivery.recordedAfterRun, true, "read back as recorded after the Run, not sealed from it");
+  // The independent consumer can now use it, and the Task counts as delivered again.
+  await apply({ type: "observation.record", projectId, operationId: randomUUID(), taskId, deliveryId: delivery.id,
+    observer: consumer.actorId, observerKind: "agent", result: "used", evidence: "The consumer read the recorded result",
+    reason: "Use the recorded result", conditionResults: [{ number: 1, result: "passed" }] }, consumer);
+  assert.equal((await reject({ type: "line.append", projectId, operationId: randomUUID(), sessionId: session, taskId,
+    expectedTaskVersion: (await currentTask(taskId)).version, reason: "Queue the delivered Task" })).code, "TASK_ALREADY_DELIVERED");
+});
+
+test("the recipient's own record of a completed Run is still refused when the Task input changed since that Run", async () => {
+  const { taskId, runId } = await completedWithoutDelivery("Completed, then changed");
+  await apply({ type: "task.reopen", projectId, operationId: randomUUID(), taskId,
+    expectedVersion: (await currentTask(taskId)).version, reason: "Change the acceptance" });
+  const reopened = await currentTask(taskId);
+  await apply({ type: "task.update", projectId, operationId: randomUUID(), taskId, expectedVersion: reopened.version,
+    title: reopened.title, content: reopened.content, acceptance: "A different acceptance condition", owner: reopened.owner,
+    reason: "The acceptance changed after the Run" });
+  await apply({ type: "task.start", projectId, operationId: randomUUID(), taskId,
+    expectedVersion: (await currentTask(taskId)).version, reason: "Start again" });
+  const refusal = await reject({ type: "delivery.record", projectId, operationId: randomUUID(), taskId, runId,
+    expectedVersion: (await currentTask(taskId)).version, ...undeliveredIntent }, worker);
+  assert.equal(refusal.code, "DELIVERY_INPUT_CHANGED", refusal.message);
+  assert.equal((await uow.read(projectId, reader => reader.listDeliveries(taskId))).length, 0);
+});
+
+test("the recipient records a completed Run once: a second record from the same Run is refused, even after the first was sent back", async () => {
+  const { taskId, runId } = await completedWithoutDelivery("Recorded once, then sent back");
+  const first = await apply({ type: "delivery.record", projectId, operationId: randomUUID(), taskId, runId,
+    expectedVersion: (await currentTask(taskId)).version, ...undeliveredIntent, technicalResult: "failed",
+    technicalEvidence: "The checks of the completed Run failed" }, worker);
+  await apply({ type: "observation.record", projectId, operationId: randomUUID(), taskId, deliveryId: first.revisionId!,
+    observer: consumer.actorId, observerKind: "agent", result: "failed", evidence: "The recorded result fails the check",
+    reason: "Send the recorded result back" }, consumer);
+  const second = await reject({ type: "delivery.record", projectId, operationId: randomUUID(), taskId, runId,
+    expectedVersion: (await currentTask(taskId)).version, artifactRef: "repo:another-result", artifactRevision: "r2",
+    contentHash: hash("another-result"), technicalResult: "passed", technicalEvidence: "Declared as passed afterwards",
+    reason: "Turn the failure into a pass from the same Run" }, worker);
+  assert.equal(second.code, "DELIVERY_RUN_ALREADY_RECORDED", second.message);
+  assert.match(second.message, new RegExp(first.revisionId!));
+  assert.equal((await uow.read(projectId, reader => reader.listDeliveries(taskId))).length, 1, "no second Delivery from the same Run");
+});
+
+async function fixtureDocument(label: string, createdAt: string) {
+  const documentId = randomUUID(), revisionId = randomUUID(), contentHash = hash(label);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,kind,status)
+      VALUES($1,$2,$3,1,$4,'spec','draft')`, [projectId, documentId, label, revisionId]);
+    await client.query(`INSERT INTO document_revision(project_id,document_id,revision_id,body,format,content_hash,author,created_at,reason)
+      VALUES($1,$2,$3,$4,'markdown',$5,$6,$7,'fixture')`, [projectId, documentId, revisionId, `# ${label}`, contentHash, worker.actorId, createdAt]);
+    await client.query("COMMIT");
+  } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+  return { artifactRef: `document:${documentId}@${revisionId}`, artifactRevision: revisionId, contentHash };
+}
+
+test("a Run re-confirmed as completed later still ended when its Turn settled: a revision written in between is refused", async () => {
+  const { taskId, runId } = await completedWithoutDelivery("Re-confirmed later");
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  await pause(50);
+  const between = await fixtureDocument("Written after the end, before the re-confirmation", new Date().toISOString());
+  await pause(50);
+  const ended = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  const reconfirmed = await runtime.reconcileTerminalObservation(projectId, runId, `turn-${runId}`, "completed", "Re-observed result",
+    { itemsDigest: hash("re-observed").slice(0, 64), completedAtUtc: new Date().toISOString() }, ended.version, lead,
+    "A reviewer re-observed the native Turn");
+  assert.ok(Date.parse(reconfirmed.updatedAt) > Date.parse(ended.updatedAt), "the re-confirmation moved updatedAt");
+  const refused = await reject({ type: "delivery.record", projectId, operationId: randomUUID(), taskId, runId,
+    expectedVersion: (await currentTask(taskId)).version, ...undeliveredIntent, ...between }, worker);
+  assert.equal(refused.code, "DELIVERY_ARTIFACT_AFTER_RUN", refused.message);
+});
+
+test("a later record of a Document artifact needs a revision that existed when the Run ended", async () => {
+  const { taskId, runId } = await completedWithoutDelivery("Recorded with a Document");
+  const run = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  const document = async (label: string, createdAt: string) => {
+    const documentId = randomUUID(), revisionId = randomUUID(), contentHash = hash(label);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,kind,status)
+        VALUES($1,$2,$3,1,$4,'spec','draft')`, [projectId, documentId, label, revisionId]);
+      await client.query(`INSERT INTO document_revision(project_id,document_id,revision_id,body,format,content_hash,author,created_at,reason)
+        VALUES($1,$2,$3,$4,'markdown',$5,$6,$7,'fixture')`, [projectId, documentId, revisionId, `# ${label}`, contentHash, worker.actorId, createdAt]);
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    return { artifactRef: `document:${documentId}@${revisionId}`, artifactRevision: revisionId, contentHash };
+  };
+  const late = await document("Written after the Run", new Date(Date.parse(run.updatedAt) + 60_000).toISOString());
+  const early = await document("Written during the Run", new Date(Date.parse(run.updatedAt) - 1_000).toISOString());
+  const record = (artifact: Awaited<ReturnType<typeof document>>) => ({ type: "delivery.record" as const, projectId,
+    operationId: randomUUID(), taskId, runId, ...undeliveredIntent, ...artifact });
+  const refused = await reject({ ...record(late), expectedVersion: (await currentTask(taskId)).version }, worker);
+  assert.equal(refused.code, "DELIVERY_ARTIFACT_AFTER_RUN", refused.message);
+  const recorded = await apply({ ...record(early), expectedVersion: (await currentTask(taskId)).version }, worker);
+  assert.equal((await uow.read(projectId, reader => reader.getDelivery(recorded.revisionId!)))?.recordedAfterRun, true);
 });

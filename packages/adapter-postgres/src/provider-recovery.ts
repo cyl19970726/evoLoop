@@ -43,6 +43,18 @@ export async function settleProbe(db: Queryable, projectId: string, probe: DuePr
 }
 
 export interface RateLimitedGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null }
+export interface ChildLossGate extends RateLimitedGate { causeKind: "run" | "message"; lossReason: string; lostAt: string }
+
+/**
+ * Sessions whose gate was closed, long enough ago, by a Turn that a lost Codex child cut off (view child_loss_recoverable_gate,
+ * migration 214, says exactly which). The caller opens them only while the runtime is back.
+ */
+export async function listChildLossGates(db: Queryable, projectId: string, blockedBefore: string): Promise<ChildLossGate[]> {
+  const rows = (await db.query(`SELECT session_id,version,cause_kind,cause_id,resume_message_id,loss_reason,lost_at FROM child_loss_recoverable_gate
+    WHERE project_id=$1 AND blocked_since<=$2 ORDER BY blocked_since,session_id LIMIT 50`, [projectId, blockedBefore])).rows;
+  return rows.map(row => ({ sessionId: row.session_id, version: row.version, causeKind: row.cause_kind, causeId: row.cause_id,
+    resumeMessageId: row.resume_message_id, lossReason: row.loss_reason, lostAt: new Date(row.lost_at).toISOString() }));
+}
 
 /**
  * Sessions whose gate was closed, long enough ago, by a Turn that the provider had no room for. Its outcome is known and nothing about

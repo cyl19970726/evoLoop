@@ -30,15 +30,26 @@ test("a closed App Server stdin ends in-flight work as unknown without an uncaug
   assert.equal(adapter.isReady(), false);
 });
 
-test("an overlong native line disconnects as protocol_error instead of buffering without bound", async t => {
+test("an overlong native line disconnects as our own line_limit, not a protocol error, instead of buffering without bound", async t => {
   const adapter = testAdapter("overlong-line", { maxLineBytes: 4096 });
   t.after(() => adapter.close());
   await adapter.open();
   const binding = await adapter.create(spec);
   await assert.rejects(() => adapter.startTurn(binding, "task", "op-long"), RuntimeUnknownError);
-  assert.equal(adapter.lastChildDiagnostic()?.firstLossReason, "protocol_error");
+  // The child broke no rule: the line was only larger than this side keeps in memory. Recovery may take it over (migration 214).
+  assert.equal(adapter.lastChildDiagnostic()?.firstLossReason, "line_limit");
   assert.equal(adapter.isReady(), false);
   assert.throws(() => new CodexAppServerAdapter({ maxLineBytes: 0 }), /maxLineBytes/);
+});
+
+test("a malformed native line is still a protocol_error, which no automatic recovery takes over", async t => {
+  const adapter = testAdapter("malformed");
+  t.after(() => adapter.close());
+  await adapter.open();
+  const binding = await adapter.create(spec);
+  await assert.rejects(() => adapter.startTurn(binding, "task", "op-broken"), RuntimeUnknownError);
+  assert.equal(adapter.lastChildDiagnostic()?.firstLossReason, "protocol_error");
+  assert.equal(adapter.isReady(), false);
 });
 
 test("an invalid server request is answered alone and the shared connection keeps serving", async t => {

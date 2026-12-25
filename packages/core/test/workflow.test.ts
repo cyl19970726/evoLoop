@@ -8,7 +8,7 @@ import type {
   DiscussionRecord, DiscussionEvent,
 } from "@evoloop/contracts";
 import type { Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
-import type { CognitiveClosureFact, WaitingHandoffFact, ChildHandoffFact } from "@evoloop/contracts/ports";
+import type { CognitiveClosureFact, WaitingHandoffFact, ChildHandoffFact, RunDeliveryFacts } from "@evoloop/contracts/ports";
 import { DomainError, WorkflowService } from "../src/index.ts";
 import { taskInputSignature } from "../src/task-input.ts";
 import type { RoleRecord, RoleRevision, RoleTrialReview, RoleHandoff, RoleSessionBinding } from "@evoloop/contracts/roles";
@@ -67,6 +67,7 @@ type State = {
 class MemoryUow implements UnitOfWork {
   runtimeRun: RuntimeRunRecord | null = null;
   signedRunSubmitter: string | null = null;
+  runDeliveryFacts: RunDeliveryFacts | null = null;
   requests: import("@evoloop/contracts/decision-requests").DecisionRequest[] = [];
   state: State = {
     project: null, documents: {}, documentRevisions: {}, documentDecisions: [], tasks: {},
@@ -224,6 +225,7 @@ class MemoryUow implements UnitOfWork {
       insertTaskJudgement: async item => { state.judgements.push(item); },
       insertDelivery: async item => { state.deliveries.push(item); },
       getSignedRunSubmitter: async () => this.signedRunSubmitter,
+      ...(this.runDeliveryFacts ? { getRunDeliveryFacts: async () => this.runDeliveryFacts! } : {}),
       insertObservation: async item => { state.observations.push(item); },
       insertTaskClosure: async item => { state.closures.push(item); },
       decisionRequests: { insertDecisionRequest: async item => { this.requests.push(item); }, getDecisionRequest: async () => null,
@@ -549,6 +551,53 @@ test("an older signed Run intent can seal its original file reference", async ()
   assert.equal(result.status, "applied", JSON.stringify(result));
   assert.equal(f.uow.state.deliveries.at(-1)?.artifactRef, ref);
   assert.equal(f.uow.state.deliveries.at(-1)?.submittedByActorId, "prior-worker");
+});
+
+test("a completed Run with no signed submission is recorded by its fixed recipient in person, nobody else", async () => {
+  const f = fixture();
+  await seedTwoTasks(f);
+  const detail = await f.service.getTask(principal, projectId, taskA);
+  assert.equal(detail.proposal?.acceptanceMode, "independent_agent", "the origin check applies to this Task");
+  const runId = "00000000-0000-4000-8000-000000009003";
+  const run = { id: runId, projectId, taskId: taskA, taskRevisionId: detail.revision.id,
+    sessionId: "00000000-0000-4000-8000-000000009004", state: "completed", version: 3 } as RuntimeRunRecord;
+  f.uow.runtimeRun = run;
+  const recipient: Principal = { actorId: "recipient", projectIds: [projectId], permissions: ["task", "document", "session"] };
+  const record = (actor: Principal) => f.service.execute(actor, { type: "delivery.record", projectId,
+    operationId: f.operation(), taskId: taskA, runId, expectedVersion: detail.task.version,
+    artifactRef: "repo/result", artifactRevision: "r1", contentHash: "a".repeat(64),
+    technicalResult: "passed", technicalEvidence: "Checks of the completed Run", reason: "Record the missing Delivery" });
+  const code = (result: Awaited<ReturnType<typeof record>>) => result.status === "rejected" ? result.code : result.status;
+  const facts = { fixedRecipient: "recipient", submissionState: null, managed: false, deliveryId: null, endedAt: null };
+  // No facts port: nothing is loosened.
+  assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED");
+  f.uow.runDeliveryFacts = facts;
+  assert.equal(code(await record(principal)), "DELIVERY_ORIGIN_UNVERIFIED", "a reviewer is not the recipient");
+  for (const changed of [{ ...facts, submissionState: "blocked" }, { ...facts, submissionState: "rejected" }, { ...facts, managed: true }]) {
+    f.uow.runDeliveryFacts = changed;
+    assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", JSON.stringify(changed));
+  }
+  f.uow.runDeliveryFacts = facts;
+  f.uow.runtimeRun = { ...run, stopRequestedAt: "2030-01-01T00:00:00.000Z" };
+  assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", "a stopped Run takes no Delivery this way");
+  f.uow.runtimeRun = { ...run, evaluationBinding: { evaluationId: "e", revisionId: "r", caseId: "c", conditionId: "k",
+    sourceTaskRevisionId: run.taskRevisionId, actualTaskRevisionId: run.taskRevisionId, attemptId: "a" } };
+  const evaluation = await record(recipient);
+  assert.equal(code(evaluation), "DELIVERY_EVALUATION_RUN_UNSIGNED", "an evaluation attempt's Run is not recorded afterwards");
+  assert.match(evaluation.status === "rejected" ? evaluation.message : "", /评价尝试/);
+  f.uow.runtimeRun = run;
+  f.uow.runDeliveryFacts = { ...facts, deliveryId: "00000000-0000-4000-8000-000000009005" };
+  const again = await record(recipient);
+  assert.equal(code(again), "DELIVERY_RUN_ALREADY_RECORDED", "a Run that already has a Delivery is not recorded again this way");
+  assert.match(again.status === "rejected" ? again.message ?? "" : "", /00000000-0000-4000-8000-000000009005/);
+  f.uow.runDeliveryFacts = facts;
+  assert.equal(f.uow.state.deliveries.length, 0);
+  const recorded = await record(recipient);
+  assert.equal(recorded.status, "applied", JSON.stringify(recorded));
+  assert.equal(f.uow.state.deliveries.at(-1)?.submittedByActorId, "recipient");
+  assert.equal(f.uow.state.deliveries.at(-1)?.runId, runId);
+  assert.equal(f.uow.state.deliveries.at(-1)?.sourceRunVersion, 3);
+  assert.equal(f.uow.state.deliveries.at(-1)?.recordedAfterRun, true, "a reader can tell it from a sealed Delivery");
 });
 
 test("an older signed Document intent still checks project and exact saved hash", async () => {

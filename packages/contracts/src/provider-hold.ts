@@ -20,6 +20,45 @@ export const RATE_LIMITED_GATE_WAIT_MS=2*MINUTE;
 
 /** Who a release or a resume made by the system itself is recorded under. No token can carry this name's authority. */
 export const PROVIDER_RECOVERY_ACTOR='system:provider-recovery';
+/**
+ * Who a resume after a lost Codex child is recorded under (view child_loss_recoverable_gate, migration 214, names it too: it opens a
+ * Session's gate this way at most once in 30 minutes). No token can carry this name's authority.
+ */
+export const CHILD_LOSS_RECOVERY_ACTOR='system:runtime-recovery';
+/** A gate a lost child closed is opened this long after it closed, once the runtime is back. */
+export const CHILD_LOSS_GATE_WAIT_MS=30_000;
+/**
+ * The on-call notice of such a loss (session-attention/pump.ts) waits at most this long for the system's own recovery: for the readback
+ * of the original Turn, and then for the gate to open. Anything still in the way after that is told. What the system does not recover
+ * from (a protocol violation, an outcome read back as unknown, a queue claim) is told without this wait, as before.
+ */
+export const CHILD_LOSS_ALERT_HOLD_MS=3*MINUTE;
+/**
+ * Losses the system recovers from: the child or its pipes went away, or this side cut a line over its own size bound. Not `protocol_error`.
+ * The view child_loss_recoverable_gate (migration 214) names the same list; a test keeps them equal.
+ */
+export const RECOVERABLE_CHILD_LOSSES:readonly string[]=['process_exited','stdout_closed','stdin_error','line_limit'];
+/**
+ * A Turn that ended without a completion time is settled only after its thread stays quiet for this long (core session-messages,
+ * QUIET_FAILURE_GRACE_MS; a test keeps them equal), so the notice of such a loss waits that much longer.
+ */
+export const CHILD_LOSS_UNDATED_SETTLE_MS=10*MINUTE;
+export const childLossUndatedHoldMs=(holdMs:number):number=>CHILD_LOSS_UNDATED_SETTLE_MS+holdMs;
+/** Why the system did not get a Session going again after a lost child (adapter-postgres child-loss.ts, childLossWhySql), for people. */
+export function childLossWhyText(why:string|null|undefined):string{
+  switch(why){
+    case 'protocol_error':return '断开原因是协议错误（子进程发来不合规的内容），系统不自动放行';
+    case 'unknown':return '上一轮读回结果不明，系统不替人判断它到底做没做';
+    case 'stopped':return '那一轮有人叫停或中断过，系统不自动放行';
+    case 'claim':return '那一轮属于队伍认领，要由队伍控制者决定是否重试';
+    case 'provider_hold':return '模型提供方暂停着，放行暂停后再看';
+    case 'model_settings':return '会话的模型设置还没确认';
+    case 'repeat':return '30 分钟内系统已经为它自动放行过一次，又断了，留给人看';
+    case 'in_flight':return '原轮次到现在还读不回（引擎可能还没接上）';
+    case 'waited':return '等了几分钟还没自动接上（引擎没接上，或自动放行被拒）';
+    default:return '';
+  }
+}
 /** The system tries a spent quota by itself at most this often per hold; after that only a person releases it. */
 export const PROVIDER_PROBE_MAX_ATTEMPTS=12;
 /** After a try that did not pass: the wait before the next one, unless the provider named a later reset. */

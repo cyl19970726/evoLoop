@@ -92,7 +92,7 @@ for (const fault of ['malformed', 'overlong', 'exit']) {
     assert.equal(failed.exitCode, 0);
     assert.ok(failed.recentProtocol.some(entry => entry.method === 'plugin/list' && entry.direction === 'out'));
     if (fault !== 'exit') {
-      assert.equal(failed.firstLossReason, 'protocol_error');
+      assert.equal(failed.firstLossReason, fault === 'malformed' ? 'protocol_error' : 'line_limit');
       assert.equal(failed.firstLossDetail, fault === 'malformed' ? 'malformed JSON' : 'stdout line exceeded limit');
       assert.match(failed.stderrTail, /failed to record rollout items/);
     }
