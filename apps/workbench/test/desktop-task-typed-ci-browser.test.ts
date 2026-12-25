@@ -1,5 +1,5 @@
 // Words typed on a Task's page and not sent, whatever takes their box away; and what else was found trying that page. See desktop-pages-harness.ts.
-// Run as part of desktop-task-ci-browser.test.ts, which imports it: the desktop client keeps one long file to each group of CI.
+// A file of its own beside desktop-task-ci-browser.test.ts: together they ran past the time one file is given in CI.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { taskOpinionReason } from "@evoloop/contracts";
