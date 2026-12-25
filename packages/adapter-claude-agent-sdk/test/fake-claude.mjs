@@ -205,6 +205,7 @@ lines.on("line", line => {
       if (process.env.FAKE_CLAUDE_LOG) appendFileSync(`${process.env.FAKE_CLAUDE_LOG}.init`, JSON.stringify({ pid: process.pid,
         skills: message.request.skills ?? null, appendSystemPrompt: message.request.appendSystemPrompt ?? null,
         systemPromptSnapshot: message.request.systemPromptSnapshot ?? null,
+        systemPrompt: message.request.systemPrompt ?? null,
         forwardSubagentText: message.request.forwardSubagentText ?? null }) + "\n");
       reply({ commands: [], agents: [], output_style: "default", available_output_styles: [], account: {},
         models: [
