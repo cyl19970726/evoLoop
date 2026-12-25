@@ -4,7 +4,7 @@ import type { AssignmentConfirmation, SessionAssignmentPage, SessionAssignmentTr
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import { fallbackSessionIdentity } from "@evoloop/contracts/session-identity";
-import { cancelAssignmentNotices, NOTICE_WITHDRAWN_ASSIGNMENT } from "./assignment-notices.js";
+import { cancelAssignmentNotices, NOTICE_WITHDRAWN_ASSIGNMENT, readAssignmentNotices } from "./assignment-notices.js";
 
 type Row = QueryResultRow;
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
@@ -66,6 +66,7 @@ export class PgSessionAssignments implements SessionAssignmentTransaction {
       [this.projectId, taskId]);
     return result.rows[0] ? assignmentOf(result.rows[0]) : null;
   }
+  readAssignmentNotices(taskIds: string[]) { return readAssignmentNotices(this.client, this.projectId, taskIds); }
   async listTaskSessionAssignments(target: SessionTarget, limit: number, cursor?: string): Promise<SessionAssignmentPage<TaskSessionAssignment>> {
     bounded(limit);
     const result = await this.client.query(`SELECT * FROM task_session_assignment WHERE project_id=$1 AND target_kind=$2 AND target_id=$3

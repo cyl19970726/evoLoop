@@ -716,7 +716,7 @@
 | 命令或查询 | 合同 |
 | --- | --- |
 | `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录。合同在 `@evoloop/contracts/team-spec`，经 `manifestCommandSchema` 核对，见下面流转一节 |
-| `team.dispatch` | 管理决定权。核团队和 Task 版本、责任角色、现有分派和在途占用。有 Session 时还核 Session 范围，进入原有队伍并固定接收人。个人交接另需 Task 决定权，收件人须有 Task 权限 |
+| `team.dispatch` | 管理决定权。核团队和 Task 版本、责任角色、现有分派和在途占用。已有没释放的分派就拒绝（`TASK_ASSIGNED_ELSEWHERE`），重新打开的任务也一样：旧的 `accepted` 还留着，先 `task.assignment.release` 再派。有 Session 时还核 Session 范围，进入原有队伍并固定接收人。个人交接另需 Task 决定权，收件人须有 Task 权限 |
 | `task.handoff.respond` | 指定身份按交接版本接手、退回或提交。仅已接手者能提交。原 Task 改版后只能退回，不能沿用旧范围提交 |
 | `task.handoff.release` | 原派单人凭 Task 决定权撤销进行中的个人交接。进行中的个人交接挡住重复指派、排队、启动与预留运行 |
 | `task.handoff.approve` | 原派单人凭 Task 决定权复核当前待核对的回应。以接收人签署的交接版本为原件登记交付，交接进入 reviewed，可在交接记录上读到 deliveryId。接收人提交的证据记为 passed，接收人退回的说明记为 failed。使用观察仍由任务指定的消费者签署 |
@@ -892,10 +892,20 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **命令与查询。**
 
-- reviewer 通过 `task.assignment.set` / `task.assignment.release` 安排与交接，不自动创建 Run。
+- reviewer 通过 `task.assignment.set` / `task.assignment.release` 安排与交接，不自动创建 Run。接手由指定 actor 用 `task.assignment.acknowledge` 亲签；Lead 只有人工通信观察时使用 `task.assignment.observeAcceptance`，记录 observer、来源及 `lead-observed`，实际接手 actor 留空。
 - **派活会通知到人。** `task.assignment.set` 在同一事务里给 owned Session 多写一条普通会话消息（分派通知），`operationId` 就是这条派活命令的，`context` 是任务和当前修订，排在这个会话已有消息后面。消息里写派的人、为什么派、怎样读任务、一条能照抄的 `task.assignment.acknowledge`（带当前分派版本和 Task 版本），任务已开始时让对方确认后在这一轮里做、做完交付；任务还是 todo 时只让对方确认。回执 `notices` 写通知了哪个会话、哪条消息。不发通知、只在回执里写原因的情况：派给自己、在常驻队列里、接手方在外部、没写 `recipientActorId`；会话没有原生对话、没启用会话消息、通信规则不让、派的人没有这个会话的权限、保存失败时，分派照样成功，回执写原因和下一步。任务在 Session 队伍里有没走完的一项时不发也不写（队伍自己发确认请求）。会话不是 ready 时整条分派照旧被拒。
 - **没送到的通知会作废。** 分派写出新的一版（改派、重派、释放、确认、退回、代记确认、开 Run、队伍移除），或任务写出新修订（改任务、开始、重开、复核依据、开 Run、结束），这张任务还在 `queued` 的分派通知改成 `cancelled`，原因以 `ASSIGNMENT_NOTICE_STALE` 开头。只有一种不撤：同一会话在那一轮里确认了，那一轮又被模型限流退回等重发（有 `retryAt`），新的一版是这个会话的 `accepted`。任务改版那一次不看 `retryAt`，一律撤。`task.update`、`task.start`、`task.reopen`、`task.reviewBasis` 撤了通知时，回执在 `notices` 末尾加一句“已作废，要重新派”和当前分派版本；别的命令不说。已在处理的通知不撤。送出前消息泵再核一次（任务已结束、分派释放或换了会话、分派的修订不是当前修订、任务进了 Session 队伍、分派版本不是通知那一版），过时的取消、不送。
-- **任务结束时收掉没确认的分派。** `done`、`cancelled` 都经同一个写修订的函数；分派还是 `assigned` 时先存一版 `released`（原因“任务已结束”），再写任务修订。`accepted` 的不动，它记的是谁做的。已结束的任务再派被拒（`TASK_NOT_OPEN`），要先 `task.reopen`。接手由指定 actor 用 `task.assignment.acknowledge` 亲签；Lead 只有人工通信观察时使用 `task.assignment.observeAcceptance`，记录 observer、来源及 `lead-observed`，实际接手 actor 留空。
+- **任务结束时收掉没确认的分派。** `done`、`cancelled` 都经同一个写修订的函数；分派还是 `assigned` 时先存一版 `released`（原因“任务已结束”），再写任务修订。`accepted` 的不动，它记的是谁做的。已结束的任务再派被拒（`TASK_NOT_OPEN`），要先 `task.reopen`。这条规则之前留下的老数据（任务已结束、分派还是 `assigned`）表里不改，读出来一律是 `released`、“任务已结束”；`--history` 照原样给。
+- **读得出对方知不知道。** `evoloop task`、`work assignment`、工作索引和目标图里，没释放的分派带 `notice`：`{ state, by, messageId, reason }`。它是读的时候按事实算的，不存。`by` 是靠什么告诉的：分派通知（`message`）、队伍的确认请求（`line`）、Run（`run`）。
+
+  | `state` | 意思 | `reason` |
+  | --- | --- | --- |
+  | `confirmed` | 对方确认接手了 | 空 |
+  | `delivered` | 已送到、等确认：消息在处理或处理完了、插进了正在跑的一轮，或者这个会话有了这张任务的 Run | 空 |
+  | `undelivered` | 没送到：还在排队、失败或结果不明 | 消息的阻塞原因，没有就写“还在排队” |
+  | `none` | 没人告诉过：任务改过要重新派、排在队伍里还没轮到、在常驻队列里、接手方在外部、没写接手人、派给自己、通知被取消，或没有自动通知的记录 | 就是左边这些话 |
+
+  “任务改过”只指分派以后有人改了任务。开 Run 和登记交付也各写一版修订，确认过的分派停在前一版上，那是活在往下走，不算改过。任务在 Session 队伍里时不提示重新派，由队伍自己派。工作索引的阶段是 `awaiting_assignment`、又没送到时，`nextAction` 写“还没通知到：原因”。
 - `task.assignment.acknowledge` 可带 `verdict`：`confirm`（要 `plan` 与 `expectedRevisionId`）或 `return`（要至少一条 `missing`）。`confirm` 同时照常把分派记为已确认，`return` 把分派置为已释放。不带 `verdict` 的签收行为不变。Session 队伍用它做“轮到时”的执行确认，见 [Session 队伍](#session-队伍)。
 - owned 登记要求同项目、同 Role、ready、真实原生 Thread 与正式绑定；external 只可声称并经 reviewer 核实 open/read/manual-claim。
 

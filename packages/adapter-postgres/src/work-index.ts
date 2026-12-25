@@ -1,6 +1,8 @@
 import { pendingPersonalReviewSql } from "./team.js";
 import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
+import { readAssignmentNotices } from "./assignment-notices.js";
+import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskInputChanged } from "@evoloop/core/task-input";
@@ -433,6 +435,10 @@ function documentFactsSql(includeClosed: boolean): string {
   )`;
 }
 
+/** Waiting for a confirmation from somebody who was not told waits for nothing. (A personal handoff never comes here.) */
+function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefined, otherwise: string): string {
+  return phase === "awaiting_assignment" && (notice?.state === "none" || notice?.state === "undelivered") ? `还没通知到：${notice.reason}` : otherwise;
+}
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {
     case "unknown": return "先按原 Run 与 operation 对账；结果不明时不要重复派发";
@@ -1026,12 +1032,15 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
   const review = row.personal_review;
   const waitingOnPerson = personal && ["awaiting_assignment", "ready"].includes(phase);
   const staleHandoff = personal && phase === "blocked" && row.personal_revision !== row.current_revision_id;
+  const notice = row.assignment_notice as AssignmentNotice | undefined;
   const assignment = row.assignment_state ? {
-    state: row.assignment_state as "assigned" | "accepted" | "released",
+    // A Task that ended before an unconfirmed assignment was released with it (see `assignmentAsRead` in core).
+    state: (row.assignment_state === "assigned" && ["done", "cancelled"].includes(row.state) ? "released" : row.assignment_state) as "assigned" | "accepted" | "released",
     targetKind: row.assignment_target_kind as "owned" | "external",
     targetId: row.assignment_target_id as string,
     recipientActorId: row.assignment_recipient_actor_id as string | null,
     taskRevisionId: row.assignment_task_revision_id as string,
+    ...(notice ? { notice } : {}),
   } : null;
   return {
     kind: "task", taskId: row.task_id, version: int(row.version),
@@ -1043,7 +1052,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, taskAction(phase), observedAt)))))))),
+      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, noticeAction(phase, notice, taskAction(phase)), observedAt)))))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
@@ -1448,8 +1457,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const observedAt = observedAtOverride ?? new Date().toISOString();
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);
+    const notices = await readAssignmentNotices(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row,
-      live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [] }, observedAt));
+      live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [], assignment_notice: notices.get(row.task_id) }, observedAt));
     const nextOffset = offset + items.length;
     const counts = Object.fromEntries(Object.keys(phaseOrder).map(phase =>
       [phase, int(summary.rows[0]?.[phase] ?? 0)]));

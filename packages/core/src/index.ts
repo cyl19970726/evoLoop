@@ -39,7 +39,7 @@ import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
-import { NOTICE_WITHDRAWAL_TOLD, noticeWithdrawnLine, notifyAssignment } from "./session-assignments/notice.js";
+import { assignmentAsRead, NOTICE_WITHDRAWAL_TOLD, noticeWithdrawnLine, notifyAssignment, readTaskAssignment } from "./session-assignments/notice.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
@@ -1596,7 +1596,7 @@ export class WorkflowService {
       const task = required(await reader.getTask(taskId), "Task");
       const revision = required(await reader.getTaskRevision(taskId, task.currentRevisionId), "Task revision");
       const basis = revision.basisSetId ? required(await reader.getBasisSet(taskId, revision.id, revision.basisSetId), "Basis set") : null;
-      return { task, revision, basis, personalHandoff: await reader.team?.handoff(taskId) ?? null, links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
+      return { task, revision, basis, personalHandoff: await reader.team?.handoff(taskId) ?? null, assignment: await readTaskAssignment(reader, task), links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
     });
   }
   /** Which schedule occurrence created the Task (null when none); read from the occurrence row, not from revision text. */
@@ -1837,7 +1837,8 @@ export class WorkflowService {
     });
   }
   getTaskAssignment(principal: Principal, projectId: string, taskId: string) {
-    return this.read(principal, projectId, reader => reader.sessionAssignments?.getTaskSessionAssignment(taskId) ?? Promise.resolve(null));
+    return this.read(principal, projectId, async reader =>
+      assignmentAsRead(await reader.sessionAssignments?.getTaskSessionAssignment(taskId) ?? null, await reader.getTask(taskId)));
   }
   getAssignmentConfirmation(principal: Principal, projectId: string, taskId: string, assignmentVersion: number) {
     return this.read(principal, projectId, reader => reader.sessionAssignments?.getAssignmentConfirmation(taskId, assignmentVersion) ?? Promise.resolve(null));

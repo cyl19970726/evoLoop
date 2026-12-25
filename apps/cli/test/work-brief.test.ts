@@ -50,6 +50,12 @@ test("a briefed Task keeps what arranging needs: Task, version, stage, next step
   for (const dropped of ["timing", "dates", "latestProgress", "workChangeSequence", "dependencies"]) assert.equal(dropped in brief, false, `${dropped} is not briefed`);
 });
 
+test("whether the Session was told of its assignment stays in the brief, with the reason when it was not", () => {
+  const notice = { state: "undelivered", by: "message", messageId: "m", reason: "还在排队" };
+  const brief = briefTask(indexTask(1, { assignment: { state: "assigned", targetKind: "owned", targetId: "session-1", recipientActorId: "worker", taskRevisionId: "rev-1", notice } })) as Record<string, any>;
+  assert.deepEqual(brief.assignment.notice, notice);
+});
+
 test("a delivery observation, an acceptance convention and queue holds survive when present, and nothing is invented when absent", () => {
   const rich = briefTask(indexTask(2, { queueHold: "awaiting_acceptance", pendingImpactCount: 2,
     delivery: { ...indexTask(2).delivery, observationResult: "failed", observationActorId: "acceptance-agent" },
