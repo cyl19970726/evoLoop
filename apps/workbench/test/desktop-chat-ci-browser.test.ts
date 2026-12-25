@@ -556,7 +556,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
   });
 
   await t.test("today: more than three answered today are folded, and do not push the work down", async t => {
-    const said = Array.from({ length: 5 }, (_, n) => ({ id: uuid(600 + n), title: `定过的第 ${n + 1} 件`, answer: "要", at: new Date().toISOString(), state: "answered", sessionId }));
+    // One time for all: they are listed newest first, and a millisecond between two of them would change which three are shown.
+    const when = new Date().toISOString(), said = Array.from({ length: 5 }, (_, n) => ({ id: uuid(600 + n), title: `定过的第 ${n + 1} 件`, answer: "要", at: when, state: "answered", sessionId }));
     const { page } = await open(t, dist, { chat: chatOf([], []), resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: said, recentlyExpired: [] }) } });
     await toToday(page);
     const block = page.getByRole("region", { name: "今天定过的" });

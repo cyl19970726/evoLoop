@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useSettles } from "../agent/settle";
 import type { AsksState } from "./Asks";
-import { sayKey } from "./kept";
+import { sayKey, wordingKey } from "./kept";
 import { queuedWords, unwritten, type Facts } from "./model";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { useSay } from "./send";
@@ -77,7 +77,10 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
     owner ? { ok: true, words: `${owner}做` } : { ok: false, words: "还没定谁做" },
     trier ? { ok: true, words: `${trier}来试` } : { ok: false, words: "还没定谁来试" },
   ];
-  const lacking = written.length + who.filter(row => !row.ok).length;
+  // Only what counts as done holds it. Who does it and who tries it the lead settles before starting, and is told to.
+  const lacking = written.length, nobody = [owner ? "" : "谁做", trier ? "" : "谁来试"].filter(Boolean).join("、");
+  const settle = [owner ? "" : "做的人", trier ? "" : "一个没参与做的人来试"].filter(Boolean);
+  const start = nobody ? `任务“${title}”写清楚了，还没定${nobody}。请先定${settle.join("和")}，写进任务，再安排开工。` : `任务“${title}”写清楚了，请安排开工。`;
   // The page may still stand where it stood, with what is under the person's hand; what is to be pressed goes by what is true now.
   const started = detail.task.state !== "todo" || !!detail.deliveries?.length;
   // In a queue, it is not for the person to set going, unless the queue has stopped for something the lead has to look at.
@@ -97,9 +100,9 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
           : queued ? <p role="status" className="flex-1 text-warning">{queued.words}</p>
             : (asks === "clear" || asks === "checking") && queue.trust === "old" ? <p role="status" className="flex-1 text-warning">没读到开工队伍，还不知道能不能开工</p>
             : (asks === "clear" || asks === "checking") && queue.trust === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还不知道能不能开工</p>
-            : asks === "clear" || asks === "checking" ? <p className="flex-1 text-text-secondary">可以开工了</p>
+            : asks === "clear" || asks === "checking" ? <p className={`flex-1 ${nobody ? "text-warning" : "text-text-secondary"}`}>{nobody ? leader ? `${nobody}还没定，开工前由${leader.to}定` : `${nobody}还没定` : "可以开工了"}</p>
               : <p role="status" className="flex-1 text-text-secondary">{notClear[asks]}</p>}
-        {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`} when={going} situation={situation}>让{leader.to}开工</Told>}
+        {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, wordingKey(detail.revision), "start")} tell={leader} words={start} when={going} situation={situation}>让{leader.to}开工</Told>}
       </div>
     </div>
   );
