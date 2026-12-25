@@ -24,7 +24,14 @@ const signal = z.strictObject({ text: z.string().trim().min(1).max(50), category
 /** Per group: who may correct the group assistant (exact WeChat sender identifiers, kept only here) and the label stored instead of the identifier. */
 const group = z.strictObject({
   groupId: z.uuid(),
-  owners: z.array(z.strictObject({ senderId: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/), label: z.string().trim().min(1).max(100) })).max(20).default([]),
+  owners: z.array(z.strictObject({ senderId: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/), label: z.string().trim().min(1).max(100),
+    /**
+     * The evoLoop identity this sender is (群里作答): only a sender listed here with an identity can answer that identity's decision requests in
+     * the group, matched by this exact sender id, never by a display name. Absent: the sender's words never answer a request.
+     */
+    actorId: z.string().trim().min(1).max(240).optional() })).max(20).default([])
+    .refine(owners => owners.every(a => !a.actorId || owners.every(b => b.senderId !== a.senderId || !b.actorId || b.actorId === a.actorId)),
+      "One sender id is bound to one identity"),
   /** Whether this group gets the daily todo list (§9 question 5: agency groups may be left out). */
   dailyTodo: z.boolean().default(true),
 });

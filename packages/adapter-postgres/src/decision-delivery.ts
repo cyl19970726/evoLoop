@@ -1,4 +1,4 @@
-import type { DecisionDelivery } from "@evoloop/contracts/decision-requests";
+import type { DecisionAnswerRelay, DecisionDelivery } from "@evoloop/contracts/decision-requests";
 
 /** The few pool methods these functions use; a `pg.Pool` satisfies it. */
 export interface DeliveryPool { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, any>>; rowCount: number | null }> }
@@ -13,6 +13,8 @@ export interface DecisionDeliveryJob {
   answeredBy: string | null; answeredAt: string | null; expiresAt: string | null; defaultAnswer: string | null; expiredAt: string | null; requestedBy: string;
   /** The Delivery whose 要使用者定 verdict raised this request: the answer asks for that verdict again. Null for any other request. */
   verdictOn?: { taskId: string; deliveryId: string } | null;
+  /** 群里作答: the answer was given in a group and recorded by someone else. Null or absent: given by the answerer itself. */
+  answerRelay?: DecisionAnswerRelay | null;
 }
 
 /**
@@ -39,7 +41,7 @@ export async function ensureDecisionDeliveries(pool: DeliveryPool): Promise<void
 const PENDING_RETRY_SECONDS = 5, BLOCKED_RETRY_SECONDS = 60;
 export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): Promise<DecisionDeliveryJob[]> {
   const r = await pool.query(`SELECT d.project_id,d.request_id,d.kind,d.state,d.message_id,d.operation_id,d.attempts,d.target_session_id,d.origin_reached,
-      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.requested_by,
+      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.requested_by,q.answer_relay,
       (SELECT jsonb_build_object('taskId',o.task_id,'deliveryId',o.delivery_id) FROM consumer_observation o
         WHERE o.project_id=d.project_id AND o.observation_id=d.request_id AND o.review_verdict='owner') AS verdict_on
     FROM decision_request_delivery d JOIN decision_request q ON q.project_id=d.project_id AND q.request_id=d.request_id
@@ -50,7 +52,7 @@ export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): 
     operationId: row.operation_id, attempts: row.attempts, targetSessionId: row.target_session_id, reachedOrigin: row.origin_reached,
     originSessionId: row.session_id, subject: row.subject, question: row.question, options: row.options, answer: row.answer, answerReason: row.answer_reason,
     answeredBy: row.answered_by, answeredAt: iso(row.answered_at), expiresAt: iso(row.expires_at), defaultAnswer: row.default_answer, expiredAt: iso(row.expired_at),
-    requestedBy: row.requested_by, verdictOn: row.verdict_on ?? null }));
+    requestedBy: row.requested_by, verdictOn: row.verdict_on ?? null, ...(row.answer_relay ? { answerRelay: row.answer_relay } : {}) }));
 }
 
 export type DeliveryTarget = { sessionId: string; reachedOrigin: boolean } | { sessionId: null; wait: string };

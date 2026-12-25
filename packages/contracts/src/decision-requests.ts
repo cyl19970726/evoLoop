@@ -67,6 +67,25 @@ export interface DecisionRequest {
   expiresAt: string | null; defaultAnswer: string | null; category: DecisionCategory | null;
   /** Set when the time passed unanswered: when the request was closed and what was applied instead of an answer. */
   expiredAt: string | null; expiryNote: string | null;
+  /**
+   * Set when the answer was given in a group and recorded by someone else (代录): who answered there, at which message, and who recorded it.
+   * Null or absent: the answering identity gave the answer itself through the service (workbench, CLI).
+   */
+  answerRelay?: DecisionAnswerRelay | null;
+}
+
+/**
+ * 群里作答: the asked identity answered in a group, and another identity recorded it. `answeredBy` on the request stays the asked identity (it is
+ * their answer); this says it was not given by them in the workbench. The messages are the group's own records, read by the service: an incoming
+ * message by its cursor (a registered sender of that group, never a display name), or a message the asked identity sent itself through the send gate.
+ */
+export interface DecisionAnswerRelay {
+  channel: "group";
+  groupId: string; groupLabel: string | null;
+  /** The message that carried the answer, then the one that named the request after a 是指哪一条 question (when there was one). */
+  messages: Array<{ kind: "incoming"; cursor: string; senderLabel: string | null } | { kind: "outbound"; outboundId: string }>;
+  /** The submission (claim) that recorded it, and who submitted it, when. */
+  claimId: string; recordedBy: string; recordedAt: string;
 }
 
 /**
@@ -147,6 +166,8 @@ export interface ClosedDecision {
   id: string; title: string; question: string; state: "answered" | "expired"; proposedBy: string; taskId: string | null; sessionId: string | null; turnId: string | null;
   answer: string | null; reason: string | null; answeredBy: string | null; at: string; expiresAt: string | null; defaultAnswer: string | null; expiryNote: string | null;
   category: DecisionCategory | null; delivery: DecisionDelivery | null;
+  /** Answered in a group and recorded by someone else: shown as such, never as the answerer's own answer in the workbench. */
+  answerRelay?: DecisionAnswerRelay | null;
 }
 /** Runtime attention displayed alongside the owner's other pending work; it is never counted as a decision. */
 export interface SessionStallAttention {
@@ -160,4 +181,23 @@ export interface DecisionsForMe {
   recentlyAnswered?: ClosedDecision[]; recentlyExpired?: ClosedDecision[];
   pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
   sessionAttention?: SessionStallAttention[];
+}
+
+/** The group message a recorder points at: an incoming message by its cursor, or a message sent through the send gate by its id. */
+export type GroupAnswerEvidence = { kind: "incoming"; cursor: string } | { kind: "outbound"; outboundId: string };
+/**
+ * One submission of 群里作答: a group message pointed at as an answer, and what the service made of it. `waiting`: the message is not in the
+ * group's records yet; `answered`: it closed `requestId`; `clarify`: it fits several requests (`candidates`) and waits for the reply to one
+ * 是指哪一条 question (`question` is that question when this submission asked it; `askedIn` names the submission that did); `resolved`: a reply
+ * settled it; `lapsed`: the question went unanswered for a day, or every request it listed closed; `refused`: it answers nothing (`refusal`).
+ */
+export interface DecisionGroupAnswer {
+  claimId: string; groupId: string; evidence: GroupAnswerEvidence; requestRef: string | null; submittedBy: string; submittedAt: string;
+  state: "waiting" | "answered" | "clarify" | "resolved" | "lapsed" | "refused";
+  speaker: string | null; speakerLabel: string | null; messageAt: string | null;
+  requestId: string | null; answer: string | null;
+  candidates: string[]; answerText: string | null; question: string | null; askedIn: string | null; resolvedBy: string | null;
+  refusal: { code: string; message: string } | null; settledAt: string | null;
+  notice: { needed: boolean; messageId: string | null; at: string | null; refusal: string | null };
+  version: number;
 }

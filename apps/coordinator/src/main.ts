@@ -18,7 +18,7 @@ import { roleStanding } from "./session-preparation/role-standing.js";
 import { defaultRoleSkillSelection, type RoleSkillSelection } from "@evoloop/contracts/role-skills";
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
-import { WorkflowService } from "@evoloop/core";
+import { recipientSubjects, WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
 import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
@@ -122,6 +122,8 @@ import { recordCommandOrigin } from "./group-harness/origin-routes.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
+import { groupSpeakersOf, settleGroupAnswers, type GroupAnswerDeps } from "./group-harness/decision-answers.js";
+import { PgDecisionGroupAnswers } from "@evoloop/adapter-postgres/decision-group-answers";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
@@ -1103,6 +1105,14 @@ const ordinaryRoleContextOf = async (message: SessionMessageRecord): Promise<str
 const refusalSink = createRefusalSink();
 // The private groupHarness entries, read again at each use: with none, or only disabled ones, the harness changes no Turn and writes nothing.
 const groupHarnessWiring = harnessWiring(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE));
+// 群里作答: who in a group is which identity (the private groupHarness owners with an actorId) and what decision subjects that identity holds,
+// the same reading as decision.request.create's (decisionRequestRecipients).
+const decisionRecipientPrincipals = credentials.map(localDecisionPrincipal);
+const groupAnswerDeps: Omit<GroupAnswerDeps, "store"> = {
+  speakers: async (projectId, groupId) => groupSpeakersOf(await groupHarnessWiring.entries(), projectId, groupId),
+  subjectsFor: (projectId, actorId) => recipientSubjects(projectId, actorId, decisionRecipientPrincipals),
+  now: clock.now,
+};
 const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(),
   lock: sessionSteerLock,
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
@@ -1275,6 +1285,10 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   clearActingExcept: keep => PgTaskOrigins.clearActingExcept(pool, keep),
   pruneLeftoverIncoming: (before, keep) => PgGroupOutbound.pruneLeftoverIncoming(pool, before, keep),
   takeovers: projectId => new PgGroupTakeovers(pool, projectId),
+  groupAnswers: async (entry, groupId) => { await settleGroupAnswers({ ...groupAnswerDeps, store: projectId => new PgDecisionGroupAnswers(pool, projectId),
+    session: async (projectId, id) => (await new PgGroupTakeovers(pool, projectId).groupSession(id))?.sessionId ?? null,
+    post: async (sessionId, content, messageId, operationId) =>
+      postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId) }, entry.projectId, groupId); },
   post: async (entry, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId),
   items: async (projectId, sessionId, turnId) => {
@@ -1594,6 +1608,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  groupAnswers: groupAnswerDeps,
   terminals,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
     retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now, author: harnessPrincipal,

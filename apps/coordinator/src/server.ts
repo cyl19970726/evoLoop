@@ -75,6 +75,7 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
 import { attachTerminalUpgrades, registerTerminalRoutes } from "./terminal/routes.js";
@@ -282,6 +283,8 @@ export async function buildServer(options: {
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
+  /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
+  groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
   groupNotices?: { store(projectId: string): import("./group-notices/routes.js").GroupNoticeRouteStore; retry: import("./group-notices/routes.js").GroupNoticeRetry };
   /** The owner's terminals and the preview tunnel (terminal/routes.ts): REST here, the WebSocket upgrades on the same server. */
@@ -1212,6 +1215,7 @@ export async function buildServer(options: {
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
+  if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);
   if (options.capabilityTrials !== undefined) registerCapabilityRoutes(app, options.capabilityTrials);

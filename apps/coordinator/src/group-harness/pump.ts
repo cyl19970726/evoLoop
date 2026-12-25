@@ -88,6 +88,11 @@ export interface GroupHarnessDeps {
    * an entry that was disabled, removed or made invalid still has its stored text cleared. Absent: not done.
    */
   pruneLeftoverIncoming?(before: string, keep: readonly string[]): Promise<number>;
+  /**
+   * 群里作答: once a Turn's incoming messages of a group are stored, settle the answers pointed at in that group that waited for them, and tell
+   * each recorder what became of its answer. Absent: such answers settle only when pointed at again.
+   */
+  groupAnswers?(entry: GroupHarnessEntry, groupId: string): Promise<void>;
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -276,8 +281,12 @@ export class GroupHarnessPump {
         }
       }
       if (saved && this.deps.incoming && facts.incoming.length) {
-        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId && group.owners.length > 0) }); }
+        let stored = false;
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId && group.owners.length > 0) }); stored = true; }
         catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
+        if (stored && this.deps.groupAnswers) {
+          try { await this.deps.groupAnswers(entry, turn.groupId); } catch (error) { this.deps.onError(error, `group answers of Turn ${turn.turnId}`); }
+        }
       }
       const results = orderResults(facts);
       if (saved && this.deps.orders && results.length) {
