@@ -15,9 +15,18 @@ export interface SceneProps {
   /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. */
   address?: { port: number; path: string } | null;
   went?(): void;
+  /** A changed file pressed in the chat, to be shown in the changes; null path: only the changes are turned to. `sought` once it has been. */
+  file?: { path: string | null } | null;
+  sought?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;
+  /** The person went to write in the chat's box with the small one empty: there is none for this pick. */
+  away: boolean;
+  /** A tab says when a small box comes to stand on it, and when it goes. */
+  boxed(stands: boolean): void;
+  /** The small box says whether words are in it; what it said last stands while a long list has it out of the page. */
+  wrote(words: boolean): void;
   /** Says `words` about `pointed`. Null: sent; else the sentence to show. */
   say(words: string): Promise<string | null>;
   /** Why nothing can be said now; null when it can. */

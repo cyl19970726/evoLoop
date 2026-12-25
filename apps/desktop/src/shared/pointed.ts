@@ -21,6 +21,20 @@ const where = "位置：", quoted = "> ", end = "【指着的到此】";
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ");
 const short = (text: string) => text.length > pointedLimits.label ? `${text.slice(0, pointedLimits.label - 1)}…` : text;
 
+const elementNames: Record<string, string> = { button: "按钮", img: "图片", input: "输入框", textarea: "输入框", select: "输入框", a: "链接" };
+const nameLimit = 20;
+
+/**
+ * What a card and the frame on the picture call the place. An element of the preview is called by the words on it, or by what it is. The message
+ * keeps its own label and selector: the agent finds the code by them.
+ */
+export function shownName(pointed: Pointed): string {
+  if (pointed.kind !== "preview") return pointed.label;
+  const words = Array.from(pointed.quote.replace(/\s+/g, " ").trim());
+  if (words.length) return words.length > nameLimit ? `${words.slice(0, nameLimit - 1).join("")}…` : words.join("");
+  return elementNames[/^[a-z0-9-]*/i.exec(pointed.label)![0]] ?? "这一块";
+}
+
 /** The same place, within what a message takes. */
 export function fitted(pointed: Pointed): Pointed {
   const { quote } = pointed;

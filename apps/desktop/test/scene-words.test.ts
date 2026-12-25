@@ -3,6 +3,7 @@ import test from "node:test";
 import { columns, diffLines, findPlace } from "../src/renderer/pages/scene/diff";
 import { highlightLimits, languageOf, toLines, tooBig } from "../src/renderer/pages/scene/highlight";
 import { plain } from "../src/renderer/pages/scene/plain";
+import { shownName, writePointed } from "../src/shared/pointed";
 import { pointedFromDiff, pointedFromElement, pointedFromFile, pointedFromTerminal, samePointed } from "../src/renderer/pages/scene/pointed";
 
 const patch = "diff --git a/a.sql b/a.sql\nindex 1..2 100644\n--- a/a.sql\n+++ b/a.sql\n@@ -20,3 +20,3 @@ .login {\n same\n--- a comment that looks like a header\n+++ another\n@@ -41 +41 @@\n-x\n+y\n\\ No newline at end of file\n";
@@ -64,6 +65,18 @@ test("lines of a file, of a terminal, and an element of the page", () => {
   assert.ok(samePointed(element, { ...element, where: [...element.where] }));
   assert.ok(!samePointed(element, { ...element, quote: "注册" }));
   assert.ok(!samePointed(element, null));
+});
+
+test("a card and the frame call an element by the words on it; the message goes on naming it by its selector", () => {
+  const element = (selector: string, text: string) => pointedFromElement("localhost:5173/pay", 390, { selector, text, rect: { x: 0, y: 0, width: 10, height: 10 } });
+  const pay = element("form.pay > button.pay", "  确认\n  付款 ");
+  assert.equal(shownName(pay), "确认 付款");
+  assert.ok(writePointed(pay, "改大一点").startsWith("【指着·预览】button.pay\n位置：localhost:5173/pay\n位置：画面宽 390\n位置：元素 form.pay > button.pay\n"));
+  for (const [selector, name] of [["button.pay", "按钮"], ["div > img#logo", "图片"], ["input.code", "输入框"], ["textarea", "输入框"], ["select#city", "输入框"], ["nav > a.back", "链接"],
+    ["div.card", "这一块"], ["abbr.note", "这一块"]] as const) assert.equal(shownName(element(selector, " \n ")), name, selector);
+  assert.equal(shownName(element("p", "一".repeat(30))), `${"一".repeat(19)}…`);
+  assert.equal(shownName(element("p", "😀".repeat(30))), `${"😀".repeat(19)}…`);
+  assert.equal(shownName(pointedFromFile("src/LoginPage.tsx", 18, ["a"])), "LoginPage.tsx，第 18 行");
 });
 
 test("a long name is cut and not the line numbers, and long words say how much is missing", () => {
