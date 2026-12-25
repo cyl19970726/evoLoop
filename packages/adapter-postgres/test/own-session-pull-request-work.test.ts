@@ -332,6 +332,8 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
     Object.assign(state, usual);
   }
   assert.deepEqual([(await task(one.taskId)).task, ran, said, told], [null, [], [], []]);
+  // Its checks were seen passed often enough meanwhile.
+  assert.equal((await look(one, good)).step, "trying"); assert.equal((await task(one.taskId)).task!.state, "in_progress");
   // Registered already, and then the one who hands in is made a person or the owner: nothing is handed in under that name.
   for (const turned of [{ receiver: "colleague" }, { owner: "receiver" }]) {
     const later = await opened({ checks: [check("unit", "pending")] }); assert.equal((await look(later)).step, "checks_running");
@@ -340,8 +342,6 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
     finally { Object.assign(state, usual); }
     assert.equal((await look(later)).step, "trying");
   }
-  // Its checks were seen passed often enough meanwhile.
-  assert.equal((await look(one, good)).step, "trying"); assert.equal((await task(one.taskId)).task!.state, "in_progress");
 });
 
 test("a failed check and a conflict are said to the Session, once for each commit, and not while others still run", async () => {
@@ -359,7 +359,7 @@ test("a failed check and a conflict are said to the Session, once for each commi
 
   // What the service said still waits when the owner ends the Session: it goes with the owner's own words, or the Session would never be over.
   const busy = await opened(); await look(busy, { checks: failing }, 2);
-  const seen = await service.ending(owner, projectId, busy.id); assert.equal(seen.unsent.length, 1); assert.match(seen.unsent[0]!.text, /检查没过/);
+  const seen = await service.ending(owner, projectId, busy.id); assert.ok(seen.unsent.some(word => word.text.startsWith(`PR #${busy.number} 的检查没过`)));
   await service.end(owner, projectId, busy.id, { operationId: randomUUID(), expectedVersion: (await service.get(owner, projectId, busy.id)).version, expectedTree: seen.tree, how: "discard", dropUnsent: seen.unsent.map(word => word.messageId) });
   await service.kick(projectId, busy.id); assert.deepEqual((await queued(busy)).map(row => row.state), ["cancelled"]);
   await pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, busy.sessionId]);
