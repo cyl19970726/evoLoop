@@ -12,6 +12,7 @@ import { WorkflowService } from "@evoloop/core";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "../../apps/coordinator/src/session-attention/recipient.js";
+import { OpsAlertPump } from "../../apps/coordinator/src/ops-alerts/pump.js";
 import { SessionAttentionPump, attentionText, listSessionAttention, openOwnerSessionAttention, pgSessionAttentionStore, postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -481,4 +482,76 @@ test("a stuck Leader is not written to; its stall stays on the owner's page with
   assert.equal((await f.received()).length, 1, "only the message that was already waiting");
   assert.deepEqual(await f.skipped(), ["LEADER_ITSELF_STUCK"]);
   assert.deepEqual((await openOwnerSessionAttention(f.pool, f.projectId)).map(row => row.sessionId), [f.recipient]);
+});
+
+/** The source Session's gate closed by an ordinary message whose Turn failed on a spent quota (the database trigger closes it, as in service). */
+async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSession>>) {
+  const message = randomUUID(), processing = randomUUID();
+  await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'fixture','evening summary','processing',1,now(),now())`, [f.projectId, message, randomUUID(), f.source]);
+  await f.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,receiver_actor_id,operation_id,read_only_policy_fingerprint,state,native_turn_id,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,'fixture',$5,repeat('a',64),'running',$6,1,now(),now())`, [f.projectId, processing, message, f.source, randomUUID(), `turn-${message}`]);
+  await f.pool.query(`UPDATE session_message_processing SET state='failed',failure='Model provider quota or balance exhausted',failure_category='quota_exhausted',version=version+1,updated_at=now()
+    WHERE project_id=$1 AND processing_id=$2`, [f.projectId, processing]);
+  await f.pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [f.projectId, message]);
+  assert.equal((await f.pool.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0].phase, "blocked");
+  return message;
+}
+const minutesOn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+/** The real alert pump on the fixture's database with a local command as its outlet: `/bin/true` gets every message through, `/bin/false` none. */
+const alertPump = (f: Awaited<ReturnType<typeof withoutRequirementsSession>>, command: string) => new OpsAlertPump({ pool: f.pool, projects: async () => [f.projectId], canWrite: () => true,
+  settings: async () => ({ enabled: true, pollIntervalMs: 15000, stallMinutes: 30, outlet: { kind: "command", argv: [command], timeoutMs: 5000 } }), onError: error => { throw error; } });
+const quotaAlertRows = async (f: Awaited<ReturnType<typeof withoutRequirementsSession>>) => (await f.pool.query(
+  "SELECT state,open_attempts,open_delivered_at FROM ops_alert WHERE project_id=$1 AND kind='session_quota_block'", [f.projectId])).rows;
+
+test("a Session that a spent quota blocked is the on-call's once its alert got through: the Leader is not told, so no decision request comes of it", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/bin/true").tick();
+  const [alert] = await quotaAlertRows(f);
+  assert.ok(alert?.open_delivered_at, "the on-call has the alert");
+  await f.round(minutesOn(11)); await f.round(minutesOn(90));
+  assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["QUOTA_ON_CALL"]);
+});
+
+test("when the alert outlet fails, the Leader is still told of a quota-blocked Session, once", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/bin/false").tick();
+  const [alert] = await quotaAlertRows(f);
+  assert.deepEqual([alert?.state, alert?.open_attempts, alert?.open_delivered_at], ["open", 1, null], "the alert is open but did not get through");
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  await f.round(minutesOn(90));
+  const notices = await f.received();
+  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/);
+});
+
+test("without an alert outlet a quota-blocked Session is still told to the Leader, once", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  await f.round(minutesOn(90));
+  const notices = await f.received();
+  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/);
+});
+
+test("an alert left open from an earlier span does not silence the Leader for a later one: the pump stopped, the gate was released and closed again", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/bin/true").tick();
+  assert.ok((await quotaAlertRows(f))[0]?.open_delivered_at, "span 1 reached the on-call");
+  // The alert pump stops looking at the project (alerts turned off, or the project left its list): span 1's alert stays open.
+  const gate = (await f.pool.query("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0];
+  const resumed = await f.workflow.execute(f.sender, { type: "runtime.session.recovery.resume", projectId: f.projectId, operationId: randomUUID(), sessionId: f.source,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, evidenceRef: "ops://switched", reason: "Model switched" } as never);
+  assert.equal(resumed.status, "applied", JSON.stringify(resumed));
+  await quotaFailure(f); // span 2, with no pump to tell the on-call
+  assert.deepEqual((await quotaAlertRows(f)).map(row => row.state), ["open"], "only span 1's stale alert exists");
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  const notices = await f.received();
+  assert.equal(notices.length, 1, "the Leader is told of span 2"); assert.match(notices[0].content, /恢复闸门被挡住/);
 });

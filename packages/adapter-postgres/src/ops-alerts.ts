@@ -1,7 +1,8 @@
 import type { LeaderRecipientAlert } from "@evoloop/contracts/leader-notices";
 import type { Pool, PoolClient } from "pg";
+import { teamSessionSql } from "./own-sessions.js";
 
-// Operations alerts (`ops_alert`): a provider pause, a stall or a scheduling stall opened and resolved, and each delivery attempt
+// Operations alerts (`ops_alert`): a provider pause, a quota-blocked Session, a stall or a scheduling stall opened and resolved, and each delivery attempt
 // of its opening and recovery messages. Every write here is one statement on its own; none needs the caller's transaction.
 
 type Queryable = Pick<Pool | PoolClient, "query">;
@@ -34,6 +35,126 @@ export async function openSchedulingStallAlert(db: Queryable, value: { projectId
 export async function resolveOpsAlert(db: Queryable, projectId: string, alertKey: string, resolvedAt: string): Promise<void> {
   await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'", [projectId, alertKey, resolvedAt]);
 }
+
+/**
+ * SQL: the gate `g` (a `session_recovery_gate` row) is closed by the failure of a Turn that ran out of model quota or balance. Only the two
+ * failure closes count (`034_session_recovery.sql`: a failed Run, a failed ordinary message), with that Turn in `failed` and classified
+ * `quota_exhausted`. A gate closed again later for another reason with the same cause kept (a bounded claim release that needs a review,
+ * an execution-profile review, an upgrade) is not a quota block. Shared with the stall explanation (`session-attention.ts`).
+ */
+export const quotaClosedGateSql = (g: string) => {
+  if (!/^[a-z_]+$/.test(g)) throw new Error("gate alias must be a plain identifier");
+  return `(${g}.phase='blocked' AND ${g}.cause_state='failed' AND (
+    ${g}.cause_kind='message' AND ${g}.reason='Ordinary message failed or native outcome unresolved' AND EXISTS(SELECT 1 FROM session_message_processing qp
+      WHERE qp.project_id=${g}.project_id AND qp.message_id=${g}.cause_id AND qp.state='failed' AND qp.failure_category='quota_exhausted')
+    OR ${g}.cause_kind='run' AND ${g}.reason='Run terminal failure or unresolved native outcome' AND EXISTS(SELECT 1 FROM runtime_run qr
+      WHERE qr.project_id=${g}.project_id AND qr.run_id=${g}.cause_id AND qr.state='failed' AND qr.failure_category='quota_exhausted')))`;
+};
+
+/** A Session that a spent model quota stopped, as the alert reports it. Times are ISO strings; `failure` is the classified summary, never the provider's raw answer. */
+export interface QuotaBlockedSession {
+  sessionId: string; causeKind: "message" | "run"; causeId: string; blockedSince: string; provider: string; model: string | null; role: string | null;
+  failureCategory: string; failure: string | null; queuedMessages: number;
+  /** The last pause of the same provider released after this block began, and what its release did to this Session (the refusal code when it was not resumed). */
+  release: { holdId: string; releasedAt: string; skippedCode: string | null } | null;
+}
+
+/** The gate's blocked-since, to the millisecond (what an ISO string keeps), so a block and the alert that names it compare equal. */
+const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
+
+/**
+ * Team Sessions whose recovery gate a quota failure closed (`quotaClosedGateSql`) and that no open pause of their provider explains: while
+ * the provider is paused, the pause's own alert says so. So a block that outlives the pause (its release could not resume this Session), or
+ * one with no pause at all, is reported here. Closed and own Sessions are left out. Those that already have their alert come last, so a
+ * long list never hides a new one.
+ */
+export async function listQuotaBlockedSessions(db: Queryable, projectId: string): Promise<QuotaBlockedSession[]> {
+  const rows = (await db.query(`SELECT g.session_id,g.cause_kind,g.cause_id,${blockedSinceSql("g")} AS blocked_since,
+      s.runtime_provider,s.model,
+      (SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
+        WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role,
+      COALESCE(p.failure_category,r.failure_category) AS failure_category,
+      CASE WHEN g.cause_kind='message' THEN p.failure END AS failure,
+      (SELECT count(*)::int FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.state='queued') AS queued,
+      h.hold_id AS release_hold_id,h.released_at,
+      (SELECT x->>'code' FROM jsonb_array_elements(COALESCE(h.release_summary->'skipped','[]'::jsonb)) x WHERE x->>'sessionId'=g.session_id::text LIMIT 1) AS skipped_code,
+      EXISTS(SELECT 1 FROM ops_alert a WHERE a.project_id=g.project_id AND a.kind='session_quota_block' AND a.state='open' AND a.subject=g.session_id::text) AS alerted
+    FROM session_recovery_gate g
+    JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id AND s.state<>'closed'
+    LEFT JOIN session_message_processing p ON g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id
+    LEFT JOIN runtime_run r ON g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id
+    LEFT JOIN LATERAL (SELECT h.hold_id,h.released_at,h.release_summary FROM runtime_provider_hold h WHERE h.project_id=g.project_id AND h.provider=s.runtime_provider
+        AND h.state='released' AND h.released_at>=COALESCE(g.blocked_since,g.updated_at) ORDER BY h.released_at DESC LIMIT 1) h ON true
+    WHERE g.project_id=$1 AND ${quotaClosedGateSql("g")}
+      AND ${teamSessionSql("g.project_id", "g.session_id")}
+      AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold o WHERE o.project_id=g.project_id AND o.provider=s.runtime_provider AND o.state='held')
+    ORDER BY alerted,4,g.session_id LIMIT 200`, [projectId])).rows;
+  const iso = (value: unknown) => new Date(value as string | Date).toISOString();
+  return rows.map(row => ({ sessionId: String(row.session_id), causeKind: row.cause_kind, causeId: String(row.cause_id), blockedSince: iso(row.blocked_since),
+    provider: String(row.runtime_provider), model: row.model ?? null, role: row.role ?? null, failureCategory: String(row.failure_category),
+    failure: row.failure ?? null, queuedMessages: Number(row.queued),
+    release: row.release_hold_id ? { holdId: String(row.release_hold_id), releasedAt: iso(row.released_at), skippedCode: row.skipped_code ?? null } : null }));
+}
+
+/**
+ * The alert key of one quota-blocked span: the Session, the failed Turn that closed its gate, and when the gate closed. The same cause closing
+ * the gate again later is a new span with its own key.
+ */
+export const sessionQuotaAlertKey = (sessionId: string, causeId: string, blockedSince: string) =>
+  `quota-block:${sessionId}:${causeId}:${new Date(blockedSince).getTime()}`;
+
+/**
+ * Opens the alert of a quota-blocked Session (kind `session_quota_block`, subject the Session). An existing alert with the key, or another open
+ * one for the same Session, is left as it is: one alert per blocked span, however often the pump looks.
+ */
+export async function openSessionQuotaAlert(db: Queryable, value: { projectId: string; sessionId: string; causeId: string; blockedSince: string; openedAt: string; details: unknown }): Promise<void> {
+  await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'session_quota_block',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
+    [value.projectId, sessionQuotaAlertKey(value.sessionId, value.causeId, value.blockedSince), value.sessionId, value.openedAt, JSON.stringify(value.details)]);
+}
+
+/** Resolves an open quota-block alert and replaces its details with how the span ended. */
+export async function resolveSessionQuotaAlert(db: Queryable, value: { projectId: string; alertKey: string; resolvedAt: string; details: unknown }): Promise<void> {
+  await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND kind='session_quota_block' AND state='open'",
+    [value.projectId, value.alertKey, value.resolvedAt, JSON.stringify(value.details)]);
+}
+
+/**
+ * Open quota-block alerts whose span is over: the gate is no longer closed by the same quota failure since the same moment (it was resumed,
+ * another cause closed it, or it closed again later), or the Session was closed. Each comes with when that happened (never before the alert
+ * opened; `now` when nothing dates it) and the recovery decision on that cause, when one is recorded.
+ */
+export async function endedSessionQuotaAlerts(db: Queryable, projectId: string, now: string): Promise<Array<{ alertKey: string; details: Record<string, unknown>; endedAt: string;
+  actorId: string | null; reason: string | null; gatePhase: string | null }>> {
+  const rows = (await db.query(`SELECT a.alert_key,a.details,a.opened_at,g.phase,g.updated_at AS gate_at,s.state AS session_state,
+      COALESCE(s.close_verified_at,s.close_attempted_at,s.updated_at) AS closed_at,d.actor_id,d.reason,d.created_at AS decided_at
+    FROM ops_alert a
+    LEFT JOIN session_recovery_gate g ON g.project_id=a.project_id AND g.session_id::text=a.subject
+    LEFT JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id::text=a.subject
+    LEFT JOIN LATERAL (SELECT d.actor_id,d.reason,d.created_at FROM session_recovery_decision d WHERE d.project_id=a.project_id AND d.session_id::text=a.subject
+        AND d.cause_id::text=a.details->>'causeId' AND d.created_at>=(a.details->>'blockedSince')::timestamptz ORDER BY d.created_at DESC LIMIT 1) d ON true
+    WHERE a.project_id=$1 AND a.kind='session_quota_block' AND a.state='open'
+      AND (g.session_id IS NULL OR s.state='closed' OR NOT ${quotaClosedGateSql("g")} OR g.cause_id::text IS DISTINCT FROM a.details->>'causeId'
+        OR ${blockedSinceSql("g")} IS DISTINCT FROM (a.details->>'blockedSince')::timestamptz)`, [projectId])).rows;
+  const time = (value: unknown) => value ? new Date(value as string | Date).getTime() : null;
+  return rows.map(row => {
+    const closed = row.session_state === "closed";
+    const at = (closed ? time(row.closed_at) : null) ?? time(row.decided_at) ?? (closed ? null : time(row.gate_at)) ?? new Date(now).getTime();
+    return { alertKey: String(row.alert_key), details: row.details ?? {}, endedAt: new Date(Math.max(at, time(row.opened_at) ?? at)).toISOString(),
+      actorId: closed ? null : row.actor_id ?? null, reason: closed ? null : row.reason ?? null, gatePhase: closed ? "closed" : row.phase ?? null };
+  });
+}
+
+/**
+ * SQL: the on-call has the quota block that closes the gate `g` now: an open `session_quota_block` alert of that Session for this very span (the same
+ * failed Turn and the same moment the gate closed), whose opening message got through the outlet. An older alert left open (the pump stopped
+ * watching before it could end it) does not count for a later span.
+ */
+export const quotaAlertDeliveredSql = (g: string) => {
+  if (!/^[a-z_]+$/.test(g)) throw new Error("gate alias must be a plain identifier");
+  return `EXISTS(SELECT 1 FROM ops_alert qa WHERE qa.project_id=${g}.project_id AND qa.kind='session_quota_block' AND qa.state='open'
+    AND qa.subject=${g}.session_id::text AND qa.details->>'causeId'=${g}.cause_id::text
+    AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND qa.open_delivered_at IS NOT NULL)`;
+};
 
 /** Counts one delivery attempt of the opening (`open`) or recovery (`resolved`) message, marking it delivered when it got through. */
 export async function recordOpsAlertDeliveryAttempt(db: Queryable, value: { projectId: string; alertKey: string; column: "open" | "resolved"; ok: boolean; error: string | null; at: string }): Promise<void> {
