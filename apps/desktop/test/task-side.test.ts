@@ -1,7 +1,7 @@
 // The column beside a Task spread over the window: whose turn it is, who has to do with it, and whether its first words are set larger.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressIn, askedInChat, leadFirst, knownName, linkedOf, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
+import { addressIn, askedInChat, leadFirst, knownName, linkedOf, neighboursOf, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const facts = (more: { state?: string; [key: string]: unknown } = {}) => {
@@ -96,4 +96,17 @@ test("a linked number that the hand-ins name of another repository is not listed
   assert.deepEqual(listed("https://github.com/This/Repo/pull/12/files"), [12, 7]);
   assert.deepEqual(listed("#12", "https://github.com/other/thing/pull/12"), [12, 7]);
   assert.deepEqual(listed(), [12, 7]);
+});
+
+test("before and after a Task: side by side, said to be unread where they are, nothing where the service does not say", () => {
+  const task = (id: string, dependsOn?: string[]) => ({ id, ...dependsOn ? { dependsOn } : {} });
+  const map = (tasks: unknown[], truncated = false) => ({ tasks, truncated }) as never;
+  const found = neighboursOf(map([task("a", []), task("b", []), task("me", ["a", "b", "gone"]), task("c", ["me"]), task("d", ["x", "me"]), task("e", [])]), "me")!;
+  assert.deepEqual([found.before.map(each => each.id), found.unread, found.after.map(each => each.id), found.more], [["a", "b"], 1, ["c", "d"], false]);
+  // Nothing on either side is no part at all.
+  assert.equal(neighboursOf(map([task("me", []), task("e", [])]), "me"), null);
+  // A service from before says nothing of it: that is not the same as there being none.
+  assert.equal(neighboursOf(map([task("me"), task("c")]), "me"), null);
+  assert.equal(neighboursOf(null, "me"), null);
+  assert.equal(neighboursOf(map([task("a", []), task("me", ["a"])], true), "me")!.more, true);
 });

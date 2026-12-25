@@ -1456,6 +1456,70 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     const column = (await page.getByRole("complementary", { name: "这件任务" }).boundingBox())!;
     assert.ok(column.y > words.y && column.x <= words.x + 1);
   });
+
+  const before = uuid(360), after = uuid(370), doing = uuid(361);
+  /** The map with Tasks before and after this one: two it waits for and one not read, `count` that wait for it. */
+  const around = (of_: ReturnType<typeof waitingMap>, count: number) => {
+    const here = { ...of_.tasks[0]!, forYou: false, ...waiting, dependsOn: [before, doing, uuid(399)] };
+    const other = (id: string, title: string, place: string, dependsOn: string[] = []) => ({ ...of_.tasks[0]!, forYou: false, id, title, place, dependsOn });
+    return { ...of_, tasks: [here, other(before, "门铃第 2 版", "used"), other(doing, "问清口径", "doing"),
+      ...Array.from({ length: count }, (_, n) => other(n ? uuid(370 + n) : after, `后面第 ${n + 1} 件`, "not_started", [taskId]))] };
+  };
+  const linked = (count: number, more: Record<string, unknown> = {}, task: unknown = made()) => {
+    const made_ = spread(task, waiting, more.scene as Record<string, unknown>);
+    made_.resources!["resource:goalMap"] = read({ ...around(waitingMap(), count), ...more.map as Record<string, unknown> });
+    return made_;
+  };
+
+  await t.test("what comes before and after: side by side, each with where it stands, five of each and then the rest", async t => {
+    const { page } = await open(t, dist, linked(7));
+    await toTask(page);
+    await open_(page);
+    const part = beside(page, "前后任务");
+    await part.getByRole("button", { name: /门铃第 2 版/ }).waitFor({ timeout: 5_000 });
+    const said = (await part.innerText()).replace(/\s+/g, " ");
+    assert.match(said, /门铃第 2 版 真用过 问清口径 在做 1 件没读到 把导出改对 等别人 后面第 1 件 没开始 .*后面第 5 件 没开始 还有 2 件$/);
+    // This one is where the reader is: nothing to press.
+    assert.equal(await part.getByRole("button", { name: /把导出改对/ }).count(), 0);
+    await part.getByRole("button", { name: "还有 2 件" }).click();
+    await part.getByRole("button", { name: /后面第 7 件/ }).waitFor({ timeout: 2_000 });
+    assert.doesNotMatch(await part.innerText(), /可能还有/);
+    await push(page, "resource:goalMap", read({ ...around(waitingMap(), 1), truncated: true }));
+    await part.getByText("可能还有没读到的").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("gone to from the spread page the next one is spread too, and back again the reader is where they were", async t => {
+    const long = { ...revision, content: `${lead}\n\n${Array.from({ length: 60 }, (_, n) => `第 ${n + 1} 段，订单导出的事。`).join("\n\n")}` };
+    const next = detail({ task: { ...state, id: after, title: "后面第 1 件" }, revision, proposal, completion: undefined, deliveries: [] });
+    const made_ = linked(1, {}, made({ revision: long }));
+    made_.resources![`resource:task:${after}`] = read(next);
+    const { page } = await open(t, dist, made_);
+    await toTask(page);
+    await open_(page);
+    const words = whole(page).locator("> div").first();
+    await words.evaluate((element: HTMLElement) => { element.scrollTop = 420; });
+    await page.waitForTimeout(100);
+    await beside(page, "前后任务").getByRole("button", { name: /后面第 1 件/ }).click();
+    await whole(page).getByRole("heading", { name: "后面第 1 件" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whole(page).locator("> div").first().evaluate((element: HTMLElement) => element.scrollTop), 0);
+    await page.getByRole("button", { name: "回到上一个任务" }).click();
+    await whole(page).getByRole("heading", { name: "把导出改对" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whole(page).locator("> div").first().evaluate((element: HTMLElement) => element.scrollTop), 420);
+    // Left in the two columns, it is the two columns that are come back to.
+    await page.keyboard.press("Escape");
+    await two(page).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("nothing on either side, or a service that does not say: no part", async t => {
+    const { page } = await open(t, dist, spread(made(), waiting));
+    await toTask(page);
+    await open_(page);
+    await beside(page, "轮到谁").waitFor({ timeout: 5_000 });
+    assert.equal(await beside(page, "前后任务").count(), 0);
+    await push(page, "resource:goalMap", read({ ...waitingMap(), tasks: [{ ...waitingMap().tasks[0]!, forYou: false, ...waiting, dependsOn: [] }] }));
+    await page.waitForTimeout(300);
+    assert.equal(await beside(page, "前后任务").count(), 0);
+  });
 });
 
 test("the Task page: what a walk through it asked for", { skip, timeout: 120_000 }, async t => {
