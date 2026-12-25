@@ -167,7 +167,7 @@ export async function listUnrecordedChildLosses(db: Queryable, projectId: string
   const byChild = new Map<string, ChildLossRecord>();
   for (const row of rows) {
     const startId = String(row.loss_start_id);
-    const record = byChild.get(startId) ?? { startId, lossReason: row.loss_reason ?? null, lostAt: iso(row.created_at), turns: [], turnTotal: 0 };
+    const record: ChildLossRecord = byChild.get(startId) ?? { startId, lossReason: row.loss_reason ?? null, lostAt: iso(row.created_at), turns: [], turnTotal: 0 };
     record.turnTotal++;
     if (record.turns.length < 20) record.turns.push({ sessionId: String(row.session_id), role: row.role ?? null, kind: row.original_kind ?? null,
       originalId: String(row.event_id), sender: row.sender_actor_id ?? null, state: row.original_state ?? null, gateBlocked: row.gate_blocked === true,
