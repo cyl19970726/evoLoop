@@ -79,6 +79,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   let orchestrationClock: string | null=null;
   const orchestration=new OrchestrationService({store,now:()=>orchestrationClock ?? new Date().toISOString(),nextId:randomUUID,hash,
     checkDeliveryReport:(project,contentHash)=>workflow.checkRequiredLines({type:"delivery.record",projectId:project,contentHash}),
+    checkDeliveryParts:(project,taskId,delivery)=>workflow.checkDeliveryParts(project,taskId,delivery),
     getWorkerScope:async actor=>(await broker.identityForActor(actor))?.scope ?? null,
     canReadDivisionMaterial:async(actor,documentId,revisionId)=>{
       const identity=await broker.identityForActor(actor);
@@ -208,7 +209,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   assert.equal((await cli(wrapper,["document",reportId,"--revision",reportRevisionId])).body,"# Worker evidence");
   assert.equal((await cli(wrapper,["original",reportId,"--revision",reportRevisionId])).body,"# Worker evidence");
   const childTaskId=randomUUID();
-  await workerCommand(wrapper,{type:"task.create",taskId:childTaskId,stageId,title:"Bounded child action",content:"# Next\n关闭后下一步：无",
+  await workerCommand(wrapper,{type:"task.create",taskId:childTaskId,stageId,parts:[{kind:"document",name:"报告"},{kind:"document",name:"说明"}],title:"Bounded child action",content:"# Next\n关闭后下一步：无",
     acceptance:"One check",owner:businessRole,consumer:controller,evidence:"Source reviewed",stopCondition:"One action"});
   assert.equal((await cli(wrapper,["task",childTaskId])).task.id,childTaskId);
   await issue({type:"task.start",taskId:childTaskId,expectedVersion:1,reason:"Fixture seals child scope before dispatch"});
@@ -298,6 +299,12 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   assert.equal((await cli(businessWrapper,["document",businessReportId,"--revision",businessReportRevisionId])).body,
     businessReportBody);
   const businessSubmissionId=randomUUID();
+  // The same for a Task that asks for two pieces: a managed worker's result carries one, so it is said at submit time, not when it is sealed.
+  assert.equal((await workerCommand(businessWrapper,{type:"worker.submit",submissionId:randomUUID(),dispatchId:childDispatch.entityId,runId:businessRunId,
+    taskRevisionId:businessRun.revisionId,runInputHash:hash(businessInput),deliveryOperationId:randomUUID(),
+    deliveryIntent:{artifactRef:`document:${businessReportId}@${businessReportRevisionId}`,artifactRevision:businessReportRevisionId,
+      contentHash:hash(businessReportBody),technicalResult:"passed",technicalEvidence:"One of two pieces",reason:"Must be refused"},
+    agentObservation:null,evidenceRefs:[]},1)).error?.code,"DELIVERY_PARTS_MISSING");
   assert.equal((await workerCommand(businessWrapper,{type:"worker.submit",submissionId:businessSubmissionId,
     dispatchId:childDispatch.entityId,runId:businessRunId,taskRevisionId:businessRun.revisionId,
     runInputHash:hash(businessInput),deliveryOperationId:randomUUID(),
@@ -539,6 +546,8 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
     taskId:childTaskId,expectedVersion:childBeforeMismatch.version,
     artifactRef:`#/p/${projectId}/documents/${mismatchedId}?revision=${mismatchedDocument.revisionId}`,
     artifactRevision:mismatchedDocument.revisionId,contentHash:hash("wrong bytes"),technicalResult:"passed",
+    parts:[{kind:"document",name:"说明",artifactRef:`document:${businessReportId}@${businessReportRevisionId}`,
+      artifactRevision:businessReportRevisionId,contentHash:hash(businessReportBody)}],
     technicalEvidence:"Isolated negative fixture",reason:"Incorrect hash must not authorize read"});
   assert.equal(rejectedMismatch.status,'rejected');
   assert.equal(rejectedMismatch.code,'ARTIFACT_HASH_MISMATCH');

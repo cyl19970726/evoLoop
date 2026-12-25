@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify, isDeepStrictEqual } from "node:util";
 import pg from "pg";
 import { observationPeriod } from "../.agents/skills/evoloop-evocation/scripts/review-format.mjs";
@@ -588,7 +588,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

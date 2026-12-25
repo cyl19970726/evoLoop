@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, readlink, readFile, rm, statfs, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { STEPS, checkDatabaseTarget, checkVersion, loadConfig, repoRoot, rollback, run, sameCommit, selectSteps, syncRunningSkills, writeBuildInfo } from "./release.mjs";
 import { duplicateMigrationNumbers } from "./preflight.mjs";
 
@@ -15,6 +15,7 @@ const SHA = "c".repeat(40);
 const quiet = () => {};
 const fresh = async (withPrevious = true, { relative: relativeLink = false } = {}) => {
   const root = await mkdtemp(join(tmpdir(), "rel-"));
+  after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "rel", "old"), { recursive: true });
   if (withPrevious) await symlink(relativeLink ? join("rel", "old") : join(root, "rel", "old"), join(root, "current"));
   return root;

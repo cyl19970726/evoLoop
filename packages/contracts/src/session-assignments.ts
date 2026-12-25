@@ -35,12 +35,12 @@ export interface SessionProfileRecord {
 }
 /** Whether whoever was assigned the Task was told of it. Worked out when it is read, saved nowhere. */
 export interface AssignmentNotice {
-  /** none: nobody was told. undelivered: what tells them still waits, failed, or its outcome is not known. delivered: the Turn that tells them began; not confirmed yet. confirmed: they took it on. */
+  /** none: nobody was told. undelivered: what tells them still waits, failed, or may never have begun. delivered: the Turn that tells them began; not confirmed yet. confirmed: they took it on. A Delivery sent back since is to be told anew. */
   state: "none" | "undelivered" | "delivered" | "confirmed";
   /** What tells them: the notice of a direct assignment, the Session line's request for confirmation, or a Run. */
   by: "message" | "line" | "run" | null;
   messageId: string | null;
-  /** For none and undelivered: why, in words. For delivered: only why the Session line stopped waiting. */
+  /** For none and undelivered: why, in words. For delivered: only why the Session line stopped waiting, or that the outcome of that Turn is not known. */
   reason: string | null;
 }
 export interface TaskSessionAssignment {

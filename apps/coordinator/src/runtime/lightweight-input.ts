@@ -5,6 +5,8 @@ import type { FixedDocumentSummary } from "./materials.js";
 import { PreflightError } from "./preflight-report.js";
 import { parseQueueHandoff } from "@evoloop/contracts/runtime-handoff";
 import { taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
+import { partsToHandIn } from "@evoloop/core/task-parts";
+import { partTitle, partWords } from "@evoloop/contracts/task-parts";
 
 export const lightweightInputProtocol = "evoloop-lightweight-v1";
 export interface CliBootstrap { command: string; actorId: string }
@@ -38,6 +40,10 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
   const methodRead = taskMethod?.state === "skill" && roleContext && cliBootstrap
     ? `${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${taskMethod.method.name}?commit=${taskMethod.method.commit}&hash=${taskMethod.method.contentHash}'` : null;
   const methodText = taskMethod ? taskMethodLines(taskMethod, "executor", methodRead) : null;
+  // Only a Task that says what it hands in, piece by piece, carries this; any other message stays byte for byte as it was.
+  const agreed = acceptancePolicy?.taskId === run.taskId && acceptancePolicy.projectId === run.projectId ? acceptancePolicy.parts : undefined;
+  const handIn = agreed ? partsToHandIn(agreed, revision.visualEvidence).map(part => `${partTitle(part)}：${partWords[part.kind].handIn}`) : [];
+  const handInText = handIn.length ? `这件任务要交 ${handIn.length} 样，少一样交不上。一样当主件（有 PR 的，PR 当主件），别的写进交付的 parts，名字照抄。\n${handIn.map(line => `- ${line}`).join("\n")}` : null;
   if (revision.id !== run.taskRevisionId || revision.taskId !== run.taskId ||
       basis.id !== run.basisSetId || basis.taskRevisionId !== run.taskRevisionId ||
       hash(run.input) !== run.inputHash ||
@@ -73,7 +79,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
       `\n## 开始\n读取本次固定目标、完整验收、变化与资料目录：\n\n`+
       `\`\`\`sh\n${cliBootstrap.command} handoff ${run.id} --project ${run.projectId} --hash ${run.inputHash}\n\`\`\`\n`+
       `先用同一入口的 session 命令核身份；正文与附件按目录中的固定修订和哈希分段读取。`+
-      change+acceptanceLine+roleRead+(methodText ? `\n## 这一类事的方法\n${methodText}\n` : "")+`\n## 反馈与交付\n交给 ${queue.channel.issuerActorId}。当前 Task 通道 ${queue.channel.discussionId}；用已核身份在这里提问和交结果。`+
+      change+acceptanceLine+roleRead+(methodText ? `\n## 这一类事的方法\n${methodText}\n` : "")+(handInText ? `\n## 要交的几样\n${handInText}\n` : "")+`\n## 反馈与交付\n交给 ${queue.channel.issuerActorId}。当前 Task 通道 ${queue.channel.discussionId}；用已核身份在这里提问和交结果。`+
       `原生 Turn 完成不等于 Delivery、实际使用或 Task 关闭。\n`;
     const byteLength = Buffer.byteLength(input, "utf8");
     if (byteLength > maxInputBytes) throw new PreflightError("INPUT_LIMIT",
@@ -106,6 +112,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
       readRole:roleContext.revisionId ? `${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}` : null,
       readSkills:roleContext.skills.map(skill=>`${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${skill.path.split("/")[2]}?commit=${skill.commit}&hash=${skill.contentHash}'`)}:null,
     ...(taskMethod && methodText ? { taskMethod: { ...taskMethod, read: methodRead, guidance: methodText } } : {}),
+    ...(handInText ? { handIn: handInText } : {}),
     runInstructionRead: {
       requiredBeforeAction: true, inputHash: run.inputHash, totalBytes: Buffer.byteLength(run.input, "utf8"),
       command: cliBootstrap ? `${cliBootstrap.command} run-input ${run.id} --project ${run.projectId} --hash ${run.inputHash} --out NEW_PRIVATE_FILE` : null,

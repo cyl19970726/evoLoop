@@ -28,6 +28,11 @@ test("report delivery guard: missing, empty and 待定 refuse with the results.m
   for (const bad of ["# 报告", `## ${next}\n`, `${next}：待定`])
     await assert.rejects(run(bad), (e: { code?: string; message: string }) => e.code === "REPORT_NEXT_TIME_LINE_REQUIRED" && /results\.md/.test(e.message));
   await run(`${next}：无`); await run(`## ${next}\n先看夹具`); await run(null); await run(undefined);
+  // A report handed in beside the main piece is read the same way; a link has no text to read.
+  const beside = (body: string) => assertRequiredLines(() => ({ findReportRevisionByContentHash: async (hash: string) => hash.toUpperCase() === "CD" ? { documentId: "d", revisionId: "r", body } : null }) as never,
+    { type: "delivery.record", contentHash: "AB", parts: [{ kind: "link", name: "帖子" }, { kind: "document", name: "报告", contentHash: "CD" }] });
+  await assert.rejects(beside("# 报告"), (e: { code?: string }) => e.code === "REPORT_NEXT_TIME_LINE_REQUIRED");
+  await beside(`${next}：无`);
 });
 
 test("task and schedule guard: missing, empty and 待定 refuse with DEC-052; 无 and real content pass; other commands and paused revisions pass", async () => {

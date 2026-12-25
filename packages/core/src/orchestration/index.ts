@@ -12,6 +12,8 @@ export class OrchestrationError extends Error {
 export interface OrchestrationDependencies { store: OrchestrationStore; now(): string; nextId(): string; hash(value: string): string;
   /** Task 3797cbdd: throws a DomainError when a report original lacks “下次同类工作先要知道的事”; sealing writes the delivery without the command entry, so worker.submit asks here. */
   checkDeliveryReport?(projectId: string, contentHash: string): Promise<void>;
+  /** Throws when the Task asks for more pieces than this entry can bring: a managed worker names one, so it is told now and not when its Run is over. */
+  checkDeliveryParts?(projectId: string, taskId: string, delivery: { artifactRef: string; artifactRevision: string; technicalResult: string }): Promise<void>;
   getDelegationTemplate?(projectId: string, templateId: string): Promise<{template: DelegationTemplate; hash: string} | null>;
   getWorkerScope?(actorId: string): Promise<{projectId: string; loopId: string; taskId: string; runId: string; roleId: string; kind: string} | null>;
   getTrialController?(projectId: string, actorId: string): Promise<Principal | null>;
@@ -929,8 +931,16 @@ export class OrchestrationService {
       const run = await tx.getRunFact(command.runId);
       if (!run || run.projectId !== command.projectId || run.taskId !== dispatch.taskId || run.taskRevisionId !== command.taskRevisionId || run.inputHash !== command.runInputHash) return fail("RUN_MISMATCH", "submission fixed input must match bound Run");
       if (!["requested", "dispatching", "running"].includes(run.state)) return fail("RUN_NOT_ACTIVE", "first worker submission must be recorded before the Run becomes terminal or unknown");
-      try { await this.deps.checkDeliveryReport?.(command.projectId, command.deliveryIntent.contentHash); }
-      catch (error) { if (error instanceof DomainError) return fail(error.code, error.message); throw error; }
+      try {
+        await this.deps.checkDeliveryReport?.(command.projectId, command.deliveryIntent.contentHash);
+        await this.deps.checkDeliveryParts?.(command.projectId, dispatch.taskId, command.deliveryIntent);
+      }
+      catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        // What the refusal tells an ordinary Run to do, a managed worker cannot: its submission has no `parts`.
+        return fail(error.code, error.code !== "DELIVERY_PARTS_MISSING" ? error.message :
+          `${error.message.split("。", 1)[0]}。worker.submit 只交得了一个主件，带不了 parts：缺的正好是主件，就换成它；要几样的，请 Leader 改用普通 Run。这一次没做成，照实写 technicalResult: failed。`);
+      }
       let artifact: ReturnType<typeof parseArtifactReference>;
       try { artifact = parseArtifactReference(command.deliveryIntent.artifactRef,
         command.deliveryIntent.artifactRevision,command.projectId,false); }

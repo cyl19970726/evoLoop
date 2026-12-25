@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { MANIFEST, carryAssets, newestMtime } from "./carry-assets.mjs";
 
 // One release directory holds <dist>/assets/*; `files` maps a chunk name to its content.
@@ -12,7 +12,7 @@ const release = async (root, name, files) => {
   return join(dist, "assets");
 };
 const names = async dir => (await readdir(dir)).sort();
-const root = () => mkdtemp(join(tmpdir(), "carry-"));
+const root = async () => { const dir = await mkdtemp(join(tmpdir(), "carry-")); after(() => rm(dir, { recursive: true, force: true })); return dir; };
 
 test("files the new build lacks are copied; a same-named file of the new build is never overwritten", async () => {
   const dir = await root();
