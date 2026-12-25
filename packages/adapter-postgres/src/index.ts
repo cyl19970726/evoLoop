@@ -10,6 +10,7 @@ import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
 import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
 import { PgSeats } from "./seats.js";
+import { PgOwnSessions } from "./own-sessions.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
@@ -182,11 +183,12 @@ export class PgReader implements Reader {
   getPreTurnReviewDecision(id:string){return this.runtime.getPreTurnReviewDecision(id);}
   readonly taskTiming: PgTaskTimingQueries;
   readonly attention: PgTaskAttention;
-  sessionObservation(scope: string) { return new PgSessionObservation(this.client, this.projectId, scope); }
+  sessionObservation(scope: string, viewer?: string) { return new PgSessionObservation(this.client, this.projectId, scope, viewer); }
   allocationRelations(scope: string) { return new PgAllocationRelations(this.client, this.projectId, scope); }
   readonly queue: PgResidentQueue;
   readonly sessionMessages: PgSessionMessages;
   readonly seats: PgSeats;
+  readonly ownSessions: PgOwnSessions;
   readonly nativeInputs: PgNativeInputs;
   readonly nativeObservation: PgNativeObservation;
   readonly usage: PgUsage;
@@ -219,6 +221,7 @@ export class PgReader implements Reader {
     this.recovery = new PgSessionRecovery(client, projectId);
     this.sessionMessages = new PgSessionMessages(client, projectId);
     this.seats = new PgSeats(client, projectId);
+    this.ownSessions = new PgOwnSessions(client, projectId);
     this.nativeInputs = new PgNativeInputs(client, projectId);
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);

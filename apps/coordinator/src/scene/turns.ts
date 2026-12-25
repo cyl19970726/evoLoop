@@ -53,9 +53,16 @@ export async function mixedPaths(shadow: Shadow, marks: Mark[]): Promise<Set<str
 export class TurnMarks {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly terminals = new Set<string>();
+  /**
+   * Terminals whose "done" is still being saved, each with that "done"'s own token: taken off `terminals` only once it is, unless they began
+   * working again meanwhile. An earlier "done" finishing late never takes off for a later one.
+   */
+  private readonly closing = new Map<string, symbol>();
   /** The Turn under way, as this process saw it start. */
   private current: TurnRecord | null = null;
   readonly doings: Doings;
+  /** When this process began: a Turn on record without an end, from before then, ran while nobody was there to see its steps. */
+  private readonly since = Date.now() - process.uptime() * 1_000;
   constructor(readonly shadow: Shadow, private readonly deps: { now: () => string; note: (words: string) => void; keep?: { turns: number; bytes: number } }) { this.doings = new Doings(shadow.worktree); }
 
   /** A copy of the working tree that is kept, within what this Session may take of the disk. */
@@ -153,20 +160,31 @@ export class TurnMarks {
   }
   /** A terminal of this Session begins or stops working. The returned promise is what the first key press waits for. */
   async terminal(terminalId: string, active: boolean, waitMs = TERMINAL_WAIT_MS): Promise<void> {
-    if (this.terminals.has(terminalId) === active) return;
-    if (active) this.terminals.add(terminalId);
+    if (active) {
+      // At work again while its "done" is still being saved: that "done" no longer takes it off, and the stretch it is in goes on.
+      if (this.closing.delete(terminalId) && this.terminals.has(terminalId)) return;
+      if (this.terminals.has(terminalId)) return;
+      this.terminals.add(terminalId);
+    } else {
+      // Not at work, or its "done" is already under way.
+      if (!this.terminals.has(terminalId) || this.closing.has(terminalId)) return;
+    }
+    const token = Symbol(terminalId);
+    if (!active) this.closing.set(terminalId, token);
+    // Taken off only if this "done" is still the one under way: no "at work" since, and no later "done" in its place.
+    const off = () => { if (this.closing.get(terminalId) === token) { this.closing.delete(terminalId); this.terminals.delete(terminalId); } };
     const turn = this.current;
-    if (!turn || endOf(turn) || !startOf(turn)) { if (!active) this.terminals.delete(terminalId); return; }
+    if (!turn || endOf(turn) || !startOf(turn)) { if (!active) off(); return; }
     let late = false;
     const work = this.serial(async () => {
       const now = this.current;
-      if (!now || now.operationId !== turn.operationId || endOf(now)) { if (!active) this.terminals.delete(terminalId); return; }
+      if (!now || now.operationId !== turn.operationId || endOf(now)) { if (!active) off(); return; }
       // A copy that fails leaves the stretch open: more is then taken for the owner's, never less.
       const snapshot = await this.copy().catch(error => { this.deps.note(`a terminal's work was not bounded: ${words(error)}`); return null; });
       const last = now.marks.at(-1)!;
-      if (!active && snapshot) this.terminals.delete(terminalId);
+      if (!active && snapshot) off();
       await this.write(now, "terminal", snapshot ?? last, active && (late || !snapshot) ? { late: true } : {});
-      if (!active) this.terminals.delete(terminalId);
+      if (!active) off();
     }).catch(error => this.deps.note(`a terminal's work was not saved: ${words(error)}`));
     if (!active) return work;
     let timer: NodeJS.Timeout | undefined;
@@ -194,8 +212,19 @@ export class TurnMarks {
   }
   /** Whether one of the agent's steps ran in this stretch, in any Turn there still is a record of. */
   async stepAt(): Promise<(from: number, to: number) => boolean> {
-    await (this.recalled ??= (async () => { for (const ref of (await this.shadow.refs(prefix)).slice(0, this.current ? -1 : undefined)) this.doings.recall(endOf(await this.read(ref))?.steps ?? []); })()
-      .catch(error => { this.recalled = null; throw error; }));
+    await (this.recalled ??= (async () => {
+      const turns: TurnRecord[] = [];
+      for (const ref of await this.shadow.refs(prefix)) turns.push(await this.read(ref));
+      for (const [i, turn] of (this.current ? turns.slice(0, -1) : turns).entries()) {
+        const end = endOf(turn);
+        if (end?.steps) { this.doings.recall(end.steps); continue; }
+        // No steps on record (the service was started again while it ran, or its start was not copied): all of it counts, to
+        // its end, or else to the next Turn or the start of this service, whichever came first.
+        const next = turns[i + 1]?.marks[0]!.at, from = Date.parse(turn.marks[0]!.at) - START_WAIT_MS;
+        const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
+        if (to > from) this.doings.recall([[from, to]]);
+      }
+    })().catch(error => { this.recalled = null; throw error; }));
     return (from, to) => this.doings.within(from, to);
   }
   private recalled: Promise<void> | null = null;

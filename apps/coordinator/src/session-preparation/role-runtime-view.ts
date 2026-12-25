@@ -3,6 +3,7 @@ import { dirname, relative, sep } from "node:path";
 import { realpath } from "node:fs/promises";
 import { skillPlanHash } from "@evoloop/adapter-claude-agent-sdk";
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { decideSkill, defaultRoleSkillSelection, missingSkillReferences, type RoleRuntimeSkill, type RoleRuntimeView,
   type RoleSkillSelection } from "@evoloop/contracts/role-skills";
 import { sessionProvider, type RuntimeCapabilityListing, type RuntimeObservedCapabilities, type RuntimeProvider,
@@ -62,7 +63,9 @@ export async function roleRuntimeView(deps: RoleRuntimeViewDeps, principal: Prin
   const notes: string[] = [];
   if (!availableProviders.includes(provider)) notes.push(`此协调器当前未驱动 ${provider}，该角色暂不能新建会话。`);
 
-  const own = sessions.filter(session => session.roleId === roleId && sessionProvider(session) === provider)
+  // Own Sessions are not the team's: neither their IDs nor their working directories are shown here.
+  const ownSessionIds = new Set(sessions.filter(session => isOwnSessionScope(session.authorizationScope)).map(session => session.id));
+  const own = sessions.filter(session => session.roleId === roleId && sessionProvider(session) === provider && !ownSessionIds.has(session.id))
     .sort((a, b) => b.updatedAt < a.updatedAt ? -1 : b.updatedAt > a.updatedAt ? 1 : 0);
   const latest = own.find(session => session.state !== "closed") ?? own[0] ?? null;
   // Without a Session, the work directory is the Role's own: the first of its grants' directories, whoever is looking. The skills found there are
@@ -144,7 +147,7 @@ export async function roleRuntimeView(deps: RoleRuntimeViewDeps, principal: Prin
     } else if (selection.builtin) notes.push("内置 skill 在该角色的首个 Claude Turn 上报后显示。");
   }
 
-  return { projectId, roleId, ...(deps.deliveries ? {roleDescriptions: (await deps.deliveries(projectId, roleId)).filter(row => !principal.sessionIds?.length || principal.sessionIds.includes(row.sessionId))} : {}), binding, history, provider, providerSource: binding ? "binding" : "default",
+  return { projectId, roleId, ...(deps.deliveries ? {roleDescriptions: (await deps.deliveries(projectId, roleId)).filter(row => !ownSessionIds.has(row.sessionId) && (!principal.sessionIds?.length || principal.sessionIds.includes(row.sessionId)))} : {}), binding, history, provider, providerSource: binding ? "binding" : "default",
     availableProviders, providerAvailable: availableProviders.includes(provider), selection,
     selectionSource: binding ? "binding" : "default", workDirectory, skills: sorted(skills),
     missing: missingSkillReferences(selection, skills), skillsReportedBy, plugins, mcpServers, notes,

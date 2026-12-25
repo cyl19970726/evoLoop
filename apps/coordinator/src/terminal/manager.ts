@@ -8,7 +8,16 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { executableNames, leftByExitedShell, shellInFront, terminalProcesses, type ProcessFact } from "./processes.js";
+import { executableNames, leftByExitedShell, shellState, terminalProcesses, type ProcessFact, type ShellState } from "./processes.js";
+
+/**
+ * Input that is only escape sequences: what a terminal reports by itself (focus ESC[I / ESC[O, the cursor's place ESC[r;cR, a mouse
+ * report, an OSC reply) or a key that only moves (arrows, Home, End). None of them answers a question or runs anything.
+ * `ESC[M` is only ever the start of a mouse report: read in two ways, a long run of them would hold the service for minutes.
+ */
+export function onlyReports(text: string): boolean {
+  return /^(?:\u001b\[(?!M)[\d;?<>]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001bO[@-~]|\u001b\[M[\s\S]{3})+$/.test(text);
+}
 
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
@@ -24,7 +33,7 @@ export const SWEEP_MS = 30_000;
 export const WATCH_MS = 5_000;
 /** The most a line waits before it goes to the shell (for the scene to hear the owner is at work, and for a look at the processes). */
 export const BEFORE_LINE_MS = 200;
-/** The shell back in front this long: the owner is no longer at work in this terminal. */
+/** The shell idle this long (at two looks in a row): the owner is no longer at work in this terminal. */
 export const CALM_MS = 500;
 export const MAX_PER_SESSION = 8;
 /** An exited terminal keeps this much of its output (for its exit to be read), and is let go this long after it exited with nobody on it. */
@@ -56,11 +65,13 @@ export interface ManagerDeps {
   stillAllowed(projectId: string, sessionId: string, actorId: string): Promise<string | null>;
   /**
    * The session scene (S2): told the owner is at work in a terminal (true, before a line goes to the shell) and done (false, once the shell is
-   * back in front, or the terminal ends). Absent when there is no scene to tell.
+   * idle again at its prompt, or the terminal ends). Absent when there is no scene to tell.
    */
   activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
-  /** Whether a shell is in front on its terminal (its process group is the foreground one); null: cannot tell. Default: `ps`. */
-  inFront?(shellPid: number): Promise<boolean | null>;
+  /** A shell's state on its terminal (see `shellState`); null: cannot tell. Default: `ps`. */
+  shellState?(shellPid: number): Promise<ShellState | null>;
+  /** How often the owner's shell is looked at while the owner is at work (default 1 second; tests shorten it). */
+  calmTickMs?: number;
   /** Programs' names (the executable's file name only). Default: /proc or lsof. */
   names?(pids: number[]): Promise<Map<number, string>>;
   onError(error: unknown, context: string): void;
@@ -83,10 +94,19 @@ interface Live {
   seen: Array<{ pid: number; startedAt: string }>;
   /** Lines go to the shell one after another through this, each after its wait. */
   chain: Promise<void>;
-  /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
+  /** The scene was told the owner is at work here, and not yet that they are done; the shell has been idle since `calmSince`; the last line came at `lineAt`. */
   active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
-  /** The owner's shell inside the holder (its child), once known; when it was last looked at, and whether a look is under way. */
-  inner: number | null; lookedAt: number; looking: boolean;
+  /** The shell's first prompt has been seen (idle, output quiet); and when output last came. Before that nothing counts as done. */
+  prompted: boolean; lastOutputAt: number; lineAt: number;
+  /** Before the first prompt: the other members of the shell's group at the last look, and how many looks in a row they were the same. After
+   * it: those, its settings' own (a program they left in the shell's group), which never count as the owner's work. */
+  members: string | null; same: number; settings: Set<string>;
+  /** The owner has typed a line (then, at a first prompt, only what started before the line can be the settings' own). */
+  typed: boolean;
+  /** Its processes being ended (by exited() or end()): a later close waits for it before it tells "done". */
+  settling: Promise<void> | null;
+  /** The owner's shell inside the holder (its child), once known. */
+  inner: number | null;
 }
 
 export class TerminalManager {
@@ -154,7 +174,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, lookedAt: 0, looking: false };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set(), typed: false, settling: null };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -170,12 +190,15 @@ export class TerminalManager {
     const fact = (await this.deps.listProcesses().catch(() => [])).find(p => p.pid === live.pty!.pid);
     live.shell = { pid: live.pty.pid, startedAt: fact?.startedAt ?? this.deps.now() };
     await this.deps.store.started(projectId, id, { pid: live.shell.pid, startedAt: live.shell.startedAt, tty: live.tty });
-    // A re-run is at work from the start.
+    // Watched from the start, so that its first prompt (and what its settings leave in its group) is known before the first line is typed:
+    // otherwise what that line starts would be taken for the settings' own. A re-run is at work from the start.
+    if (this.deps.activity) this.startWatch(live);
     if (command !== null) void this.atWork(live).catch(() => {});
     return this.view(live);
   }
 
   private output(live: Live, data: string): void {
+    live.lastOutputAt = Date.now();
     const bytes = Buffer.from(data, "utf8");
     live.kept.push(bytes); live.keptBytes += bytes.length;
     while (live.keptBytes > REPLAY_BYTES && live.kept.length > 1) { live.keptBytes -= live.kept.shift()!.length; live.dropped = true; }
@@ -183,7 +206,8 @@ export class TerminalManager {
     const seen = live.tail + data;
     if (live.command !== null && live.commandExit === null) {
       const code = exitMarker(seen, live.nonce);
-      if (code !== null) { live.commandExit = code; live.attachment?.sendText({ type: "commandExit", code }); }
+      // The re-run is over; the interactive shell that follows loads its settings first: its first prompt is waited for again.
+      if (code !== null) { live.commandExit = code; live.prompted = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
     }
     if (live.state === "open") {
       const code = shellEndMarker(seen, live.nonce);
@@ -204,13 +228,16 @@ export class TerminalManager {
     live.state = "exited"; live.exitCode = exitCode; live.exitedAt = Date.now();
     live.attachment?.sendText({ type: "exit", code: exitCode, signal: null });
     const holder = live.shell, handle = live.pty, exitedAt = Date.now();
-    const all = await this.deps.listProcesses().catch(() => null);
-    // Held: the device is still this terminal's, so all on it or under the holder. Gone: only what can be tied to the holder (seen as its,
-    // or descending from it or from those, started before it went); a device the system gave to a new window meanwhile is not enough.
-    const found = !all || !holder ? [] : how === "held" ? terminalProcesses(all, holder, live.tty, live.openedAt) : leftByExitedShell(all, holder, live.seen, live.openedAt, exitedAt);
-    await this.deps.endProcesses(union(found, live.seen).filter(p => p.pid !== holder?.pid)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
-    // Then the holder, through our own handle (it is waiting; the device goes back to the system with it).
-    if (how === "held" && handle) try { handle.kill("SIGKILL"); } catch { /* already gone */ }
+    live.settling = (async () => {
+      const all = await this.deps.listProcesses().catch(() => null);
+      // Held: the device is still this terminal's, so all on it or under the holder. Gone: only what can be tied to the holder (seen as its,
+      // or descending from it or from those, started before it went); a device the system gave to a new window meanwhile is not enough.
+      const found = !all || !holder ? [] : how === "held" ? terminalProcesses(all, holder, live.tty, live.openedAt) : leftByExitedShell(all, holder, live.seen, live.openedAt, exitedAt);
+      await this.deps.endProcesses(union(found, live.seen).filter(p => p.pid !== holder?.pid)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+      // Then the holder, through our own handle (it is waiting; the device goes back to the system with it).
+      if (how === "held" && handle) try { handle.kill("SIGKILL"); } catch { /* already gone */ }
+    })();
+    await live.settling;
     this.calm(live);
     // After this the device and the holder's pid are no longer this terminal's: the next terminal often gets the same device, and the pid
     // goes to someone else; closing this one later reaches neither.
@@ -235,16 +262,21 @@ export class TerminalManager {
     live.attachment?.sendText({ type: "closed", reason: CLOSE_WORDS[reason] });
     live.attachment?.close(reason === "access_lost" ? 4403 : 1000, reason);
     live.attachment = null;
-    // Listed first, while the shell and its children are still linked (once the shell is gone, a background job is nobody's child and may
-    // be off the device); then the shell; then all of them, those that ignore SIGHUP (nohup) killed after the grace.
-    const all = wasOpen ? await this.deps.listProcesses().catch(() => null) : null;
-    const targets = wasOpen ? union(all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [], live.seen) : [];
-    // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
-    if (wasOpen && live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
-    if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    // Already being ended (closed twice, or its shell exited and its processes are still being ended): "done" waits for that.
+    if (!wasOpen) { await live.settling; this.calm(live); live.closedAt ??= this.deps.now(); return; }
+    live.settling = (async () => {
+      // Listed first, while the shell and its children are still linked (once the shell is gone, a background job is nobody's child and may
+      // be off the device); then the shell; then all of them, those that ignore SIGHUP (nohup) killed after the grace.
+      const all = await this.deps.listProcesses().catch(() => null);
+      const targets = union(all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [], live.seen);
+      // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
+      if (live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
+      if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    })();
+    await live.settling;
     this.calm(live);
     live.closedAt ??= this.deps.now();
-    if (wasOpen) await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
+    await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
 
   /** The Session ends or is kept (S1 calls this before it touches the working directory): its terminals are ended first. */
@@ -309,15 +341,19 @@ export class TerminalManager {
     const decoder = new TextDecoder("utf-8");
     return {
       // In the order typed. A line (Enter) waits only for the scene to hear the owner is at work, when it has not yet, at most BEFORE_LINE_MS:
-      // slow or failing, the line goes on all the same. A paste of many lines waits once; held-down Enter never piles up. The processes are
-      // looked at in the background, at most once a second; never waited for.
+      // slow or failing, the line goes on all the same. A paste of many lines waits once; held-down Enter never piles up. Processes are not
+      // looked at for a line: ending them does not rely on it (the holding sh keeps the device until they are ended).
       input: data => {
         if (live.state !== "open" || live.attachment !== attachment) return;
         const text = decoder.decode(data, { stream: true });
         const line = /[\r\n]/.test(text);
+        // A line the owner typed (not the re-run's own start): kept across the re-run's end, so the shell that follows knows a line came.
+        if (line) live.typed = true;
+        // Not at work: any key the owner presses says so first, Enter or not (zsh's [yn] before rm *, setopt correct, read -q answer with
+        // one key). What a terminal sends by itself (focus in and out, where the cursor is) and keys that only move (arrows) do not.
+        const key = line || (text.length > 0 && !live.active && !onlyReports(text));
         live.chain = live.chain.then(async () => {
-          if (line) {
-            this.lookSoon(live);
+          if (key) {
             if (this.deps.activity && !live.active) {
               let timer: NodeJS.Timeout | undefined;
               await Promise.race([this.atWork(live).catch(() => {}), new Promise(r => { timer = setTimeout(r, BEFORE_LINE_MS); })]);
@@ -356,31 +392,63 @@ export class TerminalManager {
       } catch (error) { this.deps.onError(error, `terminal ${live.id} sweep`); }
     }
   }
-  /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be back in front. */
+  /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be idle again. */
   private async atWork(live: Live): Promise<void> {
     if (!this.deps.activity || live.state !== "open") return;
     live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
+    // Already at work: the line that started it is still running (an Enter typed while it runs moves nothing). Its start stays where it was,
+    // or what that line started would no longer count as its work.
     if (live.active) return;
+    live.lineAt = Date.now();
     live.active = true;
-    live.calmTimer ??= setInterval(() => this.watchCalm(live), 250);
-    live.calmTimer.unref();
+    this.startWatch(live);
     await this.deps.activity(live.projectId, live.sessionId, live.id, true);
   }
+  private startWatch(live: Live): void {
+    if (live.calmTimer) return;
+    live.calmTimer = setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
+    live.calmTimer.unref();
+  }
   /**
-   * The owner's shell back in front for CALM_MS: the owner is done here. A re-run is at work until its exit marker. Otherwise the shell is in
-   * front when its own process group is the terminal's foreground group (a command it started is not); a loop the shell runs itself
-   * (`while …; do …; done` of builtins) cannot be told from the prompt (see the document).
+   * The owner's shell idle again, as at its prompt, at two looks in a row (a second apart): the owner is done here. Never before the shell's
+   * first prompt (while its settings load, its own group is in front and a line typed ahead has not run yet). A re-run is at work until its
+   * exit marker. What cannot be told is taken as still at work: later, never early.
    */
   private watchCalm(live: Live): void {
-    if (!live.active || live.state !== "open" || !live.pty) { this.calm(live); return; }
+    // Ended or exited: the watch stops; "done" is told by end() and exited() once its processes are ended, never before.
+    if (live.state !== "open" || !live.pty) { if (live.calmTimer) { clearInterval(live.calmTimer); live.calmTimer = null; } return; }
+    // Its first prompt known and nobody at work: nothing to watch until the next line.
+    if (!live.active && live.prompted) { this.calm(live); return; }
     if (live.command !== null && live.commandExit === null) { live.calmSince = null; return; }
     if (live.checking) return;
     live.checking = true;
     void (async () => {
       if (live.inner === null) await this.look(live).catch(() => {});
-      const front = live.inner === null ? null : await (this.deps.inFront ?? shellInFront)(live.inner).catch(() => null);
-      if (!live.active || live.state !== "open") return;
-      if (front !== true) { live.calmSince = null; return; }
+      const state = live.inner === null ? null : await (this.deps.shellState ?? shellState)(live.inner).catch(() => null);
+      if (live.state !== "open" || (!live.active && live.prompted)) return;
+      // Cannot tell, a command in front, the shell running a loop of its own, or not waiting in its line editor (its settings still loading,
+      // `x=$(sleep 2)`, `sleep 2 & wait`; a shell without one): at work.
+      if (!state || !state.front || !state.asleep || state.editing !== true) { live.calmSince = null; live.members = null; live.same = 0; return; }
+      const key = (p: { id: string }) => p.id;
+      if (!live.prompted) {
+        // The first prompt: the shell in front and asleep, its output quiet, and what else is in its group the same at two looks in a row.
+        // What is there then is its settings' own (bash keeps `foo &`, `(foo &)`, `nohup foo & disown`, `exec 2> >(tee …)` of .bashrc in the
+        // shell's group; zsh a `x=$(foo &)` whose foo stays): never the owner's work, or "done" would never come. But if a line was typed
+        // before it, only what started before that line: the rest may be that line's (it cannot be told apart, so it is later, not early).
+        const members = state.others.map(key).sort().join(" ");
+        if (Date.now() - live.lastOutputAt < 300) { live.members = null; live.same = 0; return; }
+        live.same = live.members === members ? live.same + 1 : 1; live.members = members;
+        if (live.same >= 2) {
+          live.prompted = true;
+          live.settings = new Set((live.typed ? state.others.filter(p => Date.parse(p.startedAt) < live.lineAt - p.slack) : state.others).map(key));
+          if (!live.active) this.calm(live);
+        }
+        return;
+      }
+      // What else is in its group is the owner's work (`x=$(sleep 3)`) unless its settings left it there, or it was there before this line
+      // (within how far its start time may be off: whole seconds on macOS, a tenth from the kernel on Linux).
+      const work = state.others.filter(p => !live.settings.has(key(p)) && Date.parse(p.startedAt) >= live.lineAt - p.slack);
+      if (work.length) { live.calmSince = null; return; }
       live.calmSince ??= Date.now();
       if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
     })().finally(() => { live.checking = false; });
@@ -395,19 +463,12 @@ export class TerminalManager {
   /** One terminal's processes looked at now (and the owner's shell inside the holder found). */
   private async look(live: Live): Promise<void> {
     if (live.state !== "open" || !live.shell) return;
-    live.lookedAt = Date.now();
     const all = await this.deps.listProcesses();
     if (live.state !== "open" || !live.shell) return;
     const mine = terminalProcesses(all, live.shell, live.tty, live.openedAt);
     live.seen = mine.map(p => ({ pid: p.pid, startedAt: p.startedAt }));
     const holder = live.shell.pid;
     live.inner ??= mine.find(p => p.ppid === holder)?.pid ?? null;
-  }
-  /** A look in the background, unless one is under way or was made within the last second. */
-  private lookSoon(live: Live): void {
-    if (live.looking || Date.now() - live.lookedAt < 1000) return;
-    live.looking = true;
-    void this.look(live).catch(() => {}).finally(() => { live.looking = false; });
   }
 
   /** Each open terminal's processes, looked at (one ps for all), kept in memory. */

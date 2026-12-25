@@ -213,6 +213,26 @@ test('native loss callback persists a diagnostic before replacing the child',asy
   }finally{await runner.stop();}
 });
 
+test("a new native conversation is written to disk before its Session counts as usable, and failing that does not fail creation", async () => {
+  for (const fails of [false, true]) {
+    const owned: RuntimeSessionRecord = { ...session, id: randomUUID(), state: "reserved", nativeThreadId: null, nativeSessionId: null };
+    const order: string[] = [];
+    const native = Object.assign(new FakeRuntime(), {
+      async persistThread(binding: RuntimeBinding) { order.push(`persist ${binding.nativeThreadId}`); if (fails) throw new Error("no"); } });
+    native.create = async () => ({ ...await FakeRuntime.prototype.create.call(native), sessionId: owned.id });
+    const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [owned],
+      listRuntimeRuns: async () => [] } as unknown as WorkflowService;
+    const trusted = { recoverDispatching: async () => ({ sessions: [], runs: [] }), beginSessionCreate: async () => {},
+      markSessionUnknown: async () => { order.push("unknown"); },
+      bindSession: async () => { order.push("bind"); owned.state = "ready"; owned.nativeThreadId = "owned-thread"; } } as unknown as RuntimeWorkflowService;
+    const runner = new RuntimeRunner({ runtimeFactory: () => native as unknown as ManagedRuntime, workflow, trusted,
+      principals: [{ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+      canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true });
+    try { await runner.start(); } finally { await runner.stop(); }
+    assert.deepEqual(order, ["persist owned-thread", "bind"]);
+  }
+});
+
 test("owned Session names follow the newest business profile across creation, edits and native failures", async () => {
   const owned: RuntimeSessionRecord = { ...session, id: randomUUID(), state: "reserved",
     nativeThreadId: null, nativeSessionId: null };

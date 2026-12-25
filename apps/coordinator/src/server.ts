@@ -42,6 +42,9 @@ import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
 import { registerSeatRoutes } from "./seats/routes.js";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
+import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
+import type { OwnSessionService } from "./own-sessions/service.js";
 import type { SeatService } from "./seats/service.js";
 import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
@@ -86,6 +89,7 @@ import { OrchestrationError } from "@evoloop/core/orchestration";
 import { registerOrchestrationDisabledRoutes, registerOrchestrationRoutes, registerPlanningSourcesRoute, registerWorkStatusRoute,
   type WorkStatusesReader, type OrchestrationRouteOptions,
   type PlanningSourcesReader } from "./orchestration/routes.js";
+import { registerOwnSessionGate } from "./own-sessions/gate.js";
 import { authorizeWorkerRequest, type WorkerGuardFacts } from "./workers/guard.js";
 import type { WorkerIdentity } from "./workers/types.js";
 import { registerOrdinaryRunSubmissionRoutes, type OrdinaryRunSubmissionRoutes } from "./ordinary-run-submission/routes.js";
@@ -162,6 +166,7 @@ export async function buildServer(options: {
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
   seats?: SeatService;
+  ownSessions?: OwnSessionService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
   scene?: SceneService;
@@ -339,6 +344,10 @@ export async function buildServer(options: {
       return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
     }
   });
+  // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
+  // Workers are held to their own Sessions by their routes.
+  const ownSessions = options.ownSessions;
+  if (ownSessions) registerOwnSessionGate(app, (projectId, ids, actorId) => ownSessions.hidden(projectId, ids, actorId));
   // Body-aware scope authorization applies to every worker API request, including plugin routes.
   app.addHook("preValidation", async (request, reply) => {
     if (request.workerIdentity && (!options.workers || !await authorizeWorkerRequest(request.workerIdentity,
@@ -486,6 +495,9 @@ export async function buildServer(options: {
         }
       }
       if (command.type === "runtime.session.reserve") {
+        // Only the service makes an own Session (own-sessions/service.ts); its authorizations are not for others to use.
+        if (isOwnSessionScope(command.authorizationScope))
+          throw new DomainError("FORBIDDEN", "自己开的会话只能从“你的会话”里开。");
         const dynamic = await options.isDynamicSession?.(command.projectId,command.sessionId);
         if (!dynamic && !command.model)
           throw new DomainError("MODEL_SELECTION_REQUIRED","新建会话必须指定此环境明确授权的精确模型 slug。先用 models --project 查询；若无可选模型，请在 runtime.grants 的 model 或 models 中配置授权。");
@@ -613,7 +625,10 @@ export async function buildServer(options: {
     await options.service.getProject(principal, p.projectId);
     const decisions = await options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
     // A Turn waiting on a question is blocked until it is answered; answering uses session.input.reply, as on the Session's own page.
-    const waiting = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    const asked = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
+    const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
+    const waiting = asked.filter(item => !others.has(item.sessionId));
     const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
@@ -856,7 +871,9 @@ export async function buildServer(options: {
   });
   app.get("/api/projects/:projectId/runtime/sessions", async request => {
     const projectId = params(request.params).projectId!;
-    const sessions = await options.service.listRuntimeSessions(who(request.principal), projectId);
+    // The owner's own Sessions are listed by the own-sessions routes, not among the team's.
+    const sessions = (await options.service.listRuntimeSessions(who(request.principal), projectId))
+      .filter(session => !isOwnSessionScope(session.authorizationScope));
     return withSessionDispatch(options.sessionUsability, projectId, sessions, session => session.id, (session, judged) => ({ ...session, ...judged }));
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id", async request => {
@@ -870,8 +887,12 @@ export async function buildServer(options: {
     if (!options.usage) throw new DomainError("USAGE_UNAVAILABLE", "Usage accounting is unavailable");
     const config = await options.usageBudget?.() ?? null;
     const contextConfig = await options.contextBudget?.() ?? null;
-    return options.usage.overview(who(request.principal), p.projectId!, query.from, query.to,
+    const principal = who(request.principal);
+    const overview = await options.usage.overview(principal, p.projectId!, query.from, query.to,
       config?.timeZone ?? "UTC", config, contextConfig);
+    // Somebody else's own Session is counted in the totals above, and not listed.
+    const hidden = new Set(await ownSessions?.hidden(p.projectId!, overview.sessions.map(session => session.sessionId), principal.actorId));
+    return hidden.size ? { ...overview, sessions: overview.sessions.filter(session => !hidden.has(session.sessionId)) } : overview;
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id/recovery", async request => {
     const p=params(request.params), principal=who(request.principal);
@@ -940,6 +961,7 @@ export async function buildServer(options: {
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
     ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
     : undefined);
+  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.scene) registerSceneRoutes(app, options.scene);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,

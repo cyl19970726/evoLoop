@@ -1,5 +1,6 @@
 // Writes of the Session attention pump: one delivery row per item and requirements Session (`session_attention_delivery`), and the note that an item
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
+import { teamSessionSql } from "./own-sessions.js";
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
 
 export const RESOLVED_ATTENTION_POST_REJECTED = "RESOLVED_ATTENTION_POST_REJECTED";
@@ -124,6 +125,7 @@ export async function refreshSessionStalls(db: Queryable, minutes: number, conne
         FROM signals s
         LEFT JOIN session_native_observation o ON o.project_id=s.project_id AND o.session_id=s.session_id
           AND s.cause='queue_overdue'
+      WHERE ${teamSessionSql("s.project_id", "s.session_id")}
       ORDER BY s.project_id,s.session_id,s.priority,s.started_at,s.message_id
     ), incidents AS MATERIALIZED (
       SELECT i.project_id,i.attention_id,i.session_id,i.cause,i.cause_queue_entry_id,session_stall_is_current(i) AS active

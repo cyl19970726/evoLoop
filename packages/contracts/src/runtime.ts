@@ -161,6 +161,9 @@ export const nativeChildDiagnosticSchema = z.strictObject({
   value.exitedAtUtc === null && value.exitCode === null && value.exitSignal === null);
 export type NativeChildDiagnosticRecord = z.infer<typeof nativeChildDiagnosticSchema>;
 
+/** Why a message waits when the native conversation cannot be read back. Own Sessions act on it. */
+export const UNREADABLE_THREAD = "Owned native Thread could not be read";
+
 /** A runtime session is a project-owned binding, never an arbitrary native thread ID. */
 export interface RuntimeBinding {
   sessionId: string;

@@ -1,3 +1,4 @@
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { mayAccessSession, type AppliedResult, type BasisSet, type Command, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { staffingReadLimitCode, type StaffingBypassCode } from "@evoloop/contracts/staffing";
@@ -180,6 +181,7 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
   }
 
   const session = required(await tx.getRuntimeSession(command.sessionId), "runtime session");
+  if (isOwnSessionScope(session.authorizationScope)) throw new DomainError("OWN_SESSION", "使用者自己开的会话不接任务。");
   if (session.state !== "ready" || !session.nativeThreadId) throw new DomainError("SESSION_NOT_READY", "only a bound project-owned session can run");
   if (session.sandbox !== "danger-full-access" || session.approvalPolicy !== "never")
     throw new DomainError("FULL_EXECUTION_REQUIRED", "Upgrade the Session execution profile before starting new work");

@@ -75,7 +75,7 @@ export interface SessionRecoveryReader {
   /** The held provider decision that currently stops new Turns, or null. */
   getActiveProviderHold(provider:'codex'|'claude'):Promise<ProviderHold|null>;
   listProviderHolds(limit:number):Promise<ProviderHold[]>;
-  providerHoldImpact(provider:'codex'|'claude'):Promise<ProviderHoldImpact[]>;
+  providerHoldImpact(provider:'codex'|'claude',options?:{teamOnly?:boolean}):Promise<ProviderHoldImpact[]>;
 }
 export interface SessionRecoveryTransaction extends SessionRecoveryReader {
   lockRecoveryGate(sessionId:string):Promise<SessionRecoveryGate>;

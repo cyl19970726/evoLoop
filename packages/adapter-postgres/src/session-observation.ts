@@ -1,3 +1,4 @@
+import { openedBySql, teamRoleSql, teamSessionSql } from "./own-sessions.js";
 import { createHash } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -34,8 +35,8 @@ const selectedIdentity = (row: Row): SessionIdentity | null => {
 };
 interface PreparedSessions { runs: Map<string, Row>; work: Map<string, Row>; busy: Set<string>; asking: Set<string> }
 
-/** Only current project identities are combined; the CTE never reads native history. */
-const catalog = `WITH hosts AS (
+/** Only current project identities are combined; the CTE never reads native history. `also`: rows beside the team's own. */
+const catalogOf = (also = "") => `WITH hosts AS (
   SELECT h.link_id,h.role_id,h.state,v.host,v.verified_capabilities,v.observed_at_utc,v.version,
     first.created_at_utc AS registered_at,
     CASE WHEN v.host->>'kind'='external' AND v.host->>'provider'='codex-desktop' THEN
@@ -71,7 +72,7 @@ const catalog = `WITH hosts AS (
     s.state='closed' AS historical,s.updated_at AS observed_at,
     CASE WHEN s.native_thread_id ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
       THEN s.native_thread_id END AS external_ref,1::bigint AS alias_count
-  FROM runtime_session s WHERE s.project_id=$1
+  FROM runtime_session s WHERE s.project_id=$1 AND (${teamRoleSql("$1", "s.role_id")}${also})
   UNION ALL
   SELECT 'external:'||h.identity::text,'external',h.identity,h.aliases,h.all_aliases,h.role_ids,NULL::jsonb,h.verified,h.can_open,false,h.revoked,h.observed_at,
     h.external_ref,h.alias_count FROM grouped_hosts h
@@ -92,10 +93,15 @@ const catalog = `WITH hosts AS (
 )
 `;
 
+/** The team's Sessions: what is listed and counted. */
+const catalog = catalogOf();
+/** For one Session asked for by its key: the viewer's own Sessions are there too. */
+const catalogFor = catalogOf(` OR ${openedBySql("$1", "s.session_id", "$4")}`);
+
 export class PgSessionObservation implements SessionObservationReader {
   private readonly scope: string;
   private readonly roleCache = new Map<string, ObservedRole | null>();
-  constructor(private readonly client: PoolClient, private readonly projectId: string, scope: string) {
+  constructor(private readonly client: PoolClient, private readonly projectId: string, scope: string, private readonly viewer: string | null = null) {
     this.scope = createHash("sha256").update(`${projectId}\0${scope}`).digest("hex");
   }
   private meta(observedAt: string | null = null, limitations: string[] = []): ObservationMetadata {
@@ -131,7 +137,7 @@ export class PgSessionObservation implements SessionObservationReader {
   private async raw(key: string): Promise<Row | null> {
     if (!validKey.test(key)) throw new DomainError("INVALID_SESSION_KEY", "会话入口无效。");
     const [kind, id] = key.split(":");
-    const r = await this.client.query(`${catalog} SELECT * FROM described WHERE kind=$2 AND $3::uuid=ANY(all_aliases)`, [this.projectId, kind, id]);
+    const r = await this.client.query(`${catalogFor} SELECT * FROM described WHERE kind=$2 AND $3::uuid=ANY(all_aliases)`, [this.projectId, kind, id, this.viewer]);
     return r.rows[0] ?? null;
   }
   private async roles(ids: string[]): Promise<ObservedRole[]> {
@@ -267,7 +273,8 @@ export class PgSessionObservation implements SessionObservationReader {
         WHERE q.project_id=$1 AND t.state='in_progress' AND q.collaboration_payload->>'kind'='question' AND NOT EXISTS(SELECT 1 FROM discussion_event a
           WHERE a.project_id=q.project_id AND a.discussion_id=q.discussion_id AND a.collaboration_payload->>'kind'='answer'
             AND a.collaboration_payload->>'replyToEventId'=q.event_id::text)) AS questions,
-      (SELECT count(*)::int FROM session_message WHERE project_id=$1 AND state IN ('queued','processing','unknown','manual_pending')) AS messages,
+      (SELECT count(*)::int FROM session_message WHERE project_id=$1 AND state IN ('queued','processing','unknown','manual_pending')
+        AND ${teamSessionSql("session_message.project_id", "session_message.session_id")}) AS messages,
       (SELECT count(*)::int FROM task t JOIN task_proposal p ON p.project_id=t.project_id AND p.task_id=t.task_id AND p.task_revision_id=t.current_revision_id
         JOIN LATERAL(SELECT * FROM delivery d WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY created_at DESC,delivery_id DESC LIMIT 1) d ON true
         WHERE t.project_id=$1 AND t.state='in_progress' AND d.technical_result='passed' AND p.use_required AND NOT EXISTS(

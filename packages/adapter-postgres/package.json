@@ -42,7 +42,8 @@
     "./terminal": "./dist/terminal.js",
     "./group-harness": "./dist/group-harness.js",
     "./group-notice": "./dist/group-notice.js",
-    "./task-origin": "./dist/task-origin.js"
+    "./task-origin": "./dist/task-origin.js",
+    "./own-sessions": "./dist/own-sessions.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

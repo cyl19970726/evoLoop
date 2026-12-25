@@ -42,10 +42,13 @@ const note = record => appendFileSync(book, `${JSON.stringify(record)}\n`);
 const apply = record => {
   if (record.kind === "thread") { const [, kind, count] = /^(talk|steps)-(\d+)/.exec(basename(record.cwd)) ?? []; threads.set(record.id, { ...record, made: Number(count ?? 0), perTurn: kind === "steps" ? 400 : 10, turns: [], items: [], active: null }); return; }
   const thread = threads.get(record.threadId);
+  if (record.kind === "name") thread.name = record.name;
   if (record.kind === "turn") { const at = thread.turns.findIndex(turn => turn.id === record.turn.id); if (at < 0) thread.turns.push(record.turn); else thread.turns[at] = record.turn; }
   if (record.kind === "item") { const at = thread.items.findIndex(row => row.item.id === record.row.item.id); if (at < 0) thread.items.push(record.row); else thread.items[at] = record.row; }
 };
 if (existsSync(book)) for (const line of readFileSync(book, "utf8").split("\n")) if (line) apply(JSON.parse(line));
+// As Codex 0.170 does: a thread with no Turn and no name was never written to disk, so after a restart there is no such thread.
+for (const thread of [...threads.values()]) if (!thread.turns.length && !thread.made && !thread.name) threads.delete(thread.id);
 // Whatever was running when the program ended was cut off.
 for (const thread of threads.values()) for (const turn of thread.turns) if (turn.status === "inProgress") Object.assign(turn, { status: "interrupted", completedAt: turn.startedAt + 1 });
 const keep = record => { note(record); apply(record); };
@@ -145,7 +148,7 @@ async function run(thread, turnId, input, clientId) {
   const scene = sceneOf(text), root = dirname(state);
   // Only a stand made for this has the switches and the programs the scenes use.
   const made = scene && existsSync(join(root, "switch"))
-    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
+    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, refuseStop: () => { active.refuses = true; }, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
       say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
       // A scene that goes wrong ends its Turn saying why, and the program stays.
       .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
@@ -169,11 +172,13 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
 }
 
+const known = (threadId, missing) => { const thread = threads.get(threadId); if (!thread) throw { code: -32600, message: missing }; return thread; };
+
 const methods = {
   "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
   "thread/start": ({ cwd, model }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); return settings(threads.get(id)); },
-  "thread/resume": ({ threadId }) => settings(threads.get(threadId)),
-  "thread/read": ({ threadId }) => ({ thread: shown(threads.get(threadId)) }),
+  "thread/resume": ({ threadId }) => settings(known(threadId, `no rollout found for thread id ${threadId}`)),
+  "thread/read": ({ threadId }) => ({ thread: shown(known(threadId, `thread not loaded: ${threadId}`)) }),
   "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
   "thread/items/list": ({ threadId, turnId, ...where }) => {
     const thread = threads.get(threadId);
@@ -182,7 +187,7 @@ const methods = {
     return page(rows.length, n => rows[n], where);
   },
   "thread/items/read": ({ threadId, itemIds }) => { const thread = threads.get(threadId), made = /^item-(\d+)$/.exec(itemIds[0]); return { data: [made ? madeItem(thread, Number(made[1])) : thread.items.find(row => row.item.id === itemIds[0])].filter(Boolean) }; },
-  "thread/name/set": ({ threadId, name }) => { threads.get(threadId).name = name; return {}; },
+  "thread/name/set": ({ threadId, name }) => { known(threadId, `thread not loaded: ${threadId}`); keep({ kind: "name", threadId, name }); return {}; },
   "thread/archive": () => ({}),
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
   "turn/start": ({ threadId, input, clientUserMessageId }) => {
@@ -198,7 +203,12 @@ const methods = {
     active.say(input, clientUserMessageId);
     return { turnId: active.id };
   },
-  "turn/interrupt": ({ threadId }) => { const { active } = threads.get(threadId); if (active) active.stop = true; return {}; },
+  "turn/interrupt": ({ threadId }) => {
+    const { active } = threads.get(threadId);
+    if (active?.refuses) throw { code: -32603, message: "the Turn cannot be interrupted" };
+    if (active) active.stop = true;
+    return {};
+  },
   "model/list": () => ({ data: [{ id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT", description: "", hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium" }], nextCursor: null }),
   "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
 };

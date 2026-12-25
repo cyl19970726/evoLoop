@@ -1,3 +1,4 @@
+import { teamRoleSql } from "./own-sessions.js";
 /**
  * A queued message that a Run stop marked superseded (migration 079) is held back until its sender confirms or cancels it. These functions
  * list the ones still waiting for the sender, find the sender's own Session to remind, and close one that nobody dealt with in time.
@@ -45,6 +46,7 @@ export async function reminderPostedAt(pool: SupersededPool, projectId: string, 
 /** The ready Session that signs as this actor (a Leader or an agent sender), if there is one; a human or a system sender has none. */
 export async function readySessionOfActor(pool: SupersededPool, projectId: string, actorId: string): Promise<string | null> {
   const { rows } = await pool.query(`SELECT session_id FROM runtime_session WHERE project_id=$1 AND actor_id=$2 AND state='ready'
+      AND ${teamRoleSql("$1", "runtime_session.role_id")}
     ORDER BY created_at,session_id LIMIT 1`, [projectId, actorId]);
   return rows[0]?.session_id ?? null;
 }

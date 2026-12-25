@@ -1,3 +1,4 @@
+import { teamSessionSql } from "./own-sessions.js";
 import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
   currentSeq: r.current_seq, currentSessionId: r.current_session_id, operationId: r.operation_id, createdReason: r.create_reason, createdBy: r.created_by,
-  createdAt: iso(r.created_at) });
+  createdAt: iso(r.created_at), ...(r.kind === "own" ? { kind: "own" as const } : {}) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
   operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null,
@@ -131,8 +132,8 @@ export class PgSeats implements SeatTransaction {
       actorId: row.actor_id as string, reason: row.reason as string, at: iso(row.at) }));
   }
   async liveSessions() {
-    const r = await this.client.query("SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed' ORDER BY session_id",
-      [this.projectId]);
+    const r = await this.client.query(`SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed'
+      AND ${teamSessionSql("runtime_session.project_id", "runtime_session.session_id")} ORDER BY session_id`, [this.projectId]);
     return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
   }
   unsettled(sessionId: string) {
@@ -240,7 +241,8 @@ export class PgSeats implements SeatTransaction {
   }
   async followTeam(input: { spec: Team; version: number; actorId: string; at: string; operationId: string; reason: string }) {
     const notices: string[] = [];
-    const seats = await this.list();
+    // team.yml moves team seats only, whatever it calls its members.
+    const seats = (await this.list()).filter(value => !value.kind);
     let changes = input.spec.members.flatMap(member => {
       const found = seats.find(value => value.name === member.name);
       if (!found || !member.sessionId || found.currentSessionId === member.sessionId) return [];

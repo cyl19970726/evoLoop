@@ -16,6 +16,7 @@ import { registerTerminalRoutes } from "../src/terminal/routes.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000001", sessionId = "20000000-0000-4000-8000-000000000001", token = "o".repeat(32);
 const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
+const until = async (what: () => boolean, ms: number) => { const end = Date.now() + ms; while (!what() && Date.now() < end) await delay(20); return what(); };
 const opening = (n: number) => ({ operationId: `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`, cols: 80, rows: 24 });
 const quiet = { sendBinary: () => {}, sendText: () => {}, close: () => {} };
 
@@ -40,7 +41,7 @@ function manager(more: Partial<ManagerDeps> = {}) {
 }
 async function folder() { return mkdtemp(join(tmpdir(), "term-scene-")); }
 
-test("a line waits for the scene to hear the owner is at work; keys before and after it keep their order", async () => {
+test("the first key waits for the scene to hear the owner is at work; keys after it keep their order", async () => {
   const told: boolean[] = [];
   const { m, made } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); if (active) await delay(60); } });
   const cwd = await folder();
@@ -49,7 +50,7 @@ test("a line waits for the scene to hear the owner is at work; keys before and a
     const link = m.attach(projectId, t.id, quiet);
     link.input(Buffer.from("npm run dev")); link.input(Buffer.from("\r")); link.input(Buffer.from("x"));
     await delay(20);
-    assert.deepEqual(made[0]!.written, ["npm run dev"], "the line waits; what follows waits behind it");
+    assert.deepEqual(made[0]!.written, [], "the first key waits (not yet at work); what follows waits behind it");
     await delay(80);
     assert.deepEqual(made[0]!.written, ["npm run dev", "\r", "x"]);
     assert.deepEqual(told, [true]);
@@ -112,7 +113,7 @@ test("the shell's own process group back in front for half a second: the scene h
   const asked: number[] = [];
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made),
-    inFront: async pid => { asked.push(pid); return front; } });
+    calmTickMs: 100, shellState: async pid => { asked.push(pid); return { front, asleep: true, editing: true, others: [] }; } });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(4));
@@ -133,7 +134,7 @@ test("the shell's own process group back in front for half a second: the scene h
 test("a re-run is at work until its exit marker, even with the shell's group in front (zsh -c runs it under the shell's name)", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
   const cwd = await folder();
   try {
     await m.open(projectId, sessionId, "owner", cwd, { ...opening(9), command: "npm test" });
@@ -142,7 +143,7 @@ test("a re-run is at work until its exit marker, even with the shell's group in 
     assert.deepEqual(told, [true], "the command has not finished");
     // The command finishes: the marker as the launch script prints it, with this terminal's random string.
     madeHere[0]!.emit(`\n退出码 0\n\u001b]777;evoloop-exit;${(m as unknown as { live: Map<string, { nonce: string }> }).live.values().next().value!.nonce};0\u0007`);
-    await delay(CALM_MS + 500);
+    await delay(CALM_MS + 1500);
     assert.deepEqual(told, [true, false]);
     await m.stopAll();
   } finally { await rm(cwd, { recursive: true, force: true }); }
@@ -151,7 +152,7 @@ test("a re-run is at work until its exit marker, even with the shell's group in 
 test("another line starts the half second again", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(10));
@@ -270,4 +271,169 @@ test("a program's name is its executable's file name, not a title it set or its 
     const names = await executableNames([child.pid!]);
     assert.equal(names.get(child.pid!), basename(process.execPath));
   } finally { child.kill("SIGKILL"); }
+});
+
+test("a shell's state from ps and stty: in front, asleep, in its line editor, the rest of its group; any failure is not knowing", async () => {
+  const { shellState } = await import("../src/terminal/processes.ts");
+  // ps -o pid,pgid,tpgid,stat,tty,lstart (run in UTC); stty -a of its terminal.
+  const answers = (rows: string[], stty = "speed 38400 baud; lflags: -icanon -isig iexten -echo") => async (file: string) => file === "stty" ? stty : rows.join("\n");
+  const shell = "100 100 100 Ss+ ttys9 Thu Dec 24 10:00:00 2026";
+  const noKernel = async () => null;
+  assert.deepEqual(await shellState(100, answers([shell, "120 100 100 S+ ttys9 Thu Dec 24 10:00:31 2026", "121 121 100 S ttys9 Thu Dec 24 10:00:31 2026"]), noKernel),
+    { front: true, asleep: true, editing: true, others: [{ id: "120@2026-12-24T10:00:31.000Z", pid: 120, startedAt: "2026-12-24T10:00:31.000Z", slack: process.platform === "linux" ? 3000 : 1000 }] });
+  assert.equal((await shellState(100, answers([shell], "lflags: icanon isig iexten echo"), noKernel))!.editing, false, "canonical: its settings loading, x=$(sleep 2), sleep 2 & wait");
+  assert.equal((await shellState(100, async file => { if (file === "stty") throw new Error("no"); return shell; }, noKernel))!.editing, null, "stty failed: cannot tell");
+  assert.equal((await shellState(100, answers(["100 100 100 Ss+ ?? Thu Dec 24 10:00:00 2026"]), noKernel))!.editing, null, "no terminal");
+  // Linux: ps counts from the second the machine started and may be 2 s early; the kernel's own time is taken, to a tenth.
+  const kernel = Date.UTC(2026, 11, 24, 10, 0, 32, 640);
+  assert.deepEqual((await shellState(100, answers([shell, "120 100 100 S+ ttys9 Thu Dec 24 10:00:30 2026"]), async () => kernel))!.others,
+    [{ id: "120@2026-12-24T10:00:30.000Z", pid: 120, startedAt: "2026-12-24T10:00:32.640Z", slack: 200 }]);
+  assert.equal((await shellState(100, answers(["100 100 140 Ss ttys9 Thu Dec 24 10:00:00 2026"]), noKernel))!.front, false, "a command in front");
+  assert.equal((await shellState(100, answers(["100 100 100 Rs+ ttys9 Thu Dec 24 10:00:00 2026"]), noKernel))!.asleep, false, "a loop of its own");
+  assert.equal(await shellState(100, answers([]), noKernel), null, "not there");
+  assert.equal(await shellState(100, async () => { throw new Error("ps: timed out"); }), null, "ps failed or ran out of time: cannot tell, never idle");
+});
+
+test("done: a program the settings left in the shell's group never holds it back; what this line started there does", async () => {
+  const told: boolean[] = [];
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [{ id: "9001@a", pid: 9001, startedAt: at(-60_000), slack: 1000 }];    // left by the settings
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(20));
+    made.push(...madeHere);
+    const link = m.attach(projectId, t.id, quiet);
+    // Its first prompt is seen before anything is typed (watched from the start): the settings' program there is theirs.
+    const settings = { id: "9001@b", pid: 9001, startedAt: at(-30_000), slack: 1000 };
+    others = [settings];
+    await delay(500);
+    link.input(Buffer.from("ls\r"));
+    assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
+    // x=$(sleep 3): started in the shell's group after the line: at work until it is gone.
+    told.length = 0;
+    link.input(Buffer.from("x=$(sleep 3)\r"));
+    others = [settings, { id: "9002@c", pid: 9002, startedAt: at(0), slack: 1000 }];
+    await delay(1200);
+    assert.deepEqual(told, [true], "sleep is the line's work");
+    others = [settings];
+    assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("Enter pressed while a line still runs does not move its start: x=$(sleep 7; touch end), Enter at 3 s, still at work", async () => {
+  const told: boolean[] = [];
+  let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(21));
+    made.push(...madeHere);
+    const link = m.attach(projectId, t.id, quiet);
+    link.input(Buffer.from("ls\r"));
+    assert.ok(await until(() => told.length === 2, 3000), "the first prompt, and done");
+    told.length = 0;
+    link.input(Buffer.from("x=$(sleep 7; touch end)\r"));
+    others = [{ id: "9100@d", pid: 9100, startedAt: new Date().toISOString(), slack: 1000 }];          // the subshell, in the shell's group, from this line
+    await delay(2500);
+    link.input(Buffer.from("\r"));                                          // an Enter while it runs
+    await delay(1800);
+    assert.deepEqual(told, [true], "the subshell is still this line's work");
+    others = [];
+    assert.ok(await until(() => told.length === 2, 3000));
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("a run cut short is not used: stopped at its time limit or past its output limit; a plain non-zero exit with output is (lsof)", async () => {
+  const { usable } = await import("../src/terminal/processes.ts");
+  const failed = (more: object) => Object.assign(new Error("failed"), more);
+  assert.equal(usable(null, ""), true);
+  assert.equal(usable(failed({ code: 1 }), "p1\nn/x\n"), true, "lsof: one process could not be read, the rest listed");
+  assert.equal(usable(failed({ code: 1 }), ""), false);
+  assert.equal(usable(failed({ killed: true, signal: "SIGTERM", code: null }), "half a lis"), false, "its time limit");
+  assert.equal(usable(failed({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }), "too much"), false, "its output limit");
+});
+
+test("a line typed before the first prompt: only what started before it is the settings' own; the rest may be the line's (later, not early)", async () => {
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(22));
+    made.push(...madeHere);
+    others = [{ id: "9200@e", pid: 9200, startedAt: new Date(Date.now() - 30_000).toISOString(), slack: 1000 }];
+    // Typed at once, before two looks have seen the first prompt; then something starts in the shell's group.
+    m.attach(projectId, t.id, quiet).input(Buffer.from("x=$(sleep 7)\r"));
+    await delay(20);
+    others = [...others, { id: "9201@f", pid: 9201, startedAt: new Date().toISOString(), slack: 1000 }];
+    await delay(1500);
+    assert.deepEqual(told, [true], "what started after the line is not taken for the settings' own");
+    others = others.slice(0, 1);                 // it ends; the settings' own stays
+    assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("an idle terminal: any key says at work (an answer to [yn] needs no Enter); the terminal's own reports and arrows do not", async () => {
+  const { onlyReports } = await import("../src/terminal/manager.ts");
+  for (const report of ["\u001b[I", "\u001b[O", "\u001b[12;40R", "\u001b[A", "\u001bOB", "\u001b]11;rgb:0000/0000/0000\u0007", "\u001b[<0;10;5M", "\u001b[I\u001b[O"]) assert.equal(onlyReports(report), true, JSON.stringify(report));
+  for (const key of ["y", "q", "\u001b[Ay", "\u0003", "ls"]) assert.equal(onlyReports(key), false, JSON.stringify(key));
+  assert.equal(onlyReports("\u001b[M !!\u001b[M\"##"), true, "mouse reports of the old kind");
+  // Pasted, and nothing a terminal reports: told at once however long it is.
+  const from = performance.now();
+  for (const run of ["\u001b[M".repeat(50_000) + "x", "\u001b[M".repeat(44) + "x", "\u001b[A".repeat(50_000) + "x"]) assert.equal(onlyReports(run), false);
+  assert.ok(performance.now() - from < 1_000, "a long run is read in one pass");
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(23));
+    made.push(...madeHere);
+    const link = m.attach(projectId, t.id, quiet);
+    await delay(500);
+    for (const report of ["\u001b[I", "\u001b[12;40R", "\u001b[O"]) link.input(Buffer.from(report));
+    await delay(300);
+    assert.deepEqual(told, [], "the terminal's own reports are not the owner at work");
+    link.input(Buffer.from("y"));
+    await delay(50);
+    assert.deepEqual(told, [true], "one key, no Enter");
+    assert.deepEqual(madeHere[0]!.written.slice(-1), ["y"], "and it goes on to the shell");
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("closed twice, or closed while its exited shell's processes are still being ended: done only once they are", async () => {
+  for (const how of ["twice", "after exit"] as const) {
+    const told: Array<[boolean, number]> = [];
+    let ended = 0;
+    const at = Date.now();
+    const made: Fake[] = [];
+    const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, listProcesses: shells(made), calmTickMs: 100,
+      shellState: async () => ({ front: false, asleep: true, editing: false, others: [] }),
+      endProcesses: async targets => { await delay(400); ended = Date.now() - at; return targets.length; } });
+    const cwd = await folder();
+    try {
+      const t = await m.open(projectId, sessionId, "owner", cwd, opening(how === "twice" ? 24 : 25));
+      made.push(...madeHere);
+      m.attach(projectId, t.id, quiet).input(Buffer.from("npm run dev\r"));
+      await delay(100);
+      if (how === "twice") { const first = m.close(projectId, t.id, "closed"); await delay(50); await m.close(projectId, t.id, "closed").catch(() => {}); await first; }
+      else { madeHere[0]!.exit(0); await delay(50); await m.close(projectId, t.id, "closed").catch(() => {}); }
+      await delay(500);
+      const done = told.find(([active]) => !active);
+      assert.ok(done, `${how}: told done`);
+      assert.ok(done![1] >= ended, `${how}: done at ${done![1]} ms, processes ended at ${ended} ms`);
+    } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+  }
 });

@@ -38,14 +38,19 @@ export const HEARTBEAT_MS = 15_000, SILENT_MS = 45_000;
  */
 function keepAlive(ws: WebSocket, deps: TerminalRouteDeps, onSilent: () => void): () => void {
   const { everyMs, silentMs } = deps.heartbeat ?? { everyMs: HEARTBEAT_MS, silentMs: SILENT_MS };
-  let heard = Date.now();
+  const tick = Math.min(everyMs, silentMs / 3);
+  let heard = Date.now(), ticked = Date.now();
   const alive = () => { heard = Date.now(); };
   ws.on("message", alive); ws.on("pong", alive); ws.on("ping", alive);
   const timer = setInterval(() => {
     if (ws.readyState !== ws.OPEN) return;
-    if (Date.now() - heard >= silentMs) { onSilent(); ws.terminate(); return; }
+    const now = Date.now(), late = now - ticked > tick * 2;
+    ticked = now;
+    // The machine the service runs on slept (this tick came far too late): nothing could be heard meanwhile. Ping first, judge later.
+    if (late) heard = Math.max(heard, now - silentMs + tick * 2);
+    else if (now - heard >= silentMs) { onSilent(); ws.terminate(); return; }
     try { ws.ping(); } catch { /* closing */ }
-  }, Math.min(everyMs, silentMs / 3));
+  }, tick);
   timer.unref();
   return () => clearInterval(timer);
 }

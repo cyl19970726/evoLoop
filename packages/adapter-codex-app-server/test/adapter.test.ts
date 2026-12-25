@@ -1,3 +1,4 @@
+import { UNREADABLE_THREAD } from '@evoloop/contracts/runtime';
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -226,6 +227,20 @@ test('only an exact native resume writer rejection is a pre-Turn writer conflict
     assert.equal(error.preTurnWriterConflict,false);
     assert.notEqual(error.category,'writer_conflict');
   }
+});
+
+test('only the engine saying it has no such Thread makes it unreadable; a read that timed out says nothing about it',async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],expectedVersion:'codex-cli 0.166.0-alpha.6'});
+  t.after(()=>adapter.close());await adapter.open();
+  const binding=await adapter.create(fullSpec);
+  const host=adapter as unknown as {request:(method:string,...rest:unknown[])=>Promise<unknown>},real=host.request.bind(adapter);
+  const failing=(error:Error)=>{host.request=(method,...rest)=>method==='thread/read'?Promise.reject(error):real(method,...rest);};
+  failing(new RuntimeUnknownError('thread/read',1,'response timeout'));
+  const slow=await adapter.qualifyConversationThread(binding);
+  assert.equal(slow.available,false);assert.notEqual(slow.reason,UNREADABLE_THREAD);
+  failing(new RuntimeServerError('thread/read',2,-32600,`thread not loaded: ${binding.nativeThreadId}`));
+  assert.equal((await adapter.qualifyConversationThread(binding)).reason,UNREADABLE_THREAD);
+  host.request=real;
 });
 
 test('native resume writer rejection surfaces before any Turn start',async t=>{

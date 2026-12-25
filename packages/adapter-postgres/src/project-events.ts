@@ -1,10 +1,15 @@
 import type { Pool } from "pg";
+import { ownOpeners } from "./own-sessions.js";
 import type { ProjectObjectType, ProjectSessionState, StoredProjectEvent } from "@evoloop/contracts/project-events";
 
 type Db = Pick<Pool, "query">;
 
 /** A stored event with who may see it. `audience`: the identities a decision request names; the event itself never carries them. */
-export interface ProjectEventRow { event: StoredProjectEvent; audience: string[] | null }
+export interface ProjectEventRow {
+  event: StoredProjectEvent; audience: string[] | null;
+  /** Set when the event is about an own Session: who opened it, and the only identity it is for. Empty: nobody's. */
+  openedBy?: string | null;
+}
 export interface ProjectEventPage {
   rows: ProjectEventRow[];
   /** Everything up to here has been read: the last row's seq, or the position asked for when there is nothing new. */
@@ -48,6 +53,12 @@ export async function readProjectEvents(db: Db, projectId: string, after: number
         : { ...base, kind: "object.changed", objectType: r.object_type as ProjectObjectType, objectId: r.object_id, revision: r.revision, sessionId: r.session_id };
     return { event, audience: r.audience };
   });
+  // What an event is about: its Session, its seat or its object.
+  const ids = (row: (typeof found)[number]) => [row.session_id, row.object_id, row.seat_id].filter((id): id is string => !!id);
+  const openers = await ownOpeners(db, projectId, [...new Set(found.slice(0, limit).flatMap(ids))]);
+  // The Role own Sessions are opened under is not the team's either: what happens to it is sent to nobody.
+  const ownRoles = new Set((await db.query("SELECT role_id FROM own_session_role WHERE project_id=$1", [projectId])).rows.map(r => r.role_id as string));
+  for (const [index, row] of rows.entries()) row.openedBy = ids(found[index]!).map(id => openers.get(id)).find(Boolean) ?? (ownRoles.has(found[index]!.object_id) ? "" : null);
   return { rows, cursor: rows.at(-1)?.event.seq ?? after, head, reset: null, more: found.length > limit };
 }
 

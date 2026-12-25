@@ -162,11 +162,12 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   };
   await checkReceipt();
 
-  // The idle-queue pump reads columns introduced in 158. Exercise it at the
-  // first compatible checkpoint, after verifying the original receipt at 154.
-  const idleQueueIndex = expected.indexOf("158_session_idle_queue_attention");
-  if (idleQueueIndex !== -1) {
-    const checkpoint = expected.slice(0, idleQueueIndex + 1);
+  // The pump as it is now needs two things from later migrations: the idle-queue columns of 158, and the own_session table of
+  // 209_own_session, which keeps the owner's own Sessions out of the team's alarms. Exercise it at the first checkpoint with
+  // both (the service always migrates before it starts), after verifying the original receipt at 154.
+  const firstUsable = expected.indexOf("209_own_session");
+  if (firstUsable !== -1) {
+    const checkpoint = expected.slice(0, firstUsable + 1);
     await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",
       direction: "up", count: checkpoint.length - before.length - 1, log: () => {} });
     assert.deepEqual(await ledger(), checkpoint);

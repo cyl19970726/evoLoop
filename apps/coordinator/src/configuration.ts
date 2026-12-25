@@ -12,6 +12,10 @@ import { composeRoles, type RoleComposition } from "./role-composition.js";
 import { credentialGrants, type AuthConfig } from "./auth.js";
 import { MachineCredentialSource } from "./hub/credentials.js";
 import { realPathInsideRoots } from "./hub/roots.js";
+import { ownSessionsConfigurationSchema } from "./own-sessions/config.js";
+import { ownerConflict } from "./own-sessions/owner.js";
+import { ownSessionEntries } from "./own-sessions/composition.js";
+import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
 export const delegationTemplateHash = (template: DelegationTemplate): string => createHash("sha256").update(canonical(template)).digest("hex");
@@ -73,6 +77,8 @@ const integrationSchema = z.strictObject({
   directInputs: directInputConfigurationSchema.optional(),
   // Checked on its own below: a mistake in groupHarness turns the harness off and is reported, the rest of the file still loads.
   groupHarness: z.unknown().optional(),
+  // Checked on its own too, for the same reason (own-sessions/config.ts).
+  ownSessions: z.unknown().optional(),
   repositories: z.array(z.strictObject({ projectId:z.uuid(), repositoryId:z.string().min(1).max(100), root:absolute, allowedPaths:z.array(z.string().min(1).max(1024)).min(1).max(200) })).max(200).default([]),
   feishu: z.strictObject({
     enabled: z.boolean(), appId: z.string().min(1), appSecret: z.string().min(1), appToken: z.string().min(1), tableId: z.string().min(1),
@@ -410,6 +416,9 @@ let teamCompositions: () => readonly TeamComposition[] = () => [];
 let roleCompositions: () => readonly RoleComposition[] = () => [];
 /** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
 export function useTeamCompositions(source: () => readonly TeamComposition[]): void { teamCompositions = source; }
+let ownSessionRecords: () => readonly OwnSessionRecord[] = () => [];
+/** The coordinator's snapshot of own Sessions; every load adds their exact authorizations (./own-sessions/composition.ts). */
+export function useOwnSessions(source: () => readonly OwnSessionRecord[]): void { ownSessionRecords = source; }
 /** The same for the settings of role.yml (./role-composition.ts). */
 export function useRoleCompositions(source: () => readonly RoleComposition[]): void { roleCompositions = source; }
 
@@ -425,16 +434,28 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
   const teams = teamCompositions();
   const configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
     teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
-  const runtime = configuration.runtime;
-  const grants = runtime?.enabled ? runtime.grants : [];
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
   if (roots) {
-    const bound = [...grants.map(g => g.cwd), ...(runtime?.enabled ? runtime.delegationTemplates.map(t => t.cwd) : []), ...configuration.repositories.map(r => r.root)];
+    const bound = [...(configuration.runtime?.enabled ? configuration.runtime.grants.map(g => g.cwd) : []), ...(configuration.runtime?.enabled ? configuration.runtime.delegationTemplates.map(t => t.cwd) : []), ...configuration.repositories.map(r => r.root)];
     for (const directory of bound) {
       if (!await realPathInsideRoots(roots, directory))
         throw new Error("Invalid integration configuration: a project directory is outside the roots this machine allowed when it joined the Hub.");
     }
   }
+  const offered = parsed.ownSessions === undefined ? null : ownSessionsConfigurationSchema.safeParse(parsed.ownSessions);
+  const conflict = offered?.success ? ownerConflict(offered.data, configuration.projectOwners) : null;
+  const ownSessions = offered?.success && !conflict ? offered.data : undefined;
+  const ownSessionsError = conflict ? conflict : offered && !offered.success
+    ? `Invalid ownSessions configuration, own Sessions are off: ${offered.error.issues.slice(0, 5).map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`.slice(0, 1000) : null;
+  const own = await ownSessionEntries({ config: ownSessions, projectOwners: configuration.projectOwners, sessions: ownSessionRecords(), roots });
+  const runtime = configuration.runtime?.enabled && own.runtime.length ? { ...configuration.runtime,
+    grants: [...configuration.runtime.grants, ...own.runtime],
+    nativeUserInputRoles: [...configuration.runtime.nativeUserInputRoles, ...own.roles] } : configuration.runtime;
+  const grants = runtime?.enabled ? runtime.grants : [];
+  const sessionMessages = configuration.sessionMessages && own.messages.length
+    ? { ...configuration.sessionMessages, grants: [...configuration.sessionMessages.grants, ...own.messages] } : configuration.sessionMessages;
+  const directInputs = configuration.directInputs && own.inputs.length
+    ? { ...configuration.directInputs, grants: [...configuration.directInputs.grants, ...own.inputs] } : configuration.directInputs;
   const allowedRuntimeCwds = (projectId: string): string[] => [...new Set(grants.filter(g => g.projectId === projectId).map(g => g.cwd))];
   const hasRuntimeGrant = (scope: RuntimeGrant): boolean => grants.some(g =>
     g.projectId === scope.projectId && g.actorId === scope.actorId && g.roleId === scope.roleId &&
@@ -456,7 +477,10 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     return { template, hash: delegationTemplateHash(template) };
   };
   return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
-    sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs, automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
+    sessionMessages, directInputs, ownSessions, ownSessionsError, ownSessionActors: own.actors,
+    // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
+    team: { runtime: configuration.runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
+    automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,

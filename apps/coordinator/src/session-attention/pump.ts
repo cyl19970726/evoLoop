@@ -1,5 +1,6 @@
 // Repeated failures, execution loss and sustained stalls share the requirements notification outlet; without a managed requirements Session the Leader stands in.
 // Each delivery owns one original message and operation until its receipt is known.
+import { teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAttentionDelivery,
   markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip,
   RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
@@ -145,6 +146,8 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
               WHERE g.project_id=a.project_id AND g.session_id=a.session_id AND g.phase='blocked' AND g.cause_id=a.event_id))
         END AS active
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
+      -- An own Session's is its opener's to see, in the Session itself; nobody else is told.
+      WHERE ${teamSessionSql("a.project_id", "a.session_id")}
     )
     SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
       WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted'
@@ -180,6 +183,7 @@ export async function listSessionAttention(pool: { query(sql: string, params?: u
   const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.cause_queue_entry_id,i.resolved_at FROM session_attention a
     LEFT JOIN session_stall_incident i USING(project_id,attention_id)
     WHERE a.project_id=$1 AND (i.attention_id IS NULL OR ($2 AND ($3::uuid[] IS NULL OR a.session_id=ANY($3))))
+      AND ${teamSessionSql("a.project_id", "a.session_id")}
     ORDER BY a.created_at DESC LIMIT 100`, [projectId, !!visibility, sessionIds])).rows;
   const attentionIds = items.map(item => String(item.attention_id));
   const deliveries = (await pool.query(`SELECT d.attention_id,d.recipient_session_id,d.state,d.message_id,d.reason

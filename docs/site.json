@@ -255,6 +255,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/own-sessions.md",
+      "title": "自己开的会话",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-events.md",
       "title": "项目事件流",
       "group": "架构 · 整体"

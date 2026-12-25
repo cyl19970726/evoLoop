@@ -1,17 +1,27 @@
 // Finding a terminal's processes and ending them, and finding who listens on a port and where it runs. Through `ps` and `lsof`, which both
 // macOS and Linux have; every call has a time limit. Start times guard against a pid the system has given to another process since.
 import { execFile } from "node:child_process";
-import { readlink, realpath } from "node:fs/promises";
+import { readFile, readlink, realpath } from "node:fs/promises";
 import { basename, isAbsolute, relative } from "node:path";
 
 export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null }
 type Run = (file: string, args: string[]) => Promise<string>;
+/**
+ * Whether a run's output can be used: always when it succeeded; after a plain non-zero exit only when it printed something (lsof exits 1
+ * when one of the processes asked about could not be read, and still lists the others). Never when it was stopped (its time limit) or its
+ * output was cut (too long): half a list must not pass for the whole one.
+ */
+export function usable(error: (Error & { killed?: boolean; signal?: string | null; code?: unknown }) | null, stdout: string): boolean {
+  if (!error) return true;
+  if (error.killed || error.signal || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" || typeof error.code !== "number") return false;
+  return stdout.length > 0;
+}
 const run: Run = (file, args) => new Promise((resolve, reject) =>
   // TZ fixed: `ps` prints start times in its own zone, read here as UTC, whatever zone the service and the system each think they are in.
   // A UTF-8 locale whatever the service has: without one, lsof writes a Chinese path as \xe5… escapes, which never matches the real path
   // (the tunnel would refuse the Session's own port). The month and weekday names stay English in it.
   execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TZ: "UTC" } },
-    (error, stdout) => (error && !stdout ? reject(error) : resolve(stdout))));
+    (error, stdout) => (usable(error as never, stdout) ? resolve(stdout) : reject(error))));
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** `ps -o lstart` ("Thu Dec 24 08:01:10 2026", printed in UTC: see `run`) as an ISO time. */
@@ -34,13 +44,61 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
   }
   return facts;
 }
+/** A shell as its terminal shows it: whether its own group is in front, whether it is asleep, and what else is in its group. */
+/** `others`: the rest of its group, each with a stable `id` (pid and ps's start), its start time, and how far that may be off (ms). */
+export interface ShellState { front: boolean; asleep: boolean; editing: boolean | null; others: Array<{ id: string; pid: number; startedAt: string; slack: number }> }
 /**
- * Whether a shell is in front on its terminal: its own process group is the terminal's foreground group. Not by the foreground process's
- * name: a re-run or a script runs in a shell too, under the same name. null when it cannot be told.
+ * When a process started, as the kernel counts it on Linux (in hundredths, from the machine's start): ps's own time there counts from the
+ * second the machine started and may be two seconds early. null elsewhere, or when it cannot be read.
  */
-export async function shellInFront(pid: number, exec: Run = run): Promise<boolean | null> {
-  const p = (await exec("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)]).catch(() => "")).trim().split(/\s+/);
-  return p.length === 2 && Number(p[1]) > 0 ? p[0] === p[1] : null;
+export async function kernelStart(pid: number): Promise<number | null> {
+  if (process.platform !== "linux") return null;
+  const up = await readFile("/proc/uptime", "utf8").then(line => Number(line.split(" ")[0]) * 1000, () => NaN);
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+  const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+  const at = Date.now() - up + ticks * 10;
+  return stat && Number.isFinite(at) ? at : null;
+}
+/** Like `run`, but any failure (an error, a time limit, output cut short) is a failure: half a list must never read as an idle shell. */
+const strict: Run = (file, args) => new Promise((resolve, reject) =>
+  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TZ: "UTC" } },
+    (error, stdout) => (error ? reject(error) : resolve(stdout))));
+/**
+ * A shell's state on its terminal (pid, group, the terminal's foreground group, state, start time of every process); null when it cannot be
+ * told (ps failed, ran out of time, or the shell is not there). Not by any process's name: a re-run or a script runs in a shell too, under
+ * the same name. What counts as idle is the manager's to say.
+ */
+export async function shellState(pid: number, exec: Run = strict, started: (pid: number) => Promise<number | null> = kernelStart): Promise<ShellState | null> {
+  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,tty=,lstart="]).catch(() => null);
+  if (out === null) return null;
+  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 10);
+  const shell = rows.find(p => Number(p[0]) === pid);
+  if (!shell || !(Number(shell[2]) > 0)) return null;
+  const group = shell[1];
+  const others: ShellState["others"] = [];
+  for (const p of rows) {
+    if (p[1] !== group || Number(p[0]) === pid) continue;
+    const shown = startTimeOf(p[5]!, p[6]!, p[7]!, p[8]!, p[9]!);
+    if (!shown) return null;
+    // The kernel's time where there is one (Linux: to a tenth); else ps's, in whole seconds (up to a second late on macOS).
+    const kernel = await started(Number(p[0])).catch(() => null);
+    const id = `${p[0]}@${shown}`;
+    others.push(kernel !== null ? { id, pid: Number(p[0]), startedAt: new Date(kernel).toISOString(), slack: 200 }
+      : { id, pid: Number(p[0]), startedAt: shown, slack: process.platform === "linux" ? 3000 : 1000 });
+  }
+  return { front: shell[2] === group, asleep: /^[SI]/.test(shell[3]!), editing: await lineEditing(shell[4]!, exec), others };
+}
+/**
+ * Whether the terminal is in its line editor's hands (zsh's zle, bash's readline turn canonical mode off while they wait for a line): what
+ * tells a shell at its prompt from one asleep in its settings, in `x=$(sleep 2)` or in `sleep 2 & wait`, which keep the terminal canonical.
+ * null when it cannot be told (no device, stty failed).
+ */
+export async function lineEditing(tty: string, exec: Run = strict): Promise<boolean | null> {
+  if (!tty || /^\?+$/.test(tty)) return null;
+  const out = await exec("stty", [process.platform === "linux" ? "-F" : "-f", `/dev/${tty}`, "-a"]).catch(() => null);
+  if (out === null) return null;
+  const words = out.split(/\s+/);
+  return words.includes("-icanon") ? true : words.includes("icanon") ? false : null;
 }
 
 /**

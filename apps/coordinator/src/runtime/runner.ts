@@ -94,6 +94,8 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   /** One whole Turn outside every Session, to try what the engine can do. */
   trialTurn?(spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult>;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
+  /** Writes a new native conversation so that it is still there after a restart, before any Turn. */
+  persistThread?(binding:RuntimeBinding):Promise<void>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
   inspectExecutionProfileActivation?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null>;
@@ -862,6 +864,8 @@ export class RuntimeRunner {
     await this.deps.trusted.beginSessionCreate(session.projectId, session.id);
     try {
       const binding = await this.runtime.create(specOf(session));
+      // Before the Session counts as usable: words said into one that no restart can read back stay queued for ever.
+      await this.persist(binding);
       await this.deps.trusted.bindSession(session.projectId, session.id, binding);
       this.registered.add(session.id);
       this.clearFault(session.projectId,session.id);
@@ -869,6 +873,12 @@ export class RuntimeRunner {
       await this.deps.trusted.markSessionUnknown(session.projectId, session.id, "Thread creation acknowledgement unavailable; no automatic retry");
       this.recordFault(session.projectId,"session_create",error,session.id,undefined,"unknown_outcome");
     }
+  }
+  /** A failure leaves the Session as it was before this step existed; it is not a failure to create it. */
+  private async persist(binding: RuntimeBinding): Promise<void> {
+    if (runtimeForBinding(this.runtime, binding).capabilities?.().naming === false) return;
+    try { await this.runtime.persistThread?.(binding); }
+    catch (error) { console.warn(`A new native conversation could not be written to disk: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`); }
   }
   private async syncSessionName(principal: Principal, session: RuntimeSessionRecord): Promise<void> {
     const profile = await this.deps.profileForSession!(principal, session);

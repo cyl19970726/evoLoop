@@ -128,6 +128,10 @@ async function up(asked: boolean, options: string[]): Promise<void> {
     sessionMessages: { enabled: true, pollIntervalMs: 500, grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, receiverActorId: leader, receiverRoleId: roles.get(agent.sessionId), cwd: agent.cwd, enabled: true }] : []) },
     residentQueue: { enabled: true, roleActors: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, roleId: roles.get(agent.sessionId), actorId: leader }] : []), actionGrants: [] },
     directInputs: { enabled: true, grants: agents.map(agent => ({ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, canSteer: true, canStart: true })) },
+    // Sessions of one's own, as an instance with no projectOwners offers them: the entry itself names the owner.
+    ...made ? { ownSessions: { projects: [{ projectId: big, actorId: leader, ownerActorId: owner, root: at("own-worktrees"), terminal: true,
+      repositories: [{ id: "app", name: "示例仓库", path: made.path, defaultBranch: made.defaultBranch, prepare: [at("bin/prepare")] }],
+      models: [{ model: used, name: used, runtime: "codex", default: true }] }] } } : {},
   });
   integrations(new Map());
   // A service that belongs to nobody's working tree, for what must be refused.

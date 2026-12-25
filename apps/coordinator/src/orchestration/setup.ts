@@ -158,7 +158,8 @@ export function setupManagedLoops(options: {
   const root = resolve(config.workerRoot), checkout = resolve(options.projectRoot);
   if (!isAbsolute(config.workerRoot) || root === checkout || root.startsWith(checkout + sep))
     throw new Error("Worker credentials require an external private directory");
-  const {entry, grants} = managedLoopController(options.credentials, config.controllerActorId, options.integrations.runtime.grants);
+  const {entry, grants} = managedLoopController(options.credentials, config.controllerActorId,
+    options.integrations.team.runtime?.enabled ? options.integrations.team.runtime.grants : []);
   if (!entry || !controllerAuthorized(entry))
     throw new Error("Managed loop controller requires one configured reviewer identity");
   const controllerPrincipal: Principal = {actorId: entry.actorId, projectIds: [...entry.projectIds],

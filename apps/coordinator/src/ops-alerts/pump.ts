@@ -1,3 +1,4 @@
+import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
 import { openProviderHoldAlert, openSchedulingStallAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert, resolveProviderHoldAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
@@ -76,8 +77,9 @@ export class OpsAlertPump {
     // A ready Task is explained when its owner Role has Sessions and every one of them is on a held provider; a queued item when its own Session is;
     // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are. No held provider: nothing is left out.
     const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
-    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where})
-      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed' AND ${where} AND s.runtime_provider NOT IN ${held}))`;
+    const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
+    const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
+      AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where} AND s.runtime_provider NOT IN ${held}))`;
     const readyFilter = excludePaused ? `AND NOT ${everySessionPaused("s.role_id=t.owner")}` : "";
     const lineFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=l.project_id AND s.session_id=l.session_id AND s.runtime_provider IN ${held})` : "";
     const residentFilter = excludePaused ? `AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=e.project_id AND s.session_id=e.session_id AND s.runtime_provider IN ${held})` : "";
@@ -98,6 +100,7 @@ export class OpsAlertPump {
   /** Non-closed Sessions on a provider whose pause is open, by provider: what the stall alert says it left out. */
   private async pausedSessions(projectId: string): Promise<{ provider: string; sessions: number }[]> {
     return (await this.deps.pool.query(`SELECT s.runtime_provider AS provider, count(*)::int AS sessions FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed'
+      AND ${teamSessionSql("s.project_id", "s.session_id")}
       AND s.runtime_provider IN (SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held') GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
       .map(r => ({ provider: String(r.provider), sessions: Number(r.sessions) }));
   }
@@ -107,7 +110,8 @@ export class OpsAlertPump {
         (SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
           WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role,
         count(*) OVER () AS total
-      FROM runtime_session s WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed' ORDER BY s.created_at,s.session_id LIMIT 8`, [projectId, hold.provider])).rows;
+      FROM runtime_session s WHERE s.project_id=$1 AND s.runtime_provider=$2 AND s.state<>'closed' AND ${teamSessionSql("s.project_id", "s.session_id")}
+      ORDER BY s.created_at,s.session_id LIMIT 8`, [projectId, hold.provider])).rows;
     return { provider: hold.provider, category: hold.category, reason: hold.reason, heldAt: iso(hold.opened_at)!,
       sessions: sessions.map(s => ({ sessionId: s.session_id, role: s.role ?? null })), sessionTotal: sessions[0] ? Number(sessions[0].total) : 0, pending: await this.pending(projectId) };
   }

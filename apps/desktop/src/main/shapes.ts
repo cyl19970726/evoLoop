@@ -17,7 +17,8 @@ export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(ke
 /** What the dialog before ending goes through. */
 export const endingFits: Check = body => lists("services", "terminals")(body)
   && (at(body, "unsent") === undefined || Array.isArray(at(body, "unsent"))) && (at(body, "ignored") === undefined || Array.isArray(at(at(body, "ignored"), "names")))
-  && ["unread", "ignored.partial"].every(path => { const value = path.split(".").reduce(at, body); return value === undefined || Array.isArray(value); });
+  && ["undefined", "number"].includes(typeof at(body, "moreRepositories"))
+  && ["unread", "ignored.partial", "repositories", "submoduleCommits"].every(path => { const value = path.split(".").reduce(at, body); return value === undefined || Array.isArray(value); });
 export const terminalFits: Check = body => typeof at(body, "id") === "string" && typeof at(body, "state") === "string";
 export const terminalsFit: Check = body => typeof at(body, "allowed") === "boolean" && Array.isArray(at(body, "items")) && (at(body, "items") as unknown[]).every(terminalFits);
 export const runningFits: Check = body => Array.isArray(at(body, "items")) && (at(body, "items") as unknown[]).every(item => typeof at(item, "pid") === "number" && typeof at(item, "name") === "string");

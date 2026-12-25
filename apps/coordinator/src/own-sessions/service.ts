@@ -1,0 +1,804 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
+import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
+  type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionCreateRequest, type OwnSessionEndRequest,
+  type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
+import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import { releaseOwnStop } from "@evoloop/core";
+import { applyOwnSessionRole } from "@evoloop/core/roles";
+import { isProjectWriter } from "../auth.js";
+import { realPathInsideRoots } from "../hub/roots.js";
+import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
+import { ownSessionOwner, ownerFault } from "./owner.js";
+import * as repo from "./git.js";
+import { stopCommands, type LeftRunning } from "../scene/processes.js";
+
+/**
+ * The owner's own Sessions (docs/architecture/own-sessions.md). Every request is written down first; making the worktree,
+ * the Session, the pull request and the ending then go on from what is written, so a restart carries on where it was.
+ */
+export interface OwnSessionConfigured {
+  ownSessions: OwnSessionsConfiguration | undefined; ownSessionsError: string | null;
+  projectOwners: ReadonlyArray<{ projectId: string; actorId: string }>;
+  messages: boolean; inputs: boolean;
+}
+/** What other parts of the service add; each is left out where this instance has not got it. */
+export interface OwnSessionHooks {
+  closeTerminals?(projectId: string, sessionId: string, why: "session_ended" | "kept"): Promise<void>;
+  openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
+  latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
+  services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
+  /** What the Session's commands left running in its worktree; throws while that cannot be told. */
+  leftRunning?(projectId: string, sessionId: string): Promise<LeftRunning[]>;
+  /** Told of a new worktree; never awaited. */
+  warm?(worktree: string): Promise<void>;
+  /** The worktree is gone: what was kept about it can go. */
+  forget?(worktree: string): void;
+}
+export interface OwnSessionServiceDeps {
+  uow: UnitOfWork;
+  configuration(): Promise<OwnSessionConfigured>;
+  identities(): Promise<AuthConfig>;
+  execute(principal: Principal, command: Record<string, unknown>): Promise<CommandResult>;
+  say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
+  /** Takes back words still held at a seat. */
+  unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
+  /** Reads the records again, so that the authorizations made from them are current. */
+  refresh(): Promise<void>;
+  /** Projects' records that still need work. */
+  records(): Promise<OwnSessionRecord[]>;
+  providers: readonly RuntimeProvider[];
+  roots: readonly string[] | null;
+  canWrite(): boolean;
+  now(): string;
+  newId(): string;
+  /** Looks at once at what is waiting: held words, reserved Sessions. */
+  nudge(): void;
+  hooks?: OwnSessionHooks;
+}
+
+/** A stable UUID for a step of the work, so that doing it again after a restart is the same operation. */
+const stepId = (...parts: string[]) => {
+  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
+const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 600);
+const fail = (code: string, message: string): never => { throw new DomainError(code, message); };
+const store = (reader: { ownSessions?: unknown }): OwnSessionStore =>
+  (reader.ownSessions as OwnSessionStore | undefined) ?? fail("CAPABILITY_UNAVAILABLE", "这个实例开不了自己的会话。");
+const LOOK_ONLY = "\n\n（这次只看代码：不要改任何文件，也不要提交。）";
+const titleOf = (text: string) => {
+  const first = text.trim().split("\n")[0]!.trim();
+  return first.length > 40 ? `${first.slice(0, 39)}…` : first;
+};
+const ACTIVE_TURN = ["dispatching", "running", "unknown"];
+/** Ignored files named in the end dialog; the rest are counted. */
+const IGNORED_NAMED = 100;
+/** An ending waits this long for the Turn, then for the commands: together less than a client waits for the answer. */
+const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
+const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
+
+export class OwnSessionService {
+  private readonly running = new Map<string, Promise<void>>();
+  private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
+  private readonly halt = new AbortController();
+  private cleanedAt = 0;
+  /** Sessions whose close was refused: the next try is a new operation, or the same refusal would be replayed for ever. */
+  private readonly refused = new Map<string, { count: number; at: number }>();
+  /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
+  private readonly shown = new Map<string, string>();
+  /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
+  private readonly unkept = new Map<string, { at: number; version: number }>();
+  constructor(private readonly deps: OwnSessionServiceDeps) {}
+
+  start(intervalMs = 2000): void {
+    this.timer = setInterval(() => { void this.tick(); }, intervalMs);
+    this.timer.unref?.();
+    void this.tick();
+  }
+  async stop(): Promise<void> {
+    this.stopped = true;
+    // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
+    this.halt.abort();
+    if (this.timer) clearInterval(this.timer);
+    await Promise.allSettled([...this.running.values()]);
+  }
+
+  // ---- who may ----
+
+  private async entry(principal: Principal, projectId: string): Promise<{ project: OwnSessionsProject; reason: null } | { project: null; reason: string }> {
+    const no = (reason: string) => ({ project: null, reason });
+    const configured = await this.deps.configuration();
+    if (configured.ownSessionsError) return no("开会话的配置写错了，功能先关着。");
+    const project = configured.ownSessions?.projects.find(value => value.projectId === projectId);
+    if (!project) return no("这个实例没有给本项目开这个功能。");
+    const fault = ownerFault(projectId, project, await this.deps.identities());
+    if (fault) return no(fault);
+    if (ownSessionOwner(projectId, project, configured.projectOwners) !== principal.actorId) return no("只有项目所有者能开自己的会话。");
+    if (principal.origin === "hub") return no("经 Hub 进来的暂时开不了，请在本机打开。");
+    if (!hasDecisionAuthority(principal, projectId, "session") || !hasDecisionAuthority(principal, projectId, "management") || principal.sessionIds?.length)
+      return no("你的身份缺少本项目的会话或管理决定权限。");
+    if (!configured.messages || !configured.inputs) return no("这个实例还没开会话消息。");
+    if (project.actorId === principal.actorId || !isProjectWriter(await this.deps.identities(), projectId, project.actorId))
+      return no("配置里的收话身份不对：要是本项目能读写、又不是你自己的身份。");
+    return { project, reason: null };
+  }
+  private async allowed(principal: Principal, projectId: string): Promise<OwnSessionsProject> {
+    const found = await this.entry(principal, projectId);
+    return found.project ?? fail("FORBIDDEN", found.reason!);
+  }
+  private requireWrite() { if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。"); }
+  private models(project: OwnSessionsProject) {
+    const usable = project.models.filter(value => this.deps.providers.includes(value.runtime));
+    const preferred = usable.find(value => value.default) ?? usable[0];
+    return usable.map(value => ({ model: value.model, name: value.name, runtime: value.runtime, default: value === preferred }));
+  }
+
+  async options(principal: Principal, projectId: string): Promise<OwnSessionOptions> {
+    const found = await this.entry(principal, projectId);
+    const models = found.project ? this.models(found.project) : [];
+    if (!found.project || !models.length) return { allowed: false, reason: found.reason ?? "没有可用的模型：配置里的运行时都没启用。",
+      repositories: [], models: [], terminal: false };
+    return { allowed: true, reason: null, models, terminal: found.project.terminal,
+      repositories: found.project.repositories.map(({ id, name, defaultBranch }) => ({ id, name, defaultBranch })) };
+  }
+
+  async branches(principal: Principal, projectId: string, repositoryId: string, query: string): Promise<OwnSessionBranch[]> {
+    const project = await this.allowed(principal, projectId);
+    const repository = project.repositories.find(value => value.id === repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
+    return repo.branches(repository.path, query);
+  }
+
+  // ---- reading ----
+
+  /**
+   * What terminals and tunnels ask before they open anything: whose own Session this is, whether it is open, and where.
+   * Null for every other Session.
+   */
+  async ownSession(projectId: string, sessionId: string): Promise<{ id: string; state: OwnSessionRecord["state"]; ownerActorId: string; cwd: string } | null> {
+    const found = (await this.read(projectId, records => records.list())).find(value => value.sessionId === sessionId);
+    return found ? { id: found.id, state: found.state, ownerActorId: found.owner, cwd: found.cwd } : null;
+  }
+
+  /** Of these IDs, those of an own Session, or of something in one, that somebody else opened. */
+  async hidden(projectId: string, ids: readonly string[], actorId: string): Promise<string[]> {
+    if (!ids.length) return [];
+    const openers = await this.read(projectId, records => records.openers(ids));
+    return [...openers].filter(([, owner]) => owner !== actorId).map(([id]) => id);
+  }
+
+  private read<T>(projectId: string, action: (records: OwnSessionStore, reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0]) => Promise<T>) {
+    return this.deps.uow.read(projectId, reader => action(store(reader), reader));
+  }
+  private async record(projectId: string, id: string): Promise<OwnSessionRecord> {
+    return await this.read(projectId, records => records.get(id)) ?? fail("NOT_FOUND", "找不到这个会话。");
+  }
+  private async view(record: OwnSessionRecord): Promise<OwnSession> {
+    const facts = await this.read(record.projectId, async (records, reader) => ({
+      activity: await records.activity(record.sessionId), waiting: await records.waiting(record.sessionId),
+      first: await reader.seats?.message(record.firstMessageId), lastSaid: await records.lastSaid(record.seatId) }));
+    let changes: OwnSession["changes"] = null;
+    if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
+      changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+    const starting = record.state === "preparing" && facts.activity !== "working";
+    return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
+      sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
+      repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
+      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem: record.problem,
+      firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, changes, pullRequest: record.pullRequest,
+      createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
+      version: record.version };
+  }
+  async list(principal: Principal, projectId: string, state?: OwnSessionState): Promise<OwnSession[]> {
+    await this.allowed(principal, projectId);
+    const records = await this.read(projectId, records => records.list());
+    const views = await Promise.all(records.filter(value => value.owner === principal.actorId && (!state || value.state === state))
+      .map(value => this.view(value)));
+    return views.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+  /** Somebody else's session answers as one that does not exist; only its owner is told why it cannot be had. */
+  private async own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord> {
+    const record = await this.record(projectId, id);
+    if (record.owner !== principal.actorId) fail("NOT_FOUND", "找不到这个会话。");
+    await this.allowed(principal, projectId);
+    return record;
+  }
+  async get(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
+    return this.view(await this.own(principal, projectId, id));
+  }
+
+  // ---- writing ----
+
+  /**
+   * One write request: a repeat of it is answered by what it did, not done again. `change` returns the record to save, or null
+   * when it saved it itself.
+   */
+  private async apply(projectId: string, id: string, operationId: string, action: OwnSessionAction, request: unknown,
+    change: (record: OwnSessionRecord, tx: Transaction) => Promise<OwnSessionRecord | null>): Promise<void> {
+    const requestHash = hashOf([action, id, request]);
+    await this.deps.uow.transaction(projectId, async tx => {
+      const records = store(tx);
+      const prior = await records.operation(operationId);
+      if (prior) {
+        if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
+        return;
+      }
+      const record = await records.get(id) ?? fail("NOT_FOUND", "找不到这个会话。");
+      const next = await change(record, tx);
+      if (next && !await records.update({ ...next, version: record.version + 1, lastAt: this.deps.now() }))
+        fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+      await records.addOperation({ operationId, ownSessionId: id, action, requestHash, createdAt: this.deps.now() });
+    });
+  }
+  /** A change made by the background work; false when the record moved on meanwhile. */
+  private async move(record: OwnSessionRecord, change: Partial<OwnSessionRecord>): Promise<OwnSessionRecord> {
+    const next = { ...record, ...change, version: record.version + 1 };
+    const written = await this.deps.uow.transaction(record.projectId, tx => store(tx).update(next));
+    if (!written) throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
+    return next;
+  }
+
+  async create(principal: Principal, projectId: string, request: OwnSessionCreateRequest): Promise<OwnSession> {
+    this.requireWrite();
+    const project = await this.allowed(principal, projectId);
+    const requestHash = hashOf(["create", request.id, request]);
+    const prior = await this.read(projectId, records => records.operation(request.operationId));
+    if (prior) {
+      if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
+      return this.get(principal, projectId, request.id);
+    }
+    const model = this.models(project).find(value => value.model === request.model) ?? fail("MODEL_NOT_AUTHORIZED", "这个模型没有开放。");
+    const repository = request.mode === "talk" ? null
+      : project.repositories.find(value => value.id === request.repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
+    let branch: string | null = null, baseRef: string | null = null, baseCommit: string | null = null;
+    if (repository && request.branch !== undefined) {
+      // Only a branch the list itself offers: the string is then one git gave us, not one a client made up.
+      await repo.checkBranchName(repository.path, request.branch);
+      const found = (await repo.branches(repository.path, "", Number.MAX_SAFE_INTEGER)).find(value => value.name === request.branch)
+        ?? fail("NOT_FOUND", "仓库里没有这条分支。");
+      if (request.mode === "branch_existing") {
+        if (found.checkedOutAt) fail("BRANCH_CHECKED_OUT", `这条分支已经检出在 ${found.checkedOutAt}，先在那边放开。`);
+        branch = found.name;
+      }
+      baseRef = await repo.branchTip(repository.path, found.name) ? `refs/heads/${found.name}` : `refs/remotes/origin/${found.name}`;
+      baseCommit = (await repo.git(repository.path, ["rev-parse", "--verify", `${baseRef}^{commit}`])).trim();
+    } else if (repository) {
+      ({ ref: baseRef, commit: baseCommit } = await repo.startingPoint(repository.path, repository.defaultBranch));
+    }
+    const at = this.deps.now();
+    if (request.mode === "branch_new") {
+      branch = `own/${at.slice(5, 7)}${at.slice(8, 10)}-${request.id.replaceAll("-", "").slice(0, 8)}`;
+      if (await repo.branchTip(repository!.path, branch)) fail("BRANCH_TAKEN", `分支 ${branch} 已经有了。`);
+    }
+    const root = await repo.realRoot(project.root);
+    if (this.deps.roots && !await realPathInsideRoots(this.deps.roots, root)) fail("FORBIDDEN", "配置的工作目录不在本机允许的范围里。");
+
+    await this.deps.uow.transaction(projectId, async tx => {
+      const records = store(tx);
+      const again = await records.operation(request.operationId);
+      if (again) { if (again.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。"); return; }
+      const existing = await records.list();
+      if (existing.some(value => value.id === request.id)) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
+      if (existing.filter(value => value.state !== "ended").length >= project.maxOpen)
+        fail("TOO_MANY_SESSIONS", `最多同时开 ${project.maxOpen} 个，先结束一个。`);
+      if (await tx.seats?.message(request.messageId) || await tx.sessionMessages?.getSessionMessage(request.messageId))
+        fail("ALREADY_EXISTS", "这个消息编号已经用过了。");
+      let roleId = await records.roleFor(model.runtime);
+      if (!roleId) {
+        roleId = this.deps.newId();
+        await applyOwnSessionRole(tx, principal, { projectId, roleId, provider: model.runtime, operationId: request.operationId },
+          { nowUtc: at, nextId: () => this.deps.newId() });
+        await records.addRole(model.runtime, roleId, at);
+      }
+      const record: OwnSessionRecord = { projectId, id: request.id, seatId: stepId("own-seat", projectId, request.id),
+        sessionId: stepId("own-session", projectId, request.id), roleId, title: titleOf(request.text), mode: request.mode,
+        repository: repository ? { id: repository.id, name: repository.name, path: repository.path } : null, branch, baseRef, baseCommit,
+        cwd: join(root, request.id), model: model.model, modelName: model.name, runtime: model.runtime, state: "preparing", problem: null,
+        endHow: null, endTree: null, removing: false, prepared: false, firstMessageId: request.messageId, owner: principal.actorId,
+        pullRequestMessageId: null,
+        pullRequest: null, attempts: 0, version: 1, createdAt: at, lastAt: at };
+      await records.insert(record);
+      await records.addOperation({ operationId: request.operationId, ownSessionId: request.id, action: "create", requestHash, createdAt: at });
+      // The first words wait at the seat like any others said before it has a Session, so they go out exactly once.
+      const content = request.mode === "look" ? `${request.text}${LOOK_ONLY}` : request.text;
+      await tx.seats!.insertMessage({ projectId, seatId: record.seatId, messageId: request.messageId, operationId: request.operationId,
+        senderActorId: principal.actorId, senderOrigin: null, content, context: null, whenBusy: "queue", state: "held", delivery: null,
+        sessionId: null, sessionMessageId: null, held: null, waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at });
+    });
+    this.kick(projectId, request.id);
+    return this.get(principal, projectId, request.id);
+  }
+
+  async retry(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, operationId, "retry", null, async (record, tx) => {
+      if (record.state !== "failed") fail("INVALID_STATE", "只有没建起来的会话能重试。");
+      // A Session whose creation was never confirmed is left as it is, and another is made.
+      const used = await tx.getRuntimeSession(record.sessionId);
+      const attempts = record.attempts + 1;
+      return { ...record, state: "preparing", problem: null, attempts,
+        sessionId: used ? stepId("own-session", projectId, record.id, String(attempts)) : record.sessionId };
+    });
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  async rename(principal: Principal, projectId: string, id: string, request: { operationId: string; expectedVersion: number; title: string }) {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, request.operationId, "rename", request, async record => {
+      if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+      return { ...record, title: request.title };
+    });
+    return this.get(principal, projectId, id);
+  }
+
+  async resume(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, operationId, "resume", null, async (record, tx) => {
+      if (record.state !== "kept") fail("INVALID_STATE", "只有先留着的会话能接着做。");
+      // Pressing it is the owner's own act here and now: a stop they made is released with it, by the rule their words go by.
+      await releaseOwnStop(tx, principal, projectId, record.sessionId, this.deps.now(), () => this.deps.newId());
+      return { ...record, state: "open", problem: null };
+    });
+    this.deps.nudge();
+    return this.get(principal, projectId, id);
+  }
+
+  /** The worktree is there and whole, so it can be read. */
+  private async readable(record: OwnSessionRecord): Promise<boolean> {
+    return !!record.repository && record.prepared && !record.removing && await repo.directoryExists(record.cwd);
+  }
+  private unsent(record: OwnSessionRecord): Promise<OwnSessionWord[]> {
+    return this.read(record.projectId, records => records.unsent(record.seatId, record.sessionId));
+  }
+
+  async ending(principal: Principal, projectId: string, id: string): Promise<OwnSessionEnding> {
+    const record = await this.own(principal, projectId, id);
+    const made = await this.readable(record);
+    const state = made ? await repo.standing(record.cwd) : null;
+    if (state) this.remember(record, state);
+    const hooks = this.deps.hooks ?? {};
+    // A part nothing is connected to, or whose read failed, is named: an empty value alone would look like there is nothing.
+    const unread: OwnSessionEnding["unread"] = [];
+    const part = async <T,>(name: OwnSessionEnding["unread"][number], read: ((projectId: string, sessionId: string) => Promise<T>) | undefined, none: T) => {
+      try { if (read) return await read(projectId, record.sessionId); }
+      catch (error) { console.warn(`Own session ${name} could not be read: ${said(error)}`); }
+      unread.push(name);
+      return none;
+    };
+    const checks = await part("checks", hooks.latestCheck, null), services = await part("services", hooks.services, []),
+      terminals = await part("terminals", hooks.openTerminals, []);
+    const ignored = state?.ignored ?? { names: [], partial: [] };
+    return { changes: state?.changes ?? null, tree: state?.mark ?? null,
+      unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
+      unbranched: made ? await repo.unbranched(record.cwd) : 0,
+      unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
+      ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
+        more: Math.max(0, ignored.names.length - IGNORED_NAMED) + Math.max(0, ignored.partial.length - IGNORED_NAMED) },
+      repositories: state?.repositories.slice(0, IGNORED_NAMED) ?? [],
+      moreRepositories: Math.max(0, (state?.repositories.length ?? 0) - IGNORED_NAMED),
+      submoduleCommits: state?.submoduleCommits ?? [], checks, services, terminals, unread };
+  }
+
+  async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
+    this.requireWrite();
+    const before = await this.own(principal, projectId, id);
+    const repeat = await this.read(projectId, records => records.operation(request.operationId));
+    // Refused before anything is stopped: a request that could not be done anyway must not interrupt the work.
+    if (!repeat) this.mayEnd(before, request);
+    const messageId = stepId("own-pull-request", projectId, id, request.operationId);
+    let stopped = false;
+    // Words that were on their way may begin a Turn while the commands are stopped or the content is read. It is stopped too, and
+    // the ending is written only with nothing at work, in the transaction that from then on lets no further one begin.
+    for (let round = 0; ; round++) {
+      if (!repeat) {
+        // Whichever way it ends, pressing it stops the agent first; only then is the content compared with what was shown.
+        stopped = await this.stopWork(before, principal, request.how === "discard" || request.how === "plain") || stopped;
+        if (request.how !== "keep") {
+          const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
+          if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", await this.moved(before, request.expectedTree, state, stopped));
+          if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
+          // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
+          if (request.how !== "pull_request") {
+            const waiting = await this.unsent(before);
+            if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
+              fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+          }
+        }
+      }
+      let busy = false;
+      await this.apply(projectId, id, request.operationId, "end", request, async (record, tx) => {
+        this.mayEnd(record, request);
+        // Before a pull request, a Turn of words that were waiting is what was to happen.
+        if (request.how !== "pull_request" && await this.atWork(record, tx)) { busy = true; fail("STILL_RUNNING", "它又开始干活了，这次什么都没办；过一会儿再点。"); }
+        if (request.how === "keep") {
+          return { ...record, state: "kept", endHow: null, endTree: null, problem: null, pullRequestMessageId: null };
+        }
+        return { ...record, state: "ending", endHow: request.how, endTree: request.expectedTree, problem: null,
+          pullRequestMessageId: request.how === "pull_request" ? messageId : null };
+      }).catch(error => { if (!busy || round >= 2) throw error; });
+      if (!busy || round >= 2) break;
+    }
+    if (request.how === "keep") await this.deps.hooks?.closeTerminals?.(projectId, before.sessionId, "kept");
+    else if (request.how === "pull_request") await this.ask(principal, before, messageId);
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  /** A Turn not known to be over, as `interrupt` counts them. */
+  private async atWork(record: OwnSessionRecord, tx: Transaction): Promise<boolean> {
+    const session = await tx.getRuntimeSession(record.sessionId);
+    return !!session && session.state !== "closed" && !!(await store(tx).unfinishedTurns(record.sessionId)).length;
+  }
+  private mayEnd(record: OwnSessionRecord, request: OwnSessionEndRequest): void {
+    if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+    if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
+    if (request.how === "keep" && record.state !== "open" && record.state !== "kept")
+      fail("INVALID_STATE", "这个会话现在只能结束，留不下来。");
+    if (request.how !== "pull_request") return;
+    if (!record.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+    if (record.state === "failed") fail("INVALID_STATE", "这个会话没建起来，建不了 PR。");
+  }
+
+  private remember(record: OwnSessionRecord, state: repo.Standing): void {
+    const key = `${record.id}\u0000${state.mark}`;
+    this.shown.delete(key);
+    this.shown.set(key, state.tree);
+    if (this.shown.size > 200) this.shown.delete(this.shown.keys().next().value!);
+  }
+  /** What to say when the content is not the one shown: which files, as far as the shown tree is still known. */
+  private async moved(record: OwnSessionRecord, expected: string | null, state: repo.Standing | null, stopped: boolean): Promise<string> {
+    const from = this.shown.get(`${record.id}\u0000${expected}`);
+    const files = from && state ? await repo.changedBetween(record.cwd, from, state.tree).catch(() => []) : [];
+    const named = files.length ? `${files.length} 个文件：${files.slice(0, 8).join("、")}${files.length > 8 ? " 等" : ""}` : "";
+    if (stopped) return `停下前它又改了${named ? ` ${named}` : "东西"}。它现在停了，看过再点一次就行。`;
+    return `改动在你看的时候又变了${named ? `（${named}）` : ""}，再看一眼。`;
+  }
+
+  /**
+   * Stops what is at work for an ending the owner asked for: the running Turn, then the commands it left. Those holding a port
+   * go only when the worktree does. Says whether anything was stopped, and refuses when it does not come to rest.
+   */
+  private async stopWork(record: OwnSessionRecord, principal: Principal, everything: boolean): Promise<boolean> {
+    let stopped = false;
+    // Every press is its own try: a refusal recorded for an earlier one is not played back to this one.
+    const press = this.deps.newId();
+    for (const until = Date.now() + TURN_STOP_MS; ;) {
+      const turn = await this.interrupt(record, principal, press);
+      if (turn === "none") break;
+      if (turn === "unknown") fail("STILL_RUNNING", "不知道它停没停，这次什么都没办；会话和输入框都还在，过一会儿再点。");
+      stopped = true;
+      if (Date.now() > until || this.halt.signal.aborted)
+        fail("STILL_RUNNING", "它还没停下来，这次什么都没办；会话和输入框都还在，过一会儿再点。");
+      this.deps.nudge();
+      await delay(200);
+    }
+    const commands = await this.stopLeft(record, everything);
+    if (commands.still) fail("STILL_RUNNING", `${commands.still}。会话没有结束，改动都还在；过一会儿再点。`);
+    return stopped || commands.stopped;
+  }
+  /** Stops the commands the agent left. Says whether any was stopped and, when they do not come to rest, what is the matter. */
+  private async stopLeft(record: OwnSessionRecord, everything: boolean): Promise<{ stopped: boolean; still: string | null }> {
+    const look = this.deps.hooks?.leftRunning;
+    let stopped = false;
+    if (!look) return { stopped, still: null };
+    for (const since = Date.now(); ;) {
+      const left = await look(record.projectId, record.sessionId)
+        .then(all => all.filter(one => everything || one.port === null), () => null);
+      if (left && !left.length) return { stopped, still: null };
+      if (Date.now() - since > COMMAND_STOP_MS || this.halt.signal.aborted)
+        return { stopped, still: left ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}` : "没看清它开的命令停没停" };
+      if (left) {
+        stopped = true;
+        // What could not be told halfway is looked at again.
+        await stopCommands(left).catch(() => {});
+      }
+      await delay(200);
+    }
+  }
+  /** Asks for the running Turn to be interrupted; says whether one is not over yet, or may not be. */
+  private async interrupt(record: OwnSessionRecord, principal: Principal, press = ""): Promise<"none" | "running" | "unknown"> {
+    const facts = await this.read(record.projectId, async (records, reader) => ({
+      session: await reader.getRuntimeSession(record.sessionId), turns: await records.unfinishedTurns(record.sessionId) }));
+    if (!facts.session || facts.session.state === "closed" || !facts.turns.length) return "none";
+    if (facts.turns.some(turn => turn.state === "unknown")) return "unknown";
+    for (const { messageId } of facts.turns) {
+      if (!messageId) continue;
+      const { message, processing } = await this.read(record.projectId, async (_, reader) => ({
+        message: await reader.sessionMessages!.getSessionMessage(messageId), processing: await reader.sessionMessages!.getSessionMessageProcessing(messageId) }));
+      if (!message || processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
+      await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
+        // One already asked for is skipped above, so a fresh ID cannot ask twice.
+        operationId: stepId("own-stop", record.projectId, processing.id, String(message.version), String(processing.version), press),
+        messageId: message.id, sessionId: record.sessionId,
+        processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
+        expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
+    }
+    return "running";
+  }
+
+  /** Commit and open a pull request without ending. */
+  async pullRequest(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    const record = await this.own(principal, projectId, id);
+    const messageId = stepId("own-pull-request", projectId, id, operationId);
+    await this.apply(projectId, id, operationId, "pull_request", null, async current => {
+      if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+      if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
+      return { ...current, state: "open", problem: null, pullRequestMessageId: messageId };
+    });
+    await this.ask(principal, record, messageId);
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  /** The fixed words, said with an ID made from the request, so a repeat says nothing twice. */
+  private async ask(principal: Principal, record: OwnSessionRecord, messageId: string) {
+    await this.deps.say(principal, record.projectId, record.seatId,
+      { messageId, operationId: messageId, content: ownSessionPullRequestText, whenBusy: "queue" });
+  }
+
+  // ---- the work that goes on ----
+
+  async tick(): Promise<void> {
+    if (this.stopped || !this.deps.canWrite()) return;
+    try {
+      const records = await this.deps.records();
+      for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)
+        this.kick(record.projectId, record.id);
+      if (Date.now() - this.cleanedAt > 3_600_000) {
+        this.cleanedAt = Date.now();
+        for (const path of new Set(records.flatMap(value => value.repository ? [value.repository.path] : [])))
+          await repo.dropOldDiscarded(path, new Date()).catch(() => undefined);
+      }
+    } catch (error) { console.error(`Own sessions could not be looked at: ${said(error)}`); }
+  }
+  /** One piece of work per Session at a time. */
+  kick(projectId: string, id: string): Promise<void> {
+    const key = `${projectId}\u0000${id}`;
+    const busy = this.running.get(key);
+    if (busy) return busy;
+    if (this.stopped) return Promise.resolve();
+    const work = this.advance(projectId, id).catch(error => {
+      if (!(error instanceof DomainError && error.code === "VERSION_CONFLICT")) console.warn(`Own session work failed: ${said(error)}`);
+    }).finally(() => this.running.delete(key));
+    this.running.set(key, work);
+    return work;
+  }
+
+  private async principal(record: OwnSessionRecord): Promise<Principal | null> {
+    return (await this.deps.identities()).filter(entry => entry.actorId === record.owner && entry.projectIds.includes(record.projectId))
+      .map(principalFromAuthEntry).find(entry => hasPermission(entry, record.projectId, "session")) ?? null;
+  }
+
+  private async advance(projectId: string, id: string): Promise<void> {
+    const record = await this.record(projectId, id);
+    if (record.state === "preparing") await this.prepare(record);
+    else if (record.state === "ending") await this.finish(record);
+    else if (record.state === "open" && await this.rescue(record)) return;
+    else if (record.pullRequestMessageId) await this.checkPullRequest(record);
+  }
+
+  /**
+   * Words wait because the native conversation cannot be read, as after a restart before its first Turn. With no Turn there is
+   * no history to lose: another Session is made and the seat carries the words over to it. With one, the owner is told.
+   */
+  private async rescue(record: OwnSessionRecord): Promise<boolean> {
+    const found = await this.read(record.projectId, records => records.unreadable(record.sessionId));
+    if (!found.stuck) {
+      if (record.problem !== HISTORY_LOST) return false;
+      await this.move(record, { problem: null });
+    } else if (found.hadTurn || record.attempts >= 3) {
+      // Three replacements that could not be read either is not something another one puts right.
+      if (record.problem === HISTORY_LOST) return false;
+      await this.move(record, { problem: HISTORY_LOST });
+    } else {
+      const attempts = record.attempts + 1;
+      await this.move(record, { state: "preparing", problem: null, attempts,
+        sessionId: stepId("own-session", record.projectId, record.id, String(attempts)) });
+    }
+    return true;
+  }
+
+  private async prepare(input: OwnSessionRecord): Promise<void> {
+    const config = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === input.projectId);
+    const principal = await this.principal(input);
+    if (!config || !principal) return;
+    let record = input;
+    if (!record.prepared) {
+      try {
+        await repo.makeWorkingCopy({ mode: record.mode, repository: record.repository?.path ?? null, cwd: record.cwd,
+          branch: record.branch, baseCommit: record.baseCommit });
+        const prepare = config.repositories.find(value => value.id === record.repository?.id)?.prepare;
+        if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare, this.halt.signal);
+        if (record.repository) await repo.rememberIgnored(record.cwd);
+      } catch (error) {
+        // Cut off by the service stopping: nothing failed.
+        if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
+        return;
+      }
+      record = await this.move(record, { prepared: true });
+      if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
+    }
+    await this.deps.refresh();
+    const facts = () => this.read(record.projectId, async (_, reader) => ({
+      session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
+    let { session, seat } = await facts();
+    if (!session) {
+      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
+      const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
+        sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
+        model: record.model, sandbox: "danger-full-access", approvalPolicy: "never" });
+      if (result.status !== "applied") { await this.move(record, { state: "failed", problem: `会话没开成：${result.message.slice(0, 500)}` }); return; }
+      ({ session, seat } = await facts());
+    }
+    if (!session) return;
+    // The seat takes the Session as soon as there is one: the words waiting there go out when it is ready.
+    if (seat && seat.currentSessionId !== record.sessionId) {
+      await this.deps.uow.transaction(record.projectId, tx => tx.seats!.changeSession({ seatId: record.seatId, sessionId: record.sessionId,
+        at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
+        operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] }));
+    }
+    if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
+    else if (session.state === "ready") {
+      // Speaking into a running Turn needs the Role and the Session to know each other; that is written with the state.
+      await this.deps.uow.transaction(record.projectId, async tx => {
+        const role = await tx.getRole(record.roleId);
+        await tx.addSessionBinding({ projectId: record.projectId, id: this.deps.newId(), roleId: record.roleId, sessionId: record.sessionId,
+          roleRevisionId: role!.currentRevisionId, actorId: record.owner, note: "使用者自己开的会话", createdAtUtc: this.deps.now() });
+        // A problem already on the record says why this Session replaced another; it stays for the owner to read.
+        if (!await store(tx).update({ ...record, state: "open", version: record.version + 1 }))
+          throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
+      });
+      this.deps.nudge();
+    } else this.deps.nudge();
+  }
+
+  /** Whether the Turn that was asked for is over, and what the seat says of the words. */
+  private async asked(record: OwnSessionRecord, messageId: string): Promise<"waiting" | "over" | "lost"> {
+    return this.read(record.projectId, async (records, reader) => {
+      const message = await reader.seats?.message(messageId);
+      if (!message) return "lost";
+      if (message.state === "held") return "waiting";
+      if (message.state !== "sent") return "over";
+      if (message.delivery === "interjected") return await records.activity(record.sessionId) === "idle" ? "over" : "waiting";
+      const processing = await reader.sessionMessages?.getSessionMessageProcessing(message.sessionMessageId!);
+      return processing && !ACTIVE_TURN.includes(processing.state) ? "over" : "waiting";
+    });
+  }
+
+  private async checkPullRequest(record: OwnSessionRecord): Promise<void> {
+    const messageId = record.pullRequestMessageId!;
+    let turn = await this.asked(record, messageId);
+    if (turn === "lost") {
+      // Written down but not said: the service stopped in between.
+      const principal = await this.principal(record);
+      if (principal) await this.ask(principal, record, messageId);
+      return;
+    }
+    if (turn === "waiting") return;
+    const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
+    // Ending after it: what was found committed is what may be taken away.
+    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
+      // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
+      ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
+    else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
+      ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
+  }
+
+  /** A problem the owner should see, written once however often it recurs. */
+  private async trouble(record: OwnSessionRecord, problem: string, change: Partial<OwnSessionRecord> = {}): Promise<void> {
+    if (record.problem !== problem || Object.keys(change).length) await this.move(record, { ...change, problem });
+  }
+
+  /** Takes back the words no Turn has taken: a Session with any waiting cannot be closed. The owner was told of them. */
+  private async takeBack(record: OwnSessionRecord, principal: Principal): Promise<void> {
+    for (const word of await this.unsent(record)) {
+      if (word.sessionMessageId) await this.deps.execute(principal, { type: "session.message.cancel", projectId: record.projectId,
+        operationId: stepId("own-drop", record.projectId, word.sessionMessageId, String(word.version)), messageId: word.sessionMessageId,
+        expectedVersion: word.version, reason: "使用者结束了这个会话" });
+      // Refused when it went out meanwhile: then it is in the queue, and taken back on the next pass.
+      else await this.deps.unsay(principal, record.projectId, record.seatId, word.messageId, { expectedVersion: word.version })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Ends a Session: stop its Turn, close its terminals and itself, then take the worktree away. Nothing is lost on the way:
+   * what was written after the owner looked puts it back, and what goes with the worktree is kept first.
+   */
+  private async finish(record: OwnSessionRecord): Promise<void> {
+    if (record.pullRequestMessageId) { await this.checkPullRequest(record); return; }
+    const principal = await this.principal(record);
+    if (!principal) return;
+    await this.deps.hooks?.closeTerminals?.(record.projectId, record.sessionId, "session_ended");
+    await this.takeBack(record, principal);
+    if (await this.interrupt(record, principal) !== "none") return;
+    const facts = await this.read(record.projectId, async (_, reader) => ({ session: await reader.getRuntimeSession(record.sessionId) }));
+    const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
+    if (session && session.state !== "ready") { this.deps.nudge(); return; }
+    // Whatever was begun since the press, by the Turn of its pull request for one: nothing is looked at or taken away while it
+    // runs, a service on a port included. Every round of an ending comes by here, also after a restart.
+    const { still } = await this.stopLeft(record, true);
+    if (still) { await this.trouble(record, `${still}。工作树没删，改动都还在，会再试。`); return; }
+    const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
+    if (state && record.endTree !== null && state.mark !== record.endTree) { await this.reopen(record, !!session); return; }
+    if (session) { await this.close(record, principal, session.version); return; }
+    await this.takeAway(record, state);
+  }
+
+  /** The working tree is no longer the one the owner chose to end: nothing is removed. A closed Session gets a successor. */
+  private async reopen(record: OwnSessionRecord, stillOpen: boolean): Promise<void> {
+    const change = { endHow: null, endTree: null, problem: "结束前工作目录又变了，什么都没删。看过新的改动再结束。" };
+    if (stillOpen) { await this.move(record, { ...change, state: "open" }); return; }
+    const attempts = record.attempts + 1;
+    await this.move(record, { ...change, state: "preparing", attempts,
+      sessionId: stepId("own-session", record.projectId, record.id, String(attempts)) });
+  }
+
+  private async close(record: OwnSessionRecord, principal: Principal, version: number): Promise<void> {
+    const refused = this.refused.get(record.sessionId);
+    if (refused && refused.count > 1 && Date.now() - refused.at < 30_000) return;
+    const result = await this.deps.execute(principal, { type: "runtime.session.close", projectId: record.projectId,
+      operationId: stepId("own-close", record.projectId, record.sessionId, String(version), String(refused?.count ?? 0)),
+      sessionId: record.sessionId, expectedVersion: version, reason: "使用者结束了这个会话" });
+    if (result.status !== "applied") {
+      this.refused.set(record.sessionId, { count: (refused?.count ?? 0) + 1, at: Date.now() });
+      await this.trouble(record, `会话还没关上：${result.message.slice(0, 500)}`);
+    }
+    this.deps.nudge();
+  }
+
+  private async takeAway(input: OwnSessionRecord, state: repo.Standing | null): Promise<void> {
+    let record = input;
+    const repository = input.repository?.path;
+    if (repository) {
+      const there = await repo.directoryExists(record.cwd);
+      // Saved once, while the worktree is whole: a second look at a half-removed one would save the deletions over it.
+      if (!record.removing && there) {
+        // Not packed over again every round; asked to end once more (another version), it is tried at once.
+        const tried = this.unkept.get(record.id);
+        if (tried && tried.version === record.version && Date.now() - tried.at < 60_000) return;
+        try {
+          // A worktree that was never finished holds nothing of the user's.
+          if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
+          if (state?.inner.length) await repo.keepNested(record.cwd, record.id, state.inner);
+          if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
+          if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
+        } catch (error) {
+          const problem = `改动没存下来，什么都没删，会再试：${said(error).slice(0, 400)}`;
+          if (record.problem !== problem) record = await this.move(record, { problem });
+          this.unkept.set(record.id, { at: Date.now(), version: record.version });
+          return;
+        }
+        this.unkept.delete(record.id);
+        record = await this.move(record, { removing: true });
+      }
+      try { await repo.removeWorkingCopy(repository, record.cwd, !record.prepared); }
+      catch (error) {
+        // Only with the repository itself gone is there nothing left to take away.
+        if (there || await repo.directoryExists(repository)) {
+          // A locked worktree is untouched, so what is in it may still change and is saved anew when it goes.
+          await this.trouble(record, `工作树没删掉：${said(error)}`, /locked/i.test(said(error)) && record.removing ? { removing: false } : {});
+          return;
+        }
+      }
+    } else await repo.removeWorkingCopy(null, record.cwd);
+    this.refused.delete(record.sessionId);
+    this.deps.hooks?.forget?.(record.cwd);
+    await this.move(record, { state: "ended", problem: null, lastAt: this.deps.now() });
+    await this.deps.refresh();
+  }
+}
