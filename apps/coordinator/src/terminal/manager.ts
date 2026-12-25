@@ -367,8 +367,11 @@ export class TerminalManager {
   /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be idle again. */
   private async atWork(live: Live): Promise<void> {
     if (!this.deps.activity || live.state !== "open") return;
-    live.calmSince = null; live.lineAt = Date.now();   // another line: the owner is at work again, whatever was seen before
+    live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
+    // Already at work: the line that started it is still running (an Enter typed while it runs moves nothing). Its start stays where it was,
+    // or what that line started would no longer count as its work.
     if (live.active) return;
+    live.lineAt = Date.now();
     live.active = true;
     live.calmTimer ??= setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
     live.calmTimer.unref();
@@ -390,7 +393,7 @@ export class TerminalManager {
       if (!live.active || live.state !== "open") return;
       // Cannot tell, a command in front, or the shell running a loop of its own: at work.
       if (!state || !state.front || !state.asleep) { live.calmSince = null; live.members = null; live.same = 0; return; }
-      const key = (p: { pid: number; startedAt: string }) => `${p.pid}@${p.startedAt}`;
+      const key = (p: { id: string }) => p.id;
       if (!live.prompted) {
         // The first prompt: the shell in front and asleep, its output quiet, and what else is in its group the same at two looks in a row.
         // Those are its settings' own (bash keeps `foo &`, `(foo &)`, `nohup foo & disown`, `exec 2> >(tee …)` of .bashrc in the shell's
@@ -402,8 +405,8 @@ export class TerminalManager {
         return;
       }
       // What else is in its group is the owner's work (`x=$(sleep 3)`) unless its settings left it there, or it was there before this line
-      // (start times are whole seconds: a second's margin).
-      const work = state.others.filter(p => !live.settings.has(key(p)) && Date.parse(p.startedAt) >= live.lineAt - 1000);
+      // (within how far its start time may be off: whole seconds on macOS, a tenth from the kernel on Linux).
+      const work = state.others.filter(p => !live.settings.has(key(p)) && Date.parse(p.startedAt) >= live.lineAt - p.slack);
       if (work.length) { live.calmSince = null; return; }
       live.calmSince ??= Date.now();
       if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);

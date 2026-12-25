@@ -93,6 +93,22 @@ test("a terminal that began too late to be copied makes more the owner's, never 
   assert.deepEqual([named.changes.map(c => c.path), named.kept.map(k => k.path)], [["a.txt"], ["b.txt"]]);
 });
 
+test("another line while the last one's done is still being saved: the second line's work is the owner's too", async t => {
+  const w = sceneWorld(t, { "a.txt": lines(10), "b.txt": lines(10), "c.txt": lines(10) }), marks = w.marks();
+  await turn(marks, async () => {
+    await marks.terminal("t", true, 20_000);
+    w.put("a.txt", swapLine(w.read("a.txt"), 3, "owner"));
+    const done = marks.terminal("t", false);                       // the prompt is back: its copy is being saved
+    const again = marks.terminal("t", true, 20_000);               // and the owner types another line meanwhile
+    await again;
+    await done;
+    w.put("b.txt", swapLine(w.read("b.txt"), 5, "owner"));         // the second line's work, after the first one's done was saved
+    await marks.terminal("t", false, 20_000);
+    w.put("c.txt", swapLine(w.read("c.txt"), 3, "agent"));
+  });
+  assert.deepEqual((await undoOf(w, marks)).kept.map(k => k.path), ["a.txt", "b.txt"], "both lines' files are the owner's, the agent's alone go back");
+});
+
 test("a file that cannot be written: everything is as it was; a file changed since the look: nothing is done", async t => {
   const w = sceneWorld(t, { "a.txt": lines(5), "b.txt": lines(5), "c.txt": lines(5) }), marks = w.marks();
   await turn(marks, () => { for (const name of ["a.txt", "b.txt", "c.txt"]) w.put(name, "agent\n"); });

@@ -265,52 +265,58 @@ test("a shell killed with kill -9 (plain, or a re-run's): its exit is told, and 
 });
 
 
-/** A login zsh in a home of its own, its settings as given; the scene's calls with their times. */
-async function calmShell(zshrc: string, n: number) {
+/** A login shell (bash or zsh) in a home of its own, its settings as given; the scene's calls with their times. */
+async function calmShell(shell: string, settings: string, n: number) {
   const home = await mkdtemp(join(tmpdir(), "term-home-"));
-  await writeFile(join(home, ".zshrc"), zshrc);
+  await writeFile(join(home, shell.endsWith("zsh") ? ".zshrc" : ".bashrc"), settings);
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
   const told: Array<[boolean, number]> = [];
   const at = Date.now();
-  const m = realManager(async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, { ...process.env, HOME: home, SHELL: "/bin/zsh" });
-  const t = await m.open(projectId, sessionId, "owner", home, { operationId: `40000000-0000-4000-8000-00000000070${n}`, cols: 100, rows: 30 });
+  const m = realManager(async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, { ...process.env, HOME: home, SHELL: shell });
+  const t = await m.open(projectId, sessionId, "owner", home, { operationId: `40000000-0000-4000-8000-0000000007${String(n).padStart(2, "0")}`, cols: 100, rows: 30 });
   const got = collect();
   const link = m.attach(projectId, t.id, got.a);
   return { told, at, link, out: () => got.got.out, done: async () => { await m.stopAll(); await rm(home, { recursive: true, force: true }); } };
 }
+/** bash everywhere; zsh where there is one. */
+const calmShells = ["/bin/bash", ...(existsSync("/bin/zsh") ? ["/bin/zsh"] : [])];
 
-test("not done before the first prompt: a line typed while slow settings load stays at work until it finishes", { skip: skip || (!existsSync("/bin/zsh") && "zsh") }, async () => {
-  // Settings that take about two seconds, in the shell itself (builtins only: no other process to see).
-  const s = await calmShell("i=0; while (( i < 9000000 )); do (( i++ )); done\n", 1);
-  try {
-    s.link.input(Buffer.from("sleep 3; echo typed-ahead-$((40+2))\r"));     // typed before the first prompt
-    assert.ok(await until(() => s.out().includes("typed-ahead-42"), 15000), s.out().slice(-300));
-    const finished = Date.now() - s.at;
-    await until(() => s.told.length === 2, 8000);
-    assert.equal(s.told.length, 2, JSON.stringify(s.told));
-    assert.ok(s.told[1]![1] >= finished - 200, `done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
-  } finally { await s.done(); }
+test("not done before the first prompt: a line typed while slow settings load stays at work until it finishes (bash, zsh)", { skip }, async () => {
+  for (const [i, shell] of calmShells.entries()) {
+    // Settings that take two to three seconds, in the shell itself (builtins only: no other process to see).
+    const s = await calmShell(shell, "end=$((SECONDS+3)); while [ $SECONDS -lt $end ]; do :; done\n", 10 + i);
+    try {
+      s.link.input(Buffer.from("sleep 3; echo typed-ahead-$((40+2))\r"));     // typed before the first prompt
+      assert.ok(await until(() => s.out().includes("typed-ahead-42"), 15000), `${shell}: ${s.out().slice(-300)}`);
+      const finished = Date.now() - s.at;
+      await until(() => s.told.length === 2, 8000);
+      assert.equal(s.told.length, 2, `${shell}: ${JSON.stringify(s.told)}`);
+      assert.ok(s.told[1]![1] >= finished - 200, `${shell}: done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
+    } finally { await s.done(); }
+  }
 });
 
-test("not done while $(…) runs: x=$(sleep 3) stays at work until it finishes", { skip: skip || (!existsSync("/bin/zsh") && "zsh") }, async () => {
-  const s = await calmShell("\n", 2);
-  try {
-    await new Promise(r => setTimeout(r, 1500));     // at the prompt
-    s.link.input(Buffer.from("x=$(sleep 3); echo sub-$((40+2))\r"));
-    assert.ok(await until(() => s.out().includes("sub-42"), 10000));
-    const finished = Date.now() - s.at;
-    await until(() => s.told.length === 2, 8000);
-    assert.equal(s.told.length, 2, JSON.stringify(s.told));
-    assert.ok(s.told[1]![1] >= finished - 200, `done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
-  } finally { await s.done(); }
+test("not done while $(…) runs: x=$(sleep 3) stays at work until it finishes (bash, zsh)", { skip }, async () => {
+  for (const [i, shell] of calmShells.entries()) {
+    const s = await calmShell(shell, "\n", 20 + i);
+    try {
+      await new Promise(r => setTimeout(r, 1500));     // at the prompt
+      s.link.input(Buffer.from("x=$(sleep 3); echo sub-$((40+2))\r"));
+      assert.ok(await until(() => s.out().includes("sub-42"), 10000), `${shell}: ${s.out().slice(-300)}`);
+      const finished = Date.now() - s.at;
+      await until(() => s.told.length === 2, 8000);
+      assert.equal(s.told.length, 2, `${shell}: ${JSON.stringify(s.told)}`);
+      assert.ok(s.told[1]![1] >= finished - 200, `${shell}: done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
+    } finally { await s.done(); }
+  }
 });
-
 
 test("the same under dash (Linux's /bin/sh): a shell killed with kill -9 leaves no \"Killed\" on the page", { skip: skip || (!existsSync("/bin/dash") && "no dash") }, async () => {
   const { execFileSync } = await import("node:child_process");
   const { shellLaunch } = await import("../src/terminal/pty.ts");
   const pty = loadPty() as { spawn(file: string, args: string[], options: object): { pid: number; onData(l: (d: string) => void): void; kill(s: string): void } };
   for (const command of [null, "sleep 30"]) {
-    const launch = shellLaunch("/bin/zsh", command, "n0nce");
+    const launch = shellLaunch("/bin/bash", command, "n0nce");     // bash: every machine has it (the CI one has no zsh)
     const p = pty.spawn("/bin/dash", launch.args, { cwd: tmpdir(), env: { HOME: tmpdir(), PATH: "/usr/bin:/bin", TERM: "xterm", ...launch.extraEnv } });
     let out = "";
     p.onData(d => { out += d; });

@@ -69,6 +69,8 @@ export class SceneService implements TurnStarts {
   private readonly looks = new Map<string, Look>();
   private readonly listeners = new Set<(event: SceneChanged) => void>();
   private poll: NodeJS.Timeout | null = null;
+  /** Closed: no timer is set again (a look under way when it closed included). */
+  private closed = false;
   constructor(private readonly deps: SceneDeps) {}
 
   // --- what the runtimes and the other parts of the service call ---
@@ -210,9 +212,14 @@ export class SceneService implements TurnStarts {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.deps.shared(projectId, sessionId, cwd);
     this.look(projectId, sessionId, null, null);
     const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId)]);
-    // What the reader has: a change after it is news (also at the first look after this read).
+    // What the reader has: a change after it is news (also at the first look after this read). Somebody else may be looking too: what this
+    // reader found differs from what was last told, so the others are told first.
     const look = this.looks.get(`${projectId}:${sessionId}`);
-    if (look && services) look.services = JSON.stringify(services.map(s => [s.pid, s.port]));
+    if (look && services) {
+      const seen = JSON.stringify(services.map(s => [s.pid, s.port]));
+      if (look.services !== null && look.services !== seen) this.emit(projectId, sessionId, ["processes"]);
+      look.services = seen;
+    }
     return { commands, services: services ?? [], check, asOf: this.deps.now(), unavailable: shared ? "有几个会话共用这个目录，分不清是谁开的" : services === null ? "这台机器上查不到谁在监听端口（没有 lsof）" : null };
   }
 
@@ -444,13 +451,14 @@ export class SceneService implements TurnStarts {
    */
   private servicesSoon(projectId: string, sessionId: string, after: number[]): void {
     const look = this.looks.get(`${projectId}:${sessionId}`);
-    if (!look || Date.now() - look.at > LOOK_MS || !this.listeners.size) return;
+    if (this.closed || !look || Date.now() - look.at > LOOK_MS || !this.listeners.size) return;
     const now = Date.now();
     look.soon = [...look.soon, ...after.map(ms => now + ms)].sort((a, b) => a - b).filter((at, i, all) => i === 0 || at - all[i - 1]! >= 250);
     this.soonNext(look);
   }
   private soonNext(look: Look): void {
     if (look.soonTimer) { clearTimeout(look.soonTimer); look.soonTimer = null; }
+    if (this.closed) { look.soon = []; return; }
     const next = look.soon[0];
     if (next === undefined) return;
     look.soonTimer = setTimeout(() => {
@@ -462,9 +470,10 @@ export class SceneService implements TurnStarts {
     look.soonTimer.unref();
   }
   close(): void {
+    this.closed = true;
     if (this.poll) clearInterval(this.poll); this.poll = null;
     for (const timer of this.again.values()) clearTimeout(timer); this.again.clear();
-    for (const look of this.looks.values()) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); if (look.soonTimer) clearTimeout(look.soonTimer); }
+    for (const look of this.looks.values()) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); if (look.soonTimer) clearTimeout(look.soonTimer); look.soonTimer = null; look.soon = []; }
     this.looks.clear(); this.listeners.clear();
   }
 }
