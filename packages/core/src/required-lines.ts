@@ -43,6 +43,18 @@ export function lineState(body: string, label: string): LineState {
   return seen;
 }
 
+/**
+ * The end of both refusals: lines the caller can copy as they are, in Chinese and English because group assistants work in English.
+ * The label stays the Chinese one only — the workbench and the Leader skills look for exactly it, and English writers choose free
+ * headings (“After delivery:”) that a list of aliases would not catch.
+ */
+const howToWrite = (label: string, template: string, english: string) => `
+确实没有时，在正文里原样加这一行就能通过：
+${label}：无
+有内容时照这样写（尖括号里的换成实际的事）：
+${label}：${template}
+${english} Keep the Chinese label exactly (an English heading is not read); replace the <…> parts with real content; the text after the colon may be English.`;
+
 const why = (state: LineState) => state === "missing" ? "没有这一行" : state === "empty" ? "这一行是空的" : "这一行写的是“待定”";
 
 /** A new Task or a schedule template body: refuses a missing, empty or 待定 “关闭后下一步”. */
@@ -50,7 +62,8 @@ export function assertAfterCloseLine(body: string, what: "Task 正文" | "日程
   const state = lineState(body, AFTER_CLOSE_LABEL);
   if (state === "ok") return;
   throw new DomainError(AFTER_CLOSE_LINE_CODE,
-    `${what}要写“${AFTER_CLOSE_LABEL}”一行（DEC-052，写法见 writing.md）：${why(state)}。写这个任务关闭后由谁、做什么；确实没有就写“无”，不能空着或写“待定”。`);
+    `${what}要写“${AFTER_CLOSE_LABEL}”一行（DEC-052，写法见 writing.md）：${why(state)}。写这个任务关闭后由谁、做什么；确实没有就写“无”，不能空着或写“待定”。${howToWrite(AFTER_CLOSE_LABEL, "<谁>在<什么时候>做<什么>",
+      "Add one of these lines to the body.")}`);
 }
 
 /**
@@ -65,7 +78,8 @@ export async function assertReportNextTimeLine(reader: Reader, contentHash: stri
   const state = lineState(report.body, NEXT_TIME_LABEL);
   if (state === "ok") return;
   throw new DomainError(REPORT_LINE_CODE,
-    `交付报告（Document ${report.documentId} 修订 ${report.revisionId}）要写“${NEXT_TIME_LABEL}”一行（results.md）：${why(state)}。补上后保存新修订，再用新修订的 contentHash 交付；确实没有就写“无”，不能空着或写“待定”。`);
+    `交付报告（Document ${report.documentId} 修订 ${report.revisionId}）要写“${NEXT_TIME_LABEL}”一行（results.md）：${why(state)}。补上后保存新修订，再用新修订的 contentHash 交付；确实没有就写“无”，不能空着或写“待定”。${howToWrite(NEXT_TIME_LABEL, "<遇到什么情况>时先<做什么>",
+      "Edit the report Document to add one of these lines, save a new revision, and deliver again with that revision's contentHash.")}`);
 }
 
 /** The commands this guard looks at, checked before they run. Anything else passes. */
