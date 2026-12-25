@@ -6,7 +6,7 @@ import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
-import { refused, useIO } from "./io";
+import { refused, useIO, type Read } from "./io";
 import { offersPr, prButton, useAskedForPr } from "./asked";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
@@ -46,17 +46,16 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
   return all;
 }
 
-export function Changes({ props, focus }: { props: SceneProps; focus: string | null }) {
-  // Asked for from the files: among what is not committed it is sure to be.
-  const [range, setRange] = useState<SceneRange>(focus ? "uncommitted" : "turn");
-  const fresh = useSteadyRead("scene.changes", { range });
+export function Changes({ props, range, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; choose(range: SceneRange): void; read: Read<SceneChanges>; focus: string | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
-  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
   const data = saying ? pick.on : fresh.data;
-  // The same work tree read again is nothing new.
-  const newer = saying && !!fresh.data && (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree);
+  // The span of what is on screen: it may have moved on by itself under a pick.
+  const showing = saying ? pick.of : range;
+  // The same work tree read again is nothing new; another span of it is, as after a commit.
+  const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
   const list = useMemo(() => rows(data?.files ?? [], lines, shut, saying ? pick.range : null), [data, lines, shut, saying, pick]);
@@ -72,8 +71,8 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
     if (!file || !data) return;
     const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
     if (!chosen.length) return;
-    const pointed = pointedFromDiff(picked.group, chosen, range);
-    setPick({ range: picked, on: data, pointed, focus: byNumber });
+    const pointed = pointedFromDiff(picked.group, chosen, showing);
+    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);
@@ -114,15 +113,15 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
       <div className="flex h-11 flex-none items-center gap-3 border-b border-border px-3.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" aria-label={`看哪些改动：${rangeNames[range]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
-              {rangeNames[range]}<ChevronDown size={13} aria-hidden="true" />
+            <button type="button" aria-label={`看哪些改动：${rangeNames[showing]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
+              {rangeNames[showing]}<ChevronDown size={13} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { setRange(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
-                {key === range && <Check size={13} aria-label="已选" />}
+                {key === showing && <Check size={13} aria-label="已选" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
