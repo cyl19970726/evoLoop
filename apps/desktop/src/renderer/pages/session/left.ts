@@ -4,8 +4,9 @@ import type { Pointed } from "../../../shared/pointed";
 import { ask, useSpace } from "../../data/hooks";
 import type { SceneTab } from "./slot";
 
-export interface Left { open: boolean; wide: boolean; tab: SceneTab; pointed: Pointed | null }
-const unused: Left = { open: true, wide: false, tab: "changes", pointed: null };
+/** A tab not chosen yet is null: what it opens on then depends on the session. */
+export interface Left { open: boolean; wide: boolean; tab: SceneTab | null; pointed: Pointed | null }
+const unused: Left = { open: true, wide: false, tab: null, pointed: null };
 const tabs: readonly SceneTab[] = ["preview", "changes", "terminal", "files", "pr"];
 const window_ = new Map<string, Left>();
 
@@ -14,7 +15,7 @@ function reread(text: string | null): Left {
   try {
     const kept = JSON.parse(text ?? "") as Partial<Left>;
     const pointed = kept.pointed && typeof kept.pointed.label === "string" && Array.isArray(kept.pointed.where) && typeof kept.pointed.quote === "string" ? kept.pointed : null;
-    return { open: kept.open !== false, wide: kept.wide === true, tab: kept.tab && tabs.includes(kept.tab) ? kept.tab : unused.tab, pointed };
+    return { open: kept.open !== false, wide: kept.wide === true, tab: kept.tab && tabs.includes(kept.tab) ? kept.tab : null, pointed };
   } catch { return unused; }
 }
 

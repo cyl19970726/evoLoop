@@ -2,6 +2,7 @@
 // desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
@@ -508,5 +509,27 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await dialog.getByRole("button", { name: "结束会话" }).click();
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal((await sent("own.end"))[0].end.how, "plain");
+  });
+
+  await t.test("one that only looks says so at its head and opens on the code, not on an empty list of changes", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "只看的", { mode: "look", branch: null })]) },
+      sceneReads: { tree: { items: [{ name: "说明.md", kind: "file", change: null }], truncated: false } } });
+    await enter(page, "只看的");
+    await page.getByText("只读代码").waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("treeitem", { name: /说明\.md/ }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what the button said for the person is one line that says so; the words are there for whoever opens it", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", ownSessionPullRequestText)], [turn()]), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
+    await enter(page, "核对口径");
+    const line = page.getByText("你让它开 PR");
+    await line.waitFor({ timeout: 5_000 });
+    const full = page.getByText(/请把这个工作目录里的改动提交/);
+    assert.equal(await full.isVisible(), false);
+    assert.equal(await page.getByText("只读代码").count(), 0);
+    await stood(page);
+    await line.click();
+    await full.waitFor({ timeout: 5_000 });
   });
 });

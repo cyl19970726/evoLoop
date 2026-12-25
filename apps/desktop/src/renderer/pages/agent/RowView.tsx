@@ -2,6 +2,7 @@
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
 import { useEffect, useState, type ReactNode, useMemo } from "react";
+import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
@@ -61,14 +62,14 @@ const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 /** How the queue's words to have a Task done begin (`session-line/dispatch-text`): ids and command names follow, which are for the agent. */
 const dispatch = /^Session 队伍(?:轮到任务|排到了：[^\n「]*?执行)「([^\n]*?)」（/;
 
-/** One line that says which Task; the words themselves are there for whoever opens it. */
-function Dispatched({ task, at, body }: { task: string; at: string | null; body: string }) {
+/** Words made by the system or by a button: one line that says what they were, and they are there for whoever opens it. */
+function Sent({ line, at, body }: { line: string; at: string | null; body: string }) {
   const zone = useZone();
   return (
     <details className="group/sent py-1">
       <summary className="flex min-h-7 w-fit max-w-full cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
         <CornerDownRight size={13} aria-hidden="true" className="flex-none" />
-        <span className="min-w-0 truncate">派了任务：{task}</span>
+        <span className="min-w-0 truncate">{line}</span>
         {at && <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>}
         <ChevronRight size={12} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
       </summary>
@@ -88,7 +89,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   const task = !mine && dispatch.exec(entry.body)?.[1];
-  if (task) return <Dispatched task={task} at={entry.occurredAt} body={entry.body} />;
+  if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
@@ -99,19 +100,21 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
       {media}
     </section>
   );
+  const below = <>
+    {media}
+    {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
+    {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
+      <span>{halting ? "停好就送" : `排队中${waiting ? `：${waiting}` : ""}`}</span>
+      {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
+    </p>}
+    {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
+    {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
+    {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
+  </>;
+  // Said by the button, not typed: one line that says so, with what became of it under it.
+  if (entry.body === ownSessionPullRequestText) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
-    <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})}
-      below={<>
-        {media}
-        {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
-        {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-          <span>{halting ? "停好就送" : `排队中${waiting ? `：${waiting}` : ""}`}</span>
-          {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
-        </p>}
-        {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
-        {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
-        {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
-      </>}>
+    <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})} below={below}>
       <Said text={entry.body} />
     </Bubble>
   );

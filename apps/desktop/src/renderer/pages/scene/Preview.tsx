@@ -40,7 +40,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [which, openWhich] = useFloating();
   const [elsewhere, setElsewhere] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
-  const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
+  const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), aside = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
   const now = useRef({ port: shownPort, width, picking: false, preview });
   Object.assign(now.current, { port: shownPort, width, preview });
@@ -178,7 +178,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     preview?.go(to);
   };
   // Beside the frame when there is room for the box, otherwise over the picture under what was picked.
-  const beside = !!pane.current && !!frame.current && pane.current.clientWidth - (frame.current.offsetLeft + frame.current.offsetWidth) >= 308;
+  const beside = (aside.current?.clientWidth ?? 0) >= 248;
 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
@@ -233,8 +233,9 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>再试一次</Button>}
         </div>
       )}
-      <div ref={pane} className="relative flex min-h-0 flex-1 justify-center p-3">
-        {shownPort === null ? <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? (processes.data ? "它还没开能看的服务。" : "正在读…")}</p> : (
+      <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
+        {shownPort === null ? <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? (processes.data ? "它还没开能看的服务。" : "正在读…")}</p> : (<>
+          <div aria-hidden="true" className="min-w-0 flex-1" />
           <div ref={frame} aria-label="预览画面" role="region" className="relative h-full max-w-full border border-border" style={{ width: width === null ? "100%" : width + 2 }}>
             {still && (
               <div className={`absolute inset-0 overflow-hidden ${picking && !picked ? "cursor-crosshair" : ""}`}
@@ -252,10 +253,17 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
               </div>
             )}
           </div>
-        )}
-        {saying && picked && (
-          <div className="absolute z-10" style={beside ? { left: (frame.current?.offsetLeft ?? 0) + (frame.current?.offsetWidth ?? 0) + 12, top: Math.min(Math.max(12, picked.element.rect.y * scale - 20), Math.max(12, (pane.current?.clientHeight ?? 0) - 140)) }
-            : { right: 16, top: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? 16 : undefined, bottom: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? undefined : 16 }}>
+          {/* Room for the box: the picture moves left of centre before the box would have to lie over it. */}
+          <div ref={aside} className="relative flex-1" style={{ minWidth: width === null ? 0 : `min(260px, max(0px, 100% - ${width + 2}px))` }}>
+            {saying && picked && beside && (
+              <div className="absolute left-3 right-0 z-10" style={{ top: Math.min(Math.max(0, picked.element.rect.y * scale - 20), Math.max(0, (aside.current?.clientHeight ?? 0) - 130)) }}>
+                <SayBox props={props} focus style={{ width: "min(292px, 100%)" }} />
+              </div>
+            )}
+          </div>
+        </>)}
+        {saying && picked && !beside && (
+          <div className="absolute z-10" style={{ right: 16, top: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? 16 : undefined, bottom: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? undefined : 16 }}>
             <SayBox props={props} focus />
           </div>
         )}
