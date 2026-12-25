@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observationOf } from "../src/renderer/pages/task/judge";
-import { ownWords, phaseOf, placesOf, saidOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
+import { ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const items = [{ how: "打开一张单子", expect: "说明在步骤上面" }, { how: "看默认说明", expect: "一看就懂" }, { how: "换一张单子", expect: "说明跟着换" }];
@@ -117,10 +117,12 @@ test("when writing ended is when the work first got under way, not when the word
   assert.equal(stepsOf(detail, "me", name, null, null, [{ state: "todo", createdAt: at(1) }])[0]!.since, null);
 });
 
-test("a press with nothing written records that it was pressed, and nothing about what was seen", () => {
-  assert.equal(saidOf("good", "  "), "没写字，按了‘好用’");
-  assert.equal(saidOf("bad", ""), "没写字，按了‘不好用’");
-  assert.equal(saidOf("bad", " 点了没反应 \n"), "点了没反应");
+test("with nothing written: that it served is recorded as pressed; what did not has to be said", () => {
+  assert.deepEqual(recordOf("good", "  ", true), { words: "没写字，按了‘好用’" });
+  assert.deepEqual(recordOf("bad", "", true), { missing: "写一句哪里不对，再按" });
+  // Only a person may leave it unsaid: the service asks an agent what it saw.
+  assert.deepEqual(recordOf("good", "", false), { missing: "写一句你看到了什么，再按" });
+  assert.deepEqual(recordOf("bad", " 点了没反应 \n", true), { words: "点了没反应" });
   // Words that did not get through go back into the box; those the press stood in for do not.
-  assert.deepEqual([ownWords(saidOf("good", "")), ownWords(saidOf("bad", "")), ownWords("点了没反应")], ["", "", "点了没反应"]);
+  assert.deepEqual([ownWords("没写字，按了‘好用’"), ownWords("点了没反应")], ["", "点了没反应"]);
 });

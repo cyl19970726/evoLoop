@@ -1,6 +1,6 @@
 /** 做完了: did real use go well. Whoever was agreed to use it says what they saw here. */
 import { Check, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -14,9 +14,9 @@ import { checking, notReceived, readingBack, useKept, useStanding, useTaken } fr
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { useOnScreen } from "./Typed";
-import { ownWords, saidOf, tryWords } from "./model";
+import { ownWords, recordOf, tryWords } from "./model";
 
-export function Use({ situation, taskId, deliveryId, records, mine, asked, plan, due, zone, online, current, name, day, onUse, onAskWhy }: {
+export function Use({ situation, taskId, deliveryId, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
   situation: Situation;
   taskId: string;
   deliveryId: string;
@@ -25,10 +25,10 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   mine: readonly string[]; current: Current;
   /** The person here is to use it and has not said it went well. */
   asked: boolean; plan: { dueAt?: string; where?: string }; /** The service says the day agreed for it has come. */ due: boolean; zone: Zone; online: boolean;
+  /** Signed in as a person: what served may then be recorded with nothing written. */
+  human: boolean;
   name: (id: string) => string; day: (at: string) => string;
   onUse: (result: "good" | "bad", seen: string, operationId: string) => Promise<Reply<CommandOutcome>>;
-  /** "Not good" was recorded with nothing said of why: it is asked, without holding the record back. */
-  onAskWhy: () => void;
 }) {
   const out = `task-out:${taskId}:${deliveryId}:use`;
   const [kept, keep] = useKept(out);
@@ -40,16 +40,16 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "use");
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`), [said, setSaid] = useState(false);
   const settles = useSettles();
-  const seen = kept ? ownWords(kept.said[1]!) : typed, locked = busy || kept !== null || taken !== null;
+  // 不好用 is not recorded at once: what was wrong is asked first. And what a press still lacks is said under the box.
+  const [wrong, setWrong] = useState(false), [missing, setMissing] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const seen = kept ? ownWords(kept.said[1]!) : typed, no = wrong || kept?.said[0] === "bad", locked = busy || kept !== null || taken !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
     if (standing.state !== "applied") writeDraft(spaceId, at, seen);
     else if (kept) take(kept);
     keep(null);
-    if (standing.state === "applied") {
-      setSaid(true);
-      if (kept?.said[0] === "bad" && !seen) onAskWhy();
-    }
+    if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const tell = async (result: "good" | "bad", words: string) => {
@@ -62,10 +62,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
       if (!(answer.ok && answer.value.status === "applied")) writeDraft(spaceId, at, ownWords(words));
       else take({ operationId, said: [result, words, JSON.stringify(mine)] });
       keep(null);
-      if (answer.ok && answer.value.status === "applied") {
-        setSaid(true);
-        if (result === "bad" && !ownWords(words)) onAskWhy();
-      }
+      if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
     });
     setBusy(false);
@@ -73,7 +70,15 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
   const hold = useWhenCurrent<["good" | "bad", string]>(current, situation, args => void tell(...args));
   const press = (result: "good" | "bad") => {
     if (locked || !online) return;
-    hold.press([result, saidOf(result, typed)]);
+    setWrong(result === "bad");
+    const record = recordOf(result, typed, human);
+    setMissing("missing" in record ? record.missing : null);
+    if ("missing" in record) box.current?.focus();
+    else hold.press([result, record.words]);
+  };
+  const askWrong = () => {
+    if (locked || !online) return;
+    setWrong(true); setMissing(null); box.current?.focus();
   };
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);
@@ -99,11 +104,15 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
       {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
           <h2 className="text-heading">{tryWords(plan, { forYou: due }, zone)}</h2>
-          <textarea aria-label="用的时候看到了什么" value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setTrouble(null); setTyped(event.target.value); }} placeholder="看到了什么"
-            className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          {no && <p className="font-semibold">哪里不对？</p>}
+          <textarea ref={box} aria-label={no ? "哪里不对" : "用的时候看到了什么"} aria-invalid={!!missing} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding}
+            onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={no ? "" : "看到了什么"}
+            className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          {missing && <p role="alert" className="text-label text-warning">{missing}</p>}
           <span className="flex gap-2">
-            <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
-            <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
+            <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("good")} className={`${action} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button>
+            <button type="button" aria-pressed={no} disabled={locked || !online || current === "old" || hold.holding} onClick={askWrong} className={`${action} border ${no ? "border-destructive bg-selected" : "border-line-strong hover:bg-selected"}`}>不好用</button>
+            {no && <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={() => press("bad")} className={`${action} ml-auto bg-brand text-on-brand`}>让它接着改</button>}
           </span>
           {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
           {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能点</p>}

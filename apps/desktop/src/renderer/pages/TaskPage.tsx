@@ -126,7 +126,6 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   // ---- Who can be told something ---------------------------------------------------------------------------------------------------------------
   const tellMember = (member: TeamMember | undefined): Tell | null => member?.chat && mayMessage ? { to: member.name, target: member.chat } : null;
   const byRole = (pattern: RegExp) => members.find(member => pattern.test(member.name));
-  const leader = byRole(/统筹|leader/i);
 
   // The Session the Task was given to, as a row of the team when a resident agent holds it.
   const sessionId = assignment && assignment.state !== "released" && assignment.target.kind === "owned" ? assignment.target.sessionId : null;
@@ -203,8 +202,6 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
       : standing.waitingOn && !steps.some(step => step.state === "now") ? `等${standing.waitingOn}` : null;
 
   const [chosen, setChosen] = useState<string | null>(null);
-  // "Not good" was recorded with no word of why. It stays asked while this page is open, though the Task has gone back to being done.
-  const [askWhy, setAskWhy] = useState(false);
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
   const [leftTab, setLeftTab] = useState("story");
 
@@ -257,8 +254,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
               <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
-                asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} online={online} current={current} name={name} day={day} onUse={liveUse}
-                onAskWhy={() => { setAskWhy(true); if (worker) setChosen("chat"); }} />
+                asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
@@ -274,16 +270,10 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <Asks asks={asks} memberOf={sessionId => members.find(member => member.sessionIds.includes(sessionId))}
               onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} />
           </div>
-          {askWhy && (
-            <div role="status" className="flex flex-none items-center gap-3 border-b border-destructive px-5 py-3">
-              <p className="text-heading">哪里不对？</p>
-              {!worker && leader && <button type="button" onClick={() => onOpenAgent(leader.id)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">去告诉{leader.name}</button>}
-            </div>
-          )}
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
-              writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(leader)} />
+              writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>

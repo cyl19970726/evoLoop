@@ -148,11 +148,20 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
 
 /** `name`: how to call an identity or a role. `waiting`: what has to happen before it can be tried, or null. */
-/** What is recorded of a use when the person presses and writes nothing: that they pressed. Nothing is made up about what they saw. */
-const silent = { good: "没写字，按了‘好用’", bad: "没写字，按了‘不好用’" } as const;
-export const saidOf = (result: "good" | "bad", typed: string): string => typed.trim() || silent[result];
+/**
+ * What a press on 好用 or 不好用 records, or what is still to be written. A person who says it served need say no more: the record says they
+ * pressed, and nothing is made up about what they saw. What did not serve has to be said, for whoever is to change it; and an agent says what
+ * it saw, as the service asks of it.
+ */
+const pressedGood = "没写字，按了‘好用’";
+export function recordOf(result: "good" | "bad", typed: string, human: boolean): { words: string } | { missing: string } {
+  const words = typed.trim();
+  if (words) return { words };
+  if (result === "bad") return { missing: "写一句哪里不对，再按" };
+  return human ? { words: pressedGood } : { missing: "写一句你看到了什么，再按" };
+}
 /** Of words on their way or come back: those the person wrote. What stood in for them never goes into their box. */
-export const ownWords = (words: string): string => words === silent.good || words === silent.bad ? "" : words;
+export const ownWords = (words: string): string => words === pressedGood ? "" : words;
 
 /** Real use the person agreed to: until the service says its day has come they are told the day and the place, not that it waits for them. */
 export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pick<GoalMapTask, "forYou"> | null, zone?: Zone): string {
