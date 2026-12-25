@@ -20,7 +20,7 @@ import type {
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { failedDeliveryNext } from "@evoloop/contracts/acceptance-convention";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
-import type { Transaction } from "@evoloop/contracts/ports";
+import type { RunDeliveryFacts, Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
@@ -110,14 +110,17 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
  * first record, sent back or not) cannot be recorded again this way; a new attempt goes through a new Run.
  */
 async function recipientRecordsUnsubmittedRun(tx: Transaction, run: RuntimeRunRecord, actorId: string,
-  personalSubmitter: string | undefined): Promise<boolean> {
-  if (run.state !== "completed" || run.stopRequestedAt || (personalSubmitter !== undefined && personalSubmitter !== actorId)) return false;
+  personalSubmitter: string | undefined): Promise<RunDeliveryFacts | null> {
+  if (run.state !== "completed" || run.stopRequestedAt || (personalSubmitter !== undefined && personalSubmitter !== actorId)) return null;
+  // An evaluation attempt is judged by what it sealed while it ran; a record declared afterwards would be judged as if it were that.
+  if (run.evaluationBinding)
+    throw new DomainError("DELIVERY_EVALUATION_RUN_UNSIGNED", `Run ${run.id} 是评价尝试的 Run，它的交付只认 Run 里的签名提交，不能在 Run 之后补记。`);
   const facts = await tx.getRunDeliveryFacts?.(run.id);
-  if (!facts || facts.managed || facts.submissionState !== null || facts.fixedRecipient !== actorId) return false;
+  if (!facts || facts.managed || facts.submissionState !== null || facts.fixedRecipient !== actorId) return null;
   if (facts.deliveryId)
     throw new DomainError("DELIVERY_RUN_ALREADY_RECORDED", `Run ${run.id} 已经有交付 ${facts.deliveryId}。原承担者在 Run 之后补记，` +
       "每个 Run 只能一次；要再交，按返工开新的 Run，在那个 Run 里用 ordinary.submit 签名提交。");
-  return true;
+  return facts;
 }
 /** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
 function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
@@ -532,7 +535,7 @@ export async function applyWorkflow({
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
       let recordedByRecipient = false;
-      let sourceRunUpdatedAt: string | null = null;
+      let sourceRunEndedAt: string | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
         if (run.projectId !== c.projectId || run.taskId !== task.id)
@@ -551,11 +554,14 @@ export async function applyWorkflow({
             technicalEvidence:c.technicalEvidence,reason:c.reason}) ?? null;
         // A completed Run whose recipient never saved a signed submission (ordinary.submit closes when the Run ends): only that
         // fixed recipient, in person, may record it. Anyone else, and any Run with a submission of its own, still needs the seal.
-        if (proposal?.acceptanceMode && !submittedByActorId &&
-            await recipientRecordsUnsubmittedRun(tx, run, actorId, personalSubmitter)) {
+        const late = proposal?.acceptanceMode && !submittedByActorId
+          ? await recipientRecordsUnsubmittedRun(tx, run, actorId, personalSubmitter) : null;
+        if (late) {
           submittedByActorId = actorId;
           recordedByRecipient = true;
-          sourceRunUpdatedAt = run.updatedAt;
+          // When the Run ended: the server time of its last terminal run.status event, written when its Turn settled. Not
+          // updatedAt, which a reviewer's reconciliation moves; only a Run without such an event (older records) falls back to it.
+          sourceRunEndedAt = late.endedAt ?? run.updatedAt;
         }
         if (proposal?.acceptanceMode && !submittedByActorId)
           throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter, " +
@@ -580,11 +586,11 @@ export async function applyWorkflow({
             throw new DomainError('ARTIFACT_DOCUMENT_NOT_FOUND','Read the exact Document revision in this project before Delivery');
           if (original.contentHash.toLowerCase() !== c.contentHash.toLowerCase())
             throw new DomainError('ARTIFACT_HASH_MISMATCH','contentHash must equal the saved Document revision SHA-256');
-          // The one cheap tie to the Run's output a later record has: the Document revision existed when the Run was last
-          // changed (its end, or later if it was updated after). A revision written after that is not this Run's result.
-          if (recordedByRecipient && sourceRunUpdatedAt && Date.parse(original.createdAt) > Date.parse(sourceRunUpdatedAt))
+          // The one cheap tie to the Run's output a later record has: the Document revision existed when the Run ended.
+          // A revision written after that is not this Run's result. (Repository commits and outside addresses get no such check.)
+          if (recordedByRecipient && sourceRunEndedAt && Date.parse(original.createdAt) > Date.parse(sourceRunEndedAt))
             throw new DomainError('DELIVERY_ARTIFACT_AFTER_RUN', `Document 修订 ${artifact.revisionId} 写于 ${original.createdAt}，` +
-              `晚于 Run ${c.runId} 结束（${sourceRunUpdatedAt}）。Run 之后补记只能交这个 Run 结束前已有的修订；新写的产物要按返工开新的 Run 交。`);
+              `晚于 Run ${c.runId} 结束（${sourceRunEndedAt}）。Run 之后补记只能交这个 Run 结束前已有的修订；新写的产物要按返工开新的 Run 交。`);
         }
       }
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "in_progress", c.reason);

@@ -275,6 +275,8 @@ export interface RunDeliveryFacts {
   managed: boolean;
   /** A Delivery that already names this Run (any Task revision); null: none. */
   deliveryId: string | null;
+  /** Server time of the Run's last terminal `run.status` event (its Turn settled); null: no such event recorded. */
+  endedAt: string | null;
 }
 export class DomainError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) {

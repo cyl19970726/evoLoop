@@ -16,7 +16,7 @@ import type { Pool, PoolClient } from "pg";
 import { acceptanceConditions, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, mayRespondAsHuman,
   type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import { type AcceptanceArrangeInput, type AcceptanceCapacityView, type AcceptanceReleaseInput } from "@evoloop/contracts/acceptance-relay";
+import { lateRecordAcceptanceNote, type AcceptanceArrangeInput, type AcceptanceCapacityView, type AcceptanceReleaseInput } from "@evoloop/contracts/acceptance-relay";
 import type { WorkflowService } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 export interface AcceptanceRelayRecord {
@@ -687,7 +687,8 @@ export class AcceptanceRelayService {
     const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
       messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
       context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
-      content:messageContent(item)+await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.roleId)
+      content:messageContent(item)+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+
+        await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.roleId)
         .then(value=>value?`\n这一类事的方法：${value.guidance}`:"",()=>"")};
     let operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     if (!operation) {
@@ -734,6 +735,12 @@ export class AcceptanceRelayService {
     await this.setState(item,"linked",null);
   }
 
+  /** Whether the relay's Delivery was recorded by its Run's recipient after the Run (213; false before that migration). */
+  private async recordedAfterRun(item: AcceptanceRelayRecord): Promise<boolean> {
+    const r = await this.deps.pool.query(`SELECT COALESCE((to_jsonb(d)->>'recorded_after_run')::boolean,false) AS late
+      FROM delivery d WHERE d.project_id=$1 AND d.delivery_id=$2`, [item.projectId,item.deliveryId]);
+    return r.rows[0]?.late === true;
+  }
   private async current(item: AcceptanceRelayRecord): Promise<boolean> {
     const r = await this.deps.pool.query(`SELECT t.state,t.current_revision_id,d.delivery_id,s.native_thread_id,s.role_id,s.state AS session_state
       FROM task t LEFT JOIN LATERAL (SELECT delivery_id FROM delivery WHERE project_id=t.project_id AND task_id=t.task_id

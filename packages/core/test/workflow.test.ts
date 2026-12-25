@@ -568,7 +568,7 @@ test("a completed Run with no signed submission is recorded by its fixed recipie
     artifactRef: "repo/result", artifactRevision: "r1", contentHash: "a".repeat(64),
     technicalResult: "passed", technicalEvidence: "Checks of the completed Run", reason: "Record the missing Delivery" });
   const code = (result: Awaited<ReturnType<typeof record>>) => result.status === "rejected" ? result.code : result.status;
-  const facts = { fixedRecipient: "recipient", submissionState: null, managed: false, deliveryId: null };
+  const facts = { fixedRecipient: "recipient", submissionState: null, managed: false, deliveryId: null, endedAt: null };
   // No facts port: nothing is loosened.
   assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED");
   f.uow.runDeliveryFacts = facts;
@@ -580,6 +580,11 @@ test("a completed Run with no signed submission is recorded by its fixed recipie
   f.uow.runDeliveryFacts = facts;
   f.uow.runtimeRun = { ...run, stopRequestedAt: "2026-12-22T00:00:00.000Z" };
   assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", "a stopped Run takes no Delivery this way");
+  f.uow.runtimeRun = { ...run, evaluationBinding: { evaluationId: "e", revisionId: "r", caseId: "c", conditionId: "k",
+    sourceTaskRevisionId: run.taskRevisionId, actualTaskRevisionId: run.taskRevisionId, attemptId: "a" } };
+  const evaluation = await record(recipient);
+  assert.equal(code(evaluation), "DELIVERY_EVALUATION_RUN_UNSIGNED", "an evaluation attempt's Run is not recorded afterwards");
+  assert.match(evaluation.status === "rejected" ? evaluation.message : "", /评价尝试/);
   f.uow.runtimeRun = run;
   f.uow.runDeliveryFacts = { ...facts, deliveryId: "00000000-0000-4000-8000-000000009005" };
   const again = await record(recipient);

@@ -71,7 +71,7 @@ export async function submitOrdinaryRun(
     // The recipient is named only to that recipient; anyone else is told the way without the name.
     const named = managed || fixedRecipient === null || fixedRecipient === principal.actorId;
     throw new DomainError(RUN_COMPLETED_UNDELIVERED, `ordinary.submit 只在 Run 进行中保存。${
-      undeliveredRunGuidance(run, named ? { fixedRecipient, submissionState: null, managed, deliveryId: null } : null)}`);
+      undeliveredRunGuidance(run, named ? { fixedRecipient, submissionState: null, managed, deliveryId: null, endedAt: null } : null)}`);
   }
   if (!(["requested", "dispatching", "running"] as string[]).includes(run.state))
     throw new DomainError("RUN_NOT_ACTIVE", "First submission must be saved before terminal or unknown Run state");

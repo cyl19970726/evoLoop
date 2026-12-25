@@ -439,8 +439,11 @@ export class PgReader implements Reader {
       WHERE project_id=$1 AND data->>'runId'=$2::text LIMIT 1`,[this.projectId,runId]);
     const delivered=await this.client.query(`SELECT delivery_id FROM delivery WHERE project_id=$1 AND run_id=$2
       ORDER BY created_at,delivery_id LIMIT 1`,[this.projectId,runId]);
+    const ended=await this.client.query(`SELECT created_at FROM runtime_record_event WHERE project_id=$1 AND run_id=$2
+      AND kind='run.status' AND detail ~ '^(completed|failed|interrupted)(;|:|$)' ORDER BY sequence DESC LIMIT 1`,[this.projectId,runId]);
     return {fixedRecipient,submissionState:ordinary?.state??worker?.rows[0]?.state??null,
-      managed:await store.hasManagedDispatch(runId),deliveryId:delivered.rows[0]?.delivery_id??null};
+      managed:await store.hasManagedDispatch(runId),deliveryId:delivered.rows[0]?.delivery_id??null,
+      endedAt:ended.rows[0]?iso(ended.rows[0].created_at):null};
   }
   async listTaskJudgements(taskId:string):Promise<TaskJudgement[]> {const r=await this.client.query("SELECT j.* FROM task_judgement j JOIN task_revision r ON r.project_id=j.project_id AND r.task_id=j.task_id AND r.revision_id=j.task_revision_id WHERE j.project_id=$1 AND j.task_id=$2 ORDER BY r.version,j.created_at,j.judgement_id LIMIT $3",[this.projectId,taskId,maxDetailRows+1]);return bounded(r.rows.map(rowJudgement),"task judgements");}
   async getDelivery(id:string):Promise<Delivery|null> {const r=await this.client.query("SELECT * FROM delivery WHERE project_id=$1 AND delivery_id=$2",[this.projectId,id]);return r.rows[0]?rowDelivery(r.rows[0]):null;}
