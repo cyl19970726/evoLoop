@@ -1604,6 +1604,7 @@ const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyM
   unreachable: acceptorUnreachable({ problems: acceptanceCapabilityProblems,
     session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
     routes: tryingRoutes }),
+  asker: async (projectId, actorId) => (await acceptorRoute({ routes: tryingRoutes }, projectId, actorId))?.sender ?? null,
   askAcceptor: async (projectId, actorId, words, messageId, operationId) => {
     const route = await acceptorRoute({ routes: tryingRoutes }, projectId, actorId);
     const sender = route && (await currentIdentity()).find(p => p.actorId === route.sender && mayAccessSession(p, projectId, route.sessionId));

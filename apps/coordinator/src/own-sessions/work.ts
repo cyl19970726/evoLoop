@@ -37,6 +37,8 @@ export interface PullRequestWorkDeps {
   say(projectId: string, sessionId: string, words: string, messageId: string, operationId: string): Promise<{ ok: boolean; reason?: string }>;
   /** Says something to the one who tries it, by the way its work comes to it. */
   askAcceptor(projectId: string, actorId: string, words: string, messageId: string, operationId: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Whom that is said as: its way can name another one than the Leader notices do. Null when there is no way. */
+  asker(projectId: string, actorId: string): Promise<string | null>;
   /** True once it was told, or can never be. */
   tellLeader(projectId: string, about: string, words: string): Promise<boolean>;
   onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null): Promise<boolean>;
@@ -422,8 +424,11 @@ export class PullRequestWork {
       await this.deps.tellLeader(projectId, `own-pr-unseen:${last.id}`, `${about}试的人有没看成的：${why}${url}\n\n${last.found}\n\n请定：给它缺的东西让它再看，或者换个人试。`);
     };
     if (last.unseen > 1) return leader("看了两次，还是没看成。");
-    const { there, why } = await this.post(messageId, operationId => this.deps.askAcceptor(projectId, project.acceptorActorId!,
-      `${about}，交付 ${last.id}：上一次有没看成的。\n\n${last.found}\n\n请对同一份交付再看一次，把每一条都重新登记一遍。真的看不成的，写明差什么，会交给组长。`, messageId, operationId), projectId);
+    const { there, why } = await this.post(messageId, async operationId => {
+      const asker = await this.standIn(projectId, await this.deps.asker(projectId, project.acceptorActorId!), "派活身份");
+      return typeof asker === "string" ? { ok: false, reason: asker } : this.deps.askAcceptor(projectId, project.acceptorActorId!,
+        `${about}，交付 ${last.id}：上一次有没看成的。\n\n${last.found}\n\n请对同一份交付再看一次，把每一条都重新登记一遍。真的看不成的，写明差什么，会交给组长。`, messageId, operationId);
+    }, projectId);
     if (why) return leader(`请它再看一次的话发不出去（${why}）。`);
     const turn = there ? await this.turn(look, messageId) : null;
     if (turn?.over) await leader("请它再看了一次，没有新的结论。");

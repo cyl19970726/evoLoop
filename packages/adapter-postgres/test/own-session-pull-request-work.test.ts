@@ -62,7 +62,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", testerAway: false, testerSession: "", refusesWords: false };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
 const told: Array<{ about: string; words: string }> = [], asks: Array<{ words: string }> = [], said: string[] = [], ran: string[] = [];
 const onlyMain = new Set<string>();
 const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner, speaker: async () => state.speaker,
@@ -70,8 +70,9 @@ const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) 
   mirrors: async (_, asked) => { assert.equal(asked, "example.invalid/o/r"); return state.mirrors; }, unreachable: async () => state.unreachable,
   say: async (project, sessionId, words, messageId, operationId) => { if (state.refusesWords) return { ok: false, reason: "FORBIDDEN" }; const answer = await postAttentionMessage(workflow, principalOf(state.speaker), project, sessionId, words, messageId, operationId);
     if (answer.ok) said.push(words); return answer; },
+  asker: async () => state.testerAway ? null : state.asker,
   askAcceptor: async (project, actorId, words, messageId, operationId) => { assert.equal(actorId, "tester"); if (state.testerAway) return { ok: false, reason: "NO_ROUTE" };
-    const answer = await postAttentionMessage(workflow, principalOf("notices"), project, state.testerSession, words, messageId, operationId);
+    const answer = await postAttentionMessage(workflow, principalOf(state.asker), project, state.testerSession, words, messageId, operationId);
     if (answer.ok) asks.push({ words }); return answer; },
   // As onceToLeader does.
   tellLeader: async (_, about, words) => { if (state.hears && !told.some(value => value.about === about)) told.push({ about, words }); return state.hears; },
@@ -541,6 +542,12 @@ test("part of it could not be looked at: the tester is asked once more, and then
   try { const gone = await opened(); await look(gone, {}, 3); await answer(gone, "unseen"); at = await look(gone, {}, 6, 6 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /发不出去（NO_ROUTE）/);
     const away = await opened(); await look(away, {}, 3); await answer(away, "unseen"); at = await look(away, {}, 2); assert.deepEqual([at.step, asks.length, told], ["trying", 0, []]);
     state.testerAway = false; await look(away, {}, 2, 6 * MINUTE); assert.equal(asks.length, 1); } finally { state.testerAway = false; }
+  // Nor is it asked in the name of a person, or of the owner, whom the way its work comes by can name on its own.
+  for (const asker of ["owner", "visitor"]) {
+    const theirs = await opened(); await look(theirs, {}, 3); await answer(theirs, "unseen"); state.asker = asker;
+    try { at = await look(theirs, {}, 6, 6 * MINUTE); assert.deepEqual([at.step, told.length, asks.length], ["leader", 1, 0]); assert.match(at.why!, /配置里的派活身份是真人或者项目所有者/); } finally { state.asker = "notices"; }
+    await look(theirs, {}, 2, 60 * MINUTE); assert.equal(asks.length, 1);
+  }
 });
 
 test("what the description lacks is asked for once; without an answer it is registered with the one item that always stands", async () => {
