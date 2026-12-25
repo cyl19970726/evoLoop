@@ -3,7 +3,6 @@
 import type { Goal, Stage, StageMilestone, StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { readAssignmentNotices } from "./assignment-notices.js";
 import { PgReader } from "./index.js";
 import { leaderWorkTaskFromRow, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
 
@@ -44,9 +43,9 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
     const page = await client.query(taskPageSql(true, schema), [projectId, limit + 1, 0]);
     const rows: QueryResultRow[] = page.rows.slice(0, limit);
     const ids = rows.map(row => row.task_id as string);
-    const events = await readTimingEvents(client, projectId, ids), notices = await readAssignmentNotices(client, projectId, ids);
+    const events = await readTimingEvents(client, projectId, ids);
     const observedAt = new Date().toISOString();
-    const items = rows.map(row => leaderWorkTaskFromRow({ ...row, timing_events: events.get(row.task_id) ?? [], assignment_notice: notices.get(row.task_id) }, observedAt));
+    const items = rows.map(row => leaderWorkTaskFromRow({ ...row, timing_events: events.get(row.task_id) ?? [] }, observedAt));
     const deliveries = items.flatMap(item => item.delivery ? [item.delivery.deliveryId] : []);
     const query = async (sql: string, values: unknown[]) => (await client.query(sql, values)).rows;
 
