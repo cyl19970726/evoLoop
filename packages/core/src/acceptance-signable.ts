@@ -10,7 +10,7 @@ export type ActorIsHuman = (projectId: string, actorId: string) => Promise<boole
 
 const linesToCopy = `"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"`;
 /** An opinion is asked with a question at the head of the body; without it the person is never shown that anything waits on them. The blank lines are part of its form (taskOpinionPrompt). */
-const askingOnly = "只想问问意见：把 acceptance 换成 opinion，正文最前面再照这个写，空行要留：\n## 请你给意见\n\n决定：（眼下打算怎么做）\n\n问题：（要他回答的那一个问题）\n";
+const askingOnly = "只想问问意见：把 acceptance 换成 opinion，正文最前面再照这个写，空行要留：\n## 请你给意见\n\n决定：（眼下打算怎么做）\n\n问题：（要他回答的那一个问题）\n\n（原来的正文接在这里）\n";
 
 /** A person named where an agent signs: the person may not, and no one else may in their name. */
 export const personWhoCannotAccept = async (projectId: string, consumer: string | null | undefined, mode: AcceptanceMode | null | undefined, isHuman: ActorIsHuman): Promise<boolean> =>

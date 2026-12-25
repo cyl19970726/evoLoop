@@ -1521,8 +1521,9 @@ test("task.create refuses a person asked without saying for what, also when noth
   // Asking for an opinion instead takes a question at the head of the body: the block is given in the form that is read.
   const named = refusal(await f.create({ consumer: "real-user" })).message;
   for (const message of [refused.message, named]) {
-    const block = /## 请你给意见\n\n决定：.+\n\n问题：.+\n/.exec(message)?.[0];
-    assert.ok(block && taskOpinionPrompt(`${block}\nDeliver`), message);
+    // Copied to the letter, up to where the body goes on: the blank line after the question is part of it, and one can see it is there.
+    const [, block] = /(## 请你给意见\n[^]+)（原来的正文接在这里）\n/.exec(message) ?? [];
+    assert.ok(block && taskOpinionPrompt(`${block}Deliver`), message);
   }
   assert.equal(refusal(await f.create({ consumer: "real-user", acceptanceTarget: "human", acceptancePurpose: "opinion" })).code, "applied");
 });
