@@ -192,16 +192,15 @@ async function step(run, why, file, args, options = {}) {
   const one = child.pid ? { pid: child.pid, started: startedAt(child.pid), why } : null;
   if (one?.started) record.processes.push(one);
   save(config, record);
-  let ending = null;
+  let asked = false;
   const look = setInterval(() => {
     if (!run.stopped && free(config.workspace) < limits.freeToStay) run.stopped = `没看成：磁盘不够（剩 ${gib(free(config.workspace))} GB），停在“${why}”`;
     if (!run.stopped && Date.now() - Date.parse(record.startedAt) >= limits.openingForMs) run.stopped = `没看成：开了 ${Math.round(limits.openingForMs / 60_000)} 分钟还没开好，停在“${why}”`;
-    if (run.stopped && one) ending ??= end([one]);
+    if (run.stopped && one && !asked) { asked = true; void end([one]); }
   }, Math.min(limits.lookEveryMs, 1_000));
   const problem = await ended;
   clearInterval(look);
-  await ending;
-  // What it started may outlast it. Of a stand that is up that is as it should be; of anything else it would sit in the directory that has to go.
+  // What it started may outlast it, also when it was told to end: waited for here. Of a stand that is up that is as it should be; of anything else it would sit in the directory that has to go.
   if (one && (problem || run.stopped || why !== STARTING_STAND)) await endGroups([one]);
   record.processes = record.processes.filter(item => item !== one);
   save(config, record);
