@@ -195,15 +195,27 @@ export function shellWords(text: string): string[] | null {
   }
   return words;
 }
-/** The conversation a read names with `--id ID` (or `--id=ID`): the group's own stable id. Null when it names none. */
-export function readConversation(command: string): string | null {
+/** A conversation option as argparse would take it: --id, --chat, or a prefix of either (--i, --ch), with or without =VALUE. */
+const CONVERSATION_OPTION = /^--(i|id|c|ch|cha|chat)(?:=(.*))?$/su;
+/**
+ * The conversation a read names: `id` when it names it exactly once, with `--id ID` or `--id=ID`; `clear` false when a conversation option
+ * appears more than once, in an abbreviated form, or mixed with --chat (stored, never verified). No option at all: id null, clear.
+ */
+export function readTarget(command: string): { id: string | null; clear: boolean } {
   const words = shellWords(unwrapShell(command));
-  if (!words) return null;
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] === "--id") return words[i + 1] ?? null;
-    if (words[i]!.startsWith("--id=")) return words[i]!.slice(5) || null;
-  }
-  return null;
+  if (!words) return { id: null, clear: false };
+  const found = words.flatMap((word, i) => {
+    const m = CONVERSATION_OPTION.exec(word);
+    return m ? [{ name: m[1]!, value: m[2] ?? words[i + 1] ?? null }] : [];
+  });
+  if (!found.length) return { id: null, clear: true };
+  if (found.length === 1 && found[0]!.name === "id") return { id: found[0]!.value || null, clear: true };
+  if (found.length === 1 && found[0]!.name === "chat") return { id: null, clear: true };
+  return { id: null, clear: false };
+}
+/** The conversation a read names with `--id ID` (or `--id=ID`), once and unambiguously; null otherwise. */
+export function readConversation(command: string): string | null {
+  return readTarget(command).id;
 }
 /** One `wechat.py read`, run by python with its own flags (`python3 -B …`) or directly. */
 const PLAIN_READ = /^(?:\S*\/)?(?:python3?(?:\.\d+)?(?:\s+-[A-Za-z]+)*\s+)?\S*wechat\.py\s+read(?:\s|$)/u;
@@ -265,9 +277,11 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
     // The first read that showed a message is when it was read.
     // Any read the configured pattern sees counts as a read; only a plain one whose whole output is one page is verified.
-    const named = read && (read.test(record.command) || read.test(unwrapShell(record.command))) ? readConversation(record.command) : undefined;
-    if (named !== undefined && !(conversationId && named !== null && named !== conversationId)) {
-      const verified = !!conversationId && named === conversationId && isPlainReadCommand(record.command) && isSinglePage(record.output);
+    const target = read && (read.test(record.command) || read.test(unwrapShell(record.command))) ? readTarget(record.command) : undefined;
+    // A read that names another conversation, clearly, is not this group's: its messages are left out. One that names it unclearly is kept,
+    // but never verified.
+    if (target !== undefined && !(conversationId && target.clear && target.id !== null && target.id !== conversationId)) {
+      const verified = !!conversationId && target.clear && target.id === conversationId && isPlainReadCommand(record.command) && isSinglePage(record.output);
       for (const event of incomingEvents(record.output)) {
         const seen = incoming.get(event.cursor);
         if (!seen) incoming.set(event.cursor, { ...event, readAt: record.startedAt ?? null, verified });

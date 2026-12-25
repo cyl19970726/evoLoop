@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = Array.from({ length: 17 }, () => randomUUID());
+const groups = Array.from({ length: 18 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -86,21 +86,21 @@ test("one open request shown in the group: the registered owner's 'A' closes it,
   const g = groups[0]!;
   const id = await request("owner1", ["同意发布", "先不发"]);
   await notified(g, id);
-  await said(g, "4101", sender("owner1"), "A");
-  const { claim, created } = await submit(g, "4101");
+  await said(g, "7001", sender("owner1"), "A");
+  const { claim, created } = await submit(g, "7001");
   assert.equal(created, true);
-  assert.equal(claim.claimId, groupAnswerClaimId(p, g, { kind: "incoming", cursor: "4101" }));
+  assert.equal(claim.claimId, groupAnswerClaimId(p, g, { kind: "incoming", cursor: "7001" }));
   const result = await answers.settle(claim.claimId, ctx("owner1"));
   assert.equal(result.claim.state, "answered");
   assert.equal(result.claim.requestId, id);
   assert.equal(result.claim.notice.needed, false, "settled while the recorder waited: nothing to tell later");
   const r = await row(id);
   assert.equal(r.state, "answered"); assert.equal(r.answer, "同意发布"); assert.equal(r.answered_by, "owner1");
-  assert.deepEqual(r.answer_relay.messages, [{ kind: "incoming", cursor: "4101", senderLabel: "负责人" }]);
+  assert.deepEqual(r.answer_relay.messages, [{ kind: "incoming", cursor: "7001", senderLabel: "负责人" }]);
   assert.equal(r.answer_relay.recordedBy, "group-assistant");
   assert.equal(r.answer_relay.groupLabel, "内部群 0");
   assert.equal(r.answer_relay.claimId, claim.claimId);
-  const again = await submit(g, "4101");
+  const again = await submit(g, "7001");
   assert.equal(again.created, false); assert.equal(again.claim.state, "answered");
   await ensureDecisionDeliveries(pool);
   assert.equal((await pool.query("SELECT state FROM decision_request_delivery WHERE project_id=$1 AND request_id=$2", [p, id])).rows[0].state, "skipped");
@@ -240,10 +240,10 @@ test("a message not yet stored waits, settles when it is, is told once, and the 
   assert.deepEqual([early.claim.state, early.changed], ["waiting", false]);
   assert.deepEqual(await answers.waiting(g), [claim.claimId]);
   assert.ok((await answers.waitingAll()).some(w => w.claimId === claim.claimId && w.groupId === g));
-  await said(g, "30", sender("owner9"), "不需要人工跟进");
+  await said(g, "30", sender("owner9"), "不用了");
   const later = await answers.settle(claim.claimId, ctx("owner9"), { later: true });
   assert.equal(later.claim.state, "answered");
-  assert.equal((await row(id)).answer, "不需要人工跟进");
+  assert.equal((await row(id)).answer, "不用了");
   assert.ok((await answers.unnoticed()).some(c => c.claimId === claim.claimId));
   // The recorder points at it again and gets the result: the notice is not sent as well.
   assert.equal(await answers.returnedToCaller(claim.claimId, 2), false, "another attempt's repeat changes nothing");
@@ -310,13 +310,17 @@ test("after a day without a plain read the report is refused; it may be reported
   const done = (await answers.settle(retried.claim.claimId, ctx("owner15"), { later: true })).claim;
   assert.equal(done.state, "answered");
   await answers.markNotice(done.claimId, 1, { messageId: randomUUID(), at: new Date().toISOString() });
-  assert.ok((await answers.unnoticed()).some(c => c.claimId === done.claimId), "the stale attempt did not silence it");
+  await answers.markNotice(done.claimId, 1, { refusal: "MESSAGE_POST_REJECTED", at: new Date().toISOString() });
+  assert.ok((await answers.unnoticed()).some(c => c.claimId === done.claimId), "neither a stale post nor a stale refusal silences it");
   await answers.markNotice(done.claimId, 2, { messageId: randomUUID(), at: new Date().toISOString() });
   assert.ok(!(await answers.unnoticed()).some(c => c.claimId === done.claimId));
-  // At most five attempts: the sixth report of a refused message is not reopened.
+  // At most five attempts: the fifth refusal says the limit is reached, and the message is not reopened again.
   await said(g, "111", sender("owner15"), "可以", { verified: false });
   const capped = (await submit(g, "111")).claim;
-  await pool.query("UPDATE decision_group_answer SET state='refused', refusal_code='MESSAGE_NOT_VERIFIED', refusal_message='x', settled_at=now(), attempts=5 WHERE project_id=$1 AND claim_id=$2", [p, capped.claimId]);
+  await pool.query("UPDATE decision_group_answer SET attempts=5 WHERE project_id=$1 AND claim_id=$2", [p, capped.claimId]);
+  const fifth = (await answers.settle(capped.claimId, ctx("owner15", day), { later: true })).claim;
+  assert.equal(fifth.refusal?.code, "MESSAGE_NOT_VERIFIED");
+  assert.match(fifth.refusal!.message, /到上限[\s\S]*evoLoop/);
   const sixth = await submit(g, "111");
   assert.deepEqual([sixth.retried, sixth.claim.state, sixth.claim.attempt], [undefined, "refused", 5]);
 });
@@ -355,4 +359,21 @@ test("category decides: only a routine request is answered in the group; none, s
   await said(g, "102", sender("owner14"), `${routine.slice(0, 8)} 可以`);
   assert.equal((await settled(g, "102", "owner14")).state, "answered");
   assert.deepEqual([(await row(unmarked)).state, (await row(spend)).state, (await row(outbound)).state, (await row(routine)).state], ["open", "open", "open", "answered"]);
+});
+
+test("an unclear reply closes nothing and is answered at most once: pointing at it again reopens nothing", async () => {
+  const g = groups[17]!;
+  const id = await request("owner17", [], 60);
+  await notified(g, id);
+  await said(g, "120", sender("owner17"), "我看看");
+  const first = await settled(g, "120", "owner17");
+  assert.equal(first.refusal?.code, "NOT_AN_ANSWER");
+  assert.equal((await row(id)).state, "open");
+  const again = await submit(g, "120");
+  assert.deepEqual([again.created, again.retried, again.claim.state, again.claim.claimId], [false, undefined, "refused", first.claimId], "the same submission: one hint, one operation");
+  // A whole reply of clear words after a form of address closes it; one with a 但是 does not.
+  await said(g, "121", sender("owner17"), "可以，但是先等一下");
+  assert.equal((await settled(g, "121", "owner17")).refusal?.code, "NOT_AN_ANSWER");
+  await said(g, "122", sender("owner17"), "Leader：可以");
+  assert.equal((await settled(g, "122", "owner17")).state, "answered");
 });

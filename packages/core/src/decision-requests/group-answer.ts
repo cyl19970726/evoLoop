@@ -38,11 +38,25 @@ export function asksBack(text: string): boolean {
   });
 }
 /**
- * An amount of money written in the text: a currency next to a number (PHP1400, USD 280, ¥50, 150元, 200 美元). A bare number is not money:
- * on the ops instance 146 of 166 request texts with digits carried only cursors, order ids, counts and dates, and the 20 with a currency next
- * to a number were all real amounts.
+ * An amount of money written in the text: a currency next to a number (PHP 1,234, USD 77, ¥44, 66元, 55 美元). A bare number is not money:
+ * on the ops instance most request texts with digits carried only cursors, order ids, counts and dates, and those with a currency next to a
+ * number were all real amounts.
  */
-const MONEY = /(?:(?<![A-Za-z])(?:PHP|USD|RMB|CNY|HKD|SGD|EUR|US\$)|[$¥￥₱])\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:元|块钱|美元|美金|比索|(?:PHP|USD|RMB|CNY|HKD|SGD|EUR)(?![A-Za-z]))/iu;
+const NUMBER = String.raw`\d[\d,]*(?:\.\d+)?`;
+const CHINESE_NUMBER = "[一二两三四五六七八九十百千万]+";
+const CODES = "USDT|USD|PHP|RMB|CNY|HKD|SGD|EUR|JPY|GBP";
+const MONEY = new RegExp([
+  // A currency code or sign before the number: PHP 1,234, USD77, US$5, €20, £15, ¥44, ₱500. The number ends there (not USD1234X, not CNY2024A).
+  String.raw`(?:(?<![A-Za-z])(?:${CODES}|US\$)|[$¥￥₱€£])\s?${NUMBER}(?![A-Za-z0-9])`,
+  // Philippine style P500 (three digits or more: P1, P2 are priorities, not pesos).
+  String.raw`(?<![A-Za-z])P\s?\d{3,}[\d,]*(?:\.\d+)?(?![A-Za-z0-9])`,
+  // A unit after the number: 66元 (not 元旦, 元素, 元组), 300块, 55 美元, 20$, 50刀, 200 pesos, 500円, 100USDT.
+  String.raw`${NUMBER}\s?(?:元(?![旦素组])|块|美元|美金|比索|pesos?\b|刀|円|\$|(?:${CODES})(?![A-Za-z]))`,
+  // A number in Chinese numerals with a unit: 三百元, 五十美元.
+  String.raw`${CHINESE_NUMBER}(?:元(?![旦素组])|块|美元)`,
+  // A labelled amount: 金额：300, 服务费: 50.
+  String.raw`(?:金额|费用|价格|退款|服务费)[:：]\s*\d`,
+].join("|"), "iu");
 export const mentionsMoney = (text: string): boolean => MONEY.test(text);
 
 export type GroupAnswerMatch =
@@ -124,16 +138,50 @@ export function clarificationQuestion(candidates: readonly GroupAnswerCandidate[
     ...ordered.slice(0, QUESTION_ITEMS).map(candidate => `${short.get(candidate.id)} ${cut(candidate.subject, 24)}`)].join("\n");
 }
 
+/** The clear answers a request without options takes; any other words answer nothing (不许猜). */
+export const YES_WORDS = ["可以", "同意", "确认", "好", "好的", "行", "没问题", "就这样", "照办"] as const;
+export const NO_WORDS = ["不行", "不同意", "不可以", "不用", "不要", "先别", "算了"] as const;
+const repeated = (words: readonly string[]) => new RegExp(`^(${[...words].sort((a, b) => b.length - a.length).join("|")})\\1*$`, "u");
+const YES = repeated(YES_WORDS), NO = repeated(NO_WORDS);
+/** A leading form of address: “Leader：可以”, “老板，好的” is not (only a colon marks it). */
+const ADDRESS = /^[^\s：:，,。!！?？]{1,12}[：:]\s*/u;
+const PARTICLE = /[的了吧啊哈呢呀]$/u;
+const SEPARATORS = /[\s，,。.、!！~～…·;；]+/u;
+/**
+ * Whether a whole reply is one clear yes or no: after a leading form of address, each part between punctuation, with trailing emoji, brackets
+ * and particles (的 了 吧 啊 哈 呢 呀) taken off, is a whitelist word, possibly repeated (“好好好”“不用不用”), and all of them say the same thing
+ * (“好的，可以” is yes; “好的，不用” and “可以，但是……” are nothing). Null: not a clear answer.
+ */
+export function clearAnswer(text: string): "yes" | "no" | null {
+  const parts = text.replace(ADDRESS, "").split(SEPARATORS).map(piece => piece.replace(TRAILING, "")).filter(Boolean);
+  if (!parts.length) return null;
+  const said = parts.map(piece => {
+    for (let word = piece; word; word = word.slice(0, -1)) {
+      if (YES.test(word)) return "yes" as const;
+      if (NO.test(word)) return "no" as const;
+      if (!PARTICLE.test(word)) break;
+    }
+    return null;
+  });
+  return said.every(value => value === said[0]) ? said[0]! : null;
+}
+const NOT_CLEAR = "没有选项的请求只收明确的答复：请直接回“可以”或“不行”（有几条待答时带上短号），或在 evoLoop 里答。";
+
 function settle(target: GroupAnswerCandidate, part: string): GroupAnswerMatch | { answer: string } {
   if (target.options.length) {
     const option = optionOf(part, target.options);
-    if (option === null) return { kind: "refuse", code: part ? "ANSWER_NOT_AN_OPTION" : "NO_ANSWER_TEXT",
+    if (option !== null) return { answer: option };
+    // Yes or no maps only onto a request whose two options are themselves a clear yes and a clear no.
+    const sides = target.options.length === 2 ? target.options.map(clearAnswer) : [];
+    const said = part ? clearAnswer(part) : null;
+    if (said && sides.includes("yes") && sides.includes("no")) return { answer: target.options[sides.indexOf(said)]! };
+    return { kind: "refuse", code: part ? "ANSWER_NOT_AN_OPTION" : "NO_ANSWER_TEXT",
       message: part ? `「${cut(part, 20)}」不是这条请求的选项：要回选项的字母（A 是第一个）或选项原文。` : "这条消息没有答案，只有短号。" };
-    return { answer: option };
   }
   if (!part) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
   if (letterIndex(part) !== null)
-    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${part}」这样的单个字母不算答复（Y、N 也一样）：请对方回一句完整的话。` };
+    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${part}」这样的单个字母不算答复（Y、N 也一样）：请对方直接回“可以”或“不行”。` };
+  if (!clearAnswer(part)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
   return { answer: Array.from(part).slice(0, 4000).join("") };
 }
 
@@ -153,9 +201,12 @@ export function matchGroupAnswer(input: { text: string; candidates: readonly Gro
   const part = answerPart(rest);
   if (unknown)
     return { kind: "refuse", code: "NAMED_REQUEST_NOT_OPEN", message: "消息里的短号不是这个人现在待答的请求（已答、已撤回、过期，或问的是别人）。" };
-  const clarify = (among: readonly GroupAnswerCandidate[]): GroupAnswerMatch => part
-    ? { kind: "clarify", candidateIds: among.map(candidate => candidate.id), answerText: part, question: clarificationQuestion(among) }
-    : { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
+  const clarify = (among: readonly GroupAnswerCandidate[]): GroupAnswerMatch => {
+    if (!part) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
+    // Words that answer none of them are refused at once: nobody is asked which one an unclear reply meant.
+    if (!among.some(candidate => !("kind" in settle(candidate, part)))) return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
+    return { kind: "clarify", candidateIds: among.map(candidate => candidate.id), answerText: part, question: clarificationQuestion(among) };
+  };
   let target: GroupAnswerCandidate | null = null, resolves: PendingClarification | null = null, answerText = part;
   if (named.length > 1) return clarify(candidates.filter(candidate => named.includes(candidate.id)));
   if (named.length === 1) {

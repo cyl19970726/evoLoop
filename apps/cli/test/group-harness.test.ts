@@ -523,17 +523,17 @@ test("group answer points at one message; a 是指哪一条 question comes back 
     const runs: string[] = [];
     const io: GroupSendIO = { body: async () => { throw new Error("the question is not read from the command line"); }, command: "wx-send \"$1\"",
       run: async (_command, _target, text) => { runs.push(text); return { exitCode: 0, detail: "sent" }; }, journal: new FileGroupSendJournal(directory), now: () => "2026-12-22T02:00:00.000Z" };
-    const out = await groupCommand(args(["answer"], { group, cursor: "4101", request: "a1b2c3d4" }), c, projectId, io) as Record<string, any>;
-    assert.deepEqual(answered, [[`/api/projects/${projectId}/group-harness/decision-answers`, { groupId: group, cursor: "4101", requestRef: "a1b2c3d4" }]]);
+    const out = await groupCommand(args(["answer"], { group, cursor: "7001", request: "a1b2c3d4" }), c, projectId, io) as Record<string, any>;
+    assert.deepEqual(answered, [[`/api/projects/${projectId}/group-harness/decision-answers`, { groupId: group, cursor: "7001", requestRef: "a1b2c3d4" }]]);
     assert.deepEqual(runs, [question]);
     assert.equal(gate.calls[0]![0], "outbound");
     assert.equal((gate.calls[0]![1] as { outboundId: string }).outboundId, claimId);
     assert.equal(out.sent.sendState, "sent");
     // Pointed at again (or run again): the journal has the operation, nothing is sent twice.
-    await groupCommand(args(["answer"], { group, cursor: "4101" }), c, projectId, io);
+    await groupCommand(args(["answer"], { group, cursor: "7001" }), c, projectId, io);
     assert.deepEqual(runs, [question]);
     // --no-send leaves the sending to the caller.
-    const quiet = await groupCommand(args(["answer"], { group, cursor: "4102", "no-send": true }), c, projectId, io) as Record<string, any>;
+    const quiet = await groupCommand(args(["answer"], { group, cursor: "7002", "no-send": true }), c, projectId, io) as Record<string, any>;
     assert.equal(quiet.sent, undefined);
     await assert.rejects(groupCommand(args(["answer"], { group }), c, projectId, io), GroupUsageError);
     await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", outbound: claimId }), c, projectId, io), GroupUsageError);

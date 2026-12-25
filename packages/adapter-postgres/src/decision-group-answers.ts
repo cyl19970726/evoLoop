@@ -157,7 +157,9 @@ export class PgDecisionGroupAnswers {
         }
         return message === null
           ? refuse("MESSAGE_NOT_OBSERVED", `${GROUP_ANSWER_WAIT_HOURS} 小时里群记录中没有出现这条消息：只认群助手读群时读到并存下的消息。`)
-          : refuse("MESSAGE_NOT_VERIFIED", `${GROUP_ANSWER_WAIT_HOURS} 小时里这条消息一直只从存文件、接管道、连着别的命令或读别的会话的读群命令里读到过，不能当答复。下一步：用单独一条 wechat.py read 读这个群（例如 python3 -B …/wechat.py read --id <本群会话号> --after <这条之前的游标> --limit 50，可以加 2>/dev/null），这一轮结束后再用 evoloop group answer 报同一条，不用请对方再回；重读也找不到它，才请本人在 evoLoop 答复。`);
+          : Number(row.attempts) >= GROUP_ANSWER_MAX_ATTEMPTS
+            ? refuse("MESSAGE_NOT_VERIFIED", `这条消息已经报了 ${GROUP_ANSWER_MAX_ATTEMPTS} 次，${GROUP_ANSWER_WAIT_HOURS} 小时里都没被单纯读群读到，到上限了，不能再报：请本人在 evoLoop（工作台或命令行）答复。`)
+            : refuse("MESSAGE_NOT_VERIFIED", `${GROUP_ANSWER_WAIT_HOURS} 小时里这条消息一直只从存文件、接管道、连着别的命令或读别的会话的读群命令里读到过，不能当答复。下一步：用单独一条 wechat.py read 读这个群（例如 python3 -B …/wechat.py read --id <本群会话号> --after <这条之前的游标> --limit 50，可以加 2>/dev/null），这一轮结束后再用 evoloop group answer 报同一条，不用请对方再回；重读也找不到它，才请本人在 evoLoop 答复。`);
       }
       if ("refuse" in message) return refuse(message.refuse, message.message);
       await client.query("UPDATE decision_group_answer SET waiting_for=NULL WHERE project_id=$1 AND claim_id=$2", [this.projectId, claimId]);

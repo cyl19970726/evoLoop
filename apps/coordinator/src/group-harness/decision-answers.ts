@@ -47,6 +47,13 @@ export const clarificationCommand = (projectId: string, claim: DecisionGroupAnsw
   `evoloop group send --project ${projectId} --group ${claim.groupId} --operation ${claim.claimId} --stdin`;
 
 /** What the recorder is told when the service settled its submission after the submission returned. */
+/**
+ * The one reply sent to the group when a message was not a clear answer (NOT_AN_ANSWER): once per message, through the send gate with the
+ * submission as its operation, so pointing at the same message again sends nothing new.
+ */
+export const GROUP_ANSWER_HINT = "这条没法记成答复：请直接回“可以”或“不行”，有几条待答时带上短号；也可以在 evoLoop 里答。";
+const hintFor = (claim: DecisionGroupAnswer): string | null => claim.state === "refused" && claim.refusal?.code === "NOT_AN_ANSWER" ? GROUP_ANSWER_HINT : null;
+
 export function groupAnswerNotice(projectId: string, claim: DecisionGroupAnswer): string {
   const where = claim.evidence.kind === "incoming" ? `来信游标 ${claim.evidence.cursor}` : `发送闸记录 ${claim.evidence.outboundId}`;
   const head = `【群里作答 · 结果】你报的群消息（${where}）`;
@@ -59,6 +66,9 @@ export function groupAnswerNotice(projectId: string, claim: DecisionGroupAnswer)
       "对方回了短号以后，把那条回复也用 evoloop group answer 报上来。"].join("\n");
   if (claim.state === "clarify")
     return `${head}还是对不上唯一一条；“是指哪一条”已经问过（${claim.askedIn}），不要再问，等对方回短号，再把那条回复报上来。`;
+  if (hintFor(claim))
+    return [`${head}不是明确的答复，没有记成任何请求的答复（${claim.refusal!.code}）。请把下面这句原样发到群里，只发一次：`, GROUP_ANSWER_HINT,
+      `发送命令（标准输入就是上面那句）：${clarificationCommand(projectId, claim)}`].join("\n");
   return `${head}没有记成任何请求的答复：${claim.refusal?.code ?? claim.state}，${claim.refusal?.message ?? ""}`.trim();
 }
 
@@ -108,7 +118,8 @@ function view(projectId: string, claim: DecisionGroupAnswer, created: boolean) {
   const named = [...(claim.requestId ? [claim.requestId] : []), ...claim.candidates];
   const short = shortIds(named);
   return { claim, created, shortIds: Object.fromEntries([...short.entries()]),
-    ...(claim.state === "clarify" && claim.question ? { send: { text: claim.question, operation: claim.claimId, command: clarificationCommand(projectId, claim) } } : {}) };
+    ...(claim.state === "clarify" && claim.question ? { send: { text: claim.question, operation: claim.claimId, command: clarificationCommand(projectId, claim) } }
+      : hintFor(claim) ? { send: { text: hintFor(claim)!, operation: claim.claimId, command: clarificationCommand(projectId, claim) } } : {}) };
 }
 
 export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick<WorkflowService, "getProject">, pool: Pool, deps: Omit<GroupAnswerDeps, "store"> & { store?: GroupAnswerDeps["store"] }): void {

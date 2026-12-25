@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DecisionGroupAnswer } from "@evoloop/contracts/decision-requests";
 import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
-import { groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
+import { GROUP_ANSWER_HINT, groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
 import { decisionMessageText } from "../src/decision-delivery/pump.ts";
-import { isPlainReadCommand, isSinglePage, readConversation, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
+import { isPlainReadCommand, isSinglePage, readConversation, readTarget, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
@@ -18,7 +18,7 @@ test("only a listed sender with an identity can answer, by its exact sender id; 
   assert.throws(() => entry([{ senderId: "wx-a", label: "负责人", actorId: "owner" }, { senderId: "wx-a", label: "别人", actorId: "leader" }]), /One sender id is bound to one identity/);
 });
 
-const claim = (more: Partial<DecisionGroupAnswer>): DecisionGroupAnswer => ({ claimId: "80000000-0000-5000-8000-000000000001", groupId, evidence: { kind: "incoming", cursor: "4101" },
+const claim = (more: Partial<DecisionGroupAnswer>): DecisionGroupAnswer => ({ claimId: "80000000-0000-5000-8000-000000000001", groupId, evidence: { kind: "incoming", cursor: "7001" },
   requestRef: null, submittedBy: "group-assistant", submittedAt: "2026-12-22T02:00:00.000Z", state: "answered", speaker: "owner", speakerLabel: "负责人", messageAt: null,
   requestId, answer: "同意发布", candidates: [], answerText: null, question: null, askedIn: null, resolvedBy: null, refusal: null, settledAt: "2026-12-22T02:01:00.000Z",
   notice: { needed: true, messageId: null, at: null, refusal: null }, attempt: 1, version: 2, ...more });
@@ -56,10 +56,10 @@ test("the answer delivered to the raising Session says it was given in a group a
   const text = decisionMessageText({ projectId, requestId, kind: "answered", state: "pending", messageId: "m", operationId: "o", attempts: 0, targetSessionId: null, reachedOrigin: null,
     originSessionId: "s-0", subject: "是否发布这一版", question: "发不发？", options: ["同意发布", "先不发"], answer: "同意发布", answerReason: null, answeredBy: "owner",
     answeredAt: "2026-12-22T02:01:00.000Z", expiresAt: null, defaultAnswer: null, expiredAt: null, requestedBy: "group-assistant",
-    answerRelay: { channel: "group", groupId, groupLabel: "内部群", messages: [{ kind: "incoming", cursor: "4101", senderLabel: "负责人" }], claimId: "c", recordedBy: "group-assistant",
+    answerRelay: { channel: "group", groupId, groupLabel: "内部群", messages: [{ kind: "incoming", cursor: "7001", senderLabel: "负责人" }], claimId: "c", recordedBy: "group-assistant",
       recordedAt: "2026-12-22T02:01:00.000Z" } }, true);
   assert.match(text, /答复人：owner/);
-  assert.match(text, /答复方式：在群「内部群」里答复（来信游标 4101（负责人）），由 group-assistant 代录；不是答复人本人在工作台作答。/);
+  assert.match(text, /答复方式：在群「内部群」里答复（来信游标 7001（负责人）），由 group-assistant 代录；不是答复人本人在工作台作答。/);
 });
 
 test("every read the broad default sees is a read and stores its messages; only a plain read whose whole output is one page is verified", () => {
@@ -100,11 +100,11 @@ test("the real read form Codex records is verified: python3 -B, stderr to /dev/n
   const page = JSON.stringify({ events: [{ cursor: 8, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
   const verified = (command: string, conversation = "1234567890@chatroom") => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [],
     groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat, conversation).incoming.map(e => e.verified);
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50'"), [true]);
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50 2>/dev/null'"), [true]);
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '"'"'内部 群@chatroom'"'"' --after 4100'`, "内部 群@chatroom"), [true], "shlex's '\"'\"' escape");
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '\\''内部 群@chatroom'\\'' --after 4100'`, "内部 群@chatroom"), [true], "the '\\'' escape");
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 4100'`), [false], "a read that names no conversation id is not verified");
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 7000 --limit 50'"), [true]);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 7000 --limit 50 2>/dev/null'"), [true]);
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '"'"'内部 群@chatroom'"'"' --after 7000'`, "内部 群@chatroom"), [true], "shlex's '\"'\"' escape");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '\\''内部 群@chatroom'\\'' --after 7000'`, "内部 群@chatroom"), [true], "the '\\'' escape");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 7000'`), [false], "a read that names no conversation id is not verified");
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat "$(cat name)"'`), [false], "a substitution inside double quotes");
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom; echo done'"), [false]);
@@ -138,7 +138,7 @@ test("route: a repeat by the one who reported it drops the notice still owed; so
   app.addHook("onRequest", async request => { (request as { principal: unknown }).principal = principals[String(request.headers["x-who"])] ?? null; });
   app.setErrorHandler((error, _request, reply) => reply.code(error instanceof DomainError ? 403 : 500).send({ code: (error as { code?: string }).code }));
   registerDecisionAnswerRoutes(app, { getProject: async () => ({}) as never }, pool as never, { store: () => store as never, speakers: async () => [], subjectsFor: () => [], now: () => "n" });
-  const post = (who: string) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/decision-answers`, headers: { "x-who": who }, payload: { groupId, cursor: "4101" } });
+  const post = (who: string) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/decision-answers`, headers: { "x-who": who }, payload: { groupId, cursor: "7001" } });
   const byLeader = await post("lead");
   assert.equal(byLeader.statusCode, 200, byLeader.body);
   assert.deepEqual(dropped, [], "the Leader asking again does not cancel the assistant's notice");
@@ -161,4 +161,34 @@ test("a read of another conversation in this group's Turn is not this group's: n
   ], [], wechat, "group-1@chatroom").incoming;
   assert.deepEqual(facts.map(e => [e.cursor, e.text, e.verified]), [["80", "A", false]]);
   assert.equal(readConversation("/bin/zsh -lc 'python3 -B w/wechat.py read --id=group-1@chatroom'"), "group-1@chatroom");
+});
+
+test("a read naming its conversation more than once, abbreviated or mixed with --chat is kept but never verified", () => {
+  const page = JSON.stringify({ events: [{ cursor: 9, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
+  const wechat = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat;
+  const verified = (command: string) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [], wechat, "group-1@chatroom").incoming.map(e => e.verified);
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --after 7000"), [true]);
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --id group-2@chatroom"), [false], "two --id");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id=group-1@chatroom --id group-1@chatroom"), [false], "the same id twice");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --i group-1@chatroom"), [false], "an abbreviation argparse would take");
+  assert.deepEqual(verified("python3 -B w/wechat.py read --id group-1@chatroom --chat 内部群"), [false], "mixed with --chat");
+  assert.deepEqual(readTarget("python3 -B w/wechat.py read --id group-1@chatroom --id group-2@chatroom"), { id: null, clear: false });
+});
+
+test("an unclear reply gets one hint for the group, sent through the gate with the submission as its operation", async () => {
+  const refused = claim({ state: "refused", requestId: null, answer: null, refusal: { code: "NOT_AN_ANSWER", message: "x" } });
+  const notice = groupAnswerNotice(projectId, refused);
+  assert.ok(notice.includes(GROUP_ANSWER_HINT) && notice.includes(`--operation ${refused.claimId}`));
+  const Fastify = (await import("fastify")).default;
+  const { registerDecisionAnswerRoutes } = await import("../src/group-harness/decision-answers.ts");
+  const store = { submit: async () => ({ claim: refused, created: false }), returnedToCaller: async () => false, settle: async () => { throw new Error("unused"); },
+    claim: async () => null, list: async () => [], waiting: async () => [], waitingAll: async () => [], unnoticed: async () => [], markNotice: async () => {} };
+  const pool = { query: async () => ({ rows: [{ session_id: "s-1", state: "active", actor_id: "group-assistant" }] }) };
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { (request as { principal: unknown }).principal = { actorId: "group-assistant", projectIds: [projectId], permissions: ["task"] }; });
+  registerDecisionAnswerRoutes(app, { getProject: async () => ({}) as never }, pool as never, { store: () => store as never, speakers: async () => [], subjectsFor: () => [], now: () => "n" });
+  const reply = await app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/decision-answers`, payload: { groupId, cursor: "7001" } });
+  assert.equal(reply.statusCode, 200, reply.body);
+  assert.deepEqual(reply.json().send, { text: GROUP_ANSWER_HINT, operation: refused.claimId, command: `evoloop group send --project ${projectId} --group ${groupId} --operation ${refused.claimId} --stdin` });
 });

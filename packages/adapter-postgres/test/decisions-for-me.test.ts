@@ -225,9 +225,9 @@ test("a request marked routine that names an amount of money is refused at creat
   const code = (result: Awaited<ReturnType<typeof send>>) => "code" in result ? result.code : result.status;
   const ask = (category: string, question: string) => send(leader, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: user.actorId,
     subject: "补一单", question, category });
-  const refused = await ask("routine", "代理说另给 PHP1400 服务费，要不要接？");
+  const refused = await ask("routine", "代理说另给 PHP 1,234 服务费，要不要接？");
   assert.equal(code(refused), "ROUTINE_MENTIONS_MONEY");
   assert.match((refused as { message?: string }).message ?? "", /spend/);
-  assert.equal(code(await ask("spend", "代理说另给 PHP1400 服务费，要不要接？")), "applied", "marked spend it is fine");
-  assert.equal(code(await ask("routine", "原单 7b0870e0 第 8 行换号，群 2780–2797 已确认")), "applied", "order numbers and cursors are not money");
+  assert.equal(code(await ask("spend", "代理说另给 PHP 1,234 服务费，要不要接？")), "applied", "marked spend it is fine");
+  assert.equal(code(await ask("routine", "原单 0a1b2c3d 第 3 行换号，群 101–118 已确认")), "applied", "order numbers and cursors are not money");
 });

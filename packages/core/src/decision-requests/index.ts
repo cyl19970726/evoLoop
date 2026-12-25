@@ -7,7 +7,7 @@ import { mentionsMoney } from "./group-answer.js";
 /** A routine (普通事项) request may be answered in a group; one that names an amount of money is a spend request and is refused as routine. */
 function refuseRoutineMoney(category: string | null | undefined, texts: ReadonlyArray<string | null | undefined>): void {
   if (category === "routine" && texts.some(text => text && mentionsMoney(text)))
-    throw new DomainError("ROUTINE_MENTIONS_MONEY", "这条请求写了金额，不是普通事项：标成 spend（付款），不要标 routine。");
+    throw new DomainError("ROUTINE_MENTIONS_MONEY", "这条请求写了金额，不是普通事项：不要标 routine，改标 spend（付款）发起；已经发起的，撤回后改标 spend 重新发起。");
 }
 
 const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
