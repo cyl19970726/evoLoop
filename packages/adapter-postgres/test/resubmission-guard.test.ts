@@ -105,7 +105,7 @@ const submit = async (f: Fixture, artifactRevision = 'r1') => {
   const client = await pool.connect();
   try {
     return await submitOrdinaryRun(new PgOrdinaryRunSubmissionStore(client, project), writer, await intent(f, artifactRevision), new Date().toISOString(), hasher,
-      next => uow.read(project, reader => assertNotRejectedResubmission(reader, next.taskId, { artifactRevision: next.deliveryIntent.artifactRevision, contentHash: next.deliveryIntent.contentHash })));
+      next => uow.read(project, reader => assertNotRejectedResubmission(reader, next.taskId, next.deliveryIntent)));
   } finally { client.release(); }
 };
 const submissions = async (f: Fixture) => (await pool.query('SELECT count(*)::int AS n FROM ordinary_run_submission WHERE run_id=$1', [f.runId])).rows[0].n;

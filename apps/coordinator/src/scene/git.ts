@@ -16,6 +16,14 @@ const plain = (): Record<string, string> => {
   for (const name of ["PATH", "HOME", "TMPDIR"]) { const value = process.env[name]; if (value) env[name] = value; }
   return env;
 };
+/**
+ * For every command that tells what differs between two trees. With an index at hand git takes a file whose size and time are still as recorded from the
+ * working tree instead of from the tree it was asked about (`diff-tree` always, `diff` once a submodule moved): what it says is then of now and not of then,
+ * and a file that is cut short while git reads it ends git with SIGBUS. Attributes are still read from the working tree.
+ */
+export const NO_INDEX = { GIT_INDEX_FILE: "/nonexistent/evoloop-index" } as const;
+/** The command itself, after what is only set for it. */
+export const commandOf = (args: readonly string[]): string => { let first = 0; while (args[first] === "-c") first += 2; return args[first] ?? "git"; };
 const fixed = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
 
 /** One git command without a shell. A command that takes too long is ended together with what it started. */
@@ -23,16 +31,16 @@ export function git(args: string[], options: GitOptions): Promise<GitAnswer> {
   const { answers = [0], timeoutMs = 60_000, maxBytes = 64 * 1024 * 1024 } = options;
   return new Promise((resolve, reject) => {
     const child = spawn("git", [...fixed, ...args], { cwd: options.cwd, env: { ...plain(), ...options.env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
-    const out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null;
+    const name = commandOf(args), out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null;
     const stop = (why: string) => { stopped ??= why; try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } };
     const timer = setTimeout(() => stop(`no answer within ${timeoutMs} ms`), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) stop("answer too large"); else out.push(chunk); });
     child.stderr.on("data", (chunk: Buffer) => { if (words.length < 2000) words += chunk.toString("utf8"); });
     child.stdin.on("error", () => undefined);
-    child.on("error", error => { clearTimeout(timer); reject(new GitError(args[0]!, null, error.message)); });
-    child.on("close", code => {
+    child.on("error", error => { clearTimeout(timer); reject(new GitError(name, null, error.message)); });
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
-      if (stopped || code === null || !answers.includes(code)) { reject(new GitError(args[0]!, code, stopped ?? words.trim().slice(0, 500))); return; }
+      if (stopped || code === null || !answers.includes(code)) { reject(new GitError(name, code, stopped ?? [signal && `ended by ${signal}`, words.trim().slice(0, 500)].filter(Boolean).join(": "))); return; }
       const all = Buffer.concat(out);
       resolve({ code, out: all, get text() { return all.toString("utf8"); } });
     });
