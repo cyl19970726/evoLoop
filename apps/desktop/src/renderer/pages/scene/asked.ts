@@ -14,11 +14,12 @@ const grace = 30_000;
 const shown = new Set<() => void>();
 
 /**
- * What the button says. A pull request that was not made is told only by the service's words for it (own-sessions, `没建成 PR：…`); then it
- * can be pressed again at once, though the files are all committed and the last press is still remembered.
+ * What the button says. A pull request that was not made, or one that is there and was not brought up to date, is told only by the service's
+ * words for it (own-sessions, `没建成 PR：…` and `PR 没更新成：…`); then it can be pressed again at once, though the files are all committed
+ * and the last press is still remembered.
  */
-export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
-  const again = !own.pullRequest && !!own.problem?.startsWith("没建成 PR") && !(sent && own.version === pressed);
+export function prButton(own: Pick<OwnSession, "problem" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
+  const again = /^(没建成 PR|PR 没更新成)/.test(own.problem ?? "") && !(sent && own.version === pressed);
   return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
 }
 

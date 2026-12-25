@@ -18,7 +18,8 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const [place, setPlace] = useState<Place>({ kind: "today" });
   const openAgent = useCallback((id: string) => setPlace({ kind: "agent", id }), []);
   /** A Task opened from another one goes back to that one first. */
-  const openTask = useCallback((id: string) => setPlace(from => from.kind === "task" && from.id === id ? from : { kind: "task", id, from }), []);
+  const openTask = useCallback((id: string, spread?: boolean) => setPlace(from => from.kind === "task" && from.id === id ? from : { kind: "task", id, from, spread }), []);
+  const spreadTask = useCallback((id: string, spread: boolean) => setPlace(at => at.kind === "task" && at.id === id ? { ...at, spread } : at), []);
   const team = useResource("team");
   const own = useResource("ownOptions").data?.allowed === true;
   // On a Task page the page does it, knowing what is current there.
@@ -33,7 +34,8 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onNew={() => setPlace({ kind: "new-session" })} />;
-    if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} />;
+    if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}
+      spread={!!place.spread} onSpread={on => spreadTask(place.id, on)} />;
     const member = place.kind === "agent" ? memberAt(place.id) : undefined;
     return member ? <AgentPage key={member.id} member={member} panel onOpenAgent={openAgent} onOpenTask={openTask} /> : <TodayPage onOpenAgent={openAgent} onOpenTask={openTask} onOpenSession={openSession} />;
   };

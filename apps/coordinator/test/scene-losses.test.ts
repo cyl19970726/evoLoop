@@ -162,8 +162,10 @@ test("nobody has looked: nothing is told, whatever happens in the Session", asyn
 /** An engine as a process of its own, as it is in the service: the agent's commands are its children, not this program's. */
 async function hands(t: TestContext) {
   const engine = spawn(process.execPath, ["-e", `const { spawn } = require("child_process"), all = [];
-    process.on("message", ({ args, cwd }) => { const child = spawn(args[0], args.slice(1), { cwd, stdio: "ignore", detached: true }); all.push(child.pid); process.send(child.pid); });
-    process.on("disconnect", () => { for (const pid of all) try { process.kill(-pid, "SIGKILL"); } catch {} process.exit(); })`], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    process.on("message", ({ args, cwd }) => { const child = spawn(args[0], args.slice(1), { cwd, stdio: "ignore", detached: true }); all.push(child); process.send(child.pid); });
+    // One that ended and whose id is in use again: that is somebody else. While anybody is left in its group, the id is not given out.
+    const another = child => { if (child.exitCode === null && child.signalCode === null) return false; try { process.kill(child.pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+    process.on("disconnect", () => { for (const child of all) if (!another(child)) try { process.kill(-child.pid, "SIGKILL"); } catch {} process.exit(); })`], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
   t.after(async () => { const over = once(engine, "exit"); engine.disconnect(); await over; });
   const start = async (cwd: string, ...args: string[]): Promise<number> => { const answer = once(engine, "message"); engine.send({ args, cwd }); return (await answer)[0] as number; };
   return { start, run: (cwd: string, program: string) => start(cwd, process.execPath, "-e", program),

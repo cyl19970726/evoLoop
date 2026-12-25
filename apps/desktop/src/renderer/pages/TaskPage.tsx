@@ -23,7 +23,7 @@ import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full } from "./task/Full";
-import { addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
+import { neighboursOf, addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
@@ -44,16 +44,18 @@ import { situationOf } from "./task/held";
 
 type Back = { name: string; go: () => void };
 
-export function TaskPage({ taskId, back, onOpenAgent, onOpenTask }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
+export function TaskPage({ taskId, back, onOpenAgent, onOpenTask, spread: full, onSpread }: { taskId: string; /** The page it was opened from. */ back: Back;
+  onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
+  /** Spread over the window: kept with the place in this window, and nowhere after it. */ spread: boolean; onSpread: (on: boolean) => void }) {
   const read = useResource("task", taskId);
-  // Spread over the window: of this Task only, and not remembered.
-  const [spread, setSpread] = useState<string | null>(null), full = spread === taskId;
   // The same function from one drawing to the next: what else listens for Esc keeps its turn before this.
-  const close = useCallback(() => setSpread(null), []);
+  const told = useRef(onSpread);
+  told.current = onSpread;
+  const close = useCallback(() => told.current(false), []);
   useEsc(full ? close : back.go);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
-      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={on => setSpread(on ? taskId : null)} />
+      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={onSpread} />
         : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
     </div>
   );
@@ -82,7 +84,7 @@ function useNow(): number {
   return now;
 }
 
-function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void;
+function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
   full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const { task, proposal } = detail, taskId = task.id;
@@ -259,7 +261,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const personal = detail.personalHandoff;
   const given = personal && task.state !== "done" && task.state !== "cancelled" ? givenWords(personal, me, name) : null;
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
-  const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me) === "关闭";
+  const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me, standing) === "关闭";
   const passed = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
   const situation = useMemo(() => situationOf(detail), [detail]);
@@ -350,8 +352,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
-          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, new Date(now)) ? "chat" : null)}
-        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
+          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
+        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }

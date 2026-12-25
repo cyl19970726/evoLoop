@@ -130,6 +130,21 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("status").filter({ hasText: "又被拒绝了" }).locator("..").getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("a pull request that is there and was not brought up to date is tried again the same way", async t => {
+    const failed = session(5, "核对口径", { pullRequest: { number: 7, url: "https://github.com/example/app/pull/7", state: "open" }, problem: "PR 没更新成：推送没成功，GitHub 上还是旧的一版。" });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: false, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const line = page.getByRole("status").filter({ hasText: "PR 没更新成" }).locator("..");
+    await line.getByRole("button", { name: "再试一次" }).click();
+    await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
+    assert.equal(await page.getByRole("dialog").count(), 0, "nothing is being ended");
+    // Another trouble is looked at again, as before.
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "结束前工作目录又变了。", version: 2 }]));
+    await page.getByRole("status").filter({ hasText: "又变了" }).locator("..").getByRole("button", { name: "重看" }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("where the Session is not open, a pull request that was not made is only said", async t => {
     const failed = session(5, "核对口径", { problem: "没建成 PR：推送被拒绝。" });
     const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([failed]) } });
