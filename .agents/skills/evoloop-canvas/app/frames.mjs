@@ -31,7 +31,7 @@ function remark(was) {
   // Worked out only for a text that some drawing on the wall needs it for.
   const find = (/** @type {string} */ file, /** @type {string} */ id) => { const before = was.get(file), now = S.files.get(file)?.text; if (before === undefined || now === undefined || now === before) return id; let how = found.get(file); if (!how) found.set(file, how = finder(before, now)); return how(id); };
   for (const item of items.values()) {
-    if (!item.ready || !item.text || !needsRun(item.text)) continue;
+    if (!item.ready || !needsRun(S.files.get(item.file)?.text ?? "")) continue;
     // Words that are being typed keep the marks they had when the typing began: it is by those that they are written.
     markAnew([...item.frame?.contentDocument?.querySelectorAll("[data-cv]") ?? []].filter(el => !el.closest("[contenteditable]")), item.file, find);
   }

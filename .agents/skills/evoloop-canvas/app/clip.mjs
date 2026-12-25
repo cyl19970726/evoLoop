@@ -4,7 +4,7 @@ import { insert, outer, parse, replace, setStyle, styles } from "/lib/source.mjs
 import { S, commit, flush, pageId, select } from "./store.mjs";
 import { stageBox, toWorld } from "./camera.mjs";
 import { docOf, elOf, owner } from "./frames.mjs";
-import { addBoard, addNote, addToBoard, chosenLoose, freeName, place, removeChosen, style, textOf, attribute } from "./edit.mjs";
+import { addBoard, addNote, addToBoard, askInstead, chosenLoose, spotOf, freeName, place, removeChosen, style, textOf, attribute } from "./edit.mjs";
 import { newId } from "./notes.mjs";
 import { boardAt, paper, pointerAt } from "./pointer.mjs";
 import { net } from "./net.mjs";
@@ -48,14 +48,24 @@ async function write(/** @type {Record<string, string | Blob>} */ what) {
 }
 /** What was copied takes the place of the one thing chosen. */
 const keptPieces = () => { const data = kept ? JSON.parse(kept) : null; return data?.kind === "els" ? /** @type {string[]} */ (data.html) : null; };
-export const canSwap = () => !!S.sel.board && S.sel.els.length === 1 && !!keptPieces();
+export const canSwap = () => !!S.sel.board && S.sel.els.length === 1 && keptPieces()?.length === 1;
 export function swap() {
   const { board, els } = S.sel, pieces = keptPieces();
-  if (!board || els.length !== 1 || !pieces) return;
-  const { file, id } = owner(board, els[0]);
+  if (!board || els.length !== 1 || pieces?.length !== 1) return;
+  const { file, id } = owner(board, els[0]), el = elOf(board, els[0]);
+  if (!el) return;
   // It stands where the other stood, not where it was copied.
-  const html = textOf(file), stood = styles(parse(html).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? ""), to = Object.fromEntries(["position", "left", "top", "right", "bottom", "inset", "translate", "grid-area", "grid-column", "grid-row", "order"].map(prop => [prop, stood.findLast(item => item.prop === prop)?.value ?? null]));
-  commit("换成复制的", { files: { [file]: setStyle(replace(html, id, pieces.join("\n")), id, to) } });
+  const html = textOf(file), next = replace(html, id, pieces[0].trim()), said = (/** @type {string} */ text) => parse(text).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? "";
+  const stood = styles(said(html)), copied = styles(said(next)), one = (/** @type {typeof stood} */ from, /** @type {string} */ prop) => from.findLast(item => item.prop === prop)?.value ?? null, free = (/** @type {string | null} */ position) => /^(absolute|fixed)$/.test(position ?? "");
+  const SPOT = ["left", "top", "right", "bottom", "inset"], to = /** @type {Record<string, string | null>} */ ({});
+  if (free(getComputedStyle(el).position)) {
+    const spot = spotOf(el);
+    Object.assign(to, { position: "absolute" }, SPOT.some(prop => one(stood, prop)) ? Object.fromEntries(SPOT.map(prop => [prop, one(stood, prop)])) : { left: `${spot.x}px`, top: `${spot.y}px`, right: null, bottom: null, inset: null });
+    // Free things inside what was copied still go by it.
+  } else if (free(one(copied, "position"))) Object.assign(to, { position: "relative" }, Object.fromEntries(SPOT.map(prop => [prop, null])));
+  for (const prop of ["translate", "grid-area", "grid-column", "grid-row", "order"]) if (one(stood, prop) !== one(copied, prop)) to[prop] = one(stood, prop);
+  if (Object.keys(to).length && /^\s*\{\{/.test(said(next))) return askInstead();
+  commit("换成复制的", { files: { [file]: setStyle(next, id, to) } });
   select({ board, els });
 }
 /** @param {ClipboardEvent} event */

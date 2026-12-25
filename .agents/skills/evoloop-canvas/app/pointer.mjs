@@ -8,7 +8,7 @@ import { parse, refind } from "/lib/source.mjs";
 import { INKS, anew, areaOf, kindOf } from "./notes.mjs";
 import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
 import { holder, stopWriting, writeEl, writeNote } from "./typing.mjs";
-import { clamp, closeMenu, h } from "./ui.mjs";
+import { clamp, closeMenu, h, writing } from "./ui.mjs";
 
 /** @type {HTMLElement} */ let stage;
 const acts = { say: (/** @type {any} */ _at) => {}, menu: (/** @type {PointerEvent | MouseEvent} */ _event) => {}, tool: (/** @type {string} */ _tool, /** @type {string} */ _shape) => {}, picture: (/** @type {any} */ _at) => {} };
@@ -410,9 +410,23 @@ function draw(/** @type {PointerEvent} */ event) {
     up: (moved, now) => { help(); make(tool, shape, file, moved && (area.w > 3 || area.h > 3 || points.length > 2) ? area : null, start, from, points); if (!now.shiftKey || tool !== "pen") acts.tool("select", shape); },
   });
 }
-/** Typing begins once the new words stand there: a board that has to run is drawn a moment later. */
-function writeNew(/** @type {string} */ file, /** @type {string} */ mark, left = 60) {
-  setTimeout(() => { if (S.writing || S.sel.board !== file || S.sel.els[0] !== mark) return; if (elOf(file, mark)) writeEl(file, mark); else if (left) writeNew(file, mark, left - 1); }, 60);
+/** Typing begins once the new words stand there: a board that has to run is drawn a moment later. What is typed until then is kept for them; a press anywhere ends the wait. */
+function writeNew(/** @type {string} */ file) {
+  let said = "", left = 60;
+  const end = () => { clearInterval(timer); removeEventListener("keydown", keys, true); removeEventListener("pointerdown", end, true); };
+  const keys = (/** @type {KeyboardEvent} */ event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Escape" || writing(document.activeElement)) return end();
+    if (event.key.length === 1) said += event.key; else if (event.key === "Backspace") said = said.slice(0, -1); else return;
+    event.preventDefault(); event.stopImmediatePropagation();
+  };
+  const timer = setInterval(() => {
+    if (S.writing || S.sel.board !== file || S.sel.els.length !== 1 || writing(document.activeElement) || !left--) return end();
+    const mark = S.sel.els[0], el = elOf(file, mark);
+    if (el?.textContent !== "写在这里") return;
+    end(); writeEl(file, mark);
+    if (said) el.ownerDocument.execCommand("insertText", false, said);
+  }, 60);
+  addEventListener("keydown", keys, true); addEventListener("pointerdown", end, true);
 }
 /** A sticker that can be read where it is made, however far away the wall is. @param {number} w */
 export const paper = w => { const size = Math.max(20, Math.round(16 / S.cam.z)); return { w: Math.round(w * size / 20), ...size > 20 ? { size } : {} }; };
@@ -424,7 +438,7 @@ function make(tool, shape, file, area, at, from, points) {
   if (tool === "frame") { const box = area && area.w > 40 && area.h > 40 ? area : { x: at.x, y: at.y, w: 960, h: 640 }, made = addBoard(box); setTimeout(() => rename(made), 60); return; }
   if (tool === "note") { const id = addNote({ x: area ? area.x : at.x, y: area ? area.y : at.y, ...paper(240), ...area ? { w: Math.round(Math.max(120, area.w)) } : {}, text: "", fill: "orange" }); setTimeout(() => writeNote(id, true), 30); return; }
   if (tool === "text") {
-    if (file && board) { const mark = addToBoard(file, `<div style="position: absolute; left: ${Math.round(at.x - board.x)}px; top: ${Math.round(at.y - board.y)}px;${area && area.w > 40 ? ` width: ${Math.round(area.w)}px;` : ""} font-size: ${sizeOn(file, 20)}px; line-height: 1.5">写在这里</div>`); if (mark) writeNew(file, mark); return; }
+    if (file && board) { const mark = addToBoard(file, `<div style="position: absolute; left: ${Math.round(at.x - board.x)}px; top: ${Math.round(at.y - board.y)}px;${area && area.w > 40 ? ` width: ${Math.round(area.w)}px;` : ""} font-size: ${sizeOn(file, 20)}px; line-height: 1.5">写在这里</div>`); if (mark) writeNew(file); return; }
     const id = addNote({ kind: "title1", x: at.x, y: at.y, text: "写在这里", size: Math.max(16, Math.round(28 / S.cam.z)) }); setTimeout(() => writeNote(id, true), 30); return;
   }
   if (tool === "pen") {

@@ -347,7 +347,21 @@ export function merge(base, mine, theirs, first = false) {
     out.push(...from.slice(at, next.start), next.text); at = next.end;
   }
   const made = out.join("") + from.slice(at).join("");
-  return loose(made) > Math.max(loose(mine), loose(theirs)) ? null : made;
+  return loose(made) > Math.max(loose(mine), loose(theirs)) || !evens(from, tokens(mine), tokens(theirs), tokens(made)) ? null : made;
+}
+/**
+ * Every tag and every text is there as often as the two changes together leave it, or, where theirs was not taken, as mine alone does. A thing moved is
+ * one change here and one there: were only one of the two taken, or words written into what now stands in its place, something would be gone or there twice.
+ * @param {string[]} base @param {string[]} mine @param {string[]} theirs @param {string[]} made
+ */
+function evens(base, mine, theirs, made) {
+  const count = (/** @type {string[]} */ list) => { const all = /** @type {Map<string, number>} */ (new Map()); for (const one of list) if (one.trim()) all.set(one, (all.get(one) ?? 0) + 1); return all; };
+  const was = count(base), a = count(mine), b = count(theirs), now = count(made);
+  for (const one of new Set([...was.keys(), ...a.keys(), ...b.keys()])) {
+    const m = a.get(one) ?? 0, t = b.get(one) ?? 0, both = m + t - (was.get(one) ?? 0), n = now.get(one) ?? 0;
+    if (n < Math.min(m, both) || n > Math.max(m, both)) return false;
+  }
+  return true;
 }
 /**
  * The same element after someone else changed the text round it. Ids are places, so one put in above moves them all: the opening tag is followed from

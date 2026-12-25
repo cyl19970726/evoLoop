@@ -1,7 +1,7 @@
 // The side: how what is chosen looks, what lies in what, the text itself, what was said, and the versions kept.
 import { PAPER, nameOf, noteSize } from "/lib/format.mjs";
-import { elements, merge, outer, props, refind, replace, setProp } from "/lib/source.mjs";
-import { S, commit, emit, on, pageId, select, shownBoards } from "./store.mjs";
+import { elements, merge, outer, parse, props, refind, replace, setProp } from "/lib/source.mjs";
+import { S, commit, emit, lastDone, on, pageId, select, shownBoards, takeBack } from "./store.mjs";
 import { fit, fitBoard } from "./camera.mjs";
 import { boxOf, callIt, docOf, elOf, isGround, items, markOf, owner, wordsOf } from "./frames.mjs";
 import { INKS, KINDS, areaOf, kindOf, noteEl } from "./notes.mjs";
@@ -11,7 +11,7 @@ import { chosen, setHover } from "./overlay.mjs";
 import { threadList } from "./comments.mjs";
 import { versionList } from "./compare.mjs";
 import { save } from "./clip.mjs";
-import { h, icon, iconButton, later, toast } from "./ui.mjs";
+import { clearToast, h, icon, iconButton, later, toast } from "./ui.mjs";
 
 /** @type {HTMLElement} */ let panel;
 /** @type {HTMLElement} */ let tabs;
@@ -240,25 +240,28 @@ function code() {
   if (!file) return [h("p.empty", null, "先点一样东西。")];
   let html = textOf(file), id = board && mark ? owner(board, mark).id : null, said = id ? outer(html, id) : html;
   const area = h("textarea", { spellcheck: false, value: said, "aria-label": "代码", style: { height: "calc(100vh - 170px)", width: "100%" } });
-  const put = () => {
+  const put = (first = false) => {
     if (area.value === said) return;
     if (!S.files.has(file)) return void toast("这一块已经拿掉了", { label: "复制", run: () => void navigator.clipboard.writeText(area.value).catch(() => undefined) });
     // Put together with what was written into the file since this was opened.
-    const from = html, mine = id ? replace(html, id, area.value) : area.value, made = merge(html, mine, textOf(file));
-    const go = (/** @type {string} */ text) => {
-      typed = null; commit("改代码", { files: { [file]: text } });
-      // What is written next starts from here. When it stands there otherwise than it was written, it is read again.
-      const now = textOf(file), to = id ? refind(mine, now, id) : null;
-      if ((id ? to === null ? null : outer(now, to) : now) !== area.value) return drawPanel();
-      html = now; id = to; said = area.value;
-    };
-    // Kept in the field until one of the two is chosen.
-    if (made === null) return void toast("智能体刚改了同一处，还没有放进去", { label: "用我的", run: () => go(merge(from, mine, textOf(file), true) ?? mine) });
-    go(made);
+    const mine = id ? replace(html, id, area.value) : area.value, now = textOf(file), both = merge(html, mine, now, first), made = both ?? (first ? mine : null);
+    // Kept in the field until one of the two is chosen; what is written there meanwhile goes in with it.
+    if (made === null) return void toast("智能体刚改了同一处，还没有放进去", { label: "用我的", run: () => put(true) });
+    if (made !== now && !commit("改代码", { files: { [file]: made } })) return;
+    if (first && both === null) { const one = lastDone(); toast("整块换成了你的，智能体这次改的没有留下", { label: "退回来", run: () => takeBack(one) }, 30_000); }
+    typed = null;
+    // What is written next starts from here, in this same field: were it another, the keys would go to the wall.
+    const start = id ? parse(html).byId.get(id)?.start ?? -1 : 0, own = id ? parse(mine).byId.get(id) : null, to = own && own.start >= start && own.start < start + area.value.length ? refind(mine, made, own.id) : null;
+    html = made; if (id && to === null) { id = null; all[0].textContent = file; if (board) select({ boards: [board] }); }
+    else id = to;
+    said = id ? outer(html, id) : html;
+    if (area.isConnected) area.focus({ preventScroll: true });
+    if (area.value === said) return;
+    const at = area.selectionStart; area.value = said; area.setSelectionRange(Math.min(at, said.length), Math.min(at, said.length));
   };
   area.addEventListener("input", () => { typed = area.value === said ? null : all; });
   area.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => { event.stopPropagation(); if (event.key === "Enter" && (event.metaKey || event.ctrlKey) || event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); put(); } else if (event.key === "Tab") { event.preventDefault(); area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end"); } });
-  const all = [h("p.what-is", null, id && board && elOf(board, mark) ? callIt(/** @type {Element} */ (elOf(board, mark))) : file), area, h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, h("button.tb.main", { type: "button", onclick: put }, "放进去"), h("button.tb.edge", { type: "button", onclick: () => { typed = null; drawPanel(); } }, "不要了"))];
+  const all = [h("p.what-is", null, id && board && elOf(board, mark) ? callIt(/** @type {Element} */ (elOf(board, mark))) : file), area, h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, h("button.tb.main", { type: "button", onclick: () => put() }, "放进去"), h("button.tb.edge", { type: "button", onclick: () => { typed = null; clearToast("用我的"); drawPanel(); } }, "不要了"))];
   return all;
 }
 const drawPanel = () => draw();

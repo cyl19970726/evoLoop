@@ -29,8 +29,8 @@ function holderOf(el) { let up = el.parentElement; while (up && getComputedStyle
 /** One of these is worked out by the board's own data: written over it would be the same for every row, and the data would no longer say it. @param {string} board @param {string} mark @param {string[]} props */
 export function workedOut(board, mark, props) {
   const { file, id } = owner(board, mark), said = parse(text(file)).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? "";
-  // `padding` says `padding-top` as well, and the other way round.
-  const about = (/** @type {string} */ a, /** @type {string} */ b) => a === b || b.startsWith(`${a}-`) && b !== "border-radius" || a === "inset" && /^(left|top|right|bottom)$/.test(b);
+  // `padding` says `padding-top` as well, and the other way round; `flex` says nothing of `flex-direction`.
+  const about = (/** @type {string} */ a, /** @type {string} */ b) => a === b || /^(padding|margin|background|font|overflow|outline|text-decoration|border(-(top|right|bottom|left))?)$/.test(a) && b.startsWith(`${a}-`) && !/^border-(radius|collapse|spacing|image)/.test(b) || a === "inset" && /^(left|top|right|bottom)$/.test(b) || a === "gap" && /^(row|column)-gap$/.test(b);
   return /^\s*\{\{/.test(said) || styles(said).some(one => one.value.includes("{{") && props.some(prop => about(one.prop, prop) || about(prop, one.prop)));
 }
 export const askInstead = () => toast("这里是照数据算出来的，点着它说一句让智能体改");

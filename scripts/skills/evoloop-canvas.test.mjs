@@ -47,6 +47,17 @@ test("two edits in different places are put together, in the same place they are
   assert.equal(source.merge(base, base, theirs), theirs);
 });
 
+test("a thing moved while another edits is there once afterwards, and so is everything nobody touched", () => {
+  const cards = ["收单", "打款", "通知", "归档"], html = list => `<div>${list.map(name => `<section><h3>${name}</h3><p>${name}的说明</p></section>`).join("")}</div>`, base = html(cards);
+  for (const from of [0, 1, 2, 3]) for (const to of [0, 1, 2, 3]) for (const edited of cards) for (const first of [false, true]) {
+    const order = [...cards]; order.splice(to, 0, ...order.splice(from, 1));
+    const both = source.merge(base, base.replace(`<h3>${edited}<`, `<h3>${edited}（人）<`), html(order).replace("<h3>收单<", "<h3>收单（机）<"), first);
+    if (both === null) continue;
+    for (const name of cards) assert.equal(both.split(`<p>${name}的说明</p>`).length, 2, `${name}: ${from}→${to}, ${edited}`);
+    assert.match(both, new RegExp(`<h3>${edited}（人）[^<]*</h3><p>${edited}的说明`), "the words are over the text they were written over");
+  }
+});
+
 test("a piece is found again after someone wrote around it, and is not mistaken for another when it is gone", () => {
   const was = board(), p = idOf(was, "p"), more = was.replace("  <p>一共", "  <h2>新加的</h2>\n  <p>一共");
   assert.equal(source.refind(was, more, p), idOf(more, "p"));
