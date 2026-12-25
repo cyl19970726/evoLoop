@@ -1,0 +1,418 @@
+// Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import "../../../scripts/test-database-guard.mjs";
+// From a pull request of an own Session to a Task somebody else tries (docs/architecture/own-sessions.md §7), with the real commands
+// against a real database. Only what `gh` says, the clock and whether the tester's Session takes work are given by the test.
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import pg from "pg";
+import type { AuthConfig, Command, CommandResult, MergeFact, Principal } from "@evoloop/contracts";
+import type { OwnSessionPullRequest, OwnSessionWork } from "@evoloop/contracts/own-sessions";
+import { WorkflowService } from "@evoloop/core";
+import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { liveOwnSessions } from "../src/own-sessions.ts";
+import { readLeaderWorkTask } from "../src/work-index.ts";
+import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
+import type { PullRequestDetails } from "../../../apps/coordinator/src/own-sessions/git.ts";
+import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
+import { PullRequestWork, pullRequestTaskId, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
+import { postAttentionMessage } from "../../../apps/coordinator/src/session-attention/pump.ts";
+import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url || !/^evoloop(?:_[a-z0-9]+)*_test$/.test(decodeURIComponent(new URL(url).pathname.slice(1))))
+  throw new Error("Own Session tests require a dedicated evoloop_*_test database");
+const schema = `el_ownwork_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+
+const projectId = randomUUID();
+const permissions = ["task", "document", "session", "management"] as const;
+const person = (actorId: string, human = false, held: readonly string[] = permissions) => ({ token: actorId.padEnd(40, "x"), actorId, projectIds: [projectId],
+  permissions: [...held], identityKind: human ? "human" : "agent", decisions: true });
+const identities = [person("owner", true), person("receiver"), person("lead"), person("notices"), person("tester"), person("reader", false, [])] as unknown as AuthConfig;
+const principalOf = (actorId: string): Principal | null => (identities as unknown as Principal[]).find(value => value.actorId === actorId) ?? null;
+const owner = { ...principalOf("owner")!, decisions: [{ projectId, permissions: [...permissions] }] } as unknown as Principal;
+
+const directory = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-own-work-")));
+const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost" };
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnv }).trim();
+const repository = join(directory, "repo");
+const configured = (acceptorActorId?: string) => ownSessionsConfigurationSchema.parse({ projects: [{ projectId, actorId: "receiver", root: join(directory, "trees"),
+  repositories: [{ id: "app", name: "示例", path: repository, defaultBranch: "main" }], ...acceptorActorId ? { acceptorActorId } : {},
+  models: [{ model: "gpt-6-sol", name: "Sol", runtime: "codex" }], maxOpen: 50 }] });
+
+/** Everybody's clock: it moves on by itself a little, and further only when a test moves it. */
+let moved = 0;
+const clock = () => Date.now() + moved, now = () => new Date(clock()).toISOString();
+const MINUTE = 60_000;
+
+const uow = new PostgresUnitOfWork(pool);
+const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomUUID },
+  hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
+  communicationCheck: async () => {}, memberRegistered: async () => true, sessionLineBusinessActor: async () => "receiver", canReceiveHandoff: async () => true,
+  requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
+  taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const, parts: ["pull_request" as const] } : null, resultReviewer: () => null },
+  mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
+/** What a test turns to see the other side of it. */
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true };
+const told: Array<{ about: string; words: string }> = [], said: string[] = [], ran: string[] = [];
+const onlyMain = new Set<string>();
+const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader,
+  execute: (principal, command) => { ran.push(command.type); return workflow.execute(principal, command as unknown as Command); },
+  mirrors: async (_, asked) => { assert.equal(asked, "example.invalid/o/r"); return state.mirrors; }, unreachable: async () => state.unreachable,
+  say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf("notices"), project, sessionId, words, messageId, operationId);
+    if (answer.ok) said.push(words); return answer; },
+  // As onceToLeader does.
+  tellLeader: async (_, about, words) => { if (!told.some(value => value.about === about)) told.push({ about, words }); },
+  onlyMainAdded: async (path, branch, number, from, to) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}`); } };
+
+const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
+  workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, undefined, true),
+  authority: async () => null, revision: async () => "1", identities: async () => identities,
+  grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
+  signer: async () => "receiver" } as unknown as SeatServiceDeps);
+/** What `gh` says of each pull request, by its number. */
+const says = new Map<number, PullRequestDetails>();
+const asked = { state: 0, details: 0 };
+const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: randomUUID, nudge: () => {}, refresh: async () => {},
+  configuration: async () => ({ ownSessions: configured(state.acceptor), ownSessionsError: null, projectOwners: [{ projectId, actorId: "owner" }], messages: true, inputs: true }),
+  identities: async () => identities, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
+  say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
+  unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
+  records: () => liveOwnSessions(pool), providers: ["codex"], roots: null, pullRequestClock: clock,
+  pullRequestState: async (_, pullRequest) => { asked.state++; return says.get(pullRequest.number)!; },
+  pullRequestDetails: async (path, pullRequest) => { asked.details++; assert.equal(path, repository); return says.get(pullRequest.number)!; } } as OwnSessionServiceDeps;
+let work = new PullRequestWork(workDeps), service = new OwnSessionService({ ...deps, work });
+const services = [service];
+/** The service comes up again: whatever was only in memory is gone. */
+const restart = () => { work = new PullRequestWork(workDeps); services.push(service = new OwnSessionService({ ...deps, work })); };
+
+before(async () => {
+  await migrate(url!, schema);
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Own Session work',$2)", [projectId, now()]);
+  git(directory, "init", "--bare", "--initial-branch=main", "origin.git");
+  git(directory, "clone", join(directory, "origin.git"), "repo");
+  writeFileSync(join(repository, "README.md"), "一\n");
+  git(repository, "add", "-A"); git(repository, "commit", "-m", "start"); git(repository, "push", "origin", "main");
+  mkdirSync(join(directory, "trees"), { recursive: true });
+});
+after(async () => {
+  for (const one of services) await one.stop();
+  await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  await pool.end();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+const body = (extra = "") => `导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n${extra}`;
+const check = (name: string, status: string) => ({ name, status, detailsUrl: null }) as PullRequestDetails["checks"][number];
+const green = [check("unit", "success"), check("lint", "skipped")];
+const sha = () => createHash("sha1").update(randomUUID()).digest("hex");
+const pullRequest = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({ state: "open", headRefOid: sha(), mergedAt: null, isDraft: false, title: "导出的文件名带日期",
+  body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, checks: green, ...over });
+
+let numbers = 100;
+/** An own Session that is open, with a pull request recorded for it. */
+async function opened(over: Partial<PullRequestDetails> = {}, number = ++numbers) {
+  const made = await service.create(owner, projectId, { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text: "改一下", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  await service.kick(projectId, made.id);
+  await pool.query(`UPDATE runtime_session SET state='ready',version=version+1,native_thread_id=$3,native_session_id=$4
+    WHERE project_id=$1 AND session_id=$2 AND state='reserved'`, [projectId, made.sessionId, `thread-${made.sessionId}`, `native-${made.sessionId}`]);
+  await service.kick(projectId, made.id);
+  await seats.deliverHeld(projectId);
+  assert.equal((await service.get(owner, projectId, made.id)).state, "open");
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, made.sessionId]);
+  const address = `https://example.invalid/o/r/pull/${number}`;
+  await pool.query(`UPDATE own_session SET pull_request_number=$3,pull_request_url=$4,pull_request_state='open',version=version+1 WHERE project_id=$1 AND own_session_id=$2`,
+    [projectId, made.id, number, address]);
+  // Those of the tests before are out of the way.
+  await pool.query("UPDATE own_session SET pull_request_state='merged',version=version+1 WHERE project_id=$1 AND pull_request_number IS NOT NULL AND pull_request_number<>$2 AND pull_request_state<>'merged'", [projectId, number]);
+  if (!says.has(number)) says.set(number, pullRequest(over));
+  told.length = said.length = ran.length = 0;
+  return { id: made.id, sessionId: made.sessionId, roleId: (await liveOwnSessions(pool)).find(value => value.id === made.id)!.roleId, number, address, taskId: pullRequestTaskId(projectId, address) };
+}
+type Opened = Awaited<ReturnType<typeof opened>>;
+/** `gh` says this from now on, and it is asked: once for each look, a minute apart as for an open Session. */
+async function look(one: Opened, over: Partial<PullRequestDetails> = {}, times = 1, apart = MINUTE): Promise<OwnSessionWork> {
+  says.set(one.number, { ...says.get(one.number)!, ...over });
+  for (let n = 0; n < times; n++) { moved += apart + 1; await service.followPullRequests(); }
+  return shown(one);
+}
+const shown = async (one: Opened) => (await service.get(owner, projectId, one.id)).work!;
+const recordedState = async (one: Opened) => (await service.get(owner, projectId, one.id)).pullRequest!.state;
+const task = (taskId: string) => uow.read(projectId, async reader => ({ task: await reader.getTask(taskId), proposal: await reader.getTaskProposal(taskId),
+  deliveries: await reader.listDeliveries(taskId), revisions: await reader.listTaskRevisions(taskId) }));
+const deliveries = async (one: Opened) => (await task(one.taskId)).deliveries;
+const run = (actorId: string, command: Record<string, unknown>): Promise<CommandResult> => workflow.execute(principalOf(actorId)!, { projectId, operationId: randomUUID(), ...command } as unknown as Command);
+async function apply(actorId: string, command: Record<string, unknown>) {
+  const result = await run(actorId, command);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+}
+/** The tester's answer to what was handed in last. */
+async function answer(one: Opened, result: "used" | "failed" | "unseen") {
+  const last = (await deliveries(one)).at(-1)!, items = (await task(one.taskId)).proposal!.acceptanceItems!.length;
+  moved += 1000;
+  await apply("tester", { type: "observation.record", taskId: one.taskId, deliveryId: last.id, observer: "tester", observerKind: "agent", result: result === "unseen" ? "notUsed" : result,
+    evidence: "照着试了", reason: "试过", conditionResults: Array.from({ length: items }, (_, n) => n || result === "used" ? { number: n + 1, result: "passed", seen: "看到了" }
+      : result === "failed" ? { number: 1, result, seen: "没看到日期", reason: "没有日期" } : { number: 1, result: "notChecked", seen: "打不开" }) });
+}
+const queued = async (one: Opened) => (await pool.query("SELECT message_id,content,sender_actor_id,state FROM session_message WHERE project_id=$1 AND session_id=$2 AND sender_actor_id='notices' ORDER BY created_at", [projectId, one.sessionId])).rows;
+
+test("where nobody is named to try them, a pull request is only shown, as before", async () => {
+  state.acceptor = undefined;
+  try {
+    const one = await opened({ body: "什么都没写", checks: [check("unit", "failure")], mergeable: false }), before = asked.details;
+    const events = Number((await pool.query("SELECT count(*) FROM project_event WHERE project_id=$1", [projectId])).rows[0].count);
+    for (let n = 0; n < 3; n++) assert.equal(await look(one), undefined);
+    const view = await service.get(owner, projectId, one.id);
+    assert.equal("work" in view, false);
+    assert.equal(asked.details, before, "more was asked than before"); assert.ok(asked.state >= 3);
+    assert.equal((await task(one.taskId)).task, null);
+    assert.deepEqual([ran, told, said, await queued(one)], [[], [], [], []]);
+    assert.equal(Number((await pool.query("SELECT count(*) FROM project_event WHERE project_id=$1", [projectId])).rows[0].count), events, "clients were told of something");
+    await look(one, { state: "merged", mergedAt: now() });
+    assert.equal(await recordedState(one), "merged");
+    assert.deepEqual([ran, told, said], [[], [], []]);
+  } finally { state.acceptor = "tester"; }
+});
+
+test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {
+  const one = await opened({ checks: [check("unit", "pending"), check("lint", "success")] });
+  assert.equal((await shown(one)).step, "not_registered");
+  let at = await look(one);
+  const { task: made, proposal, revisions } = await task(one.taskId);
+  assert.ok(made, at.why!);
+  assert.equal(made!.state, "in_progress"); assert.equal(made!.title, "导出的文件名带日期"); assert.equal(made!.owner, one.roleId);
+  assert.deepEqual([proposal!.consumer, proposal!.acceptanceMode, proposal!.acceptanceTarget, proposal!.completionBoundary, revisions[0]!.visualEvidence?.affectsInterface, revisions[0]!.method],
+    ["tester", "independent_agent", "named_agent", "used", false, "method-change-software"]);
+  assert.deepEqual(proposal!.acceptanceItems, [{ how: "打开导出页，点导出", expect: "下来一份带日期的文件" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
+  assert.match(made!.content, /^做的人是使用者自己开的会话，不用派人/); assert.ok(made!.content.includes(one.address)); assert.match(made!.content, /\n> 导出的文件名带上日期。/);
+  assert.deepEqual([at.step, at.taskId, at.failures], ["checks_running", one.taskId, 0]);
+  // Nobody is asked to find somebody for it, and nobody is reminded of it.
+  const listed = (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!;
+  assert.equal(listed.phase, "ready"); assert.equal(listed.nextAction, "一个会话在做，等它交付；不用再派人");
+  assert.deepEqual(ran, ["task.create", "task.start", "task.attention.followUp.set"]);
+
+  at = await look(one, { checks: green });
+  assert.equal((await deliveries(one)).length, 0, "handed in at the first look that saw them passed");
+  assert.deepEqual([at.step, at.why], ["checks_running", null]);
+  at = await look(one, { checks: [...green, check("late", "pending")] });
+  at = await look(one, { checks: [...green, check("late", "success")] });
+  assert.equal((await deliveries(one)).length, 0, "another check had just come");
+  const head = says.get(one.number)!.headRefOid!;
+  at = await look(one);
+  const [handed, ...more] = await deliveries(one);
+  assert.equal(more.length, 0);
+  assert.deepEqual([handed!.artifactRef, handed!.artifactRevision, handed!.actorId, handed!.technicalResult], [one.address, head, "receiver", "passed"]);
+  assert.equal(handed!.contentHash, createHash("sha256").update(one.address + head).digest("hex"));
+  assert.match(handed!.technicalEvidence, /3 项检查全过：unit、lint、late/);
+  assert.equal(at.step, "trying"); assert.equal(at.since, handed!.createdAt);
+
+  const versionThen = (await task(one.taskId)).task!.version;
+  await look(one); restart();
+  assert.equal((await shown(one)).step, "trying", "known from the Task before gh was asked again");
+  await look(one, {}, 3);
+  assert.equal((await deliveries(one)).length, 1); assert.equal((await task(one.taskId)).task!.version, versionThen);
+  // Handed in, it waits for the tester and no longer for the Session.
+  assert.deepEqual((await readLeaderWorkTask(pool, projectId, one.taskId, now()))!.timing.current.waitingFor, { kind: "consumer", id: "tester" });
+
+  await answer(one, "used");
+  assert.equal((await shown(one)).step, "to_merge");
+  at = await look(one, {}, 2); assert.equal(at.step, "to_merge"); assert.ok(at.since);
+  const mergedAt = now();
+  at = await look(one, { state: "merged", mergedAt });
+  assert.deepEqual([at.step, at.why, at.mergedAt, await recordedState(one)], ["to_install", null, mergedAt, "merged"]);
+  assert.equal((await deliveries(one)).length, 1);
+  assert.deepEqual([told, said, await queued(one)], [[], [], []], "nothing went wrong, so nobody was told anything");
+});
+
+test("sent back: the same commit is not handed in again, a new one is; the third time it is the Leader's, who starts it anew", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed");
+  let at = await shown(one);
+  assert.deepEqual([at.step, at.failures], ["fixing", 1]); assert.match(at.why!, /还不会自己发给它/);
+  await look(one, {}, 3); restart(); at = await look(one, {}, 3);
+  assert.equal((await deliveries(one)).length, 1); assert.equal(at.step, "fixing");
+  // Only the main line came in: still the same to try.
+  const first = says.get(one.number)!.headRefOid!, updated = sha(); onlyMain.add(`${first}>${updated}`);
+  at = await look(one, { headRefOid: updated }, 3);
+  assert.equal((await deliveries(one)).length, 1); assert.equal(at.step, "fixing");
+  for (const failures of [2, 3]) {
+    at = await look(one, { headRefOid: sha() }, 2);
+    assert.equal(at.step, "trying"); assert.equal(at.failures, failures - 1); assert.equal((await deliveries(one)).length, failures);
+    await answer(one, "failed");
+  }
+  at = await look(one, { headRefOid: sha() }, 3);
+  assert.deepEqual([at.step, at.failures, (await deliveries(one)).length], ["leader", 3, 3]); assert.match(at.why!, /3 次没过/);
+
+  const { task: now3 } = await task(one.taskId);
+  await apply("lead", { type: "task.cancel", taskId: one.taskId, expectedVersion: now3!.version, reason: "换个做法" });
+  at = await look(one); assert.deepEqual([at.step, (await task(one.taskId)).task!.state], ["leader", "cancelled"]); assert.match(at.why!, /组长重开/);
+  await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: now3!.version + 1, reason: "照新做法" });
+  at = await look(one, {}, 2);
+  assert.equal((await task(one.taskId)).task!.state, "in_progress"); assert.deepEqual([at.step, at.failures, (await deliveries(one)).length], ["trying", 0, 4]);
+});
+
+test("tried, then only the main line taken in: not tried again; anything else is", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "used");
+  const first = says.get(one.number)!.headRefOid!, updated = sha(); onlyMain.add(`${first}>${updated}`);
+  assert.equal((await look(one, { headRefOid: updated }, 3)).step, "to_merge"); assert.equal((await deliveries(one)).length, 1);
+  const at = await look(one, { headRefOid: sha() }, 2);
+  assert.equal(at.step, "trying"); assert.equal((await deliveries(one)).length, 2);
+});
+
+test("one that could not be tried is the Leader's", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "unseen");
+  const at = await look(one, { headRefOid: sha() }, 3);
+  assert.equal(at.step, "leader"); assert.match(at.why!, /没看成/); assert.equal((await deliveries(one)).length, 1);
+});
+
+test("what the description lacks is asked for once; without an answer it is registered with the one item that always stands", async () => {
+  const one = await opened({ body: "改了导出。" });
+  let at = await look(one);
+  assert.equal(at.step, "not_registered"); assert.match(at.why!, /还缺：怎么试、在哪用、改页面、碰钱、退得回去/);
+  const [message, ...more] = await queued(one);
+  assert.equal(more.length, 0); assert.match(message.content, /还缺：怎么试、在哪用、改页面、碰钱、退得回去[^]*怎么试：〔/); assert.equal(message.state, "queued");
+  assert.ok(message.content.includes(one.address));
+  await look(one); restart(); at = await look(one);
+  assert.equal((await queued(one)).length, 1, "asked again"); assert.equal((await task(one.taskId)).task, null);
+  // Its Turn is over: the description is read once more, and what is there then counts.
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, message.message_id]);
+  await look(one); assert.equal((await task(one.taskId)).task, null, "registered with what was read before the Turn was over");
+  await look(one, { body: body() });
+  assert.equal((await task(one.taskId)).proposal!.acceptanceItems!.length, 2);
+
+  const silent = await opened({ body: "怎么试：打开 A；应该看到：甲\n说完了" });
+  await look(silent);
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, silent.sessionId]);
+  await look(silent, {}, 2);
+  assert.deepEqual((await task(silent.taskId)).proposal!.acceptanceItems, [{ how: "打开 A", expect: "甲" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
+  // Never answered at all.
+  const never = await opened({ body: "" });
+  await look(never, {}, 2, 10 * MINUTE); assert.equal((await task(never.taskId)).task, null);
+  await look(never, {}, 2, 10 * MINUTE);
+  assert.deepEqual((await task(never.taskId)).proposal!.acceptanceItems, [{ how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
+});
+
+test("what cannot be registered yet says why to the owner, does nothing, and is registered once that is gone", async () => {
+  const one = await opened();
+  const refusals: Array<[RegExp, Partial<PullRequestDetails>, Partial<typeof state>]> = [
+    [/草稿/, { isDraft: true }, {}], [/不是合进 main 的，是合进 other 的/, { base: "other" }, {}],
+    [/这个 PR 改了页面/, { body: body().replace("不改", "改") }, {}], [/动了页面文件（apps\/x\/A\.tsx 等 2 个）/, { files: ["apps/x/A.tsx", "b.ts", "c.css"] }, {}],
+    [/看不全有没有动页面/, { allFiles: false }, {}], [/有 0 个对得上/, {}, { mirrors: 0 }], [/有 2 个对得上/, {}, { mirrors: 2 }],
+    [/试的人就是做的人/, {}, { acceptor: "receiver" }], [/试的人不对/, {}, { acceptor: "nobody" }], [/试的人不对/, {}, { acceptor: "owner" }], [/试的人不对/, {}, { acceptor: "reader" }],
+    [/现在收不到活：没开/, {}, { unreachable: "没开" }], [/没有配组长/, {}, { leader: null }] ];
+  const good = { ...says.get(one.number)! }, usual = { ...state };
+  for (const [why, over, turned] of refusals) {
+    Object.assign(state, turned);
+    const at = await look(one, { ...good, ...over });
+    assert.deepEqual([at.step, at.taskId], ["not_registered", null], String(why)); assert.match(at.why!, why);
+    Object.assign(state, usual);
+  }
+  assert.deepEqual([(await task(one.taskId)).task, ran, said, told], [null, [], [], []]);
+  // Its checks were seen passed often enough meanwhile.
+  assert.equal((await look(one, good)).step, "trying"); assert.equal((await task(one.taskId)).task!.state, "in_progress");
+});
+
+test("a failed check and a conflict are said to the Session, once for each commit, and not while others still run", async () => {
+  const failing = [check("unit", "failure"), check("docs", "cancelled"), check("lint", "success")], one = await opened({ checks: [...failing, check("browser", "pending")] });
+  let at = await look(one, {}, 2);
+  assert.equal(at.step, "checks_failed"); assert.match(at.why!, /没过的：unit、docs。/); assert.equal((await queued(one)).length, 0);
+  await look(one, { checks: failing }, 2); restart(); await look(one, {}, 2);
+  assert.equal((await queued(one)).length, 1); assert.match((await queued(one))[0].content, /检查没过（提交 [0-9a-f]{8}）：unit、docs。/);
+  at = await look(one, { headRefOid: sha() }, 2); assert.equal((await queued(one)).length, 2, "another commit that failed");
+  at = await look(one, { mergeable: false, checks: green }, 3);
+  assert.equal(at.step, "conflict"); assert.equal((await queued(one)).length, 3); assert.match((await queued(one))[2].content, /和主线冲突了/);
+  at = await look(one, { mergeable: null }, 3); assert.equal((await deliveries(one)).length, 0, "handed in before it was known whether it can be merged");
+  at = await look(one, { mergeable: true, checks: [] }, 3); assert.deepEqual([at.step, at.why], ["checks_running", "PR 上还没有检查。"]); assert.equal((await deliveries(one)).length, 0);
+  assert.equal((await look(one, { checks: green }, 2)).step, "trying"); assert.deepEqual(told, []);
+
+  const over = await opened(); await look(over);
+  await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, over.id]);
+  at = await look(over, { checks: failing }, 2);
+  assert.equal(at.step, "checks_failed"); assert.match(at.why!, /会话没开着，没法告诉它/); assert.equal((await queued(over)).length, 0);
+});
+
+test("closed without being merged: the Task is cancelled before that is written, and reopened with the pull request", async () => {
+  const one = await opened(); await look(one);
+  let at = await look(one, { state: "closed" });
+  assert.deepEqual([at.step, (await task(one.taskId)).task!.state, await recordedState(one)], ["closed", "cancelled", "closed"]);
+  at = await look(one, { state: "open" }, 2, 10 * MINUTE);
+  assert.deepEqual([(await task(one.taskId)).task!.state, await recordedState(one), at.step], ["in_progress", "open", "trying"]);
+  // What the Leader cancelled stays cancelled.
+  const { version } = (await task(one.taskId)).task!;
+  await apply("lead", { type: "task.cancel", taskId: one.taskId, expectedVersion: version, reason: "不做了" });
+  at = await look(one, {}, 3); assert.deepEqual([(await task(one.taskId)).task!.state, at.step], ["cancelled", "leader"]);
+  await look(one, { state: "closed" }); assert.equal(await recordedState(one), "closed");
+  // Closed before it was ever registered.
+  const early = await opened({ state: "closed" }); ran.length = 0;
+  at = await look(early); assert.deepEqual([at.step, at.taskId, ran, await recordedState(early)], ["closed", null, [], "closed"]);
+});
+
+test("merged before it was tried through: the Leader is told once, and the Task stays", async () => {
+  const one = await opened(); await look(one, {}, 3);
+  const at = await look(one, { state: "merged", mergedAt: now() });
+  assert.deepEqual([at.step, at.why, (await task(one.taskId)).task!.state], ["to_install", "没等试完就合了。", "in_progress"]);
+  assert.equal(told.length, 1); assert.match(told[0]!.words, /没等试完就合了/);
+  const never = await opened({ state: "merged", mergedAt: now() });
+  const late = await look(never); assert.deepEqual([late.step, late.taskId, late.why, ran], ["not_registered", null, "合并以前没有登记成任务。", []]);
+});
+
+test("a Task that handed the same pull request in already is shown and left alone", async () => {
+  const taskId = randomUUID(), one = await opened({ checks: [check("unit", "failure")] });
+  await apply("lead", { type: "task.create", taskId, title: "派出去的", content: "照着做。", owner: one.roleId, taskSize: "small", completionBoundary: "used", affectsInterface: false, consumer: "tester",
+    method: "method-change-software", acceptanceItems: [{ how: "看", expect: "有" }], noStageReason: "测试" });
+  await apply("lead", { type: "task.start", taskId, expectedVersion: 1, reason: "开工" });
+  await apply("receiver", { type: "delivery.record", taskId, expectedVersion: 2, artifactRef: `${one.address}/files`, artifactRevision: says.get(one.number)!.headRefOid!, contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "跑过", reason: "交" });
+  ran.length = 0;
+  const at = await look(one, {}, 3);
+  assert.equal(at.taskId, taskId); assert.deepEqual([(await task(one.taskId)).task, ran, said, told, await queued(one)], [null, [], [], [], []]);
+  await look(one, { state: "closed" }); assert.equal((await task(taskId)).task!.state, "in_progress"); assert.deepEqual(ran, []);
+  // Another pull request whose number begins the same, or is in another repository, is not that one.
+  const other = await opened({}, one.number * 10); assert.equal((await shown(other)).taskId, null);
+});
+
+test("a refused step is shown, said to the Leader once, and tried again later and later", async () => {
+  state.method = false;
+  const one = await opened();
+  let at = await look(one);
+  assert.equal(at.step, "not_registered"); assert.match(at.why!, /登记被拒/); assert.equal(told.length, 1); assert.match(told[0]!.words, /原因去掉以后，服务会自己再试/);
+  const tried = () => ran.filter(type => type === "task.create").length;
+  const count = tried(); await look(one, {}, 60);
+  assert.ok(tried() - count >= 2 && tried() - count <= 3, `${tried() - count} tries in an hour`); assert.equal(told.length, 1);
+  state.method = true;
+  at = await look(one, {}, 8, 10 * MINUTE); assert.equal((await task(one.taskId)).task!.state, "in_progress");
+});
+
+test("what lost against another writer is done at the next look, and nobody hears of it", async () => {
+  const one = await opened(); await look(one);
+  const held = workDeps.execute; let once = true;
+  workDeps.execute = async (principal, command) => { if (once && command.type === "delivery.record") { once = false; return { status: "rejected", operationId: command.operationId, code: "VERSION_CONFLICT", message: "changed" } as CommandResult; } return held(principal, command); };
+  try { await look(one); assert.equal(once, false); assert.equal((await deliveries(one)).length, 0); await look(one); } finally { workDeps.execute = held; }
+  assert.equal((await deliveries(one)).length, 1); assert.deepEqual(told, []);
+});
+
+test("a page changed after it was registered is not handed in: the Leader decides", async () => {
+  const one = await opened(); await look(one);
+  const at = await look(one, { files: ["a.ts", "apps/x/A.tsx"] }, 3);
+  assert.equal(at.step, "leader"); assert.match(at.why!, /后来动了（apps\/x\/A\.tsx）/); assert.equal((await deliveries(one)).length, 0);
+  assert.equal(told.length, 1); assert.match(told[0]!.words, /画稿/);
+});
+
+test("two Sessions with the same pull request have one Task between them", async () => {
+  const one = await opened(), two = await opened({}, one.number);
+  await look(one, {}, 4);
+  assert.deepEqual([(await shown(two)).taskId, (await shown(one)).step, (await shown(two)).step], [one.taskId, "trying", "trying"]);
+  assert.equal((await deliveries(one)).length, 1); assert.equal(ran.filter(type => type === "task.create").length, 1);
+});
+
+test("the clients hear of every step, and of nothing in between", async () => {
+  const one = await opened({ checks: [check("unit", "pending")] });
+  const events = async () => Number((await pool.query("SELECT count(*) FROM project_event WHERE project_id=$1 AND session_id=$2 AND object_type='seat'", [projectId, one.sessionId])).rows[0].count);
+  const version = async () => (await service.get(owner, projectId, one.id)).version;
+  await look(one); const before = await events(), held = await version();
+  await look(one, {}, 3); assert.equal(await events(), before);
+  await look(one, { checks: green }, 2); assert.ok(await events() > before); assert.equal(await version(), held, "whoever is renaming it loses its version");
+});
