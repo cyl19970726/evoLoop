@@ -36,12 +36,12 @@ export interface ReserveRecipientFacts {
  */
 export function requireReservableRecipient(facts: ReserveRecipientFacts): void {
   if (!facts.acceptanceMode) return;
-  const order = "顺序：task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 接手确认 → runtime.run.reserve。";
+  const order = "要按 Run 做，用 line.append 把任务排进会话队伍：系统会请对方确认，再开 Run。手动预留仍按 task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 对方确认 → runtime.run.reserve；只直接 task.assignment.set 时，对方收到通知后在那一轮里自己做，不开 Run。";
   const { assignment } = facts;
   if (!assignment || assignment.state === "released")
     throw new DomainError("ASSIGNMENT_MISSING", `该 Task 要求独立验收，但当前没有有效的具体分派；未创建 Run。${order}`);
   if (assignment.taskRevisionId !== facts.taskRevisionId)
-    throw new DomainError("ASSIGNMENT_STALE", `分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。请重新 task.assignment.set。${order}`);
+    throw new DomainError("ASSIGNMENT_STALE", `分派仍指向旧的 Task 修订（task.start 会使既有分派过期）；未创建 Run。${order}`);
   if (!assignment.recipientActorId)
     throw new DomainError("RECIPIENT_UNBOUND", `分派没有固定执行接收者；未创建 Run。${order}`);
   if (facts.cliActorId && facts.cliActorId !== assignment.recipientActorId)

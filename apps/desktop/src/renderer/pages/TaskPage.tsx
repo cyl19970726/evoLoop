@@ -23,7 +23,7 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { asksMe, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
@@ -137,7 +137,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const byRole = (pattern: RegExp) => members.find(member => pattern.test(member.name));
 
   // The Session the Task was given to, as a row of the team when a resident agent holds it.
-  const sessionId = assignment && assignment.state !== "released" && assignment.target.kind === "owned" ? assignment.target.sessionId : null;
+  const sessionId = conversationSessionOf(assignment, task.state);
   const worker: TeamMember | null = sessionId ? members.find(member => member.sessionId === sessionId)
     ?? { id: `task:${taskId}`, name: task.owner ? name(task.owner) : "智能体", roleId: task.owner, chat: { sessionKey: `owned:${sessionId}` }, sessionId, state: null, sessionIds: [sessionId] } : null;
 

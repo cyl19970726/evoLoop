@@ -403,6 +403,21 @@ test('admission denial stops scheduling and native qualification before any proc
   }
 });
 
+test('an assignment notice that went stale is cancelled, not noted as waiting and not begun',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued');
+  const cancelled:string[]=[];let noted=0,scheduled=0,dispatched=0;
+  const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
+    preflightDispatch:async()=>{throw new DomainError('ASSIGNMENT_NOTICE_STALE','the assignment changed');},
+    cancelStaleAssignmentNotice:async(_project:string,id:string)=>{cancelled.push(id);return true;},
+    noteBlocked:async()=>{noted++;},beginDispatch:async()=>{dispatched++;throw new Error('must not dispatch');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},listTurns:async()=>({data:[],nextCursor:null}),
+    listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async()=>{scheduled++;return true;},canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  await pump.tick();
+  assert.deepEqual(cancelled,[m.id]);assert.equal(noted,0);assert.equal(scheduled,0);assert.equal(dispatched,0);
+});
+
 test('a retired notice clears the queued head before a revoked grant preflight',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'queued');
   let retired=0,preflight=0,scheduled=0;

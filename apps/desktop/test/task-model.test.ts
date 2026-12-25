@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observationOf } from "../src/renderer/pages/task/judge";
-import { othersWrote, ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
+import { conversationSessionOf, othersWrote, ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const items = [{ how: "打开一张单子", expect: "说明在步骤上面" }, { how: "看默认说明", expect: "一看就懂" }, { how: "换一张单子", expect: "说明跟着换" }];
@@ -142,4 +142,13 @@ test("what others wrote of a Task goes by who wrote it down: a record somebody m
   const record = (actorId: string) => ({ id: "o1", deliveryId: "d1", observer: "me", actorId, createdAt: at(4), result: "used" });
   assert.ok(othersWrote(facts({ observations: [record("lead")] }), "me").includes("o1"));
   assert.ok(!othersWrote(facts({ observations: [record("me")] }), "me").includes("o1"));
+});
+
+test("an ended Task keeps the conversation of the Session it was given to, though ending released the unconfirmed assignment", () => {
+  const given = (state: string) => ({ state, target: { kind: "owned", sessionId: "s1" } });
+  assert.equal(conversationSessionOf(given("released"), "cancelled"), "s1");
+  assert.equal(conversationSessionOf(given("released"), "done"), "s1");
+  assert.equal(conversationSessionOf(given("released"), "in_progress"), null, "an open Task released on purpose has none");
+  assert.equal(conversationSessionOf(given("assigned"), "in_progress"), "s1");
+  assert.equal(conversationSessionOf({ state: "assigned", target: { kind: "external" } }, "done"), null);
 });

@@ -166,6 +166,9 @@ async function askToLookAtResult(tx: Transaction, task: Task, principal: Princip
     expiredAt: null, expiryNote: null });
 }
 
+/** The reason saved on an unconfirmed assignment released because its Task ended. */
+export const TASK_ENDED_RELEASE = "任务已结束";
+
 async function newTaskRevision(
   tx: Transaction,
   task: Task,
@@ -194,6 +197,14 @@ async function newTaskRevision(
     reason,
     createdAt: now,
   };
+  // Every way a Task ends comes here. An assignment nobody confirmed is released with it, before the revision is written; a
+  // confirmed one stays, as the record of who did the work.
+  if (state === "done" || state === "cancelled") {
+    const assignment = await tx.sessionAssignments?.getTaskSessionAssignment(task.id);
+    if (assignment?.state === "assigned")
+      await tx.sessionAssignments!.saveTaskSessionAssignment({ ...assignment, version: assignment.version + 1, state: "released",
+        actorId, reason: TASK_ENDED_RELEASE, updatedAt: now }, assignment.version);
+  }
   await tx.insertTaskRevision(revision);
   if (previous.basisSetId && basisSetId) {
     const old = found(

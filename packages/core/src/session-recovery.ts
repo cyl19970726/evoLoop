@@ -1,4 +1,5 @@
 import { hasDecisionAuthority, mayAccessSession, type Principal, type RuntimeSessionRecord } from '@evoloop/contracts';
+import { isAssignmentNotice } from "./session-assignments/notice.js";
 import { DomainError, type Transaction } from '@evoloop/contracts/ports';
 import type { ExecutionProfileRevision, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
 
@@ -201,6 +202,8 @@ export async function releaseForWordsSaidWhileStopping(tx: Transaction, principa
   const waiting = (await tx.sessionMessages!.listSessionMessages({ kind: 'owned', sessionId }, 50)).items
     .filter(item => item.state === 'queued' && item.senderActorId === principal.actorId && item.senderOrigin !== 'hub');
   for (const item of waiting) {
+    // Assigning work is not saying "go on": an assignment notice never releases a stop.
+    if (await isAssignmentNotice(tx, item)) continue;
     const saidAt = (await tx.seats?.message(item.id))?.createdAt ?? item.createdAt;
     if (Date.parse(saidAt) > Date.parse(pressedAt)) return releaseOwnStop(tx, principal, projectId, sessionId, now, nextId);
   }
