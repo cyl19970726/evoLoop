@@ -388,12 +388,11 @@ test("closing while a program that ignores SIGHUP is in front: done only once it
       const file = join(s.home, "written");
       s.link.input(Buffer.from(`${JSON.stringify(process.execPath)} -e "process.on('SIGHUP',()=>{});setInterval(()=>require('fs').appendFileSync('${file}','x'),50)"\r`));
       assert.ok(await until(() => { try { return statSync(file).size > 0; } catch { return false; } }, 8000), "it writes");
-      let lastWrite = Date.now() - s.at, size = 0;
-      const watch = setInterval(() => { const now = statSync(file).size; if (now !== size) { size = now; lastWrite = Date.now() - s.at; } }, 20);
-      try {
-        await s.m.close(projectId, s.id, "closed");
-        await new Promise(r => setTimeout(r, 1000));
-      } finally { clearInterval(watch); }
+      await s.m.close(projectId, s.id, "closed");
+      await new Promise(r => setTimeout(r, 1000));
+      // The file's own time of its last change, not when a look saw it changed (a look comes up to its interval late); in whole ms, as
+      // Date.now() counts the time "done" was told.
+      const lastWrite = Math.floor(statSync(file).mtimeMs) - s.at;
       assert.equal(s.told.at(-1)?.[0], false, `${shell}: told done`);
       assert.ok(s.told.at(-1)![1] >= lastWrite, `${shell}: done at ${s.told.at(-1)![1]} ms, the program last wrote at ${lastWrite} ms`);
     } finally { await s.done(); }
