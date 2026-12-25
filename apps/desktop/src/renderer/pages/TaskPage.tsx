@@ -309,14 +309,17 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
             </div>
           ) : (
             <>
-              {served && (
-                <p role="status" className="flex flex-none items-center gap-2 px-5 pt-3 font-semibold">
-                  <Check size={16} aria-hidden="true" className="text-(--role-green)" />{name(served.actorId)} {day(served.createdAt)} 说好用
-                  {served.deliveryId !== latest && <span className="text-label font-normal text-muted-foreground">上一版的</span>}
-                </p>
-              )}
               <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
-                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} end={spread} />
+                {/* What was said of it stands in the row of tabs: no height of its own, so both sides' tabs stay level. */}
+                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} end={<>
+                  {served && (
+                    <p role="status" className="flex min-w-0 items-center gap-1.5 pr-1 font-semibold">
+                      <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" /><span className="truncate">{name(served.actorId)} {day(served.createdAt)} 说好用</span>
+                      {served.deliveryId !== latest && <span className="flex-none text-label font-normal text-muted-foreground">上一版的</span>}
+                    </p>
+                  )}
+                  {spread}
+                </>} />
                 <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
                 <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
               </Tabs>
@@ -352,7 +355,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
 function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, string]>; end?: ReactNode }) {
   return (
     <div className="flex h-11 flex-none items-center border-b border-border pr-2">
-      <TabsList className="flex h-full min-w-0 flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
+      <TabsList className="flex h-full flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
         {tabs.map(([id, words]) => <TabsTrigger key={id} value={id}
           className="h-full rounded-none border-b-2 border-solid border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none">{words}</TabsTrigger>)}
       </TabsList>

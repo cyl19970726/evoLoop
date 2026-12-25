@@ -15,10 +15,13 @@ export function Story({ detail, big = false }: { detail: Facts; /** A short firs
 }
 
 /** What was last seen of each condition, by whoever tried it. */
-function seenOf(detail: Facts): Array<string | null> {
+/** What was not tried was not seen: its words say why, and are not headed as though it had been. */
+const heading = (untried: boolean) => untried ? "没试成" : "实际看到";
+
+function seenOf(detail: Facts): Array<{ words: string; untried: boolean } | null> {
   const records = [...detail.observations ?? []].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return records.reduce<Array<string | null>>((all, record) => {
-    for (const [index, result] of (record.conditionReview?.results ?? []).entries()) if (result.seen) all[index] = result.seen;
+  return records.reduce<Array<{ words: string; untried: boolean } | null>>((all, record) => {
+    for (const [index, result] of (record.conditionReview?.results ?? []).entries()) if (result.seen) all[index] = { words: result.seen, untried: result.result === "notChecked" };
     return all;
   }, []);
 }
@@ -70,7 +73,7 @@ function Table({ detail, results, name }: { detail: Facts; results: Results; nam
               })}
               {seen && (
                 <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
-                  <span className={`flex-none text-label ${tints[seen.mark].label}`}>实际看到</span>
+                  <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "untried")}</span>
                   <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}：{seen.words}</span>
                 </div>
               )}
@@ -98,7 +101,7 @@ export function Acceptance({ detail, name }: { detail: Facts; name: (id: string)
                 <span className={`select-text ${item.how ? "" : "text-warning"}`}>{item.how ?? "还没写怎么试"}</span>
                 <span className={`select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ?? "还没写应该看到什么"}</span>
               </div>
-              {seen[index] && <p className="select-text rounded-md bg-selected px-2.5 py-1.5"><span className="mr-2 text-label text-muted-foreground">实际看到</span>{seen[index]}</p>}
+              {seen[index] && <p className="select-text rounded-md bg-selected px-2.5 py-1.5"><span className="mr-2 text-label text-muted-foreground">{heading(seen[index].untried)}</span>{seen[index].words}</p>}
             </li>
           ))}
         </ol>
