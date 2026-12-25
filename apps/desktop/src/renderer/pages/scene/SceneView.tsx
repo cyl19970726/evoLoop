@@ -85,7 +85,7 @@ function Side(props: SceneProps) {
       <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
         {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
-          {tab === "changes" && <Changes props={props} range={range} bare={bare} choose={setPicked} read={listed} focus={focus} />}
+          {tab === "changes" && <Changes props={props} range={range} picked={picked} bare={bare} choose={setPicked} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}

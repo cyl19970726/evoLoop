@@ -53,7 +53,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
   const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
   if (!openable(href)) {
     const path = openFile && linkedFile(href, changed);
-    return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full rounded-sm text-left text-primary underline-offset-4 hover:underline">{children}</button> : <span>{children}</span>;
+    return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline">{children}</button> : <span>{children}</span>;
   }
   const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
@@ -66,7 +66,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 function Code({ words }: { words: string }) {
   const openFile = useContext(OpenFile), changed = useContext(Changed), path = openFile && namedFile(words, changed);
   const code = <code className={codeClass}>{words}</code>;
-  return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full rounded-sm text-left underline-offset-4 hover:underline">{code}</button> : code;
+  return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left underline-offset-4 hover:underline">{code}</button> : code;
 }
 const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 

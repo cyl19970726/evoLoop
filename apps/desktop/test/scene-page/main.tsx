@@ -67,6 +67,8 @@ const io: SceneIO = {
   },
 };
 
+const wrote = () => undefined;
+
 function App() {
   const [tab, setTab] = useState<SceneTab>(given.tab ?? "changes"), [pointed, point] = useState<Pointed | null>(null), [wide, setWide] = useState(false);
   const [more, setMore] = useState<Partial<SceneProps>>({});
@@ -82,7 +84,7 @@ function App() {
       if (h.holdSay) await new Promise<void>(done => { h.answerSay = done; });
       const failure = h.refuse ?? null; if (failure === null) point(null); return failure;
     },
-    sayBlocked: null, covered: false, away: false, boxed, ...more,
+    sayBlocked: null, covered: false, away: false, boxed, wrote, ...more,
   };
   return <SceneIOProvider value={io}><div style={{ height: "100%", display: "flex" }}><div style={{ flex: "none", width: 420 }} aria-label="左半边" /><div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--line)" }}><SceneView {...props} /></div></div></SceneIOProvider>;
 }

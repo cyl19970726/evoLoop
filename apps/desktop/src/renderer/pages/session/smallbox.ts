@@ -4,15 +4,13 @@
  */
 import { useCallback, useState } from "react";
 import type { Pointed } from "../../../shared/pointed";
-import { useDraft } from "../../data/hooks";
-import { sayKey } from "../scene/SayBox";
 
-export function useSmallBox(sessionId: string, pointed: Pointed | null) {
-  const [words] = useDraft(sayKey(sessionId));
+export function useSmallBox(pointed: Pointed | null) {
   const [standing, setStanding] = useState(0);
   const boxed = useCallback((stands: boolean) => setStanding(now => now + (stands ? 1 : -1)), []);
+  const [written, wrote] = useState(false);
   // The pick whose small box was put away: the same lines picked again are another pick, and have their box.
   const [left, setLeft] = useState<Pointed | null>(null);
   const small = standing > 0;
-  return { boxed, away: !!pointed && left === pointed, small, leave: () => { if (small && !words.trim()) setLeft(pointed); } };
+  return { boxed, wrote, away: !!pointed && left === pointed, small, leave: () => { if (small && !written) setLeft(pointed); } };
 }

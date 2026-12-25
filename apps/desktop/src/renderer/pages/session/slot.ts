@@ -25,6 +25,8 @@ export interface SceneProps {
   away: boolean;
   /** A tab says when a small box comes to stand on it, and when it goes. */
   boxed(stands: boolean): void;
+  /** The small box says whether words are in it; what it said last stands while a long list has it out of the page. */
+  wrote(words: boolean): void;
   /** Says `words` about `pointed`. Null: sent; else the sentence to show. */
   say(words: string): Promise<string | null>;
   /** Why nothing can be said now; null when it can. */

@@ -23,7 +23,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const session = panel && member.chat ? member.sessionId : null;
   const open = !!session && right.open;
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
-  const { boxed, away, small, leave } = useSmallBox(member.sessionId ?? "", right.pointed);
+  const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
@@ -55,7 +55,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       {open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}
         <Scene key={session} sessionId={session} own={null} tab={right.tab ?? "changes"} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} say={say} sayBlocked={blocked} covered={false}
+          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

@@ -46,8 +46,8 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
   return all;
 }
 
-export function Changes({ props, range, bare, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; /** No branch to look in. */ bare: boolean; choose(range: SceneRange): void;
-  read: Read<SceneChanges>; focus: { path: string } | null }) {
+export function Changes({ props, range, picked, bare, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
+  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
   const [opened, setOpened] = useState<{ path: string } | null>(null);
@@ -61,23 +61,27 @@ export function Changes({ props, range, bare, choose, read: fresh, focus }: { pr
   // The same work tree read again is nothing new; another span of it is, as after a commit.
   const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
-  // It is looked for in the span on screen, then in what is not committed, then in the branch; in none, that is said and nothing else is gone to.
-  const search = useRef<{ of: { path: string }; seen: Set<SceneRange>; over: boolean } | null>(null);
-  const [missing, setMissing] = useState<{ path: string } | null>(null);
+  // It is looked for in the span on screen, then in what is not committed, then in the branch.
+  const search = useRef<{ of: { path: string }; from: SceneRange | null; seen: Set<SceneRange>; untold: SceneRange | null; over: boolean } | null>(null);
+  // Given up on: nothing goes there later by itself, and `say`: whether it is said that the changes do not have it.
+  const [lost, setLost] = useState<{ of: { path: string }; say: boolean } | null>(null);
   useEffect(() => {
-    if (!focus || !data || data.unavailable) return;
-    if (search.current?.of !== focus) search.current = { of: focus, seen: new Set(), over: false };
+    if (!focus || !data) return;
+    if (search.current?.of !== focus) search.current = { of: focus, from: picked, seen: new Set(), untold: null, over: false };
     const now = search.current;
     if (now.over) return;
-    if (data.files.some(file => file.path === focus.path)) { now.over = true; return; }
+    if (!data.unavailable && data.files.some(file => file.path === focus.path)) { now.over = true; return; }
     // What is held still under a pick is put down: what was picked stays, on the chat's box.
     if (saying) return setPick(null);
     now.seen.add(showing);
+    // One that cannot be read, or was cut short, may hold it: then nothing is said of what it has. A turn's changes are looked in again below.
+    if (showing !== "turn" && (data.unavailable || data.truncated)) now.untold ??= showing;
     const next = (bare ? ["uncommitted"] as const : ["uncommitted", "branch"] as const).find(span => !now.seen.has(span));
     if (next) return choose(next);
     now.over = true;
-    // A list that was cut short says so below, and nothing can be said of what it does not name.
-    if (!data.truncated) setMissing(focus);
+    // Stand where it says why it could not be told; otherwise where the person was.
+    choose(now.untold ?? now.from);
+    setLost({ of: focus, say: !now.untold });
   }, [focus, data, saying, showing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
@@ -130,7 +134,7 @@ export function Changes({ props, range, bare, choose, read: fresh, focus }: { pr
     );
   }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const top = useMemo(() => focus && { key: `f:${focus.path}` }, [focus]);
+  const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
   // As the scene service says it; not in the shared contract here yet.
   const unread = (data as (SceneChanges & { unread?: string[] }) | null)?.unread;
   return (
@@ -144,7 +148,7 @@ export function Changes({ props, range, bare, choose, read: fresh, focus }: { pr
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setMissing(null); choose(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
                 {key === showing && <Check size={13} aria-label="已选" />}
               </DropdownMenuItem>
@@ -155,7 +159,7 @@ export function Changes({ props, range, bare, choose, read: fresh, focus }: { pr
         <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
       </div>
       {fresh.error && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{fresh.error}</p>}
-      {!!focus && missing === focus && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
+      {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <p className="px-4 py-3 text-small text-text-secondary">{fresh.error ? null : "正在读改动…"}</p>
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
         : !data.files.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small text-text-secondary">这一段没有改动。</p>

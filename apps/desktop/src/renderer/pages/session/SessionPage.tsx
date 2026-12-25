@@ -4,7 +4,7 @@ import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
-import { firstTab } from "../scene/entry";
+import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { LineIcon } from "../../shell/icons";
@@ -40,7 +40,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const { id: spaceId } = useSpace(), link = useLink(), me = useResource("me").data;
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
-  const { boxed, away, small, leave } = useSmallBox(session.sessionId, right.pointed);
+  const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
@@ -105,7 +105,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
             <p role="status" className={session.state === "failed" ? "text-warning" : "text-text-secondary"}>{session.state === "failed" ? `没建成${session.problem ? `：${session.problem}` : ""}` : "正在准备"}</p>
             {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
           </div>
-        </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={openFile}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
+        </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             <p role="status" className="text-text-secondary">{over === "kept" ? "先留着了，接着做以后能继续说。" : over === "ending" ? "正在结束。" : "已经结束。要接着做，开一个新会话。"}</p>
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
@@ -115,7 +115,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} say={say} sayBlocked={blocked} covered={false}
+          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>
