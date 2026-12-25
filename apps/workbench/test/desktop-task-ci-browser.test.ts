@@ -902,4 +902,31 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await box.waitFor({ state: "detached", timeout: 5_000 });
     await noNotice(page);
   });
+
+  const turnDown = (page: any) => page.evaluate(() => { (window as any).refuse = { code: "VERSION_CONFLICT", message: "版本变了" }; });
+
+  await t.test("pressed while somebody else's change was on offer, and turned down: what was read stays, and why is said", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await page.getByRole("button", { name: "看到了", exact: true }).click();
+    await stood(page);
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("failed", "someone")], completion: toUse([], null) })));
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+    await turnDown(page);
+    await page.getByRole("button", { name: "看完了，没问题" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    await page.getByRole("region", { name: "请你看" }).getByText("版本变了").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "看现在的" }).count(), 1);
+  });
+
+  await t.test("turned down here: what changes after that is offered again", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await turnDown(page);
+    await accept(page);
+    await page.getByRole("region", { name: "请你看" }).getByText("版本变了").waitFor({ timeout: 5_000 });
+    await page.getByRole("region", { name: "请你看" }).hover();
+    await push(page, "resource:goalMap", map("rework", false));
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+  });
 });

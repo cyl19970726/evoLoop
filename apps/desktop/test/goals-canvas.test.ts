@@ -3,7 +3,7 @@ import test from "node:test";
 import { placesInOrder, type GoalMap, type GoalMapTask } from "../src/shared/goal-map";
 import { byGoal, longestFirst, overview, square, zoomed, type Box } from "../src/renderer/pages/goals/layout";
 import { stuck } from "../src/renderer/pages/goals/stuck";
-import { placeOf } from "../src/renderer/pages/goals/look";
+import { placeOf, waited } from "../src/renderer/pages/goals/look";
 import { beside, said } from "../src/renderer/pages/goals/Whole";
 import { boxOnScreen, fit, focusOn, fromMini, inSight, keepInSight, maxScale, minScale, miniFrame, miniView, onWheel, toScreen, toWorld, zoomAt, type View } from "../src/renderer/pages/goals/view";
 import { goalMap } from "./fixture/goal-map";
@@ -164,4 +164,10 @@ test("one saying for real use still to come: the person's turn is 等你去用, 
   assert.equal(beside(task({}), now), "2 天");
   assert.equal(beside(task({ closed: true }), now), "2 天");
   assert.equal(beside(task({ place: "waiting_other", waitingOn: "开发甲" }), now), "等开发甲 2 天");
+});
+
+test("when it is the person's turn to use it, the time beside it is since it was handed over, and says so", () => {
+  assert.equal(waited({ place: "handed_over", forYou: true }, "10 天"), "交了 10 天");
+  assert.equal(waited({ place: "handed_over", forYou: false }, "10 天"), "已 10 天");
+  assert.equal(waited({ place: "waiting_you", forYou: true }, "10 天"), "已 10 天");
 });

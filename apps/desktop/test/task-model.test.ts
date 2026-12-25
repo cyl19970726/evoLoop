@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observationOf } from "../src/renderer/pages/task/judge";
-import { ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
+import { othersWrote, ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const items = [{ how: "打开一张单子", expect: "说明在步骤上面" }, { how: "看默认说明", expect: "一看就懂" }, { how: "换一张单子", expect: "说明跟着换" }];
@@ -136,4 +136,10 @@ test("with nothing written: that it served is recorded as pressed; what did not 
   assert.deepEqual(recordOf("good", "", true, true), { words: "没写字，按了‘好用’" });
   // Words that did not get through go back into the box; those the press stood in for do not.
   assert.deepEqual([ownWords("没写字，按了‘好用’"), ownWords("点了没反应")], ["", "点了没反应"]);
+});
+
+test("what others wrote of a Task goes by who wrote it down: a record somebody made in the person's name is theirs", () => {
+  const record = (actorId: string) => ({ id: "o1", deliveryId: "d1", observer: "me", actorId, createdAt: at(4), result: "used" });
+  assert.ok(othersWrote(facts({ observations: [record("lead")] }), "me").includes("o1"));
+  assert.ok(!othersWrote(facts({ observations: [record("me")] }), "me").includes("o1"));
 });

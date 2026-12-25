@@ -856,6 +856,13 @@ test("today: what waits for the person is listed once, under 等你, and is not 
   const all = unread.page.getByRole("region", { name: "正在做" });
   await all.getByText(tasks[0]!.title).waitFor({ timeout: 5_000 });
   assert.equal(await all.getByRole("listitem").count(), 3);
+  // A decision taken off by this computer's clock and not yet confirmed: 等你 lists no Task, so none may leave 正在做.
+  const unsure = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:decisions": { ...decided([]), data: { ...decided([]).data, unconfirmed: true } } } });
+  await toToday(unsure.page);
+  const listed = unsure.page.getByRole("region", { name: "正在做" });
+  await listed.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
+  assert.equal(await unsure.page.getByRole("region", { name: "等你" }).getByText(tasks[0]!.title, { exact: true }).count(), 0);
+  assert.equal(await listed.getByRole("listitem").count(), 3);
 });
 
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
