@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { connect, type Socket } from "node:net";
 import test, { type TestContext } from "node:test";
+import { WebSocket } from "ws";
 import { isLocalName, isPrivate, startProxy, type PreviewProxy } from "../src/main/preview-proxy";
+import { duplexOver, Refused } from "../src/main/tunnel";
 import type { PreviewHost } from "../src/main/preview-host";
 import { requestHandler } from "../src/main/requests";
 import { client, service, signedIn, tempDir } from "./fixture/setup";
@@ -207,4 +209,24 @@ test("what a page asks of the preview reaches the view, as checked, and leaving 
   assert.deepEqual(calls, [["show", spaceId, session, { port: 5173, rect, width: 390 }], ["go", spaceId, session, { port: 5173, path: "/登录?x=1" }], ["at", spaceId, session, { x: 5, y: 6 }]]);
   await app.logout(spaceId, true);
   assert.deepEqual(calls.at(-1), ["drop", spaceId]);
+});
+
+test("a tunnel that is refused is told in the service's words, and one taken back is said to be over", async t => {
+  const from = await service(t), answers: Array<"refuse" | "take"> = ["refuse", "take"];
+  const why = { code: "NOT_FOUND", message: "这不是你自己开的会话，也不是哪个席位现在的主会话" };
+  from.upgrade = (incoming, socket) => {
+    if (answers.shift() === "refuse") {
+      const body = JSON.stringify(why);
+      return void socket.end(`HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    }
+    accept(incoming, socket).close(4403);
+  };
+  let over = 0;
+  const open = () => duplexOver(new WebSocket(from.origin.replace(/^http/, "ws") + "/tunnel"), () => over++);
+  await assert.rejects(open(), (error: Error) => error instanceof Refused && error.message === why.message);
+  assert.equal(over, 1);
+  const stream = await open();
+  stream.resume();
+  await new Promise(done => stream.once("close", done));
+  assert.equal(over, 2);
 });
