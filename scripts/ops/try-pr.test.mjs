@@ -137,7 +137,7 @@ test("with its desktop client: in this version's shell, with data of its own, en
   assert.deepEqual(args, [fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell", import.meta.url)), `--user-data-dir=${join(dir, "client/data")}`, "--use-mock-keychain", "--remote-debugging-port=0"]);
   assert.equal(env.EVOLOOP_SHELL_APP, join(worktree, "apps/desktop/dist/main.cjs")); assert.ok(existsSync(env.EVOLOOP_SHELL_APP)); assert.equal(env.EVOLOOP_SHELL_DIR, client.dir); assert.equal(env.GH_TOKEN, undefined);
   assert.match(f.status(), new RegExp(`客户端 seat-browser attach ${client.port}（`)); await f.down(); await nothingLeft(f);
-  const plain = fixture(); await plain.up(); assert.equal(plain.record().client, undefined); assert.doesNotMatch(plain.status(), /客户端/); await plain.down(); await nothingLeft(plain);
+  const plain = fixture(); await plain.up(); assert.equal(plain.record().client, undefined); assert.ok(!existsSync(join(plain.record().worktree, "apps/desktop/dist")), "not built for nothing"); assert.doesNotMatch(plain.status(), /客户端/); await plain.down(); await nothingLeft(plain);
   const broken = fixture(); broken.git(broken.src, "checkout", "-q", "pr"); broken.write("apps/desktop/broken", ""); broken.head = broken.commit("breaks"); broken.git(broken.src, "update-ref", "refs/pull/1/head", broken.head); broken.answer();
   await assert.rejects(broken.up({ desktop: true }), /“打包客户端”没做成/); await nothingLeft(broken);
   const shut = fixture(); shut.mode("client", "fail"); await assert.rejects(shut.up({ desktop: true }), /“起客户端”没做成（退出码 3）/); await nothingLeft(shut);
