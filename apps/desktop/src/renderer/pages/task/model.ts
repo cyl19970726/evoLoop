@@ -26,7 +26,7 @@ export interface Step {
 
 export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion"> & { basis?: TaskDetail["basis"] };
 
-const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
+export const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
 /** The delivery of the Task as it is written now; an older one says nothing about it. */

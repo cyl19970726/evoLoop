@@ -23,7 +23,7 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { newest, asksMe, conversationSessionOf, currentDelivery, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
@@ -34,7 +34,7 @@ import { Review } from "./task/Review";
 import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
-import { Use } from "./task/Use";
+import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
 
@@ -191,6 +191,9 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const records = detail.completion?.liveUse?.records ?? [];
   const useful = (detail.completion?.boundary === "used") && (records.length > 0 || !!detail.completion?.handedOver);
   const asksUse = mayRecordUse(detail, me);
+  // What did not serve stays on top of what the Task is until somebody says it served; said of an earlier delivery, that is written on it.
+  const lastUse = newest(records);
+  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== newest(detail.deliveries)?.id} /> : null;
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 
@@ -276,7 +279,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
               <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
+              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
               <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
             </Tabs>
           )}
@@ -292,7 +295,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
