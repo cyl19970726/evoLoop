@@ -164,7 +164,7 @@ test("preview: Esc from outside the say box takes its words only while the box i
     await still.waitFor();
     const at = await still.boundingBox();
     await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
-    await page.getByText("button.primary 342 × 44").waitFor();
+    await page.getByText("登录 342 × 44").waitFor();
     await page.mouse.down(); await page.mouse.up();
     await box(page).waitFor();
   };
@@ -782,7 +782,7 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   const still = page.getByRole("img", { name: "定住的画面" });
   const at = await still.boundingBox();
   await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
-  await page.getByText("button.primary 342 × 44").waitFor();
+  await page.getByText("登录 342 × 44").waitFor();
   await page.mouse.down(); await page.mouse.up();
   await box(page).waitFor();
   assert.deepEqual((await calls(page, "point")).at(-1)![0], { kind: "preview", label: "button.primary", where: ["localhost:5173/", "画面宽 390", "元素 form.login > button.primary", "大小 342 × 44"], quote: "登录" });
@@ -1095,7 +1095,7 @@ test("preview: in a narrow half the picture moves left of centre, and the box li
   await still.waitFor();
   const at = await still.boundingBox();
   await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
-  await page.getByText("button.primary 342 × 44").waitFor();
+  await page.getByText("登录 342 × 44").waitFor();
   await page.mouse.down(); await page.mouse.up();
   await box(page).waitFor();
   const small = await box(page).boundingBox();

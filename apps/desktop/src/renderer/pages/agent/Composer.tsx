@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { ArrowUp, Check, ChevronDown, X } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { readPointed, writePointed, type Pointed } from "../../../shared/pointed";
+import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
@@ -122,7 +122,7 @@ function PointedChip({ pointed, remove }: { pointed: Pointed; remove: () => void
   return (
     <div role="group" aria-label="带着选中的一处" className="flex h-8 items-center gap-2 rounded-md border border-line-strong pl-2.5 pr-1 text-label">
       <Icon size={14} aria-hidden="true" className="flex-none text-brand" />
-      <span className="min-w-0 flex-1 truncate">{pointed.label}</span>
+      <span className="min-w-0 flex-1 truncate">{shownName(pointed)}</span>
       <button type="button" aria-label="移除" onClick={remove} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={13} aria-hidden="true" /></button>
     </div>
   );

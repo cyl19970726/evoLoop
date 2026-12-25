@@ -9,6 +9,7 @@ import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
 import { coverPreview, isCovered, registerView, useFloating } from "./cover";
 import { useIO, type Preview, type PreviewState } from "./io";
+import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox } from "./SayBox";
 import { useEvery, useSteadyRead } from "./steady";
@@ -253,7 +254,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
                   <>
                     <div aria-hidden="true" className="pointer-events-none absolute border-2 border-running" style={{ left: marked.rect.x * scale, top: marked.rect.y * scale, width: marked.rect.width * scale, height: marked.rect.height * scale }} />
                     <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-black" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
-                      {pointedFromElement("", still.width, marked).label} {Math.round(marked.rect.width)} × {Math.round(marked.rect.height)}
+                      {shownName(pointedFromElement("", still.width, marked))} {Math.round(marked.rect.width)} × {Math.round(marked.rect.height)}
                     </span>
                   </>
                 )}
