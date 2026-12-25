@@ -12,8 +12,9 @@ const riskPaths = [
   ["跨模块入口", /(?:^|\/)(?:routes|ports|[^/]+-ports|contracts)\.[cm]?[jt]s$/],
   ["连接器收发或重试", /^(?:packages\/connector-[^/]+\/src\/|apps\/coordinator\/src\/(?:message-connectors\/|hub\/connector\.ts$)|packages\/adapter-postgres\/src\/(?:connector-|message-connectors\.ts))/],
   ["授权、会话恢复或派发", /^(?:apps\/(?:coordinator|hub)\/src\/(?:auth\.ts|configuration\.ts|project-configuration\/|identity\.ts|hub\/(?:identity|credentials|roots)\.ts|runtime\/(?:recovery-authority|runner|recipient-preflight|session-usability)\.ts|session-messages\/|session-line\/|ordinary-run-submission\/|direct-input\/|acceptance-relay\/|scheduling\/direct-authorization\.ts)|scripts\/prepare-unlimited-message-grants\.mjs)/],
-  // What the five required checks run, and how strict they are. The workflows themselves stand above.
-  ["检查怎么跑", /^(?:package\.json$|\.oxlintrc\.json$|scripts\/(?:check-|test-|lib\/|docs\/)|apps\/workbench\/bundle-budget\.json$)/],
+  // What the five required checks run, and how strict they are. The workflows themselves stand above. How long each browser test took only
+  // says which group it runs in.
+  ["检查怎么跑", /^(?:package\.json$|\.oxlintrc\.json$|scripts\/(?:check-|test-|lib\/(?!browser-test-times\.json$)|docs\/)|apps\/workbench\/bundle-budget\.json$)/],
 ];
 const testFile = /(?:(?:^|\/)(?:tests?|__tests__)\/.*|\.(?:spec|test))\.[cm]?[jt]sx?$/;
 

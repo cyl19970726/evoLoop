@@ -9,7 +9,8 @@ import { cliWrite } from "./merge-cli-write.mjs";
  */
 const askFirst = {
   "cyl19970726/evoloop": [
-    ["关卡自己", /^(?:bin\/(?:merge-gate|release)(?:$|\/)|scripts\/release\/)/i],
+    // The service says which Tasks handed a pull request in and what the review wrote of the checks: the gate goes by its word.
+    ["关卡自己", /^(?:bin\/(?:merge-gate|release)(?:$|\/)|scripts\/release\/|apps\/coordinator\/src\/merge-review\.ts$)/i],
     ["手册页", /^\.agents\/skills\/method-/i],
   ],
 };
