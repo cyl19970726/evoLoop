@@ -217,7 +217,7 @@ export async function up({ config, number, head, limits = LIMITS, free = availab
       await step(run, "起试场", process.execPath, [...standScript, "up", record.stand, "--own"], { cwd: record.worktree });
       const { origin } = readJson(join(record.stand, "stand.json")) ?? {};
       if (!origin || !(await fetch(`${origin}/health`).then(reply => reply.ok, () => false))) throw new Error("没看成：试场说起好了，网页地址没有回应");
-      Object.assign(record, { state: "open", step: null, origin, openedAt: new Date().toISOString() });
+      Object.assign(record, { state: "open", step: null, origin, logins: writeLogins(record), openedAt: new Date().toISOString() });
       // It looks at the disk and the clock from here on. Without it nothing may stay open.
       const watching = watcher(record.id);
       if (watching) record.processes.push(watching);
@@ -228,6 +228,17 @@ export async function up({ config, number, head, limits = LIMITS, free = availab
       throw error;
     }
     return record;
+  });
+}
+
+/** One token to a file, as `seat-browser login --token-file` reads it: the owner of the stand's project, and another person of it, to see which pages only the owner has. */
+function writeLogins(record) {
+  const [owner, ...others] = readJson(join(record.stand, "tokens.json")) ?? [];
+  const other = others.find(one => one.identityKind === "human" && one.projectIds?.includes(owner?.projectIds?.[0]));
+  return [["项目所有者", "owner.token", owner], ["另一个人", "other.token", other]].flatMap(([who, name, one]) => {
+    if (!one?.token) return [];
+    const file = join(record.dir, name); writeFileSync(file, one.token, { mode: 0o600 });
+    return [{ who, file }];
   });
 }
 
@@ -304,7 +315,7 @@ export async function watch({ config, id, limits = LIMITS, free = availableDiskB
 export function status({ config, say = console.log, free = availableDiskBytes }) {
   const { record: recordFile, last } = files(config), record = readJson(recordFile), before = readJson(last);
   if (!record) say("没有开着的");
-  else if (record.state === "open") { say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`); say(`登录用的令牌在 ${join(record.stand, "tokens.json")}（第一个是项目所有者，只有自己能读）`); }
+  else if (record.state === "open") { say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`); for (const { who, file } of record.logins ?? []) say(`用${who}登录：--token-file ${file}`); }
   else if (record.state === "stuck") say(`PR ${record.number} 没收干净：${record.stuck}。目录 ${record.dir} 和重活位都留着，弄好以后再 down 一次`);
   else say(`PR ${record.number} 开到“${record.step}”。${same(readJson(files(config).busy)) ? "正在开" : "开它的那条命令已经不在了，down 一次收掉"}`);
   if (!record && before) say(`上一趟：PR ${before.number}（${before.head.slice(0, 7)}）${before.clearedAt} 收的${before.why ? `，${before.why}` : ""}`);
