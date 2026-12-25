@@ -64,7 +64,7 @@ function noticeOf(row: NoticeRow): AssignmentNotice {
     : say(row.message_state === "cancelled" ? "none" : "undelivered", by, messageReason(row, by), row.message_id);
   if (row.changed && !row.line_state) return say("none", null, "任务改过，要重新派");
   if (row.state === "accepted" && !row.changed) return say("confirmed", null, null);
-  if (row.run_started && !row.changed) return say("delivered", "run", null);
+  // The line before the Run: work sent back waits here again, and the Run that began was the one before.
   // An entry keeps the number of the request before when it is resumed; only while it is at its turn is that request the one that counts.
   if (row.line_state === "queued") return say("none", "line", "排在队伍里，轮到时会通知");
   if (row.line_state === "suspended") {
@@ -72,6 +72,7 @@ function noticeOf(row: NoticeRow): AssignmentNotice {
     return messageTold(row) && !row.changed ? say("delivered", "line", stopped, row.message_id) : say("none", "line", stopped);
   }
   if (row.line_state === "starting") return row.message_id ? fromMessage("line") : say("none", "line", "轮到了，正在通知");
+  if (row.run_started) return say("delivered", "run", null);
   if (row.message_id && messageTold(row)) return fromMessage("message");
   if (row.run_state === "requested" || row.run_state === "dispatching") return say("undelivered", "run", "Run 还没开始");
   if (row.run_state === "unknown") return say("undelivered", "run", "Run 开没开起来还不清楚。先核对，别急着重新派");

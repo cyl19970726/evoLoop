@@ -418,6 +418,11 @@ test("reading: a Run told it once its Turn began; what the Run and the Delivery 
   await runtime.bindTurn(p, begunId, { id: `turn-${begunId}`, status: "inProgress" } as never,
     { kind: "startReply", operationId: (await uow.read(p, r => r.getRuntimeRun(begunId)))!.operationId });
   assert.deepEqual((await told(begun)).notice, { state: "delivered", by: "run", messageId: null, reason: null }, "its Turn began");
+  await runtime.recordTurn(p, begunId, `turn-${begunId}`, "failed", "tool crashed");
+  await apply({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId: own, taskId: begun, expectedTaskVersion: (await task(begun)).version, reason: "再做一次" });
+  assert.deepEqual((await told(begun)).notice, none("排在队伍里，轮到时会通知", "line"), "the Run before told it of the work before, not of this turn");
+  await pool.query("UPDATE session_line_entry SET state='suspended',suspend_reason='CAPABILITY_LACKING: no browser' WHERE project_id=$1 AND task_id=$2", [p, begun]);
+  assert.deepEqual((await told(begun)).notice, none("在队伍里停住了：CAPABILITY_LACKING: no browser", "line"));
 
   const confirmed = await newTask(); await apply(await assign(confirmed)); await acknowledge(confirmed);
   const yes = { state: "confirmed", by: null, messageId: null, reason: null }; assert.deepEqual((await told(confirmed)).notice, yes);
