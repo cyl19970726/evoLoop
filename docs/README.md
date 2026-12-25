@@ -6,17 +6,20 @@
 
 evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产品卫星图](product/definition.md#四张产品卫星图)给出共同模型（另两张是分工和任务改进，2026-12-08 增补）：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
 
+整套系统的关系（想要的效果、场景、班子、能力、底座）和能力今天走到哪，先看[核心模型](product/core-model.md)。
+
 ## 产品文档地图
 
 产品文档按四张卫星图组织，每页回答一个问题（DEC-063）。四张卫星图都在[产品定义](product/definition.md#四张产品卫星图)里，其余各页从其中一张展开。
 
-[![产品文档地图：入口是产品定义、核心场景和我的一天；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
+[![产品文档地图：入口是产品定义、核心场景、我的一天和核心模型；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
 
 [打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
 
 | 组 | 页 | 回答什么 |
 | --- | --- | --- |
 | 入口 | [产品定义](product/definition.md) | 这是什么，四张卫星图 |
+| 入口 | [核心模型](product/core-model.md) | 效果到底座怎样倒推，能力怎样拼，今天到哪 |
 | 入口 | [核心场景](product/core-scenarios.md) | 八条场景，从使用者的位置看 |
 | 入口 | [我的一天](product/my-day.md) | 使用者每天看什么、做什么 |
 | 经营交付 | [任务与过程文档](product/tasks-and-documents.md) | 一件事怎样交代清楚并做完 |
@@ -83,6 +86,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
 | [产品定义](product/definition.md) | 用户要去哪里，哪些场景值得做，什么体验算成功 | 负责该产品变化的 session |
+| [核心模型](product/core-model.md) | 效果、场景、班子、能力、底座的关系，能力怎样拼，各走到哪一步 | 负责该产品变化的 session |
 | [核心场景](product/core-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
 | [三部分支撑机制](product/definition.md#两个维度四个组成部分) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
 | [每天的需求从哪来](product/daily-requirements.md) | 发现如何进入任务、需求谁判断 | 对应领域与整体协调责任者 |
