@@ -25,6 +25,16 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   git(app, "push", "-q", "origin", "work/money");
   commit("第二版");
   assert.equal(await said(), "推送没成功，GitHub 上还是旧的一版。");
+  // Somebody else pushed to the branch meanwhile: what is there is not an older one of ours.
+  const other = join(home, "other");
+  execFileSync("git", ["clone", "-q", "-b", "work/money", origin, other], { stdio: "ignore" });
+  git(other, "-c", "user.name=别人", "-c", "user.email=other@example.test", "commit", "-q", "--allow-empty", "-m", "别人的提交");
+  git(other, "push", "-q", "origin", "work/money");
+  const theirs = "推送没成功，GitHub 上有本地没有的改动。";
+  assert.equal(await said(), theirs);
+  // The same once it has been fetched and is here to be compared with.
+  git(app, "fetch", "-q", "origin");
+  assert.equal(await said(), theirs);
   git(app, "remote", "set-url", "origin", join(home, "nowhere.git"));
   assert.equal(await said(), "连不上 GitHub，不知道推上去没有。");
 });

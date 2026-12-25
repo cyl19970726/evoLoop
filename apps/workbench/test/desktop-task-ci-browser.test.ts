@@ -1016,12 +1016,14 @@ test("the Task page: what the person pressed there changes it without a word, wh
 
   await t.test("said to serve: one line over what the Task is; the cards, the hand-in's own words and 好了 are gone, and the right half is not empty", async t => {
     const made = scene(detail({ task: state, revision: { ...detail().revision, actorId: "owner", reason: "照着改" }, deliveries: [delivery, again],
-      observations: [saw("used", "owner", { deliveryId: again.id })], completion: toUse([bad, used(701, "good", "对得上了", 9, again.id)]) }));
+      // Tried one day and said another: what the line tells is when it was said.
+      observations: [saw("used", "owner", { deliveryId: again.id })], completion: toUse([bad, { ...used(701, "good", "对得上了", 9, again.id), usedAt: "2025-03-05T04:00:00.000Z" }]) }));
     made.resources!["resource:goalMap"] = map("used", false);
     const { page } = await open(t, dist, made);
     await toTask(page);
     const left = page.getByRole("region", { name: "说明和验收" });
     await left.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
+    assert.doesNotMatch(await left.getByRole("status").filter({ hasText: "说好用" }).innerText(), /3\/5/);
     assert.equal(await left.getByRole("group").filter({ hasText: "用" }).count(), 0);
     assert.equal(await left.getByRole("region", { name: "你交过的" }).count(), 0);
     assert.equal(await page.getByText("好了", { exact: true }).count(), 0);
@@ -1060,7 +1062,9 @@ test("the Task page: what the person pressed there changes it without a word, wh
     const id = "0b7e6c1a-1111-4222-8333-944444444444";
     const reasons: Array<[string, string, string?]> = [["Initial task", "todo"], ["Runtime dispatch reserved", "in_progress"], [`Managed dispatch ${id}`, "in_progress"],
       [`schedule ${id} at ${at(4)}`, "in_progress", `schedule:${uuid(100)}`], [`Task timing series ${id} at ${at(5)}`, "in_progress"],
-      ["Task content updated for future occurrences", "in_progress"], ["照着人写的理由改", "in_progress"]];
+      ["Task content updated for future occurrences", "in_progress"], [`Session line: started after the Session's execution confirmation (entry ${id})`, "in_progress"],
+      [`division-transfer:${id}`, "in_progress"], ["External reference accept: 换成新的接口文档", "in_progress"], ["照着人写的理由改", "in_progress"],
+      ["Scheduled Task cancelled when taken out of the line: 这一件不做了", "cancelled"]];
     const made = rework([delivery], []);
     made.resources![`resource:taskRevisions:${taskId}`] = read(reasons.map(([reason, stateOf, actorId], index) => ({ basis: null,
       revision: { ...detail().revision, id: `r${index}`, state: stateOf, reason, actorId: actorId ?? "owner", createdAt: at(index + 1) } })));
@@ -1068,9 +1072,9 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await toTask(page);
     await records(page);
     const list = page.getByRole("list", { name: "记录" });
-    for (const told of ["写下任务", "开始做一轮", "自动派出去做", "按日程生成的", "按每天重复生成的", "以后各次也照这样改", "照着人写的理由改"])
+    for (const told of ["写下任务", "派出去做一轮", "自动派出去做", "按日程生成的", "按每天重复生成的", "以后各次也照这样改", "开工", "换了负责的职责", "换成新的接口文档", "照着人写的理由改", "取消了", "这一件不做了"])
       await list.getByText(told, { exact: true }).waitFor({ timeout: 5_000 });
-    assert.doesNotMatch(await list.innerText(), /Initial|dispatch|schedule|series|occurrences|0b7e6c1a|00000000-/i);
+    assert.doesNotMatch(await list.innerText(), /Initial|dispatch|schedule|series|occurrences|Session|division|External|0b7e6c1a|00000000-/i);
   });
 
   await t.test("nothing recorded of its use: no card anywhere", async t => {
@@ -1186,7 +1190,8 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     const items = [{ how: "重放一遍", expect: "新版接住" }, { how: "连发 3 条", expect: "只叫一次" }];
     const whole = items.map(item => `怎么试：${item.how}；应该看到：${item.expect}`);
     // As the service writes the entries into the acceptance.
-    const text = `${whole.map((words, index) => `${index + 1}. ${words}`).join("\n")}\n\n什么不算过：只跑新版`;
+    // A Task repeated daily under the late-start rule has that rule written after it all.
+    const text = `${whole.map((words, index) => `${index + 1}. ${words}`).join("\n")}\n\n什么不算过：只跑新版\n（迟启规则：晚开工要说一声）`;
     const made = task({ revision: { ...revision, acceptance: text }, proposal: { ...proposal, acceptanceItems: items, notPass: "只跑新版" }, deliveries: [delivery],
       observations: [tried(606, delivery.id, 4, "failed", [{ result: "passed", condition: whole[0] }, { result: "failed", condition: whole[1] }])] });
     const { page } = await open(t, dist, waiting(made, "rework"));
@@ -1197,6 +1202,7 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     const region = page.getByRole("region", { name: "说明和验收" });
     await region.getByText("这些不算过").waitFor({ timeout: 5_000 });
     assert.equal(await region.getByText("只跑新版").count(), 1);
+    await region.getByText("迟启规则：晚开工要说一声", { exact: false }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("a Task that asks for an opinion is not ticked", async t => {
