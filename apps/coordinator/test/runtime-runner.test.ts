@@ -213,6 +213,21 @@ test('native loss callback persists a diagnostic before replacing the child',asy
   }finally{await runner.stop();}
 });
 
+test('a child lost while the service may not write is recorded once it may, and not at all when it stops first',async()=>{
+  for(const may of [true,false]){
+    let persisted=0,answer=(_can:boolean)=>{},notify:((value:unknown)=>Promise<void>)|null=null;
+    const runner=new RuntimeRunner({runtimeFactory:()=>Object.assign(new FakeRuntime(),{onChildDiagnostic:(listener:typeof notify)=>{notify=listener;return()=>{notify=null;}}}) as never,
+      workflow:{getProject:async()=>({id:projectId}),listRuntimeSessions:async()=>[],listRuntimeRuns:async()=>[]} as unknown as WorkflowService,
+      trusted:{recoverDispatching:async()=>({sessions:[],runs:[]}),recordNativeChildDiagnostic:async()=>{persisted++;}} as unknown as RuntimeWorkflowService,
+      principals:[{actorId,projectIds:[projectId],permissions:['task','document','session','management'],decisions:true}],
+      canWrite:()=>true,whenWritable:()=>new Promise(done=>{answer=done;}),allowedCwd:async()=>true,hasGrant:()=>true});
+    try{
+      await runner.start();const recorded=(notify as unknown as (value:unknown)=>Promise<void>)({});await new Promise(done=>setImmediate(done));
+      assert.equal(persisted,0);answer(may);await recorded;assert.equal(persisted,may?1:0);
+    }finally{await runner.stop();}
+  }
+});
+
 test("a new native conversation is written to disk before its Session counts as usable, and failing that does not fail creation", async () => {
   for (const fails of [false, true]) {
     const owned: RuntimeSessionRecord = { ...session, id: randomUUID(), state: "reserved", nativeThreadId: null, nativeSessionId: null };

@@ -14,6 +14,7 @@ import { ProjectEventHub } from "../src/project-events/hub.ts";
 import { LIVE_TEXT_CHARS, LiveChatFeed } from "../src/project-events/live.ts";
 import { registerProjectEventRoutes } from "../src/project-events/routes.ts";
 import type { SceneChanged } from "../src/scene/service.ts";
+import { writerLock } from "./writer-lock.ts";
 
 const projectId = randomUUID(), sessionId = randomUUID(), at = "2026-12-23T00:00:00.000Z";
 const entry = (actorId: string, over: Record<string, unknown> = {}) => ({ actorId, token: actorId,
@@ -32,7 +33,7 @@ class Source {
   }
   text(id: string, delta: string) { this.send({ kind: "text-delta", itemId: id, delta }); }
 }
-async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBufferedBytes?: number; drainMs?: number } = {}) {
+async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBufferedBytes?: number; drainMs?: number; beatMs?: number; writer?: ReturnType<typeof writerLock> } = {}) {
   const state = { rows: over.rows ?? [], seats: [] as Array<[string, string]>, floor: over.floor ?? 0, heads: 0, reads: 0, admitting: Promise.resolve(), looking: Promise.resolve(), credentials: [entry("full"), entry("plain", { permissions: ["task"] }),
     entry("owner", { identityKind: "human", permissions: ["task"], decisions: true }), entry("scoped", { sessionIds: [randomUUID()] })] as unknown as AuthConfig };
   const headOf = () => Math.max(state.floor, state.rows.at(-1)?.event.seq ?? 0);
@@ -58,7 +59,7 @@ async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBuffer
     req.principal = req.headers["x-hub"] ? { ...principal, origin: "hub" } as never : principal;
   });
   registerProjectEventRoutes(app, { service: { getProject: async () => { await state.admitting; return {}; } }, reads, hub, live, scene, readCredentials: async () => { if (!state.credentials) throw new Error("half-written file"); return state.credentials; },
-    beatMs: 40, recheckMs: 25, ...(over.maxBufferedBytes ? { maxBufferedBytes: over.maxBufferedBytes } : {}), ...(over.drainMs ? { drainMs: over.drainMs } : {}) });
+    beatMs: over.beatMs ?? 40, recheckMs: 25, ...(over.writer ? { writer: over.writer } : {}), ...(over.maxBufferedBytes ? { maxBufferedBytes: over.maxBufferedBytes } : {}), ...(over.drainMs ? { drainMs: over.drainMs } : {}) });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const port = (app.server.address() as AddressInfo).port, path = `/api/projects/${projectId}/events/stream`;
   return { app, state, source, hub, live, scene, port, path, url: `http://127.0.0.1:${port}${path}` };
@@ -342,4 +343,16 @@ test("a client that does not read is cut off; stopping the service ends every st
     assert.ok(Date.now() - stopping < 1000); await reader.until(() => reader.ended());
     assert.equal(reader.of("closed")[0]!.code, "SHUTTING_DOWN");
   } finally { await s.app.close(); }
+});
+
+test("whether the service can be written to: said when ready, with every beat, and at once when it changes", async () => {
+  const writer = writerLock(), s = await start({ writer, beatMs: 60_000 });
+  try {
+    const first = await open(s, "full"), said = (c: typeof first) => [...c.of("ready"), ...c.of("beat")].map(f => f.writable); assert.deepEqual(said(first), [true]);
+    writer.lose(); await first.until(() => said(first).length === 2); assert.deepEqual(said(first), [true, false]);
+    const second = await open(s, "plain"); assert.deepEqual(said(second), [false], "one that connects meanwhile is told when it is ready");
+    writer.back(); await second.until(() => said(second).length === 2); await first.until(() => said(first).length === 3); assert.deepEqual([said(first), said(second)], [[true, false, true], [false, true]]);
+  } finally { await s.app.close(); }
+  assert.equal(writer.listening, 0, "nothing is left listening");
+  const usual = await start({ writer: writerLock() }); try { const c = await open(usual, "full"); await c.until(() => c.of("beat").length); assert.equal(c.of("beat")[0]!.writable, true); } finally { await usual.app.close(); }
 });

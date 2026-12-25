@@ -20,11 +20,13 @@ export interface ProjectEventRouteDeps {
   openerOf?: (projectId: string, sessionId: string) => string | null;
   /** The credential file as it is now; a failed read keeps what each connection has until the next check. */
   readCredentials: () => Promise<AuthConfig>;
+  /** Whether this service may write now, and to be told when that changes. Absent: it always may. */
+  writer?: { canWrite(): boolean; onChange(listener: () => void): () => void };
   beatMs?: number; recheckMs?: number; maxBufferedBytes?: number;
   /** How long a client that is catching up may leave one page unread before it is cut off. */
   drainMs?: number;
 }
-interface Connection { recheck(credentials: AuthConfig): void; end(code: ProjectStreamCloseCode, retry: boolean): void }
+interface Connection { beat(): void; recheck(credentials: AuthConfig): void; end(code: ProjectStreamCloseCode, retry: boolean): void }
 
 /** The live frame for this reader, or null when the reader may not have it. */
 export function liveFrame(event: LiveChat, principal: Principal, projectId: string, seatId: string | null = null): LiveProjectEvent | null {
@@ -58,6 +60,9 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
     connections.delete(connection);
     if (!connections.size && recheckTimer) { clearInterval(recheckTimer); recheckTimer = null; }
   };
+  const writable = () => deps.writer?.canWrite() ?? true;
+  const stopWriter = deps.writer?.onChange(() => { for (const connection of [...connections]) connection.beat(); });
+  app.addHook("onClose", async () => { stopWriter?.(); });
   // Without this the service would wait for the clients to hang up before it can stop.
   app.addHook("preClose", async () => {
     for (const refuse of [...starting]) refuse();
@@ -88,6 +93,7 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
     starting.add(refuse);
     let access: Principal = admitted, position: number | undefined;
     const connection: Connection = {
+      beat() { if (!closed && ready) write({ kind: "beat", head: position!, writable: writable(), at: new Date().toISOString() }, position); },
       end(code, retry) { if (closed) return; write({ kind: "closed", code, retry, at: new Date().toISOString() }); stop(); out.end(); setTimeout(() => out.destroy(), 2000).unref(); },
       recheck(credentials) {
         const now = currentAccess(admitted, authorization, credentials);
@@ -154,7 +160,7 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
       }
       const chat = maySeeChat(access, projectId);
       // From here to the end nothing awaits, so no change falls between the snapshot of running entries and the live frames.
-      write({ kind: "ready", protocol: projectEventProtocol, head: position, instanceId, chat, at: new Date().toISOString() }, position);
+      write({ kind: "ready", protocol: projectEventProtocol, head: position, instanceId, chat, writable: writable(), at: new Date().toISOString() }, position);
       ready = true;
       if (chat && !closed) {
         const mayHear = (sessionId: string) => audienceOfOwn(access, deps.openerOf?.(projectId, sessionId));
@@ -169,7 +175,7 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
         }
       }
       if (!closed) {
-        beat = setInterval(() => write({ kind: "beat", head: position!, at: new Date().toISOString() }, position), deps.beatMs ?? projectEventBeatSeconds * 1000);
+        beat = setInterval(() => connection.beat(), deps.beatMs ?? projectEventBeatSeconds * 1000);
         beat.unref();
       }
     } catch { connection.end("STREAM_FAILED", true); }

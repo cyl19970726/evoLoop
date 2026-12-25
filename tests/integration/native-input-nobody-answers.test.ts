@@ -44,7 +44,7 @@ const runtime = {
     if (sending === "lostReceipt") throw new Error("the reply was written; its acknowledgement was lost");
   },
 } as unknown as RuntimePort;
-const bridge = new NativeInputBridge({ service, canWrite: () => true, projects: async () => [projectId],
+const bridge = new NativeInputBridge({ service, canWrite: () => true, whenWritable: async () => true, projects: async () => [projectId],
   principal: async (_project, actorId) => actorId === owner.actorId ? owner : actorId === leader.actorId ? leader : null,
   session: async (_project, id) => {
     const value = sessions.get(id)!;

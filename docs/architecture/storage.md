@@ -236,7 +236,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 
 | 表 | 迁移 | 记录什么，关键约束 |
 | --- | --- | --- |
-| `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格 |
+| `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格；重新拿到锁以后，这一行还是自己的 nonce 才接着写 |
 | `native_execution_environment` | 035、036 | 单行：显式采用的 App Server 环境；036 起不再用于新启动，行和原操作 epoch 作为历史保留 |
 | `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
 | `runtime_provider_hold` | 085、133、190 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |

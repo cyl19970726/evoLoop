@@ -98,7 +98,10 @@ test("lost coordinator ownership refuses new writes before core executes", async
     const response = await app.inject({ method: "POST", url: "/api/commands", headers: { authorization: `Bearer ${token}` }, payload: {} });
     assert.equal(response.statusCode, 503);
     assert.equal(response.json().code, "UNAVAILABLE");
+    assert.equal(response.json().message, "服务现在只能看，不能写。正在自己恢复，过一会儿再试。");
     assert.equal(calls, 0);
+    // Whoever watches the service from outside goes by the status, not by a word in the text.
+    const health = await app.inject({ url: "/health" }); assert.equal(health.statusCode, 503); assert.equal(health.json().status, "unavailable"); assert.ok(health.json().capabilities);
   } finally { await app.close(); }
 });
 

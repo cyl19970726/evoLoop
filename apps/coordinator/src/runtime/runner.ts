@@ -196,6 +196,8 @@ export class RuntimeRunner {
     /** One line per failed or recovered profile activation, already redacted; the key groups repeats for throttling. */
     logProfileActivation?: (key: string, line: string) => void;
     nativeObservation?: NativeObservationBridge;
+    /** True as soon as this service may write; false when it will not any more (it stops). */
+    whenWritable?(): Promise<boolean>;
     principals: Principal[]; canWrite(): boolean; allowedCwd(projectId: string, cwd: string): Promise<boolean>;
     hasGrant(scope: RuntimeGrant, session?: RuntimeSessionRecord): boolean | Promise<boolean>;
     /** Exact persisted dynamic Session/Run ownership for read-only reconciliation and one-shot settlement. */
@@ -528,8 +530,7 @@ export class RuntimeRunner {
     this.priorNativeChildDiagnostics=this.status().nativeChildDiagnostics;
     this.attachRuntime();
     await this.runtime.open();
-    await this.deps.nativeInputs?.opened();
-    await this.deps.nativeObservation?.opened();
+    await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
     for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, this.providers());
     this.available = true;
     await this.pump();
@@ -545,6 +546,8 @@ export class RuntimeRunner {
     this.deps.nativeObservation?.attach(this.runtime);
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
+      // An engine that ends in the seconds in which nothing can be written must not leave a failed record behind: it would never be replaced.
+      if(await this.deps.whenWritable?.()===false)return;
       for(const projectId of this.projects())
         await this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic);
     })??null;
@@ -708,8 +711,8 @@ export class RuntimeRunner {
       this.attachRuntime();
       if (routed) await routed.openProviders(replaced);
       else { await this.runtime.open(); replaced = this.providers(); }
-      await this.deps.nativeInputs?.opened();
-      await this.deps.nativeObservation?.opened();
+      // Together: each waits until this service may write, and what the new connection says is listened to from the start.
+      await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
       for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, replaced);
       this.serviceError = null;
       this.available = true;
