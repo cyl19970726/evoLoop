@@ -88,6 +88,7 @@ export interface LeaderWorkAssignment {
   /** The Task revision the assignment is fixed to. When it is not the Task's current revision the assignment must be
    * made again; older servers omit it, and then nothing is concluded. */
   taskRevisionId?: string;
+  notice?: import("./session-assignments.js").AssignmentNotice;
 }
 
 export interface LeaderWorkRunFact {
