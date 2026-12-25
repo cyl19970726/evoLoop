@@ -168,19 +168,24 @@ export function unwrapShell(command: string): string {
   const inner = oneShellWord(command.trim().slice(wrapper[0].length));
   return (inner ?? command).trim();
 }
-/** The words of a command as the shell splits and unquotes them; null when its quotes do not close. */
+/**
+ * The words of a command as the shell splits and unquotes them; null when its quotes do not close. An operator outside quotes (; | & < > ( ))
+ * ends a word and is a word of its own, so `--id g; cat x` names g.
+ */
 export function shellWords(text: string): string[] | null {
   const words: string[] = [];
   let rest = text.trim();
   while (rest) {
-    // The end of the next word: the first whitespace outside quotes.
+    const operator = /^[;|&<>()]+/u.exec(rest);
+    if (operator) { words.push(operator[0]); rest = rest.slice(operator[0].length).trim(); continue; }
+    // The end of the next word: the first whitespace or operator outside quotes.
     let i = 0, quote: string | null = null;
     for (; i < rest.length; i++) {
       const c = rest[i]!;
       if (quote) { if (c === quote) quote = null; else if (quote === '"' && c === "\\") i++; continue; }
       if (c === "\\") { i++; continue; }
       if (c === "'" || c === '"') { quote = c; continue; }
-      if (/\s/u.test(c)) break;
+      if (/[\s;|&<>()]/u.test(c)) break;
     }
     if (quote) return null;
     const word = oneShellWord(rest.slice(0, i));
