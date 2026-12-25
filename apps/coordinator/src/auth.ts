@@ -23,6 +23,9 @@ export function credentialGrants(credentials: AuthConfig, projectId: string, act
     permissions.every(permission => entry.permissions.includes(permission)) &&
     (!options.decisions || entry.identityKind === "human" || entry.decisions === true));
 }
+/** Whether this identity is a person in the project. One the file does not hold (a Hub account) is not known to be one. */
+export const isProjectPerson = (credentials: AuthConfig, projectId: string, actorId: string): boolean =>
+  credentials.some(entry => entry.actorId === actorId && entry.projectIds.includes(projectId) && entry.identityKind === "human");
 /** The generic current-writer check: membership plus at least one object-write class. Object-specific gates follow. */
 export const isProjectWriter = (credentials: AuthConfig, projectId: string, actorId: string): boolean =>
   credentials.some(entry => {

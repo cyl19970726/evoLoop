@@ -102,6 +102,16 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     if (viewport.width < 760) await page.getByRole("tab", { name: "对话" }).click();
     const shot = async (name: string) => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `reader-${name}-${viewport.width}.png`) }); } };
     const width = (selector: string) => page.locator(selector).first().evaluate((el: HTMLElement) => Math.round(el.getBoundingClientRect().width));
+    // In the same place for 300 ms and 10 frames: longer than the page waits before it scrolls by itself. Found again on every frame, as it can be drawn anew.
+    const stayedPut = (selector: string) => page.waitForFunction((selector: string) => {
+      const kept = window as unknown as { put?: { selector: string; top: number; since: number; frames: number } | undefined };
+      const top = document.querySelector(selector)?.getBoundingClientRect().top;
+      if (top === undefined) { kept.put = undefined; return false; }
+      if (kept.put?.selector !== selector || kept.put.top !== top) kept.put = { selector, top, since: performance.now(), frames: 0 };
+      if (++kept.put.frames <= 10 || performance.now() - kept.put.since <= 300) return false;
+      kept.put = undefined;
+      return true;
+    }, selector, { timeout: 10000 });
 
     // 1. Closed: the conversation as it was; the reply's document is a card that says 在旁边打开, its page says 在旁边打开 instead of 放大.
     const card = page.locator(`[data-given-card='${documentId}']`);
@@ -277,8 +287,13 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     await floating.waitFor({ state: "detached" });
 
     // 8. A step's whole output opens as a tab with every line numbered.
-    await page.getByText("展开步骤").first().click().catch(() => undefined);
+    // The list scrolls by itself 220 ms after it opens, and again as the detail arrives and grows. A press that begins on a button and ends after such
+    // a scroll lands on nothing, and Playwright checks only where it began: each click waits for its target to have stayed put.
+    await page.getByText("展开步骤").first().click();
+    await page.getByText("收起步骤").first().waitFor();
+    await stayedPut("[data-workspace-entry='run-1'] [role=button]");
     await page.locator("[data-workspace-entry='run-1'] [role=button]").first().click();
+    await stayedPut("[data-detail-reader]");
     await page.locator("[data-detail-reader]").click();
     await page.locator("[data-reader-tab='output'][aria-selected=true]").waitFor();
     assert.match(await page.locator("[data-reader-subhead]").first().innerText(), /60 行/);
