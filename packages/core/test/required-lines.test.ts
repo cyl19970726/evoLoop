@@ -52,6 +52,8 @@ test("both refusals carry lines that pass when copied as they are; an English he
     assert.equal(samples[0], `${label}：无`);
     for (const sample of samples) await run(`# Work\n${sample}`);
     assert.match(message, /Keep the Chinese label exactly/);
+    assert.match(samples[1]!, /<[^<>]+>/, "the example with content reads as a template");
+    assert.equal(/save a new revision, and deliver again with that revision's contentHash/.test(message), label === next);
     await run(`${label}: the Leader tells the group after delivery`);
     for (const bad of [`${label}: TBD`, `${label}：tbd.`]) await refusal(run(bad));
   }
