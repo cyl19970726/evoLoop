@@ -656,7 +656,7 @@ async function configuredOwner(projectId: string): Promise<string | null> {
  * the owner's own Sessions; every other Session's Turns start exactly as before.
  */
 const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, canWrite: lease.canWrite,
-  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId), ownDirectories: () => ownSessionSnapshot.records().map(record => record.cwd),
+  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId), ownDirectories: () => ownSessionSnapshot.directories(),
   isOwner: async (projectId, actorId) => await configuredOwner(projectId) === actorId,
   terminalPids: sessionId => terminalManager.terminalPids(sessionId),
   lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
@@ -1466,7 +1466,7 @@ if (mediaRoot === process.cwd() || mediaRoot.startsWith(process.cwd() + sep)) th
 const pagesPort = process.env.EVOLOOP_PAGES_PORT ? Number(process.env.EVOLOOP_PAGES_PORT) : null;
 if (pagesPort !== null && (!Number.isInteger(pagesPort) || pagesPort < 1 || pagesPort > 65535 || pagesPort === port)) throw new Error("EVOLOOP_PAGES_PORT must be a port different from EVOLOOP_PORT.");
 const sessionMedia = new SessionMediaService({ store: new PgSessionMedia(pool), files: new MediaFiles(mediaRoot), uow, canWrite: lease.canWrite,
-  thumbnail: sipsThumbnailer, log: message => console.warn(message) });
+  directory: (projectId, sessionId, cwd) => scene.directory(projectId, sessionId, cwd), thumbnail: sipsThumbnailer, log: message => console.warn(message) });
 const turnDiffs = new TurnDiffService({ store: new PgTurnDiffs(pool), uow, log: message => console.warn(message) });
 const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), source: new GhPullRequestSource(),
   roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))],

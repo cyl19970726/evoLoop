@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
+import type { FileReadResult } from "@evoloop/contracts/session-media";
+import { SessionMediaService, type MediaServiceDeps } from "../src/chat-media/media.js";
 import { seatSessionIn } from "../src/scene/compose.js";
 import type { SceneChanged, SceneDeps } from "../src/scene/service.js";
 import { checkAccess } from "../src/terminal/gate.js";
@@ -37,6 +39,17 @@ test("it changed a file in another working tree: the pane lists that tree's chan
   assert.deepEqual([body.branch, body.files.map(f => f.path), body.unavailable], ["one", ["new.txt"], null]);
   assert.ok((await w.get<SceneTree>("tree", team)).body.items.some(i => i.name === "new.txt" && i.change === "added"));
   assert.deepEqual((await w.get<SceneChanges>("changes?range=uncommitted")).body.files.map(f => f.path), ["home.txt"], "the owner's own Session stays where it is");
+});
+
+test("a file opened from the tree is read in the directory the tree is of; what is not there is not looked for elsewhere", async t => {
+  const w = await seat(t), media = new SessionMediaService({ uow: { read: async (_p: string, work: (r: object) => unknown) => work({ getRuntimeSession: async (id: string) => ({ id, projectId, cwd: w.wt }) }) }, canWrite: () => true,
+    directory: (project: string, session: string, cwd: string) => w.state.scene.directory(project, session, cwd) } as unknown as MediaServiceDeps);
+  const read = async (path: string) => { const file: FileReadResult = await media.readFile(owner, projectId, team, path); return file.kind === "text" ? file.text : file.kind; };
+  const before = await read("a.txt"); writeFileSync(join(w.one, "a.txt"), "changed\n"); writeFileSync(join(w.one, "new.txt"), "new\n"); rmSync(join(w.one, "b.txt")); assert.equal(await read("a.txt"), before, "nothing told yet");
+  w.turn(); w.patch([join(w.one, "a.txt")]);
+  assert.deepEqual([await read("a.txt"), await read("new.txt"), await read(join(w.one, "new.txt"))], ["changed\n", "new\n", "new\n"]);
+  await assert.rejects(read("b.txt"), { code: "NOT_FOUND" }, "deleted there: not the one the Session's own directory still has");
+  assert.equal(await read(join(w.wt, "a.txt")), before, "a full path into the directory it was given is read as before"); await assert.rejects(read(join(w.two, "a.txt")), { code: "FORBIDDEN" }); await assert.rejects(read("../two/a.txt"), { code: "FORBIDDEN" });
 });
 
 test("a server it starts there is listed, and the preview's gate lets the owner through to it", async t => {
@@ -71,6 +84,16 @@ test("a changed file goes before any number of commands; what is changed outside
   w.patch([join(w.two, "a.txt"), join(notes, "n.md")]); assert.equal(await w.at(), w.two, "the latest that lies in a working tree");
   w.patch([join(w.one, "a.txt")], "declined"); w.patch([join(w.one, "a.txt")], "failed"); assert.equal(await w.at(), w.two, "nothing was changed");
   w.patch([join(w.wt, "a.txt")]); assert.equal(await w.at(), w.wt, "back in the Session's own directory");
+});
+
+test("the working tree it changed files in is gone within the Turn: its commands elsewhere count again", async t => {
+  const w = await seat(t); w.turn(); w.run(w.two); w.patch([join(w.one, "a.txt")]); assert.equal(await w.at(), w.one);
+  w.git("worktree", "remove", "--force", w.one); w.run(w.wt); assert.equal(await w.at(), w.wt); w.run(w.two); assert.equal(await w.at(), w.two);
+  const three = w.tree("three"); w.turn(); w.run(three); w.run(three); assert.equal(await w.at(), three); w.git("worktree", "remove", "--force", three); w.run(w.two); assert.equal(await w.at(), w.two, "commands in a tree that is gone do not count");
+});
+
+test("the last file of a directory is deleted and the directory with it: still a change in that tree", async t => {
+  const w = await seat(t); w.turn(); w.run(w.two); w.patch([join(w.one, "gone", "away", "a.txt")]); assert.equal(await w.at(), w.one);
 });
 
 test("a Turn that tells nothing leaves it as it was; one that does decides anew", async t => {
@@ -121,7 +144,9 @@ test("nothing but what the Session's own repository lists: not a directory outsi
   for (const dir of [other, inner]) { mkdirSync(dir); w.git("init", "-q", dir); }
   w.git("-C", other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"); w.git("-C", other, "worktree", "add", "-q", join(w.wt, "..", "theirs"));
   mkdirSync(copy); writeFileSync(join(copy, ".git"), `gitdir: ${w.git("-C", w.one, "rev-parse", "--absolute-git-dir")}`);
-  for (const dir of [join(w.wt, ".."), other, inner, join(w.wt, "..", "theirs"), copy, join(w.one, "gone", "away")]) { w.patch([join(dir, "a.txt")]); w.run(dir); assert.equal(await w.at(), w.wt, dir); }
+  // Taken away without a word to git, and another repository made in its place: git still lists it.
+  rmSync(w.two, { recursive: true }); mkdirSync(w.two); w.git("init", "-q", w.two);
+  for (const dir of [join(w.wt, ".."), other, inner, join(w.wt, "..", "theirs"), copy, w.two]) { w.patch([join(dir, "a.txt")]); w.run(dir); assert.equal(await w.at(), w.wt, dir); }
   assert.ok(!existsSync(join(w.root, "sessions")));
 });
 

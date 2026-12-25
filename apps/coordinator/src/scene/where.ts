@@ -12,8 +12,8 @@ export interface WhereDeps {
   moved(projectId: string, sessionId: string): void;
   note(words: string): void;
 }
-/** One Turn: whether a file it changed already said where, its commands counted once each, and how many ran in which working tree. */
-interface Turn { id: string; files: boolean; commands: Set<string>; trees: Map<string, { count: number; last: number }>; known: Set<string> }
+/** One Turn: the working tree a file it changed was last in, its commands counted once each, and how many ran in which working tree. */
+interface Turn { id: string; files: string | null; commands: Set<string>; trees: Map<string, { count: number; last: number }>; known: Set<string> }
 
 const there = (path: string) => lstat(path).then(() => true, () => false);
 /** The nearest directory from here up that holds a `.git`, as the system writes it: a working tree, or another repository inside one. */
@@ -21,6 +21,10 @@ async function topOf(dir: string): Promise<string | null> {
   for (let at = await realpath(dir).catch(() => null); at; at = dirname(at) === at ? null : dirname(at)) if (await there(join(at, ".git"))) return at;
   return null;
 }
+/** The nearest directory from here up that is there: the last file of one that was deleted may have taken it along. */
+async function standing(dir: string): Promise<string> { while (!await there(dir) && dirname(dir) !== dir) dir = dirname(dir); return dir; }
+/** What the working trees of one repository have in common, and no other's. */
+const repositoryOf = (cwd: string): Promise<string> => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 10_000 }).then(answer => realpath(answer.text.replace(/\n$/, "")));
 /** The working trees this repository lists and that are there. */
 async function listed(cwd: string): Promise<Array<string | null>> {
   const blocks = (await git(["worktree", "list", "--porcelain", "-z"], { cwd, timeoutMs: 10_000 })).text.split("\0\0").map(block => block.split("\0"));
@@ -48,22 +52,23 @@ export class Whereabouts {
 
   begun(projectId: string, sessionId: string, turnId: string): void {
     const key = `${projectId}.${sessionId}`;
-    if (this.turns.get(key)?.id !== turnId) this.turns.set(key, { id: turnId, files: false, commands: new Set(), trees: new Map(), known: new Set() });
+    if (this.turns.get(key)?.id !== turnId) this.turns.set(key, { id: turnId, files: null, commands: new Set(), trees: new Map(), known: new Set() });
   }
   files(projectId: string, sessionId: string, turnId: string, paths: string[]): void {
     this.during(projectId, sessionId, turnId, async (turn, cwd) => {
       let last: string | null = null;
-      for (const path of paths) { const at = pathOf(path, cwd); last = at && await this.tree(cwd, dirname(at), turn.known) || last; }
-      turn.files ||= last !== null;
+      for (const path of paths) { const at = pathOf(path, cwd); last = at && await this.tree(cwd, await standing(dirname(at)), turn.known) || last; }
+      if (last) turn.files = last;
       return last;
     });
   }
   command(projectId: string, sessionId: string, turnId: string, id: string, dir: string): void {
     this.during(projectId, sessionId, turnId, async (turn, cwd, home) => {
-      if (turn.files || turn.commands.has(id)) return null;
+      if (turn.files && await there(turn.files) || turn.commands.has(id)) return null;
       turn.commands.add(id);
       const at = pathOf(dir, cwd), tree = at && await this.tree(cwd, at, turn.known);
       if (!tree || tree === home) return null;
+      for (const gone of turn.trees.keys()) if (!await there(gone)) turn.trees.delete(gone);
       turn.trees.set(tree, { count: (turn.trees.get(tree)?.count ?? 0) + 1, last: turn.commands.size });
       return [...turn.trees].sort(([, a], [, b]) => b.count - a.count || b.last - a.last)[0]![0];
     });
@@ -103,8 +108,11 @@ export class Whereabouts {
   private async tree(cwd: string, dir: string, known = new Set<string>()): Promise<string | null> {
     const top = await topOf(dir);
     if (!top || (await Promise.all(this.deps.ownDirectories().map(own => realpath(own).catch(() => own)))).includes(top)) return null;
-    if (!known.has(top) && (await listed(cwd)).includes(top)) known.add(top);
-    return known.has(top) ? top : null;
+    if (known.has(top)) return top;
+    // Listed, and still that one: another repository may have been made where a working tree was taken away without a word to git.
+    const [trees, ours, theirs] = await Promise.all([listed(cwd), repositoryOf(cwd), repositoryOf(top).catch(() => null)]);
+    if (!trees.includes(top) || ours !== theirs) return null;
+    known.add(top); return top;
   }
   private keys(): Promise<string[]> { return readdir(this.dir).catch(() => []); }
   private kept(key: string): Promise<string | null> { return readFile(join(this.dir, key), "utf8").catch(() => null); }

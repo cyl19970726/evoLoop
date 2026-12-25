@@ -52,7 +52,7 @@
 
 ## 3. 文件读取（11）
 
-`GET /api/projects/:projectId/sessions/:sessionId/files?path=…`。工作目录取自 Session 的运行时绑定，不接受调用方传。
+`GET /api/projects/:projectId/sessions/:sessionId/files?path=…`。工作目录由服务定，不接受调用方传：自己开的会话是它的工作树，团队会话是[席位手上的工作树](session-scene.md#席位手上的工作树)，和右栏的目录、改动是同一个。那里没有的文件就是没有，不退回会话目录去找。会话目录里的绝对路径照旧能读。
 
 1. 路径必须是相对路径或位于工作目录之内的绝对路径；
 2. 对工作目录和目标各做一次 `realpath`，结果必须仍在工作目录里（符号链接指到目录外则拒绝，并说“解析后在工作目录之外”）；
