@@ -137,8 +137,8 @@ export class OpsAlertPump {
 
   /**
    * A Session that a spent model quota stopped and that no open provider pause explains (most often: the pause was released, but this Session
-   * could not be resumed with it, so it stays blocked). One alert per blocked span (key `quota-block:<session>:<failed Turn>`), opened when the
-   * pump sees it and resolved when the gate no longer waits on that Turn. It goes only to the configured outlet, the operations on-call: nothing
+   * could not be resumed with it, so it stays blocked). One alert per blocked span (key `quota-block:<session>:<failed Turn>:<ms the gate closed>`),
+   * opened when the pump sees it and resolved when the gate is no longer closed by that Turn since that moment. It goes only to the configured outlet, the operations on-call: nothing
    * here writes to a Session, opens a decision request, or asks the owner.
    */
   private async reconcileQuotaBlocks(projectId: string): Promise<void> {
