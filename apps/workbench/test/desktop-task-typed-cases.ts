@@ -389,7 +389,8 @@ test("there is a box for how it served only where the service would take it", { 
     const { page } = await open(t, dist, scene(task, {}, revisions));
     await toTask(page);
     const main = page.locator("main");
-    if (records) await main.getByRole("list", { name: "用过的记录" }).getByText("对得上").waitFor({ timeout: 5_000 });
+    // Said to serve, the page says so in one line; the card is among the records.
+    if (records) await main.getByRole("status").filter({ hasText: "说好用" }).waitFor({ timeout: 5_000 });
     assert.equal(await main.getByRole("textbox", { name: "用的时候看到了什么" }).count(), there);
     assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), there);
   });

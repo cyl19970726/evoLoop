@@ -87,8 +87,7 @@ export function readOpenPrState({ repo, base = "origin/main", exec = execFileSyn
   return { prs, mainFiles };
 }
 
-const isMain = () => process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain()) {
+if (import.meta.main) {
   const { values } = parseArgs({ options: { pr: { type: "string" }, repo: { type: "string" }, base: { type: "string", default: "origin/main" }, local: { type: "boolean", default: false } } });
   let only = values.pr === undefined ? null : Number(values.pr);
   if (only !== null && !Number.isInteger(only)) { console.error("--pr must be a pull request number"); process.exit(2); }

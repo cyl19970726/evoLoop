@@ -4,7 +4,7 @@
  */
 import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileText } from "lucide-react";
 import { ask } from "../../data/hooks";
 import { localAddress } from "../scene/address";
 import { Changed, OpenFile } from "./context";
@@ -48,12 +48,21 @@ const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
 /** Where the page has a right half with a preview, an address of this machine is shown there. Elsewhere it is a link like any other. */
 export const OpenLocal = createContext<((address: { port: number; path: string }) => void) | null>(null);
 
+/** Words that open a file on the right: seen for what they are before the pointer is on them. The mark is not read out, nor copied. */
+export function FileButton({ onClick, className = "", children }: { onClick: () => void; className?: string; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline ${className}`}>
+      <FileText size={12} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
+    </button>
+  );
+}
+
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
   if (!openable(href)) {
     const path = openFile && linkedFile(href, changed);
-    return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline">{children}</button> : <span>{children}</span>;
+    return path ? <FileButton onClick={() => openFile(path)}>{children}</FileButton> : <span>{children}</span>;
   }
   const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
@@ -66,7 +75,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 function Code({ words }: { words: string }) {
   const openFile = useContext(OpenFile), changed = useContext(Changed), path = openFile && namedFile(words, changed);
   const code = <code className={codeClass}>{words}</code>;
-  return path ? <button type="button" onClick={() => openFile(path)} className="inline max-w-full select-text rounded-sm text-left underline-offset-4 hover:underline">{code}</button> : code;
+  return path ? <FileButton onClick={() => openFile(path)}>{code}</FileButton> : code;
 }
 const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 

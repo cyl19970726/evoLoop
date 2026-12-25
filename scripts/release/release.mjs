@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rmdir, stat, symlink, readlink, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { availableDiskBytes, requireDiskSpace } from "../lib/disk-space.mjs";
 import { makeAdapters } from "../ops/disk-reclaim.mjs";
@@ -558,7 +558,9 @@ async function rollbackRelease({ config, id, execute = false, log = console.log,
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Undefined, and not false, on a Node that does not have it yet: then this would do nothing and exit 0.
+if (import.meta.main === undefined) throw new Error(`Node 24.2 or a later 24 is needed, this is ${process.version}`);
+if (import.meta.main) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     id: { type: "string" }, ref: { type: "string", default: "HEAD" }, execute: { type: "boolean", default: false },
     from: { type: "string" }, only: { type: "string" }, config: { type: "string" }, "allow-no-previous": { type: "boolean", default: false },

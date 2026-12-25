@@ -296,6 +296,8 @@ export async function buildServer(options: {
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   goalMapPool?: Pool;
+  /** Who is a person: a delivery that names one and only an agent may sign for waits for nobody. Absent: not looked at. */
+  personsOf?: import("./auth.js").PersonsOf;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -1217,7 +1219,7 @@ export async function buildServer(options: {
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
-  if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);
+  if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf);
   if (options.capabilityTrials !== undefined) registerCapabilityRoutes(app, options.capabilityTrials);
   registerEvaluationRoutes(app, options.service, options.readEvaluationPacket);
   registerProjectConfigurationRoutes(app, options.service, options.projectConfiguration);
