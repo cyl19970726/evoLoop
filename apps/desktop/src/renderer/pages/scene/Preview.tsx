@@ -131,7 +131,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     if (!picking) return;
     // With the box open this is its 取消; with nothing picked yet it only ends the picking, and what was written stays.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // 229 and `isComposing`: the Esc is the input method's, dropping its candidates.
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       takeBack.current?.();
       props.point(null); leave();
     };

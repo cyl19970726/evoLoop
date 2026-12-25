@@ -186,6 +186,11 @@ test("preview: Esc from outside the say box takes its words only while the box i
   await still.waitFor({ state: "detached" });
   await pick();
   assert.equal(await written(), "另外半句");
+  // The Esc that drops the input method's candidates is its own: the box and the words stay.
+  await box(page).getByRole("textbox").evaluate((element: Element) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await box(page).count(), 1);
+  assert.equal(await written(), "另外半句");
 });
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
