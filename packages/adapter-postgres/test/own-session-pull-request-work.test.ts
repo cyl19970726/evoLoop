@@ -623,6 +623,46 @@ test("what cannot be registered yet says why to the owner, does nothing, and is 
   }
 });
 
+test("a failed check or a conflict that was heard and nothing pushed for it: said once more, then the Leader's, and still goes on by itself once it is gone", async () => {
+  for (const [over, first, second, words] of [[{ checks: [check("unit", "failure"), check("lint", "success")] }, /的检查没过（提交/, /没有新的提交，检查还是没过[^]*unit/, /检查没过/],
+    [{ mergeable: false }, /和主线冲突了/, /没有新的提交，和主线还是冲突/, /和主线冲突/]] as const) {
+    const one = await opened({ ...over, checks: "checks" in over ? [...over.checks] : green }); let at = await look(one, {}, 2); const { step } = at;
+    assert.ok(["checks_failed", "conflict"].includes(step)); assert.equal((await heard(one)).length, 1); assert.match((await heard(one))[0]!, first);
+    // Still at it, for as long as it takes: nothing more is said. What it pushed as its Turn ended may not have been read at the look that sees it over.
+    await turnsAre(one, "processing"); await look(one, {}, 4, 20 * MINUTE); assert.equal((await heard(one)).length, 1);
+    await turnsAre(one, "completed_without_reply"); await look(one); assert.equal((await heard(one)).length, 1);
+    at = await look(one, {}, 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], [step, 2, 0]); assert.match((await heard(one))[1]!, second); assert.match((await heard(one))[1]!, /要是觉得不用改，把为什么写成 PR 上的一条评论/);
+    assert.match(await nextAction(one), /一个会话在做/);
+    await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 2, 1]);
+    assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, words); assert.match(told[0]!.words, /PR 的评论里[^]*task\.reopen/); assert.match(await nextAction(one), /接着做不下去，原因由服务发给组长/);
+    restart(); await look(one, {}, 4); assert.deepEqual([(await heard(one)).length, told.length], [2, 1]);
+    // The Leader's new way is said to it; nothing pushed for that either is the Leader's again.
+    await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "先把测试改对" });
+    await look(one, {}, 2); assert.match((await heard(one))[2]!, /换个做法[^]*先把测试改对/); assert.equal(told.length, 1);
+    await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 3, 2]);
+    // The same commit: the check was run again, or what it was in conflict with is gone.
+    at = await look(one, { checks: green, mergeable: true }, 2); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 1, 2]);
+  }
+});
+
+test("five commits on end whose checks fail: the Session is not told of the fifth, the Leader is; one that passes, or his new way, begins the count anew", async () => {
+  const bad = (name: string) => ({ headRefOid: sha(), mergeable: true, checks: [check(name, "failure")] }), one = await opened(bad("first"));
+  await look(one, {}, 2); for (const name of ["second", "third"]) await look(one, bad(name), 2);
+  // A conflict is none of the five, and neither is one that has not run to its end; the same commit again is the same one.
+  await look(one, { ...bad("in conflict"), mergeable: false }, 2); await look(one, { ...bad("half"), checks: [check("half", "failure"), check("late", "pending")] }, 2);
+  let at = await look(one, bad("fourth"), 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["checks_failed", 5, 0]);
+  at = await look(one, bad("fifth"), 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 5, 1]); assert.match(at.why!, /连着 5 个提交检查都没过/);
+  assert.match(told[0]!.words, /连着 5 个提交检查都没过[^]*first[^]*second[^]*third[^]*fourth[^]*fifth[^]*task\.reopen/); assert.doesNotMatch(told[0]!.words, /half|in conflict/); assert.match(await nextAction(one), /接着做不下去/);
+  at = await look(one, bad("sixth"), 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 5, 1]);
+  await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "先在本机跑通再推" });
+  await look(one); await turnsOver(one); at = await look(one, bad("seventh"), 3); let words = await heard(one); assert.equal(words.length, 7); assert.match(words[5]!, /先在本机跑通再推/); assert.match(words[6]!, /检查没过[^]*seventh/); assert.equal(told.length, 1);
+  // All passed once, seen only once: the count begins anew, and another five are another word to the Leader.
+  for (const name of ["a", "b", "c"]) await look(one, bad(name)); await look(one, { checks: green, headRefOid: sha() }); for (const name of ["d", "e", "f", "g"]) at = await look(one, bad(name));
+  assert.deepEqual([at.step, told.length, (await heard(one)).length], ["checks_failed", 1, 14]); at = await look(one, bad("h"), 2); assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 2, 14]);
+  // What passes is handed in all the same.
+  at = await look(one, { checks: green, headRefOid: sha() }, 2); words = await heard(one); assert.deepEqual([at.step, (await deliveries(one)).length, words.length], ["trying", 1, 14]);
+});
+
 test("a failed check and a conflict are said to the Session, once for each commit, and not while others still run", async () => {
   const failing = [check("unit", "failure"), check("docs", "cancelled"), check("lint", "success")], one = await opened({ checks: [...failing, check("browser", "pending")] });
   let at = await look(one, {}, 2);
