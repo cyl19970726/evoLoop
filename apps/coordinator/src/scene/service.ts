@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { watch, type FSWatcher } from "node:fs";
+import { existsSync, watch, type FSWatcher } from "node:fs";
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
@@ -12,6 +12,7 @@ import { checkOf, innerCommand } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
+import { Whereabouts } from "./where.js";
 import type { TurnStarts } from "./runtime.js";
 import { Shadow, type Snapshot } from "./shadow.js";
 import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
@@ -31,8 +32,10 @@ export interface SceneDeps {
   lock(projectId: string, sessionId: string): (() => void) | null;
   /** Work is open in this Session, also what this process has not seen start. `unknown`: nobody can say whether it still runs. */
   busy(projectId: string, sessionId: string): Promise<"working" | "unknown" | null>;
-  /** Another open Session works in the same directory. */
-  shared(projectId: string, sessionId: string, cwd: string): Promise<boolean>;
+  /** The other open Sessions that were given one of these directories, or are named. */
+  others(projectId: string, sessionId: string, dirs: string[], sessionIds: string[]): Promise<Array<{ projectId: string; sessionId: string; cwd: string }>>;
+  /** The directories of all Sessions the owners opened: nobody else's Session leads there. */
+  ownDirectories(): string[];
   /** The latest Turn of a team Session as its runtime reported it. */
   turnDiff(principal: Principal, projectId: string, sessionId: string): Promise<{ files: TurnDiffFile[]; truncated: boolean } | { reason: string }>;
   commands(principal: Principal, projectId: string, sessionId: string): Promise<SceneCommand[]>;
@@ -71,7 +74,11 @@ export class SceneService implements TurnStarts {
   private poll: NodeJS.Timeout | null = null;
   /** Closed: no timer is set again (a look under way when it closed included). */
   private closed = false;
-  constructor(private readonly deps: SceneDeps) {}
+  private readonly where: Whereabouts;
+  constructor(private readonly deps: SceneDeps) {
+    this.where = new Whereabouts({ root: deps.root, session: deps.session, ownDirectories: deps.ownDirectories, note: deps.note,
+      moved: (projectId, sessionId) => { const look = this.looks.get(`${projectId}:${sessionId}`); if (look) this.leave(look); } });
+  }
 
   // --- what the runtimes and the other parts of the service call ---
 
@@ -109,6 +116,24 @@ export class SceneService implements TurnStarts {
   /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
   onStep(projectId: string, sessionId: string, step: Omit<Step, "at">): void { this.ownPlace(projectId, sessionId)?.marks.doings.step({ ...step, at: Date.now() }); }
   onFiles(projectId: string, sessionId: string, turnId: string, paths: string[]): void { this.ownPlace(projectId, sessionId)?.marks.doings.files(turnId, paths, Date.now()); }
+  /** A Turn of any Session began; the files it changed and the directories of its commands tell which working tree a Session is at work in (`where.ts`). */
+  onTurnBegun(projectId: string, sessionId: string, turnId: string): void { if (this.follows(projectId, sessionId)) this.where.begun(projectId, sessionId, turnId); }
+  onFilesAt(projectId: string, sessionId: string, turnId: string, paths: string[]): void { if (this.follows(projectId, sessionId)) this.where.files(projectId, sessionId, turnId, paths); }
+  onCommandAt(projectId: string, sessionId: string, turnId: string, itemId: string, cwd: string): void { if (this.follows(projectId, sessionId)) this.where.command(projectId, sessionId, turnId, itemId, cwd); }
+  /** An own Session has the working tree the service made for it. */
+  private follows(projectId: string, sessionId: string): boolean { return this.deps.canWrite() && !this.deps.own(projectId, sessionId); }
+  /**
+   * The directory a Session is at work in; `cwd`: the one it was given. The only place that decides it: what is read here and the ports the preview
+   * lets through must be of the same directory.
+   */
+  async directory(projectId: string, sessionId: string, cwd: string): Promise<string> { return this.deps.own(projectId, sessionId)?.worktree ?? this.where.of(projectId, sessionId, cwd); }
+  /** Another open Session is at work in this directory too. */
+  private async shared(projectId: string, sessionId: string, cwd: string): Promise<boolean> {
+    const real = (path: string) => realpath(path).catch(() => path), here = await real(cwd);
+    for (const other of await this.deps.others(projectId, sessionId, [...new Set([cwd, here])], await this.where.seenIn(here)))
+      if (await real(await this.directory(other.projectId, other.sessionId, other.cwd)) === here) return true;
+    return false;
+  }
   /** A command of any Session ended. A check is kept with the working tree it ran on. */
   onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null): void {
     this.emit(projectId, sessionId, ["processes"]);
@@ -148,7 +173,7 @@ export class SceneService implements TurnStarts {
   }
   /** What listens on a port from inside the Session's working directory. Throws where that cannot be found out. */
   async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
-    const cwd = this.deps.own(projectId, sessionId)?.worktree ?? (await this.deps.session(projectId, sessionId))?.cwd;
+    const own = this.deps.own(projectId, sessionId), session = own ? null : await this.deps.session(projectId, sessionId), cwd = own?.worktree ?? (session && await this.directory(projectId, sessionId, session.cwd));
     if (!cwd) return [];
     const found = await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] });
     if (found === null) throw new Error("this machine has no way to tell what is listening");
@@ -174,7 +199,7 @@ export class SceneService implements TurnStarts {
     if (own) await this.settle(place); const turn = own ? await place.marks.serial(() => place.marks.latest()) : null;
     return place.shadow.look(async view => {
       const now = await view.snapshot();
-      this.look(projectId, sessionId, place, now);
+      this.look(projectId, sessionId, cwd, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
       const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
       const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
@@ -187,7 +212,7 @@ export class SceneService implements TurnStarts {
         return { ...base, base: name, files, truncated };
       }
       if (!own) {
-        const shared = await this.deps.shared(projectId, sessionId, cwd), diff = await this.deps.turnDiff(principal, projectId, sessionId);
+        const shared = await this.shared(projectId, sessionId, cwd), diff = await this.deps.turnDiff(principal, projectId, sessionId);
         return "reason" in diff ? { ...base, base: null, files: [], truncated: false, unavailable: shared ? "有几个会话共用这个目录，分不清这一轮是谁改的" : diff.reason } : { ...base, base: null, ...diff };
       }
       const start = turn && startOf(turn), end = turn && endOf(turn);
@@ -204,14 +229,14 @@ export class SceneService implements TurnStarts {
     const { cwd } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
     if (!place) return listTree(cwd, path, null);
     const changed = await place.shadow.look(async view => {
-      const now = await view.snapshot(); this.look(projectId, sessionId, place, now);
+      const now = await view.snapshot(); this.look(projectId, sessionId, cwd, place, now);
       return new Map((await view.changes(await this.headTree(place, now), now.tree)).map(c => [c.path, !c.before ? "added" : !c.after ? "deleted" : "modified"] as [string, SceneTreeEntry["change"]]));
     });
     return listTree(cwd, path, changed);
   }
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
-    const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.deps.shared(projectId, sessionId, cwd);
-    this.look(projectId, sessionId, null, null);
+    const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.shared(projectId, sessionId, cwd);
+    this.look(projectId, sessionId, cwd, null, null);
     const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId).catch(error => { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; })]);
     // What the reader has: a change after it is news (also at the first look after this read). Somebody else may be looking too: what this
     // reader found differs from what was last told, so the others are told first.
@@ -365,10 +390,11 @@ export class SceneService implements TurnStarts {
     if (!hasPermission(principal, projectId, "session") || !mayAccessSession(principal, projectId, sessionId)) throw new DomainError("FORBIDDEN", "看会话现场需要这个会话的权限");
     const session = await this.deps.session(projectId, sessionId), own = this.deps.own(projectId, sessionId);
     if (!session) throw new DomainError("NOT_FOUND", "没有这个会话");
-    return { cwd: own?.worktree ?? session.cwd, own };
+    return { cwd: await this.directory(projectId, sessionId, session.cwd), own };
   }
   /** Copies nobody needs: their working tree is gone, or they were made for a look at a Session without Turns of its own. */
   async sweep(): Promise<void> {
+    await this.where.sweep();
     for (const name of await readdir(this.deps.root).catch(() => [])) {
       const dir = join(this.deps.root, name);
       if (name.endsWith(".gone")) { await rm(dir, { recursive: true, force: true }); continue; }
@@ -397,10 +423,13 @@ export class SceneService implements TurnStarts {
     if (Date.now() - (this.looks.get(`${projectId}:${sessionId}`)?.at ?? 0) > LOOK_MS) return;
     for (const listener of [...this.listeners]) listener({ projectId, sessionId, what });
   }
-  /** Somebody read this scene: its working tree is watched for a while. Nobody looking, nothing watched. */
-  private look(projectId: string, sessionId: string, place: Place | null, now: Snapshot | null): void {
+  /** The Session is at work in another directory than the one looked at: whoever looks reads all of it again. */
+  private leave(look: Look): void { look.watcher?.close(); look.watcher = null; look.place = null; look.seen = null; look.services = null; this.emit(look.projectId, look.sessionId, ["changes", "files", "processes"]); }
+  /** Somebody read this scene, in `cwd`: its working tree is watched for a while. Nobody looking, nothing watched. */
+  private look(projectId: string, sessionId: string, cwd: string, place: Place | null, now: Snapshot | null): void {
     const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, comparing: false, again: false, last: 0, rest: SPACE_MS, seen: null, services: null, soon: [], soonTimer: null, checking: false };
     look.at = Date.now(); this.looks.set(key, look);
+    if (look.place && look.place.worktree !== cwd) this.leave(look);
     if (now) look.seen = stateOf(now); // What the reader has: a change after it is news.
     if (place && !look.watcher) {
       look.place = place;
@@ -427,6 +456,9 @@ export class SceneService implements TurnStarts {
     const place = look.place, from = Date.now(), now = await place.marks.serial(async () => undefined).then(() => place.shadow.look(view => view.snapshot())).catch(() => null);
     // A tree that takes long to read is read less often.
     look.last = Date.now(); look.rest = Math.max(SPACE_MS, 5 * (look.last - from));
+    if (look.place !== place) return; // It is at work somewhere else by now.
+    // The working tree it was at work in is gone: whoever looks reads again, and gets the Session's own directory.
+    if (!now && !this.deps.own(look.projectId, look.sessionId) && !existsSync(place.worktree)) this.leave(look);
     if (!now) return;
     const seen = stateOf(now);
     // Ignored files, or a file written with what it had: nothing to read again.
