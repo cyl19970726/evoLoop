@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { appOn, chromeArgs, findChrome, isOurChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
+import { appOn, chromeArgs, findChrome, isOurChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, startChrome, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
 
 const cli = resolve(fileURLToPath(import.meta.url), "../../../.agents/skills/seat-browser/seat-browser.mjs");
 const run = promisify(execFile);
@@ -96,6 +96,25 @@ test("arguments, keys and viewports parse", () => {
 test("the guide names the image tool and ends with its marker", () => {
   assert.match(GUIDE, /view_image/);
   assert.match(GUIDE, /\[seat-browser\] end of guide$/);
+});
+
+test("a browser that does not start says how far it came, whether it still runs and what it printed last", { skip: process.platform === "win32" }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "seat-start-")), paths = statePaths({ SEAT_BROWSER_HOME: home }), pretend = join(home, "chrome");
+  const start = async body => {
+    await mkdir(paths.profile, { recursive: true }); await rm(join(paths.profile, "DevToolsActivePort"), { force: true });
+    await writeFile(pretend, `#!/bin/sh\necho $$ > "${home}/pid"\n${body}\n`, { mode: 0o755 });
+    return startChrome(pretend, paths, undefined, 1500).then(() => assert.fail("it started"), error => error.message);
+  };
+  const gone = async () => { const pid = Number(await readFile(join(home, "pid"), "utf8")); for (let i = 0; i < 40; i += 1) { try { process.kill(pid, 0); } catch { return true; } await new Promise(ok => setTimeout(ok, 50)); } return false; };
+  try {
+    const silent = await start(`for n in $(seq 1 40); do echo "line $n" >&2; done; exec sleep 30`);
+    assert.match(silent, /did not start within 1\.5 s/); assert.match(silent, /never wrote down its debugging port/); assert.match(silent, /still running/);
+    assert.match(silent, /line 40/); assert.doesNotMatch(silent, /line 5\b/, "only the last lines"); assert.equal(await gone(), true, "it is not left behind");
+    const deaf = await start(`printf '1\\n/devtools/browser/x\\n' > "${paths.profile}/DevToolsActivePort"; exec sleep 30`);
+    assert.match(deaf, /wrote down port 1, which did not answer/); assert.match(deaf, /printed nothing/); assert.doesNotMatch(deaf, /line 40/, "what an earlier start printed"); assert.equal(await gone(), true);
+    const died = await start(`echo "cannot open display" >&2; exit 7`);
+    assert.match(died, /exited while starting/); assert.match(died, /code 7/); assert.match(died, /cannot open display/);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 let chrome = null;

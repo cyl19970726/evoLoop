@@ -11,7 +11,7 @@
 // `node seat-browser.mjs guide` prints how to use it.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile, rename } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, writeFile, rename } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -296,6 +296,29 @@ async function withLaunchLock(paths, work) {
   try { return await work(); } finally { await rm(paths.lock, { recursive: true, force: true }); }
 }
 
+/** Starts Chrome and waits for its debugging port. When it does not come up, the error says how far it came, whether it still runs and what it printed last. */
+export async function startChrome(chrome, paths, viewport = DEFAULT_VIEWPORT, waitMs = 20_000) {
+  const printed = join(paths.base, "chrome.log"), out = await open(printed, "w", 0o600);
+  let child;
+  try { child = spawn(chrome, chromeArgs(paths, viewport), { detached: true, stdio: ["ignore", out.fd, out.fd] }); } finally { await out.close(); }
+  child.unref();
+  const why = async () => {
+    const [port] = (await readFile(join(paths.profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n"), last = (await readFile(printed, "utf8").catch(() => "")).trim().split("\n").slice(-12).join("\n");
+    return `${port ? `it wrote down port ${port}, which did not answer` : "it never wrote down its debugging port"}; ${last ? `the last it printed:\n${last}` : "it printed nothing"}`;
+  };
+  const deadline = Date.now() + waitMs;
+  let endpoint = null;
+  while (Date.now() < deadline && !(endpoint = await devtoolsEndpoint(paths))) {
+    if (child.exitCode !== null || child.signalCode !== null || (child.pid && !alive(child.pid)))
+      throw new Error(`Chrome exited while starting (${chrome}, ${child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode ?? "unknown"}`}): ${await why()}`);
+    await sleep(150);
+  }
+  if (endpoint) return { child, endpoint };
+  const running = alive(child.pid) ? "its process was still running" : "its process was gone", reason = await why();
+  try { process.kill(child.pid); } catch { /* gone */ }
+  throw new Error(`Chrome did not start within ${waitMs / 1000} s (${chrome}); ${running}; ${reason}`);
+}
+
 async function ensureBrowser(paths) {
   const existing = await currentEndpoint(paths);
   if (existing?.attached) return existing;
@@ -315,15 +338,7 @@ async function ensureBrowser(paths) {
     const state = await readState(paths);
     const viewport = state.viewport ?? DEFAULT_VIEWPORT;
     const chrome = findChrome();
-    const child = spawn(chrome, chromeArgs(paths, viewport), { detached: true, stdio: "ignore" });
-    child.unref();
-    const deadline = Date.now() + 20_000;
-    let endpoint = null;
-    while (Date.now() < deadline && !(endpoint = await devtoolsEndpoint(paths))) {
-      if (child.exitCode !== null || (child.pid && !alive(child.pid))) throw new Error(`Chrome exited while starting (${chrome})`);
-      await sleep(150);
-    }
-    if (!endpoint) { try { process.kill(child.pid); } catch { /* gone */ } throw new Error("Chrome did not start within 20 s"); }
+    const { child, endpoint } = await startChrome(chrome, paths, viewport);
     const watcher = startWatchdog(paths, child.pid);
     await writeState(paths, { ...state, pid: child.pid, watchdog: watcher, chrome, startedAt: new Date().toISOString(), lastUsed: Date.now(), viewport, target: null });
     return { ...endpoint, started: true };
