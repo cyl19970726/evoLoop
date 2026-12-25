@@ -8,6 +8,7 @@
   "owner": "owner",
   "internalSenderIds": ["wxid_example_internal_member"],
   "selfNames": ["example-assistant"],
+  "staffNames": ["Example colleague"],
   "noReplyLog": "/absolute/path/to/group-workspace/state/no-reply.jsonl",
   "wechatPath": "/absolute/path/to/wechat-group-agent/scripts/wechat.py",
   "cliPath": "/absolute/path/to/wechat-doorbell/evoloop",
