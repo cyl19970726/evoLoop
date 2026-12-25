@@ -192,7 +192,7 @@ test("attached to an app that is open: the same commands act on it, and close le
   await writeFile(join(home, "app.html"), `<!doctype html><title>The app</title><form onsubmit="event.preventDefault(); this.remove(); document.getElementById('out').textContent = 'in at ' + this.a.value + ' with ' + this.t.value.length">
     <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>console.error("said by the app")</script>`);
   await writeFile(join(home, "token"), "a-token\n");
-  const server = createServer((request, response) => { response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title>"); });
+  const server = createServer((request, response) => { response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
   await new Promise(ok => server.listen(0, "127.0.0.1", ok));
   const inside = `http://127.0.0.1:${server.address().port}/`;
   // A Chrome that says it is an Electron app stands in for one. Each start has another id on its port.
@@ -211,6 +211,10 @@ test("attached to an app that is open: the same commands act on it, and close le
     assert.match(attached, /"The app" file:/, "the app's own page, not the web page inside it"); assert.match(attached, /said by the app/);
     assert.match(attached, /view: 900x/, "its window keeps its size");
     for (const refused of [["open", inside], ["viewport", "390x844"]]) await assert.rejects(seat(...refused), /attached to the app/);
+    // A web page the app shows inside has a sign-in of its own: the token is for the app, and goes nowhere else.
+    const inTabs = await seat("tabs"), number = /(\d+)[^\n]*Shown inside/.exec(inTabs)[1], own = /(\d+)[^\n]*The app/.exec(inTabs)[1];
+    await seat("tabs", number); await assert.rejects(seat("login", `${inside}some/page`, "--token-file", join(home, "token")), /not the app's own/); await assert.rejects(seat("login", "--token-file", join(home, "token")), /not the app's own/);
+    assert.equal((await seat("eval", "document.title + '|' + document.forms[0].b.value")).includes("a-token"), false); assert.match(await seat("tabs", own), /app\.html/);
     const signedIn = await seat("login", `${inside}some/page`, "--token-file", join(home, "token"));
     assert.match(signedIn, /signed in/); assert.ok(!signedIn.includes("a-token"));
     assert.equal((await seat("text", "#out")).trim(), `in at ${new URL(inside).origin} with 7`);

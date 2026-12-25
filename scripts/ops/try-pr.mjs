@@ -25,12 +25,13 @@ import { fileURLToPath } from "node:url";
 import { availableDiskBytes } from "../lib/disk-space.mjs";
 
 const GIB = 1024 ** 3;
-export const LIMITS = { freeToOpen: 10 * GIB, freeToStay: 7 * GIB, openForMs: 2 * 60 * 60_000, openingForMs: 30 * 60_000, answerForMs: 10_000, lookEveryMs: 5_000 };
+export const LIMITS = { freeToOpen: 10 * GIB, freeToStay: 7 * GIB, openForMs: 2 * 60 * 60_000, openingForMs: 30 * 60_000, answerForMs: 10_000, clientForMs: 30_000, lookEveryMs: 5_000 };
 const here = fileURLToPath(import.meta.url), repoRoot = resolve(dirname(here), "../..");
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const gib = bytes => (bytes / GIB).toFixed(1);
 /** Two processes that a clearing does not begin by ending: the one beside an open stand, and the one ending the stand. */
 export const WATCHING = "盯磁盘和时间";
+const CLIENT = "客户端";
 const ENDING_STAND = "收试场";
 
 /** Not opened: nothing was made. `later`: nothing is wrong with the pull request, the place is taken. */
@@ -276,7 +277,7 @@ function writeLogins(record) {
 
 /** The pull request's client in the shell of this version. Its data, its keys and its window are its own; only its debugging port, on this machine, says it is there. */
 async function startClient(run) {
-  const { config, record } = run, electron = join(record.worktree, "node_modules/electron"), dir = join(record.dir, "client"), log = join(record.dir, "log"), before = statSync(log).size;
+  const { config, record, limits } = run, electron = join(record.worktree, "node_modules/electron"), dir = join(record.dir, "client"), log = join(record.dir, "log"), before = statSync(log).size;
   record.step = "起客户端";
   mkdirSync(dir, { mode: 0o700 });
   const out = openSync(log, "a", 0o600);
@@ -287,14 +288,15 @@ async function startClient(run) {
   child.once("error", error => { ended = error.message; }); child.once("exit", (code, signal) => { ended ??= `退出码 ${code ?? signal}`; });
   child.unref();
   const started = child.pid ? startedAt(child.pid) : null;
-  if (started) record.processes.push({ pid: child.pid, started, why: "客户端" });
+  if (started) record.processes.push({ pid: child.pid, started, why: CLIENT });
   save(config, record);
-  for (let tries = 0; tries < 300 && !run.stopped; tries += 1, await wait(100)) {
+  // By the clock, and each question for itself: a window that hangs takes the call and says nothing, and until this is over nobody looks at the disk.
+  for (const until = Date.now() + limits.clientForMs; Date.now() < until && !run.stopped; await wait(100)) {
     if (ended) throw new Error(`没看成：“起客户端”没做成（${ended}）。记录在 ${files(config).log}`);
     const port = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(readFileSync(log).subarray(before).toString())?.[1];
-    if (port && await fetch(`http://127.0.0.1:${port}/json/list`).then(async reply => (await reply.json()).some(one => one.type === "page"), () => false)) return { port: Number(port), dir };
+    if (port && await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_000) }).then(async reply => (await reply.json()).some(one => one.type === "page"), () => false)) return { port: Number(port), dir };
   }
-  throw new Error(run.stopped ?? `没看成：客户端半分钟没有打开窗口。记录在 ${files(config).log}`);
+  throw new Error(run.stopped ?? `没看成：客户端 ${Math.round(limits.clientForMs / 1000)} 秒没有打开窗口。记录在 ${files(config).log}`);
 }
 
 /** For two hours anybody of this user can read what it was started with, so it is given the way to its tools and its file, and nothing else. */
@@ -404,7 +406,9 @@ export function status({ config, say = console.log, free = availableDiskBytes })
   if (!record) say("没有开着的");
   else if (record.state === "open") {
     say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`);
-    if (record.client) say(`客户端 seat-browser attach ${record.client.port}（窗口看不见；本来会弹出窗口外面的都记在 ${join(record.client.dir, "outside.log")}）`);
+    if (record.client && !record.processes.some(one => one.why === CLIENT && same(one))) say("客户端已经退了，网页还开着。要再看客户端，down 以后重新开");
+    else if (record.client) say(`客户端 seat-browser attach ${record.client.port}（窗口看不见；本来会弹出窗口外面的都记在 ${join(record.client.dir, "outside.log")}）`);
+    say(`试场目录 ${record.stand}`);
     for (const { who, file } of record.logins ?? []) say(`用${who}登录：--token-file ${file}`);
     if (!watched(record)) say("没人盯着磁盘和时间了，看完马上 down");
   }

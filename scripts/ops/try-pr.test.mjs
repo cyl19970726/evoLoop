@@ -46,7 +46,7 @@ const CLIENT = `import { appendFileSync, existsSync, readFileSync, writeFileSync
 const control = readFileSync("control", "utf8"), mode = existsSync(control + "/client") ? readFileSync(control + "/client", "utf8") : "";
 appendFileSync(control + "/pids", process.pid + "\\n"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
 if (mode === "fail") { console.error("no window"); process.exit(3); }
-const server = createServer((request, response) => response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }]))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
+const server = createServer((request, response) => mode === "mute" || response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }]))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
 
 /** A repository with PR 1, its clone, a seed with dependencies, a workspace and a lock nobody holds. */
 function fixture() {
@@ -159,12 +159,19 @@ test("with its desktop client: in this version's shell, with data of its own, en
   await assert.rejects(broken.up({ desktop: true }), /“打包客户端”没做成/); await nothingLeft(broken);
   const shut = fixture(); shut.mode("client", "fail"); await assert.rejects(shut.up({ desktop: true }), /“起客户端”没做成（退出码 3）/); await nothingLeft(shut);
   assert.match(readFileSync(shut.at("w/try-pr-last.log"), "utf8"), /no window/);
+  // Its window hangs: the port takes the call and says nothing. Neither that nor being asked to stop meanwhile holds the place.
+  const mute = fixture(); mute.mode("client", "mute"); let began = Date.now(); await assert.rejects(mute.up({ desktop: true, limits: { ...LIMITS, clientForMs: 1000 } }), /没看成：客户端.*没有打开窗口/); assert.ok(Date.now() - began < 20_000); await nothingLeft(mute);
+  const late = fixture(), run = {}; late.mode("client", "mute"); const opening = late.up({ desktop: true, run }); void until("the client is up", () => existsSync(late.at("control/client.json"))).then(() => { run.stopped = "没看成：开到一半被叫停"; began = Date.now(); });
+  await assert.rejects(opening, /被叫停/); assert.ok(Date.now() - began < 15_000); await nothingLeft(late);
+  // It went by itself while the rest is open.
+  const gone = fixture(); await gone.up({ desktop: true }); assert.doesNotMatch(gone.status(), /退了/); const own = gone.record().processes.find(one => one.why === "客户端").pid; process.kill(own, "SIGKILL"); await until("the client is gone", () => !alive(own));
+  assert.match(gone.status(), /客户端已经退了/); assert.doesNotMatch(gone.status(), /attach/); await gone.down(); await nothingLeft(gone);
 });
 
 test("in the shell nobody agrees to anything or is disturbed, and a client whose data is not this trial's own is ended", () => {
   const dir = mkdtempSync("/tmp/tp-"), at = name => join(dir, name), shell = fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell/main.cjs", import.meta.url));
   try {
-    writeFileSync(at("electron.cjs"), `const paths = {}, app = { setActivationPolicy() {}, dock: {}, focus() { throw new Error("focus"); }, setPath: (name, to) => { paths[name] = to; }, getPath: name => paths[name] };
+    writeFileSync(at("electron.cjs"), `const paths = {}, app = { requestSingleInstanceLock() { console.log("asked for the lock in " + paths.userData); return true; }, setActivationPolicy() {}, dock: {}, focus() { throw new Error("focus"); }, setPath: (name, to) => { paths[name] = to; }, getPath: name => paths[name] };
       const outside = () => { throw new Error("left the window"); }; class Notification { constructor(said) { Object.assign(this, said); } show() { outside(); } } class BrowserWindow { static getAllWindows() { return []; } focus() { outside(); } }
       const electron = { app, BrowserWindow, Notification, shell: { openExternal: outside }, dialog: { showMessageBox: outside, showMessageBoxSync: outside, showErrorBox: outside, showOpenDialog: outside, showSaveDialog: outside } };
       const module_ = require("node:module"), load = module_._load; module_._load = (name, ...rest) => name === "electron" ? electron : load(name, ...rest);`);
@@ -176,8 +183,13 @@ test("in the shell nobody agrees to anything or is disturbed, and a client whose
     assert.equal(asked.status, 0, asked.stderr);
     assert.deepEqual(JSON.parse(asked.stdout), [{ response: 1, checkboxChecked: false }, { response: -1, checkboxChecked: false }, 2, { canceled: true, filePaths: [] }, { canceled: true, filePath: "" }]);
     const said = readFileSync(at("outside.log"), "utf8"); for (const one of ["notification Done: it is", "open outside https://example.com/", "error box Broken: badly", "Delete?", "Quit?"]) assert.ok(said.includes(one), said);
-    const theirs = run("theirs.cjs", `require("electron").app.setPath("userData", "/tmp/somebody-elses"); setTimeout(() => console.log("went on"), 20);`);
-    assert.equal(theirs.status, 1); assert.equal(theirs.stdout, ""); assert.match(theirs.stderr, /not this trial's/);
+    // The client asks for the lock of its data directory as it is loaded, and an open client of whoever sits here would answer by coming to the front.
+    for (const name of ["userData", "sessionData"]) for (const to of ["/tmp/somebody-elses", `${dir}/../somebody-elses`]) {
+      const theirs = run("theirs.cjs", `const { app } = require("electron"); app.setPath("${name}", "${to}"); app.requestSingleInstanceLock(); setTimeout(() => console.log("went on"), 20);`);
+      assert.equal(theirs.status, 1); assert.equal(theirs.stdout, "", "gone before it asked for anything"); assert.match(theirs.stderr, /not this trial's/);
+    }
+    const inner = run("inner.cjs", `const { app } = require("electron"), { join } = require("node:path"); app.setPath("userData", join(app.getPath("userData"), "inner")); app.setPath("logs", "/tmp/elsewhere"); app.requestSingleInstanceLock();`);
+    assert.equal(inner.status, 0, inner.stderr); assert.match(inner.stdout, /asked for the lock in .*data\/inner/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

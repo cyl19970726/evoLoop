@@ -389,6 +389,9 @@ async function closeBrowser(paths) {
 // ---------------------------------------------------------------------------------------------------------------------
 // A page session: one attach per command, with console and network observation
 
+/** An app's own page has a scheme of its own; these it only shows inside. */
+const SHOWN_INSIDE = /^(https?|about|devtools|data):/;
+
 class PageSession {
   static async open(paths, { createIfMissing = true } = {}) {
     const endpoint = await ensureBrowser(paths);
@@ -396,8 +399,8 @@ class PageSession {
     const state = await readState(paths);
     const { targetInfos } = await cdp.send("Target.getTargets");
     const pages = targetInfos.filter(target => target.type === "page");
-    // An app's own page has a scheme of its own; the web pages it shows inside are listed beside it, in no order.
-    let target = pages.find(page => page.targetId === state.target) ?? (endpoint.attached && pages.find(page => !/^(https?|about|devtools|data):/.test(page.url))) ?? pages[0];
+    // What an app shows inside is listed beside its own page, in no order.
+    let target = pages.find(page => page.targetId === state.target) ?? (endpoint.attached && pages.find(page => !SHOWN_INSIDE.test(page.url))) ?? pages[0];
     if (!target) {
       if (endpoint.attached) { cdp.close(); throw new UsageError(`the app on port ${endpoint.port} has no window open`); }
       if (!createIfMissing) { cdp.close(); return null; }
@@ -406,6 +409,7 @@ class PageSession {
     }
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
     const session = new PageSession(paths, cdp, sessionId, target.targetId, state, endpoint);
+    session.address = target.url;
     await session.enable();
     const viewport = state.viewport ?? DEFAULT_VIEWPORT;
     if (endpoint.attached) { /* its window keeps its own size */ }
@@ -855,6 +859,8 @@ async function cmdLogin(paths, { words, flags }) {
   if (!token) throw new UsageError("the token is empty");
   const session = await PageSession.open(paths);
   try {
+    // It has a sign-in of its own perhaps, and the token is not for it.
+    if (session.attached && SHOWN_INSIDE.test(session.address)) throw new UsageError("this page is one the app shows inside, not the app's own; `tabs` lists them, `tabs N` goes to the app's own, then log in");
     if (words[0]) {
       const check = localAddress(words[0]);
       if (!check.ok) throw new UsageError(check.reason);
