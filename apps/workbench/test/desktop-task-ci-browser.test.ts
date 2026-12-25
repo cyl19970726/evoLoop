@@ -1115,7 +1115,7 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
   await t.test("the head writes the goal's first line only", async t => {
     const made = waiting(task({ proposal: { ...proposal, stageId: "s1" }, deliveries: [delivery] }));
     made.resources!["resource:goals"] = read({ items: [{ id: "g1", outcome: "# 客户少等\n后面是很长的一段说明，不该出现在页头。" }], nextCursor: null });
-    made.resources!["resource:stages"] = read({ items: [{ id: "s1", goalId: "g1" }], nextCursor: null });
+    made.resources!["resource:stages"] = read([{ id: "s1", goalId: "g1" }]);
     const { page } = await open(t, dist, made);
     await toTask(page);
     await page.getByText("客户少等", { exact: true }).waitFor({ timeout: 5_000 });
