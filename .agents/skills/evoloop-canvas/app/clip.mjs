@@ -15,7 +15,8 @@ const MARK = "evoloop-canvas-1 ";
 let look = null;
 /** @type {string} */ let kept = "";
 /** It did not get to the clipboard: until something may have been copied elsewhere, this is what ⌘V means. */ let onlyHere = false;
-addEventListener("blur", () => setTimeout(() => { if (!document.hasFocus()) onlyHere = false; }));
+addEventListener("blur", () => { onlyHere = false; });
+for (const kind of ["copy", "cut"]) addEventListener(kind, () => { onlyHere = false; }, true);
 
 /** What is chosen, as one text that this page and another canvas can read back. */
 function packed() {

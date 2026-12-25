@@ -63,7 +63,7 @@ function set(/** @type {string} */ key, /** @type {any} */ value) {
   const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
   if (kind === "file") {
     const file = S.files.get(id);
-    if (value === undefined) { S.files.delete(id); gone.set(id, file?.hash ?? null); } else if (file) file.text = value; else { S.files.set(id, { text: value, base: "", hash: gone.get(id) ?? null }); gone.delete(id); }
+    if (value === undefined) { S.files.delete(id); gone.set(id, { hash: file?.hash ?? null, base: file?.base ?? "" }); } else if (file) file.text = value; else { S.files.set(id, { text: value, hash: null, base: "", ...gone.get(id) }); gone.delete(id); }
     dirtyFiles.add(id);
   } else {
     const into = kind === "boards" ? S.index.boards : kind === "notes" ? S.index.notes : S.index, name = kind === "boards" || kind === "notes" ? id : key;
@@ -71,7 +71,7 @@ function set(/** @type {string} */ key, /** @type {any} */ value) {
     dirtyIndex.add(key);
   }
 }
-/** Files taken away here, with the hash they had. @type {Map<string, string | null>} */
+/** Files taken away here, as the folder had them. @type {Map<string, { hash: string | null, base: string }>} */
 const gone = new Map();
 /** @type {Set<string>} */ const dirtyFiles = new Set();
 /** @type {Set<string>} */ const dirtyIndex = new Set();
@@ -216,7 +216,7 @@ async function once() {
   let late = false;
   try {
     const said = await net.save({
-      files: paths.map(path => { const file = S.files.get(path); return { path, text: sent.get(path), base: file ? file.hash : gone.get(path) ?? null, from: file?.base }; }).filter(file => file.text !== null || file.base !== null),
+      files: paths.map(path => { const file = S.files.get(path); return { path, text: sent.get(path), base: file ? file.hash : gone.get(path)?.hash ?? null, from: file?.base }; }).filter(file => file.text !== null || file.base !== null),
       ...keys.length ? { index: { base: S.indexHash, value: index, gone: keys.filter(key => key.startsWith("boards:") && !index.boards[key.slice(7)]).map(key => key.slice(7)) } } : {},
     });
     seq = Math.max(seq, said.seq ?? 0);
@@ -227,7 +227,7 @@ async function once() {
     for (const [path, hash] of Object.entries(said.hashes)) {
       const file = S.files.get(path), text = sent.get(path);
       if (hash === null) { gone.delete(path); if (file) { file.hash = null; file.base = ""; } continue; }
-      if (!file) { gone.set(path, /** @type {string} */ (hash)); continue; }
+      if (!file) { gone.set(path, { hash: /** @type {string} */ (hash), base: said.texts?.[path] ?? /** @type {string} */ (text) }); continue; }
       // Read since from the folder, with this in it: the answer is the older word.
       if ((readAt.get(path) ?? 0) >= (said.seq ?? 0)) continue;
       const real = said.texts?.[path], had = file.text;
@@ -334,7 +334,7 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
-    if (!mine) { if (gone.has(path)) { if (gone.get(path) !== theirs.hash) rewritten(path, theirs.text); gone.set(path, theirs.hash); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
+    if (!mine) { if (gone.has(path)) { if (gone.get(path)?.hash !== theirs.hash) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
     // What was on its way from here is in it already: they wrote after that, and it is from there that the two go apart.
