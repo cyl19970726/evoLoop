@@ -52,6 +52,11 @@ export interface OwnSessionWord {
 export interface OwnSessionReader {
   get(id: string): Promise<OwnSessionRecord | null>;
   list(): Promise<OwnSessionRecord[]>;
+  /**
+   * Those whose pull request may still change: an open one, also after the Session ended; a closed one while the Session is not
+   * ended, for it can be reopened. A merged one never changes again. Left out while a pull request is being asked for.
+   */
+  following(): Promise<OwnSessionRecord[]>;
   /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
   openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
