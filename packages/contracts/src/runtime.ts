@@ -146,12 +146,15 @@ export interface RuntimeRecordEvent {
   actorId: string; createdAt: string;
 }
 
-/** Only bounded transport facts may cross the native child diagnostic boundary. */
-const nativeDiagnosticUtc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+/**
+ * Only bounded transport facts may cross the native child diagnostic boundary. Server-side only: marked pure so that a bundle which does not
+ * use them (the workbench's first load) leaves them out.
+ */
+const nativeDiagnosticUtc = /* @__PURE__ */ z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   .refine(value => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
 /** `line_limit`: a native line passed our own size bound and this side cut the connection; `protocol_error`: the child sent something invalid. */
-const nativeStopReason = z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
-export const nativeChildDiagnosticSchema = z.strictObject({
+const nativeStopReason = /* @__PURE__ */ z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
+export const nativeChildDiagnosticSchema = /* @__PURE__ */ z.strictObject({
   startId: z.uuid(), pid: z.number().int().positive().refine(Number.isSafeInteger).nullable(),
   startedAtUtc: nativeDiagnosticUtc, observedAtUtc: nativeDiagnosticUtc,
   firstLossAtUtc: nativeDiagnosticUtc, firstLossReason: nativeStopReason,
