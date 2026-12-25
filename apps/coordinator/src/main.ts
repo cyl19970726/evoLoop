@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { recipientSubjects, WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects } from "@evoloop/adapter-postgres";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects, seatMainSession } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
 import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
@@ -597,6 +597,8 @@ const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runt
       ...(claude.maxConcurrentTurns ? { maxConcurrentTurns: claude.maxConcurrentTurns } : {}),
       contextMode: claude.contextMode,
       ...(claude.skillBundle ? { skillPlan: (binding: RuntimeBinding) => roleSkillPlan(binding, pluginRoot, claude.contextMode) } : {}),
+      // An own Session's rule (look only) goes with every Turn's request as system prompt, never into what the owner said.
+      sessionInstructions: (binding: RuntimeBinding) => ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId),
       verifyBinding: verifyRuntimeBinding,
     });
 };
@@ -627,7 +629,11 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
     if(!current.runtime?.enabled)return undefined;
     const grant=await runtimeThreadConfigForSession(current.runtime.grants,spec,sessionOrigin);
     const skills=await roleCodexSkillConfig(spec,cwd=>adapter.listCapabilities(cwd,{skillsOnly:true}));
-    return grant||skills?{...grant,...skills}:undefined;
+    // An own Session's rule (look only) is the Thread's developer instructions, given on every thread/start and thread/resume, so
+    // every Turn of the Thread runs under it; it is never put into what the owner said.
+    const own=ownSessionSnapshot.instructionsOf(spec.projectId,spec.sessionId);
+    const told=own?{developer_instructions:own}:undefined;
+    return grant||skills||told?{...grant,...skills,...told}:undefined;
   },
   ...(browserRead ? {dynamicTools:(spec:import("@evoloop/contracts/runtime").RuntimeSessionSpec)=>
     spec.authorizationScope.startsWith("connector-receiver:") ? Promise.resolve(undefined) : browserRead.tools(spec),
@@ -1467,7 +1473,8 @@ const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), s
   mayReadTask: (principal, projectId, taskId) => service.getTask(principal, projectId, taskId) });
 const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
 // The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
-// on. Which Session the owner opened, and its working directory, come from own Sessions (the service further down).
+// on. Which Session the owner opened, and its working directory, come from own Sessions (the service further down); the preview also takes
+// a team seat's current main Session, its directory from the runtime record.
 const terminalOwnSession = (projectId: string, sessionId: string): Promise<OwnSessionFacts | null> => ownSessions.ownSession(projectId, sessionId);
 const terminalGate: GateDeps = {
   identities: currentIdentity,
@@ -1478,6 +1485,7 @@ const terminalGate: GateDeps = {
     return entry ? { terminal: entry.terminal === true } : null;
   },
   ownSession: terminalOwnSession,
+  seatSession: (projectId, sessionId) => seatMainSession(pool, projectId, sessionId),
   canWrite: lease.canWrite,
 };
 const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,
