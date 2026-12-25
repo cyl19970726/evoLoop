@@ -222,6 +222,33 @@ test("a file asked for by name: a span that cannot be read or was cut short is s
   assert.equal(await none.count(), 0);
 });
 
+test("a file asked for by name: asked again before the search is over keeps where the person was; one the service could not read is not called missing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "changes" }, { "changes:branch": undefined }));
+  const asks = (path: string) => page.evaluate((wanted: string) => (window as any).h.setProps({ file: { path: wanted } }), path);
+  const set = (key: string, value: unknown) => page.evaluate(([name, read]: [string, unknown]) => (window as any).h.set(name, read), [key, value] as [string, unknown]);
+  const span = (name: string) => page.getByRole("button", { name: `看哪些改动：${name}` });
+  const none = page.getByText("现在的改动里没有");
+
+  // The branch is still being read when the second one is asked for.
+  await span("还没提交的").waitFor();
+  await asks("docs/nowhere.md");
+  await span("这条分支的").waitFor();
+  await asks("docs/other.md");
+  await set("changes:branch", changes([css]));
+  await page.getByRole("status").filter({ hasText: "现在的改动里没有 other.md" }).waitFor();
+  await span("还没提交的").waitFor();
+
+  // The service says it did not read these: the page stands where that is written.
+  await set("changes:uncommitted", { ...changes([css]), unread: ["docs/locked.md", "vendor/"] });
+  for (const path of ["docs/locked.md", "vendor/lib/a.js"]) {
+    await asks(path);
+    await page.waitForTimeout(300);
+    await span("还没提交的").waitFor();
+    await page.getByText("没读到：docs/locked.md、vendor/").waitFor();
+    assert.equal(await none.count(), 0);
+  }
+});
+
 test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx]) }));
   const pick = (words: string) => number(page, "src/login/LoginPage.tsx", words).click();
