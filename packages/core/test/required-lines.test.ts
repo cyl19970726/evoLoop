@@ -40,3 +40,19 @@ test("task and schedule guard: missing, empty and 待定 refuse with DEC-052; �
   await sched("schedule.revise", "没有这一行", "paused");
   await assertRequiredLines(() => reader(undefined), { type: "task.cancel" });
 });
+
+test("both refusals carry lines that pass when copied as they are; an English heading is still not the label, and TBD stays refused", async () => {
+  const refusal = async (run: Promise<void>) => { try { await run; } catch (e) { return (e as Error).message; } return assert.fail("expected a refusal"); };
+  const task = (content: string) => assertRequiredLines(() => reader(undefined), { type: "task.create", content });
+  const delivery = (body: string) => assertRequiredLines(() => reader(body), { type: "delivery.record", contentHash: "AB" });
+  for (const [label, run] of [[after, task], [next, delivery]] as const) {
+    const message = await refusal(run("# Work\nAfter delivery: the assistant reads the result back."));
+    const samples = message.split("\n").filter(line => line.startsWith(`${label}：`));
+    assert.equal(samples.length, 2);
+    assert.equal(samples[0], `${label}：无`);
+    for (const sample of samples) await run(`# Work\n${sample}`);
+    assert.match(message, /Keep the Chinese label exactly/);
+    await run(`${label}: the Leader tells the group after delivery`);
+    for (const bad of [`${label}: TBD`, `${label}：tbd.`]) await refusal(run(bad));
+  }
+});
