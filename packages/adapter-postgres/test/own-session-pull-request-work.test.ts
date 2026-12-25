@@ -650,8 +650,13 @@ test("a failed check or a conflict that was heard and nothing pushed for it: sai
     await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "先把测试改对" });
     await look(one, {}, 2); assert.match((await heard(one))[2]!, /换个做法[^]*先把测试改对/); assert.equal(told.length, 1);
     await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 3, 2]);
+    assert.match(told[1]!.words, /上次写的新做法它听过了/);
+    // Another new way that nobody takes up: he is told that, and not that nothing came of it; that he is told once it was heard.
+    await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "拆成两个 PR" });
+    at = await look(one, {}, 4, 10 * MINUTE); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 4, 3]); assert.match(at.why!, /排了半小时还没轮到/); assert.match(told[2]!.words, /没轮到[^]*拆成两个 PR/);
+    await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 4, 4]); assert.match(at.why!, /说了两次，没有推新的提交/); await look(one, {}, 3); assert.equal(told.length, 4);
     // The same commit: the check was run again, or what it was in conflict with is gone.
-    at = await look(one, { checks: green, mergeable: true }, 2); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 1, 2]);
+    at = await look(one, { checks: green, mergeable: true }, 2); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 1, 4]);
   }
 });
 
@@ -664,13 +669,17 @@ test("five commits on end whose checks fail: the Session is not told of the fift
   at = await look(one, bad("fifth"), 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 5, 1]); assert.match(at.why!, /连着 5 个提交检查都没过/);
   assert.match(told[0]!.words, /连着 5 个提交检查都没过[^]*first[^]*second[^]*third[^]*fourth[^]*fifth[^]*task\.reopen/); assert.doesNotMatch(told[0]!.words, /half|in conflict/); assert.match(await nextAction(one), /接着做不下去/);
   at = await look(one, bad("sixth"), 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 5, 1]);
+  // Left alone is left alone, with a conflict on top of it, too.
+  at = await look(one, { mergeable: false }, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 5, 1]); assert.match(await nextAction(one), /接着做不下去/);
   await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "先在本机跑通再推" });
   await look(one); await turnsOver(one); at = await look(one, bad("seventh"), 3); let words = await heard(one); assert.equal(words.length, 7); assert.match(words[5]!, /先在本机跑通再推/); assert.match(words[6]!, /检查没过[^]*seventh/); assert.equal(told.length, 1);
-  // All passed once, seen only once: the count begins anew, and another five are another word to the Leader.
-  for (const name of ["a", "b", "c"]) await look(one, bad(name)); await look(one, { checks: green, headRefOid: sha() }); for (const name of ["d", "e", "f", "g"]) at = await look(one, bad(name));
-  assert.deepEqual([at.step, told.length, (await heard(one)).length], ["checks_failed", 1, 14]); at = await look(one, bad("h"), 2); assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 2, 14]);
+  // All passed at one of them, though it was no more than a draft then: the count begins anew, and another five are another word to the Leader. Seen once it is not
+  // known to have passed: other checks may only have begun after that look, and these fail.
+  for (const name of ["a", "b"]) await look(one, bad(name)); await look(one, { checks: green, headRefOid: sha(), isDraft: true }, 2); for (const name of ["c", "d"]) await look(one, { ...bad(name), isDraft: false });
+  const late = sha(); await look(one, { checks: green, headRefOid: late }); await look(one, { ...bad("e"), headRefOid: late }); at = await look(one, bad("f"));
+  assert.deepEqual([at.step, told.length, (await heard(one)).length], ["checks_failed", 1, 13]); at = await look(one, bad("g"), 2); assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 2, 13]);
   // What passes is handed in all the same.
-  at = await look(one, { checks: green, headRefOid: sha() }, 2); words = await heard(one); assert.deepEqual([at.step, (await deliveries(one)).length, words.length], ["trying", 1, 14]);
+  at = await look(one, { checks: green, headRefOid: sha() }, 2); words = await heard(one); assert.deepEqual([at.step, (await deliveries(one)).length, words.length], ["trying", 1, 13]);
 });
 
 test("a failed check and a conflict are said to the Session, once for each commit, and not while others still run", async () => {
