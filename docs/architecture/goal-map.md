@@ -29,6 +29,10 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 - `handed_over` 里约了我真用且到了日子，`forYou` 为真，`place` 不变。
 - 停在等待上的会话提问（一轮执行中途问人）第一版不算进来。
 
+## 前后任务
+
+每个任务带 `dependsOn`：它要先等的任务 id，办完没办完都在里面，没有是空的。后面有哪些，读的人在这一份里反查；`truncated` 时可能不全。旧版服务没有这个字段，读的人不能把“没有字段”当成“没有前后任务”。
+
 ## `since` 和 `waitingOn`
 
 | `place` | `since` | `waitingOn` |

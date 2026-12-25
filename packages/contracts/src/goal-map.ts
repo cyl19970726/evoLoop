@@ -40,6 +40,8 @@ export interface GoalMapTask {
   sessionId: string | null;
   /** 当前交付指向的 PR 链接；交付不是 PR 或还没有交付是 null。是否已合并这里不说。 */
   pullRequest: string | null;
+  /** 先要办完的任务 id；没有是空的。旧版服务没有这个字段。 */
+  dependsOn?: string[];
 }
 
 export interface GoalMapStage {

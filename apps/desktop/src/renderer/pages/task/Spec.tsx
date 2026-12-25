@@ -52,29 +52,30 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
   const notPass = detail.proposal?.notPass?.replace(/\s+/g, " ").trim(), said = `什么不算过：${notPass}`;
   const after = notPass ? layout.after.split("\n").filter(line => line.trim() !== said).join("\n").trim() : layout.after;
   const { columns, rows } = results;
-  const first = Math.max(0, columns.length - 3), shown = columns.slice(first);
+  // The last three, narrow the last one; and whatever is being read, however many came after it, until another is pressed.
+  const held = new Set(Object.values(picked));
+  const shown = columns.map((column, at) => ({ column, at })).filter(({ column, at }) => at >= columns.length - 3 || held.has(column.deliveryId));
+  const inNarrow = ({ column, at }: (typeof shown)[number]) => at === columns.length - 1 || held.has(column.deliveryId);
   const template = (count: number) => `minmax(0,1fr) ${written ? "minmax(0,1fr) " : ""}repeat(${count}, 52px)`;
-  const narrow = (index: number) => index < shown.length - 1 ? "@max-[860px]:hidden" : "";
+  const narrow = (each: (typeof shown)[number]) => inNarrow(each) ? "" : "@max-[860px]:hidden";
   const more = (count: number, when: string) => count > 0 && <button type="button" onClick={onRecords} className={`${when} flex-none rounded-sm underline underline-offset-2 hover:text-foreground`}>前面还有 {count} 次</button>;
   const row = "grid gap-x-3 px-3.5 [grid-template-columns:var(--wide)] @max-[860px]:[grid-template-columns:var(--narrow)]";
   return (
     <>
       {before && <div className="text-body"><Markdown source={before} /></div>}
-      <div role="table" aria-label="验收" className="overflow-hidden rounded-lg border border-border bg-card" style={{ "--wide": template(shown.length), "--narrow": template(1) } as CSSProperties}>
+      <div role="table" aria-label="验收" className="overflow-hidden rounded-lg border border-border bg-card" style={{ "--wide": template(shown.length), "--narrow": template(shown.filter(inNarrow).length) } as CSSProperties}>
         <div role="row" className={`${row} py-2 text-label text-muted-foreground`}>
           <span role="columnheader" className="flex flex-wrap items-baseline justify-between gap-x-2"><span>{written ? "怎么试" : "要做到"}</span>
-            {more(first, "@max-[860px]:hidden")}{more(columns.length - 1, "hidden @max-[860px]:inline")}</span>
+            {more(columns.length - shown.length, "@max-[860px]:hidden")}{more(columns.length - shown.filter(inNarrow).length, "hidden @max-[860px]:inline")}</span>
           {written && <span role="columnheader">应该看到</span>}
-          {shown.map((column, index) => <span key={column.deliveryId} role="columnheader" className={`text-center ${narrow(index)}`}>
-            {columns.length === 1 && column.current ? "结果" : `第 ${first + index + 1} 次`}</span>)}
+          {shown.map(each => <span key={each.column.deliveryId} role="columnheader" className={`text-center ${narrow(each)}`}>
+            {columns.length === 1 && each.column.current ? "结果" : `第 ${each.at + 1} 次`}</span>)}
         </div>
         {items.map((item, number) => {
           const found = rows[number], at = columns.findIndex(column => column.deliveryId === picked[number]);
-          const kept = at >= first ? found?.said[at] : null, latest = found?.seen;
-          // A narrow window shows the last column only: what was picked in another does not stay under the row there.
-          const away = !!kept && at !== columns.length - 1;
-          const under = (seen: Seen, shownAs: string) => (
-            <div role="cell" className={`col-span-full ${shownAs} gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
+          const kept = at >= 0 ? found?.said[at] : null, latest = found?.seen;
+          const under = (seen: Seen) => (
+            <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
               <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "untried")}</span>
               <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}：{seen.words}</span>
             </div>
@@ -85,17 +86,16 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
             <div key={number} role="row" className={`${row} gap-y-2 border-t border-border py-3`}>
               <div role="cell" className={`min-w-0 select-text ${item.how ? "" : "text-warning"}`}>{item.how ? <Markdown source={item.how} /> : "还没写怎么试"}</div>
               {written && <div role="cell" className={`min-w-0 select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ? <Markdown source={item.expect} /> : "还没写应该看到什么"}</div>}
-              {shown.map((column, index) => {
-                const mark = found?.cells[first + index] ?? null, words = found?.said[first + index], on = picked[number] === column.deliveryId;
-                return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(index)}`}>
-                  {words ? <button type="button" aria-pressed={on} aria-label={`第 ${first + index + 1} 次，${asked[words.mark]}`}
+              {shown.map(each => {
+                const { column } = each, mark = found?.cells[each.at] ?? null, words = found?.said[each.at], on = picked[number] === column.deliveryId;
+                return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(each)}`}>
+                  {words ? <button type="button" aria-pressed={on} aria-label={`第 ${each.at + 1} 次，${asked[words.mark]}`}
                     onClick={() => setPicked(({ [number]: was, ...others }) => was === column.deliveryId ? others : { ...others, [number]: column.deliveryId })}
                     className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
-                    : anew && index === shown.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
+                    : anew && each.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
                 </span>;
               })}
-              {kept && under(kept, away ? "flex @max-[860px]:hidden" : "flex")}
-              {latest && (!kept || away) && under(latest, away ? "hidden @max-[860px]:flex" : "flex")}
+              {kept ? under(kept) : latest && under(latest)}
             </div>
           );
         })}

@@ -151,6 +151,7 @@ export class NativeInputBridge {
       const first = record.questions[0];
       items.push({ id: record.id, title: (first?.header || "会话在等你回答").slice(0, 120), detail: (first?.question ?? "").slice(0, 400),
         proposedBy: record.source?.actorId ?? "", at: record.createdAt, sessionId: record.sessionId, turnId: record.turnId, version: record.version,
+        taskId: record.source?.kind === "run" ? record.source.taskId : null,
         questions: record.questions.map(q => ({ id: q.id, header: q.header, question: q.question, options: q.options, isOther: q.isOther })) });
     }
     return items;
