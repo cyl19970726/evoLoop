@@ -100,7 +100,10 @@ export function acceptorMethodGuidance(method: TaskMethodForHandoff, projectId: 
 export const acceptorPrototypeGuidance = (page: TaskMethodForHandoff, projectId: string, roleId: string | null): string =>
   prototypePageLines(page, "acceptor", acceptorRead(page, projectId, roleId));
 
+/** Without a Role there is no command to read it with, but which version it is has to be told all the same. */
 function acceptorRead(method: TaskMethodForHandoff, projectId: string, roleId: string | null): string | null {
-  return method.state === "skill" && roleId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roleId)
-    ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'` : null;
+  if (method.state !== "skill") return null;
+  return roleId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roleId)
+    ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'`
+    : `固定版本：${method.method.name}，提交 ${method.method.commit}，哈希 ${method.method.contentHash}。`;
 }

@@ -306,7 +306,11 @@ test("a Task with pieces is not given to a person, and a person's Task takes non
   const give = async (taskId: string, to: string) => ({ type: "team.dispatch", taskId, expectedTaskVersion: await version(taskId), expectedTeamVersion: 1, to, reason: "Give" });
   const parts = [{ kind: "document", name: "装法" }, { kind: "document", name: "退回" }];
   const several = await create({ parts }, false), single = await create({}, false);
-  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(several, "somebody")), /不能交给个人/);
+  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(several, "somebody")), /不能交给个人[^]*先把 parts 写成 \[\]/);
+  // What a method page brought goes with the method, as the hint says.
+  const paged = await create({ method: "method-change-software" }, false);
+  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(paged, "somebody")), /同时把 method 换成不带零件的方法（或 null）、把 parts 写成 \[\]/);
+  await refused("TASK_PARTS_INVALID", await change(paged, { parts: [] })); await apply(await change(paged, { method: null, parts: [] })); await apply(await give(paged, "somebody"));
   await apply(await give(several, "seat"));
   await apply(await give(single, "somebody"));
   assert.match(await refused("TASK_PARTS_UNSUPPORTED", await change(single, { parts })), /交给了个人/);
@@ -338,6 +342,10 @@ test("a drawing already fixed on the Task is not handed in again; without one it
   const mine = await relay.directForTask(checker, projectId, bug) as { method?: string; methodGuidance?: string } | null;
   assert.equal(mine?.method, "method-change-software");
   assert.match(mine!.methodGuidance!, /方法「改软件」[^]*画稿这一样照「照原型改界面」那一页的“怎么验”/, "whoever tries it reads both pages");
+  assert.match(mine!.methodGuidance!, /固定版本：method-change-software，提交 a{40}[^]*固定版本：method-prototype-ui，提交 a{40}，哈希 b{64}/);
+  // No method was written, and there is a drawing: who made it was given that page, and so is who tries it.
+  const bare = await relay.directForTask(checker, projectId, page) as { method?: string; methodGuidance?: string } | null;
+  assert.equal(bare?.method, "method-prototype-ui"); assert.match(bare!.methodGuidance!, /^这件任务还改使用者看得到的页面，画稿这一样照「照原型改界面」那一页的“怎么验”/);
   assert.doesNotMatch(String((await relay.directForTask(checker, projectId, await handedIn()) as { methodGuidance?: string } | null)?.methodGuidance), /照原型改界面/);
   const plain = await create({ parts });
   assert.match(await refused("DELIVERY_PARTS_MISSING", await record(plain, pr()), worker), /还缺 1 样：画稿/);

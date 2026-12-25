@@ -100,7 +100,7 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   /** True once the release that carries the completion boundary is running: a new delivery-type Task must then declare one. Off (the default) only in tests and old hosts. */
   requireCompletionBoundary?: boolean;
   requireInterfaceDeclaration?: boolean;
-  /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`. */
+  /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`, or with a drawing among its pieces. */
   requireInterfaceMethod?: boolean;
   /** On in the coordinator: a Task written by a person or an agent is refused when nobody could ever accept it. Absent (unit fixtures): not looked at. */
   isHumanActor?: import("./acceptance-signable.js").ActorIsHuman;
@@ -255,13 +255,14 @@ function checkAcceptanceSequence(boundary: string | null | undefined, preconditi
 /** The method every Task that changes what users see follows, as its own or beside another (a Task with the drawing among its pieces): compare with the prototype each round, and accept as a user reads the page. */
 export const INTERFACE_TASK_METHOD = "method-prototype-ui";
 /** `creating`: a refused task.create made no Task, so the way out is the same create with the method, not a task.update of it. */
-function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean, parts: TaskPart[] | undefined): DomainError | null {
+function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean, parts: TaskPart[] | undefined, flowName?: string | null): DomainError | null {
   // Under another method the drawing is one of the Task's pieces: the same pictures are still required, and both sides read this method's page too.
   if (affectsInterface !== true || method === INTERFACE_TASK_METHOD || wantedParts(parts).some(part => part.kind === "prototype")) return null;
   return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
     `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
     (creating ? `任务没有建出来。补法：在原 task.create 里补上 method: ${INTERFACE_TASK_METHOD}，换一个新的 operationId 重新提交。`
       : `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。`) +
+    (flowName ? `这件任务由流转 ${flowName} 接走，带不了几样东西，所以画稿不会自动带上，只能写这个方法；想用别的方法，写明 consumer，由一个不在这条流转里的人来试。` : "") +
     "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
@@ -758,14 +759,17 @@ export class WorkflowService {
         const claimingFlow = async () => decisionOnly || !command.kind ? null
           : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, command.taskId, command.kind)
           : adoptable ? await flowPin(tx, command.taskId, command.kind, command.consumer!) : null;
-        let parts: TaskPart[] | undefined;
+        let parts: TaskPart[] | undefined, flowName: string | undefined;
+        const before = problems.length;
         await collect(async () => {
-          const page = decisionOnly ? null : await this.methodParts(command.method ?? null), flowName = command.parts || page ? (await claimingFlow())?.flowName : undefined;
+          const page = decisionOnly ? null : await this.methodParts(command.method ?? null);
+          flowName = command.parts || page ? (await claimingFlow())?.flowName : undefined;
           parts = agreedParts({ written: command.parts, prior: undefined, methodChanged: true, interface: command.affectsInterface === true, interfaceChanged: true, page: flowName ? null : page });
           const problem = taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface, decisionOnly, flowName });
           if (problem) throw problem;
         });
-        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true, parts); if (problem) problems.push(problem); }
+        // With the pieces refused there is no telling whether a drawing is among them, and "take another method" would contradict what was just said of them.
+        if (this.deps.requireInterfaceMethod && problems.length === before) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true, parts, flowName); if (problem) problems.push(problem); }
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used), \"merged\" (also needs its PR merged into the main line, as the repository shows) or \"used\" (also needs a good record of real use)"));

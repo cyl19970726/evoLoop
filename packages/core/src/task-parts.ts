@@ -47,10 +47,14 @@ export function agreedParts(input: { written: TaskPartInput[] | undefined; prior
   const ofPage = asked.map(kind => kept.find(part => part.kind === kind) ?? { kind, name: partWords[kind].title });
   const parts: TaskPart[] = input.written ? kept : [...ofPage, ...kept.filter(part => !ofPage.includes(part))];
   if (parts.length > maxParts) throw new DomainError("TASK_PARTS_INVALID", `加上方法「${page?.title}」默认的，parts 有 ${parts.length} 样，最多 ${maxParts} 样。去掉几样，或者拆成两件任务。`);
-  // One of each kind the page asks for is the page's; a second of the kind is somebody's own. A page edited since does not take the mark away.
-  const first = new Set(asked.map(kind => parts.findIndex(part => part.kind === kind)));
-  const already = (part: TaskPart) => !input.methodChanged && !!prior?.some(old => old.fromMethod && old.kind === part.kind && old.name === part.name);
-  return namedParts(parts)?.map((part, index) => first.has(index) || already(part) ? { ...part, fromMethod: true as const } : part);
+  // One of a kind is the page's and any other of it is somebody's own: the one that was, in whatever order they stand by now, or else the first. A page
+  // edited since does not take the mark away; a drawing is the page's only while the Task changes what users see.
+  const ofThePage = new Set((Object.keys(partWords) as PartKind[]).flatMap(kind => {
+    const these = parts.filter(part => part.kind === kind), was = input.methodChanged ? undefined : these.find(part => prior?.some(old => old.fromMethod && old.kind === kind && old.name === part.name));
+    const one = kind === "prototype" && !input.interface ? undefined : was ?? (asked.includes(kind) ? these[0] : undefined);
+    return one ? [parts.indexOf(one)] : [];
+  }));
+  return namedParts(parts)?.map((part, index) => ofThePage.has(index) ? { ...part, fromMethod: true as const } : part);
 }
 
 /** What a Task with pieces cannot be, said when it is registered or changed and not when it is handed in. */

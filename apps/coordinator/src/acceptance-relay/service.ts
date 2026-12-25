@@ -100,10 +100,11 @@ export class AcceptanceRelayService {
         (SELECT p.parts FROM task_proposal p JOIN task_revision pr ON pr.project_id=p.project_id AND pr.task_id=p.task_id AND pr.revision_id=p.task_revision_id
           WHERE p.project_id=r.project_id AND p.task_id=r.task_id AND pr.version<=r.version ORDER BY pr.version DESC LIMIT 1) AS wanted
       FROM task_revision r WHERE r.project_id=$1 AND r.task_id=$2 AND r.revision_id=$3`, [projectId, taskId, taskRevisionId])).rows[0];
-    const name = row?.method as string | null | undefined, method = await this.deps.taskMethodForHandoff(name);
-    if (!name || !method) return null;
-    const page = readsPrototypePage(name, row.visual_evidence?.affectsInterface, row.wanted) ? await this.deps.taskMethodForHandoff(INTERFACE_TASK_METHOD) : null;
-    return { name, guidance: acceptorMethodGuidance(method, projectId, roleId) + (page ? `\n${acceptorPrototypeGuidance(page, projectId, roleId)}` : "") };
+    const name = row?.method as string | null | undefined, method = name ? await this.deps.taskMethodForHandoff(name) : null;
+    // A Task may name no method and still ask for a drawing: whoever made it was given this page, and whoever tries it needs the same.
+    const page = readsPrototypePage(name, row?.visual_evidence?.affectsInterface, row?.wanted) ? await this.deps.taskMethodForHandoff(INTERFACE_TASK_METHOD) : null;
+    if (!method && !page) return null;
+    return { name: method ? name! : INTERFACE_TASK_METHOD, guidance: [method && acceptorMethodGuidance(method, projectId, roleId), page && acceptorPrototypeGuidance(page, projectId, roleId)].filter(Boolean).join("\n") };
   }
 
   async arrange(principal: Principal, input: AcceptanceArrangeInput): Promise<AcceptanceRelayRecord> {

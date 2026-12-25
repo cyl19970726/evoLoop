@@ -182,7 +182,10 @@ test("an acceptance handoff names the same commit and hash through the acceptor'
   const text = acceptorMethodGuidance(method, projectId, roleId);
   assert.match(text, /方法「照原型改界面」（已认可）。照它的“怎么验”验收/);
   assert.match(text, new RegExp(`get '/api/projects/${projectId}/roles/${roleId}/skills/method-sample\\?commit=c{40}&hash=d{64}'`));
-  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, null), /get '/);
-  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, "system"), /get '/);
+  for (const role of [null, "system"]) {
+    assert.doesNotMatch(acceptorMethodGuidance(method, projectId, role), /get '/);
+    for (const say of [acceptorMethodGuidance, acceptorPrototypeGuidance]) assert.match(say(method, projectId, role), /固定版本：method-sample，提交 c{40}，哈希 d{64}/, "which version is told all the same");
+  }
+  assert.doesNotMatch(acceptorMethodGuidance({ state: "unreadable" } as never, projectId, null), /固定版本：/);
   assert.match(acceptorMethodGuidance({ state: "new" }, projectId, roleId), /按三问验收/);
 });

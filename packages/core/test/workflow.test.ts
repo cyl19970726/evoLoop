@@ -1474,8 +1474,11 @@ test("a Task that changes what users see takes the drawing with its page's piece
   // Without a drawing among the pieces the rule is what it was, words and all.
   for (const more of [{ method: "method-plain" }, { method: "method-plain", parts: [{ kind: "pull_request" }] }, {}])
     assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await t.create({ ...page, ...more })), /必须写 method: method-prototype-ui/);
-  assert.match(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }] })), /画稿拿不掉，加上 \{"kind":"prototype"\}/);
-  t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype", without: "小毛病" }] }));
+  // One thing to put right is said as one: taking the other method as well would lose the page 改软件 and its PR.
+  const once = (message: string) => { assert.doesNotMatch(message, /要补|必须写 method/); return message; };
+  assert.match(once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }] }))), /画稿拿不掉，加上 \{"kind":"prototype"\}/);
+  once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype", without: "小毛病" }] })));
+  once(t.refused("TASK_METHOD_PARTS_UNKNOWN", await t.create({ ...page, method: "method-misspelt" })));
   t.ok(await t.create({ ...page, method: "method-change-software" }));
   assert.deepEqual(await t.parts(), [prOfPage, drawingOfPage]);
   assert.equal((await t.detail()).revision!.visualEvidence?.affectsInterface, true);
@@ -1491,12 +1494,31 @@ test("a Task that changes what users see takes the drawing with its page's piece
   assert.deepEqual(await own.parts(), [{ kind: "prototype", name: "画稿" }]);
   own.refused("TASK_INTERFACE_METHOD_REQUIRED", await own.update({ parts: [] }));
   own.ok(await own.update({ title: "换个标题" }));
+  // Two drawings: the page's is the one that was, wherever it stands; not a page any more, the other one stays.
+  const two = await pieces(), names = (list: string[]) => ({ parts: [{ kind: "pull_request" }, ...list.map(name => ({ kind: "prototype", name }))] });
+  two.ok(await two.create({ ...page, method: "method-change-software", ...names(["首页", "设置页"]) }));
+  const marked = async () => (await two.parts())!.filter(part => part.fromMethod).map(part => part.name);
+  assert.deepEqual(await marked(), ["PR", "首页"]); two.ok(await two.update(names(["设置页", "首页"]))); assert.deepEqual(await marked(), ["PR", "首页"]);
+  two.ok(await two.update({ affectsInterface: false })); assert.deepEqual(await two.parts(), [prOfPage, { kind: "prototype", name: "设置页" }]);
+  // Written while the Task stops changing what users see: the page did not ask for that one.
+  const asked = await pieces(); asked.ok(await asked.create({ ...page, method: "method-change-software" }));
+  asked.ok(await asked.update({ affectsInterface: false, parts: [{ kind: "pull_request" }, { kind: "prototype" }] })); assert.deepEqual(await asked.parts(), [prOfPage, { kind: "prototype", name: "画稿" }]);
   // An interface Task from before the rule: a title goes through and adds nothing.
   const old = await pieces({ requireInterfaceMethod: false });
   old.ok(await old.create(page));
   (old.f.service as unknown as { deps: { requireInterfaceMethod?: boolean } }).deps.requireInterfaceMethod = true;
   old.ok(await old.update({ title: "换个标题" }));
   assert.equal(await old.parts(), undefined);
+});
+
+test("a Task a Flow takes over brings no drawing by itself, and is told so", async () => {
+  const flows = { current: async () => [{ name: "code-change", version: 1, teamVersion: 1, spec: { for: { taskKind: ["defect"] }, checks: [{ id: "check", to: ["check"], required: true }] } }],
+    get: async () => null, stepActors: async () => ["checker"], boundStepActors: async () => ["checker"], pick: async () => "checker" };
+  const t = await pieces(), transaction = t.f.uow.transaction.bind(t.f.uow), page = { affectsInterface: true, documentIds: [documentId], kind: "defect" };
+  t.f.uow.transaction = (project, action) => transaction(project, tx => action(Object.assign(tx, { flows }) as never));
+  assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await t.create({ ...page, method: "method-change-software" })), /由流转 code-change 接走，带不了几样东西，所以画稿不会自动带上/);
+  assert.match(t.refused("TASK_PARTS_UNSUPPORTED", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype" }] })), /由流转 code-change 接走/);
+  t.ok(await t.create({ ...page, method: "method-prototype-ui" }));
 });
 
 test("a page whose `parts` names no kind of piece registers nothing, and does not stop a Task already registered with it", async () => {
