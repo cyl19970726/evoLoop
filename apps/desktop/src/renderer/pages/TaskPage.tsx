@@ -24,7 +24,7 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, returnedNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { resultsOf } from "./task/results";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
@@ -110,8 +110,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const number = handed ? pullRequestNumberOf(handed.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
   const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
   const handedPull = number === null ? null : { number, url: written && pullRequestNumberOf(written) === number ? written : linked.find(item => item.number === number)?.url ?? null };
-  // Before anything is handed in there is only the Task's own, and the head opens that.
-  const headPull = handed ? handedPull : linked.at(-1) ?? null;
+  // With nothing handed in of the Task as it stands there is only the Task's own, and the head opens that.
+  const headPull = handedPull ?? (delivery ? null : linked.at(-1) ?? null);
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
@@ -211,7 +211,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
     setSeen(delivery.id);
   }
   const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
-  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
+  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
@@ -222,7 +222,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const steps = stepsOf(detail, me, name, waitingFor, standing, revisions, zone);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : returnedNow(detail, standing) ? "验收 退回了"
+    : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
       : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null

@@ -56,9 +56,15 @@ const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null 
   return !!last && last.result !== "used";
 };
 
-/** Sent back and not made again since: what the "做" step and the acceptance tab say. */
-export const returnedNow = (detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal">, standing: Pick<GoalMapTask, "place"> | null): boolean =>
-  standing?.place === "rework" || sentBack(onDelivery(detail, currentDelivery(detail)), detail.proposal?.flowName);
+/**
+ * Somebody has answered of this delivery that it goes back: in trying it, or in using it. The map's rework is wider than that, taking in a run
+ * that broke off and a check that failed, which nobody answered.
+ */
+export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal" | "completion">): boolean {
+  const delivery = currentDelivery(detail);
+  const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === delivery?.id));
+  return use?.result === "bad" || sentBack(onDelivery(detail, delivery), detail.proposal?.flowName);
+}
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -215,7 +221,7 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
   revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null, zone?: Zone): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
-  const delivery = currentDelivery(detail);
+  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
     steps.push({ name: step, state, note, tone, since });
@@ -226,7 +232,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   // read, or never under way: no time rather than a wrong one.
   else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
 
-  const returned = returnedNow(detail, standing), made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");

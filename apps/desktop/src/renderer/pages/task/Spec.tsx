@@ -37,7 +37,10 @@ function Cell({ mark }: { mark: Mark | null }) {
 /** Each condition with what was found of it: the last three deliveries, in a narrow window the last one. */
 function Table({ detail, results, name }: { detail: Facts; results: Results; name: (id: string) => string }) {
   const items = itemsOf(detail), written = items.some(item => item.expect !== null);
-  const { before, after } = acceptanceLayout(detail.revision.acceptance);
+  const layout = acceptanceLayout(detail.revision.acceptance), { before } = layout;
+  // The service ends the words it makes of the entries with what does not count, which stands in its own box under the table.
+  const notPass = detail.proposal?.notPass?.replace(/\s+/g, " ").trim(), said = `什么不算过：${notPass}`;
+  const after = notPass && layout.after.endsWith(said) ? layout.after.slice(0, -said.length).trim() : layout.after;
   const { columns, rows } = results;
   const first = Math.max(0, columns.length - 3), shown = columns.slice(first);
   const template = (count: number) => `minmax(0,1fr) ${written ? "minmax(0,1fr) " : ""}repeat(${count}, 52px)`;

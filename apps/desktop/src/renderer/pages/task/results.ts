@@ -18,7 +18,8 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
   const records = [...detail.observations ?? []].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .flatMap(record => record.conditionReview?.results.length ? [{ ...record, review: record.conditionReview }] : []);
   const current = deliveryOf(detail);
-  const waits = current && current.technicalResult === "passed" ? current.id : null;
+  // It waits to be tried only while nothing at all is on record of it: a record that did not go condition by condition leaves no cell to fill.
+  const waits = current?.technicalResult === "passed" && !detail.observations?.some(record => record.deliveryId === current.id) ? current.id : null;
   const columns = [...detail.deliveries ?? []].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .filter(delivery => delivery.id === waits || records.some(record => record.deliveryId === delivery.id))
     .map(delivery => ({ deliveryId: delivery.id, current: delivery.id === current?.id }));
