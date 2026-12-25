@@ -59,7 +59,13 @@
 
 分支名先过 `git check-ref-format`，不许以 `-` 开头，传给 git 时放在 `--` 之后。服务只清自己建的工作树，从不对使用者的仓库跑 `git worktree prune`。
 
-**只看代码的规矩是会话的说明，不是使用者说的话。** 存下来的消息、页面上显示的、引擎收到的使用者的话，都只有使用者打的字。规矩由服务按会话记录里的 `mode` 交给引擎，每一轮都在：Codex 作为线程的 `developer_instructions`，每次 `thread/start` 和 `thread/resume` 都带上，这个线程的每一轮都按它跑；Claude 每一轮单独起一个进程，规矩作为这一轮的系统提示一起发出（`snapshot: false`，不只记第一轮的）。`explicit` 模式下接在项目说明后面；`project` 模式下 SDK 本来的系统提示是空的，只放这一条。其余三种开法没有这条。服务自己发的“提交并创建 PR”那句话（`ownSessionPullRequestText`）照旧是一条消息，客户端认得它，显示成一行。
+**只看代码的规矩是会话的说明，不是使用者说的话。** 存下来的消息、页面上显示的、引擎收到的使用者的话，都只有使用者打的字。规矩由服务按会话记录里的 `mode` 交给引擎，每一轮都在：Codex 作为线程的 `developer_instructions`，每次 `thread/start` 和 `thread/resume` 都带上，这个线程的每一轮都按它跑；Claude 每一轮单独起一个进程，规矩作为这一轮的系统提示一起发出（`snapshot: false`，不只记第一轮的）。`explicit` 模式下接在项目说明后面；`project` 模式下 SDK 本来的系统提示是空的，只放这一条。其余三种开法没有这条。
+
+- 只看代码会话的 `developer_instructions` 会盖掉实例 codexHome 里 `config.toml` 的同名设置（现在没有哪里设它）。
+- `explicit` 模式下工作目录里没有 AGENTS.md 也没有 CLAUDE.md 时，系统提示里只有这一条。
+- 服务记下见过的只看代码会话，只增不减。读会话记录失败时规矩照样在，谁的轮次都不被拦住。每个会话预订前都先读过一次记录，服务启动时也先读一遍，所以不会有没见过就开线程的。
+
+服务自己发的“提交并创建 PR”那句话（`ownSessionPullRequestText`）照旧是一条消息，客户端认得它，显示成一行。
 
 ## 5. 第一句话
 

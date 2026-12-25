@@ -13,13 +13,22 @@ export class OwnSessionSnapshot {
   private current: OwnSessionRecord[] = [];
   /** Every Session seen to be an own one since the service started; never taken out, a Session stays what it was. */
   private readonly openers = new Map<string, string>();
+  /**
+   * Every look-only Session seen since the service started; never taken out, as a Session's mode never changes. Each own Session
+   * is read here before its runtime Session is reserved (OwnSessionService.prepare refreshes first, and a failed read stops it
+   * there), and the service reads them all once before it starts, so no Thread of one is opened unseen.
+   */
+  private readonly lookOnly = new Set<string>();
   constructor(private readonly pool: Pick<Pool, "query">) {}
   readonly records = (): readonly OwnSessionRecord[] => this.current;
   /** Throws when the records cannot be read; what was there before then no longer stands for anything. */
   readonly refresh = async (): Promise<void> => {
     try { this.current = await liveOwnSessions(this.pool); }
     catch (error) { this.current = []; throw error; }
-    for (const value of this.current) this.openers.set(`${value.projectId}/${value.sessionId}`, value.owner);
+    for (const value of this.current) {
+      this.openers.set(`${value.projectId}/${value.sessionId}`, value.owner);
+      if (value.mode === "look") this.lookOnly.add(`${value.projectId}/${value.sessionId}`);
+    }
   };
   openerOf(projectId: string, sessionId: string): string | null { return this.openers.get(`${projectId}/${sessionId}`) ?? null; }
   hasRole(projectId: string, roleId: string): boolean {
@@ -32,11 +41,11 @@ export class OwnSessionSnapshot {
   }
   /**
    * What the Session itself is told, apart from anything the owner says: the engine gets it as the Session's own instructions with
-   * every Turn, never inside a message. Null for every other Session.
+   * every Turn, never inside a message. Null for every other Session. Read from what was seen, not from the last read: a read that
+   * failed does not take the rule away, and never holds up anybody's Turn.
    */
   instructionsOf(projectId: string, sessionId: string): string | null {
-    const found = this.current.find(value => value.projectId === projectId && value.sessionId === sessionId);
-    return found?.mode === "look" ? LOOK_ONLY_INSTRUCTIONS : null;
+    return this.lookOnly.has(`${projectId}/${sessionId}`) ? LOOK_ONLY_INSTRUCTIONS : null;
   }
   hasDirectory(projectId: string, cwd: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.cwd === cwd);
