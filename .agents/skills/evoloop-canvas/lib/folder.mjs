@@ -27,6 +27,14 @@ async function writeWhole(/** @type {string} */ path, /** @type {string | Buffer
   const beside = `${path}.${process.pid}.${randomUUID().slice(0, 6)}.tmp`;
   try { await writeFile(beside, body); await rename(beside, path); } catch (error) { await rm(beside, { force: true }); throw error; }
 }
+/** A lock whose program is gone, or that is held for longer than any work here takes. */
+const left = async (/** @type {string} */ lock) => { const [said, age] = await Promise.all([readText(lock), stat(lock).then(is => Date.now() - is.mtimeMs, () => 0)]); return said !== null && (age > 1000 && !alive(parseInt(said, 10)) || age > 30_000); };
+/** One program at a time takes such a lock away, and looks at it again first: another may have done so and hold a new one by now. @param {string} lock */
+async function clearLeft(lock) {
+  const door = `${lock}.old`, held = await open(door, "wx").catch(error => { if (error.code === "EEXIST") return null; throw error; });
+  if (!held) { if (await stat(door).then(is => Date.now() - is.mtimeMs > 5000, () => false)) await rm(door, { force: true }); await new Promise(done => setTimeout(done, 15)); return; }
+  try { if (await left(lock)) await rm(lock, { force: true }); } finally { await held.close(); await rm(door, { force: true }); }
+}
 const alive = (/** @type {number} */ pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return /** @type {any} */ (error).code === "EPERM"; } };
 const parsed = (/** @type {string | null} */ text, /** @type {any} */ other) => { if (text === null) return other; try { return JSON.parse(text); } catch { return other; } };
 
@@ -58,17 +66,16 @@ export class Folder {
   alone(work) {
     return this.inTurn(async () => {
       await this.ownSide();
-      const lock = join(this.side, "lock"), late = Date.now() + 10_000;
+      const lock = join(this.side, "lock"), late = Date.now() + 10_000, mine = `${process.pid} ${randomUUID()}`;
       for (;;) {
         const held = await open(lock, "wx").catch(error => { if (error.code === "EEXIST") return null; throw error; });
-        if (held) { await held.writeFile(String(process.pid)); await held.close(); break; }
+        if (held) { await held.writeFile(mine); await held.close(); break; }
         // Left behind by a program that is gone.
-        const [pid, age] = await Promise.all([readText(lock), stat(lock).then(is => Date.now() - is.mtimeMs, () => 0)]);
-        if (age > 1000 && !alive(Number(pid)) || age > 30_000) { await rm(lock, { force: true }); continue; }
+        if (await left(lock)) { await clearLeft(lock); continue; }
         if (Date.now() > late) throw new CanvasError("另一个程序一直在写这张画布", "BUSY");
         await new Promise(done => setTimeout(done, 12 + Math.random() * 20));
       }
-      try { return await work(); } finally { await rm(lock, { force: true }); }
+      try { return await work(); } finally { if (await readText(lock) === mine) await rm(lock, { force: true }); }
     });
   }
 

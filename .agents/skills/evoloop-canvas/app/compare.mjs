@@ -1,12 +1,12 @@
 // Versions: keeping one, going back to one, and seeing what changed between two of them, picture beside picture.
 import { nameOf, noteSize } from "/lib/format.mjs";
 import { INKS, KINDS, kindOf } from "./notes.mjs";
-import { S, commit, flush } from "./store.mjs";
+import { S, commit, flush, lastDone, takeBack } from "./store.mjs";
 import { net } from "./net.mjs";
 import { clock } from "./comments.mjs";
 import { dialog, h, icon, iconButton, menu, toast } from "./ui.mjs";
 
-export async function keep(say = "") { await flush(); const made = await net.keep(say); toast(made.n ? `留下了第 ${made.n} 版` : "和上一版一样，没有再留"); }
+export async function keep(say = "") { if (!await flush()) return void toast("刚才改的还没存上，先不留版"); const made = await net.keep(say); toast(made.n ? `留下了第 ${made.n} 版` : "和上一版一样，没有再留"); }
 
 export function versionList() {
   const list = /** @type {any[]} */ ([...S.versions].reverse());
@@ -21,7 +21,8 @@ export async function backTo(n) {
   const files = /** @type {Record<string, string | null>} */ (Object.fromEntries([...S.files.keys()].map(path => [path, null])));
   for (const [path, file] of Object.entries(then.files)) files[path] = /** @type {any} */ (file).text;
   commit(`回到第 ${n} 版`, { files, index: draft => { for (const key of Object.keys(draft)) delete draft[key]; Object.assign(draft, then.index); } });
-  toast(`回到第 ${n} 版了`, { label: "退回来", run: () => void import("./store.mjs").then(store => store.undo()) });
+  const one = lastDone();
+  toast(`回到第 ${n} 版了`, { label: "退回来", run: () => takeBack(one) }, 9000, "undo");
 }
 /** @param {number} n */
 export async function compare(n) {

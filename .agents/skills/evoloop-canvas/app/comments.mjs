@@ -2,7 +2,9 @@
 import { nameOf, numbers } from "/lib/format.mjs";
 import { S, emit, on, select } from "./store.mjs";
 import { fit, stageBox, toStage } from "./camera.mjs";
-import { boxOf, callIt, elOf, isGround, markOf, wordsOf } from "./frames.mjs";
+import { boxOf, callIt, elOf, isGround, markOf, owner, wordsOf } from "./frames.mjs";
+import { textOf } from "./edit.mjs";
+import { refind } from "/lib/source.mjs";
 import { areaOf } from "./notes.mjs";
 import { chosen, pinBox, placeOf, setPin } from "./overlay.mjs";
 import { net } from "./net.mjs";
@@ -65,7 +67,12 @@ export function sayAt(at) {
   } else thread.spot = spot;
   if (thread.file) delete thread.page;
   const key = JSON.stringify([thread.file, thread.el, thread.note, thread.file ? 0 : Math.round(spot.x)]);
-  const { field, button } = writer(key, "想说什么", async text => { const made = await net.say({ ...thread, text }); if (made?.id) { drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); } });
+  const own = thread.el ? owner(thread.file, thread.el) : null, html = own ? textOf(own.file) : "";
+  const { field, button } = writer(key, "想说什么", async text => {
+    // What was put in above it while this was written has moved it.
+    const now = own ? S.files.get(own.file)?.text : undefined, to = own && now !== undefined ? refind(html, now, own.id) : null;
+    const made = await net.say({ ...thread, ...own ? { el: to === null ? undefined : thread.el.slice(0, -own.id.length) + to } : {}, text }); if (made?.id) { drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); }
+  });
   put(h("div.say", { role: "dialog", "aria-label": "说一句" }, h("div.at", null, about), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), () => toStage(spot.x, spot.y));
 }
 const shutWith = () => { open?.box.remove(); return null; };

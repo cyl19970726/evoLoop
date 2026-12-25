@@ -12,6 +12,8 @@ export const kindOf = (/** @type {any} */ note) => note.kind === "title1" ? "tit
 const boxes = new Map();
 /** @type {HTMLElement} */ let world;
 export function startNotes(/** @type {HTMLElement} */ worldEl) { world = worldEl; on("index", draw); on("page", draw); on("camera", () => raise()); }
+/** Drawn anew from the index, whatever a pull that was given up left of it. @param {string} id */
+export const anew = id => { delete boxes.get(id)?.dataset.key; };
 export const noteEl = (/** @type {string} */ id) => boxes.get(id) ?? null;
 
 export function draw() {
@@ -47,17 +49,17 @@ function raise(again = false) {
     raised.set(id, up); box.style.marginTop = up ? `${-up}px` : "";
   }
 }
-/** Its real size on the wall: titles are as wide as their words. @param {string} id */
-export function areaOf(id) {
+/** Its real size on the wall: titles are as wide as their words. `seen`: where it is shown, which for a title may be above its place. @param {string} id */
+export function areaOf(id, seen = true) {
   const note = S.index.notes[id], box = noteBox(note), el = boxes.get(id);
-  if (note.kind === "title1" && el) return { x: note.x, y: note.y - (raised.get(id) ?? 0), w: el.offsetWidth, h: el.offsetHeight };
+  if (note.kind === "title1" && el) return { x: note.x, y: note.y - (seen ? raised.get(id) ?? 0 : 0), w: el.offsetWidth, h: el.offsetHeight };
   if (note.kind === "link") return { ...box, h: note.h ? note.h + 44 : box.h };
   if (note.h === undefined && el) return { ...box, h: el.offsetHeight };
   return box;
 }
 function paint(/** @type {HTMLElement} */ box, /** @type {any} */ note) {
   const kind = kindOf(note), size = noteBox(note), ink = INKS[note.color];
-  box.className = `note ${kind}`; box.removeAttribute("style"); raised.delete(box.dataset.note ?? ""); box.style.zIndex = box.style.zIndex || "1";
+  box.className = `note ${kind}`; const over = box.style.zIndex; box.removeAttribute("style"); raised.delete(box.dataset.note ?? ""); box.style.zIndex = over || "1";
   Object.assign(box.style, { left: `${note.x}px`, top: `${note.y}px`, transform: note.rotate ? `rotate(${note.rotate}deg)` : "" });
   if (ink) box.style.setProperty("--n-ink", dark() && (kind === "title1" || kind === "section") ? ink[1] : ink[0]);
   if (kind === "title1") {

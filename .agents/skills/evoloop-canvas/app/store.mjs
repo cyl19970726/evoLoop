@@ -50,6 +50,7 @@ export const pageId = () => S.page ?? S.index.pages[0]?.id;
 let done = [];
 /** @type {typeof done} */
 let undone = [];
+export const lastDone = () => done.at(-1);
 export const canUndo = () => done.length > 0;
 export const canRedo = () => undone.length > 0;
 const copy = (/** @type {any} */ value) => value === undefined ? undefined : structuredClone(value);
@@ -100,29 +101,36 @@ export function commit(label, change, how = {}) {
   } else done.push({ label, steps, merge: how.merge, at: now, sel: was() });
   if (done.length > 300) done = done.slice(-300);
   undone = [];
+  const texts = wasIn(steps);
   for (const step of steps) set(step.key, step.after);
-  told(steps, how.drawn);
+  const turned = turnPage();
+  told(steps, how.drawn, texts);
+  if (turned) emit("page");
   return true;
 }
+/** The texts as they are before these steps. @param {Step[]} steps */
+const wasIn = steps => new Map(steps.flatMap(({ key }) => { const text = key.startsWith("file:") ? S.files.get(key.slice(5))?.text : undefined; return text === undefined ? [] : [/** @type {[string, string]} */ ([key.slice(5), text])]; }));
 const was = () => ({ boards: [...S.sel.boards], notes: [...S.sel.notes], board: S.sel.board, els: [...S.sel.els] });
-function told(/** @type {Step[]} */ steps, drawn = false) {
+function told(/** @type {Step[]} */ steps, drawn = false, was = new Map()) {
   const files = steps.filter(step => step.key.startsWith("file:")).map(step => step.key.slice(5));
   soon(); // first, so that a board that has to run knows to wait for its new text
-  if (files.length) emit("texts", { files, drawn });
+  if (files.length) emit("texts", { files, drawn, was });
   if (steps.some(step => !step.key.startsWith("file:"))) emit("index");
 }
 function back(/** @type {typeof done} */ from, /** @type {typeof done} */ to, /** @type {"before" | "after"} */ side) {
   const one = from.pop();
   if (!one) return;
   const other = side === "before" ? "after" : "before", stuck = one.steps.filter(step => !same(got(step.key), step[other]));
-  // Someone else has changed it since: what they did is not taken back with it.
-  const free = one.steps.filter(step => !stuck.includes(step)), joined = /** @type {Step[]} */ ([]);
+  // Someone else has changed it since: what they did is not taken back with it. A board that would go stays whole, its text and its place.
+  const boardOf = (/** @type {Step} */ step) => step[side] === undefined && /^(file|boards):/.test(step.key) ? step.key.slice(step.key.indexOf(":") + 1) : "", stays = new Set(stuck.map(boardOf).filter(Boolean));
+  const free = one.steps.filter(step => !stuck.includes(step) && !stays.has(boardOf(step))), joined = /** @type {Step[]} */ ([]);
   for (const step of stuck) { const now = got(step.key), after = rejoin(step.key, step[other], step[side], now); if (after !== null) joined.push({ key: step.key, before: now, after }); }
+  const texts = wasIn([...free, ...joined]);
   for (const step of free) set(step.key, step[side]);
   for (const step of joined) set(step.key, step.after);
-  to.push(one);
+  if (free.length + joined.length) to.push(one);
   const turned = setRight();
-  if (free.length + joined.length) told([...free, ...joined]);
+  if (free.length + joined.length) told([...free, ...joined], false, texts);
   if (turned) emit("page");
   const lost = stuck.length - joined.length;
   if (lost) toast(`“${one.label}”有 ${lost} 处后来又被改过，没有退回去`);
@@ -142,27 +150,53 @@ function rejoin(key, from, to, now) {
 function setRight() {
   const { index } = S, listed = new Set(index.order);
   index.order = [...index.order.filter(path => index.boards[path]), ...Object.keys(index.boards).filter(path => !listed.has(path))];
-  if (S.page === undefined || index.pages.some(page => page.id === S.page)) return false;
+  return turnPage();
+}
+/** The page that is shown is one there is. Says whether it had to be another. */
+function turnPage() {
+  if (S.page === undefined || S.index.pages.some(page => page.id === S.page)) return false;
   S.page = undefined;
   return true;
 }
-export const undo = () => { clearToast(); back(done, undone, "before"); };
+export const undo = () => { clearToast("undo"); back(done, undone, "before"); };
+/** This one change, whatever was done after it. @param {ReturnType<typeof lastDone>} one */
+export function takeBack(one) { const at = one ? done.indexOf(one) : -1; if (at < 0) return; done.push(...done.splice(at, 1)); undo(); }
 export const redo = () => back(undone, done, "after");
 
 // ---------------------------------------------------------------------------------------------------------------------
 // To the folder and back
 
-let timer = 0, busy = false, again = false, tries = 0, seq = 0;
+let timer = 0, tries = 0, seq = 0;
+/** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); if (!S.saving) { S.saving = true; emit("saving"); } };
-export const flush = async () => { clearTimeout(timer); await write(); };
+// While the index cannot be read, the boards are written and the places wait.
+const waiting = () => dirtyFiles.size > 0 || !S.broken && dirtyIndex.size > 0;
+/** A text is still on its way to the folder: what runs there runs the old one. */
+export const onItsWay = () => dirtyFiles.size > 0 || sendingFiles.size > 0;
+/** Everything done so far is in the folder; false when it could not be put there. */
+export async function flush() {
+  clearTimeout(timer);
+  for (let i = 0; i < 100 && (running || waiting()); i++) if (!await (running ?? write())) return false;
+  return !dirtyIndex.size;
+}
+/** @returns {Promise<boolean>} */
 async function write() {
-  if (busy) { again = true; return; }
-  // While the index cannot be read, the boards are written and the places wait.
-  const paths = [...dirtyFiles], keys = S.broken ? [] : [...dirtyIndex];
-  if (!paths.length && !keys.length) { if (S.saving && !dirtyIndex.size) { S.saving = false; emit("saving"); } return; }
-  busy = true;
+  if (running) return running;
+  running = once();
+  const went = await running;
+  running = null;
+  if (went && waiting()) return write();
+  if (went && !dirtyIndex.size && S.saving) { S.saving = false; emit("saving"); }
+  return went;
+}
+/** As much at a time as the service takes in one go; the places come with the last. */
+async function once() {
+  const paths = /** @type {string[]} */ ([]); let size = 0;
+  for (const path of dirtyFiles) { const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
+  const keys = S.broken || paths.length < dirtyFiles.size ? [] : [...dirtyIndex];
+  if (!paths.length && !keys.length) return true;
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
   for (const key of keys) { sendingIndex.add(key); dirtyIndex.delete(key); }
   const index = copy(S.index), sent = new Map(sendingFiles);
@@ -183,21 +217,26 @@ async function write() {
       if (!file) { gone.set(path, /** @type {string} */ (hash)); continue; }
       const real = said.texts?.[path], had = file.text;
       file.hash = /** @type {string} */ (hash); file.base = real ?? /** @type {string} */ (text);
-      if (typeof real === "string") { file.text = had === text ? real : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const lost = follow(new Map([[path, had]])); emit("texts", { files: [path], drawn: false }); if (lost) emit("select"); } }
+      if (typeof real === "string") { file.text = had === text ? real : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const texts = new Map([[path, had]]), lost = follow(texts); emit("texts", { files: [path], drawn: false, was: texts }); if (lost) emit("select"); } }
     }
     if (keys.length && !clash.has("canvas.json")) { S.indexHash = said.indexHash; S.indexBase = index; } else for (const key of keys) dirtyIndex.add(key);
-    if (said.ok) tries = 0; else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
+    if (said.ok) { tries = 0; clearToast("save"); } else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
   } catch (error) {
     for (const path of paths) dirtyFiles.add(path);
     for (const key of keys) dirtyIndex.add(key);
     sendingFiles.clear(); sendingIndex.clear();
-    if (!S.away) toast(`没有存上：${/** @type {Error} */ (error).message}`, { label: "再存", run: () => { tries = 0; void write(); } });
-    busy = false; again = false;
-    return;
+    if (!S.away) toast(`没有存上：${/** @type {Error} */ (error).message}`, { label: "再存", run: () => { tries = 0; void write(); } }, 60_000, "save");
+    return false;
   }
   if (late) await refresh().catch(() => undefined);
-  busy = false;
-  if (again || dirtyFiles.size || !S.broken && dirtyIndex.size) { again = false; void write(); } else if (!dirtyIndex.size) { S.saving = false; emit("saving"); }
+  return true;
+}
+/** What was written here and gave way to an agent's: offered back, all of it at once. @type {Map<string, string>} */
+const gaveWay = new Map();
+/** @type {HTMLElement | null} */
+let offer = null;
+function offerMine() {
+  offer = toast(gaveWay.size > 1 ? `智能体刚改了同一处，${gaveWay.size} 块，留下的是它的` : "智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => { const files = Object.fromEntries([...gaveWay].filter(([path]) => S.files.has(path))); gaveWay.clear(); commit("用我的", { files }); } }, 30_000, "mine");
 }
 /** Everything the folder has now, put together with what is here. */
 export async function refresh() {
@@ -222,10 +261,21 @@ function follow(was) {
   return true;
 }
 
+/** Taken away here in the moment an agent wrote it anew: it stays away, and what comes back is what the agent wrote. @param {string} path @param {string} text */
+function rewritten(path, text) {
+  const find = (/** @type {typeof done} */ list, /** @type {"before" | "after"} */ now, /** @type {"before" | "after"} */ then) => { for (const one of [...list].reverse()) { const step = one.steps.find(item => item.key === `file:${path}` && item[now] === undefined && typeof item[then] === "string"); if (step) return { one, step, then }; } return null; };
+  const at = find(done, "after", "before") ?? find(undone, "before", "after");
+  if (!at || at.step[at.then] === text) return;
+  at.step[at.then] = text;
+  toast("你拿掉的那一块，智能体刚好改过", { label: "放回来", run: () => { if (done.includes(at.one)) takeBack(at.one); else redo(); } }, 30_000, "undo");
+}
+
 /** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
 export function take(news) {
   // Read before the last save here: what it says of that is old.
   if (news.seq !== undefined && news.seq < seq) return void refresh().catch(() => undefined);
+  if (!offer?.isConnected) gaveWay.clear();
+  let gave = false;
   const changed = /** @type {string[]} */ ([]), kept = /** @type {string[]} */ ([]), was = /** @type {Map<string, string>} */ (new Map());
   for (const [path, theirs] of Object.entries(news.files ?? {})) {
     const mine = S.files.get(path), held = dirtyFiles.has(path) || sendingFiles.has(path);
@@ -239,16 +289,17 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
-    if (!mine) { if (gone.has(path)) { gone.set(path, theirs.hash); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
+    if (!mine) { if (gone.has(path)) { if (gone.get(path) !== theirs.hash) rewritten(path, theirs.text); gone.set(path, theirs.hash); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
     const had = mine.text, both = !held && had === mine.base ? theirs.text : merge(mine.base, had, theirs.text);
     if (both === null) {
       dirtyFiles.delete(path);
-      toast("智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => commit("用我的", { files: { [path]: had } }) });
+      gaveWay.set(path, had); gave = true;
     } else if (held && !sendingFiles.has(path)) dirtyFiles.add(path);
     if ((both ?? theirs.text) !== had) { changed.push(path); was.set(path, had); }
     Object.assign(mine, { text: both ?? theirs.text, base: theirs.text, hash: theirs.hash });
   }
+  if (gave) offerMine();
   const lost = follow(was);
   let turned = false, moved = false;
   if (news.index && !news.broken) {
@@ -272,14 +323,14 @@ export function take(news) {
     }
   }
   if (news.trouble) S.trouble = news.trouble;
-  if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000); else clearToast(); }
+  if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken"); }
   if (kept.length) toast(`智能体拿掉了 ${kept.join("、")}，你刚改过，先留着`, null, 9000);
   for (const path of changed) if (S.files.has(path)) S.fresh.add(path); else S.fresh.delete(path);
   if (moved) emit("index");
   if (turned) emit("page");
-  if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true });
+  if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });
   if (lost) emit("select");
-  if (!busy && (dirtyFiles.size || dirtyIndex.size)) soon();
+  if (!running && (dirtyFiles.size || dirtyIndex.size)) soon();
 }
 export async function load() {
   const now = await net.state();

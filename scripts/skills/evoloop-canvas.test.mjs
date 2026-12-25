@@ -4,7 +4,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -50,8 +50,9 @@ test("a piece is found again after someone wrote around it, and is not mistaken 
   assert.equal(source.refind(was, more, p), idOf(more, "p"));
   assert.notEqual(source.refind(was, more, p), p);
   assert.equal(source.refind(was, source.remove(was, p), p), null);
-  const order = format.joinList(["a", "b"], ["b", "a"], ["a", "b", "c"]);
-  assert.deepEqual([order.length, order.indexOf("b") < order.indexOf("a"), order.includes("c")], [3, true, true], "one turns the order round, the other adds one");
+  // Many at once, four in a row with two of them alike, the first taken away: each finds itself, not its neighbour.
+  const row = `<div>${["甲", "乙", "丙", "丙"].map(say => `<p>${say}</p>`).join("")}</div>`, all = html => [...source.walk(source.parse(html).root)].filter(el => el.tag === "p").map(el => el.id), left = source.remove(row, all(row)[0]);
+  assert.deepEqual(all(row).map(source.finder(row, left)), [null, ...all(left)]);
 });
 
 test("the index is made whole and keeps what it does not know", () => {
@@ -105,6 +106,13 @@ test("boards added by several agents in one moment are all there", async () => {
   const index = JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")), boards = names.map(name => index.boards[name]);
   assert.ok(boards.every(Boolean), Object.keys(index.boards).join());
   for (const [i, one] of boards.entries()) for (const other of boards.slice(i + 1)) assert.ok(!format.overlap(one, other), "none lies on another");
+  // The same when a program died holding the lock: they take it away once, and none walks in on another.
+  const late = ["E", "F", "G", "H", "I"].map(name => `${name}.dc.html`), lock = join(dir, ".canvas/lock"), old = new Date(Date.now() - 60_000), gone = await run(process.execPath, ["-p", "process.pid"]);
+  await writeFile(lock, `${gone.stdout.trim()} left`); await utimes(lock, old, old);
+  await Promise.all(late.map(name => run(process.execPath, [cli, "add", dir, name, "--title", name, "--w", "400", "--h", "300"])));
+  const then = JSON.parse(await readFile(join(dir, "canvas.json"), "utf8"));
+  assert.deepEqual([...names, ...late].filter(name => !then.boards[name]), []);
+  assert.ok(!existsSync(lock) && !existsSync(`${lock}.old`));
 });
 
 test("only this page may write: other sites and other names for this machine get nothing", async () => {

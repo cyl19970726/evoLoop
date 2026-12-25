@@ -84,7 +84,8 @@ iframe.run { position: fixed; left: -20000px; top: 0; border: 0; visibility: hid
 .menu-sub { display: none; padding-left: 16px; } .menu-more.open > .menu-sub { display: block; }
 kbd { font: inherit; font-size: 12px; color: var(--dim); margin-left: 14px; }
 .row-page { display: flex; align-items: center; border-radius: 7px; } .row-page:hover { background: var(--hover); } .row-page > .menu-item:hover { background: none; } .row-page .ib { width: 26px; height: 26px; color: var(--dim); }
-.toast { position: fixed; z-index: 80; left: 50%; bottom: 74px; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; background: #24262b; color: #f5f6f8; border-radius: 10px; padding: 9px 14px; box-shadow: var(--shadow); max-width: min(620px, 92vw); } .toast button { color: #9dc0ff; font-weight: 600; white-space: nowrap; }
+.toasts { position: fixed; z-index: 80; left: 50%; bottom: 74px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.toast { pointer-events: auto; width: max-content; display: flex; gap: 14px; align-items: center; background: #24262b; color: #f5f6f8; border-radius: 10px; padding: 9px 14px; box-shadow: var(--shadow); max-width: min(620px, 92vw); } .toast button { color: #9dc0ff; font-weight: 600; white-space: nowrap; }
 .dialog-back { position: fixed; inset: 0; z-index: 50; background: rgb(12 14 18 / 45%); display: flex; align-items: center; justify-content: center; padding: 28px; }
 .dialog { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); width: min(560px, 100%); max-height: 100%; display: flex; flex-direction: column; } .dialog.wide { width: min(1320px, 100%); height: 100%; } .dialog header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px 20px; } .dialog h2 { font-size: 17px; } .dialog-in { padding: 4px 20px 20px; overflow: auto; }
 

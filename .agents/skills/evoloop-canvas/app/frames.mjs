@@ -1,7 +1,8 @@
 // The boards on the wall. Each stands in a frame of its own in which nothing can run; this page reaches into it to find what is under the pointer and to change
 // it. A board whose content its own script makes runs once in a second frame, hidden and of an origin of its own, and only what came out is put on the wall.
 import { needsRun, resolve, stillParts, stillShell } from "/lib/page.mjs";
-import { S, emit, on, shownBoards } from "./store.mjs";
+import { finder } from "/lib/source.mjs";
+import { S, emit, on, onItsWay, shownBoards } from "./store.mjs";
 import { seen } from "./camera.mjs";
 import { net } from "./net.mjs";
 import { h } from "./ui.mjs";
@@ -15,7 +16,7 @@ const KEEP = 90;
 export function startFrames(/** @type {HTMLElement} */ worldEl) {
   world = worldEl;
   on("index", place); on("page", place); on("still", near); on("camera", nearSoon);
-  on("texts", ({ files, drawn }) => { for (const file of files) { const item = items.get(file); if (item && !drawn) fill(item); else if (item) item.text = S.files.get(file)?.text ?? null; for (const other of items.values()) if (other.file !== file && takesIn(other.file, file)) fill(other, true); } place(); });
+  on("texts", ({ files, drawn, was }) => { if (was?.size) remark(was); for (const file of files) { const item = items.get(file); if (item && !drawn) fill(item); else if (item) item.text = S.files.get(file)?.text ?? null; for (const other of items.values()) if (other.file !== file && takesIn(other.file, file)) fill(other, true); } place(); });
   addEventListener("message", event => {
     if (!event.data?.canvas) return;
     for (const item of items.values()) {
@@ -23,6 +24,17 @@ export function startFrames(/** @type {HTMLElement} */ worldEl) {
       if (item.live && event.source === item.live.contentWindow) return emit("live", { file: item.file, ...event.data });
     }
   });
+}
+/** A board that has to run shows its old drawing for a moment longer. Its marks are made to mean the new text at once: a press on it then finds what it shows, not its neighbour. @param {Map<string, string>} was */
+function remark(was) {
+  const find = new Map([...was].flatMap(([file, text]) => { const now = S.files.get(file)?.text; return now === undefined || now === text ? [] : [[file, finder(text, now)]]; }));
+  if (find.size) for (const item of items.values()) {
+    if (!item.ready || !item.text || !needsRun(item.text)) continue;
+    for (const el of item.frame?.contentDocument?.querySelectorAll("[data-cv]") ?? []) {
+      const { file, id } = owner(item.file, markOf(el)), to = find.get(file)?.(id);
+      if (to === null) el.removeAttribute("data-cv"); else if (to !== undefined && to !== id) el.setAttribute("data-cv", markOf(el).slice(0, -id.length) + to);
+    }
+  }
 }
 const takesIn = (/** @type {string} */ file, /** @type {string} */ part) => (S.files.get(file)?.text ?? "").includes("<dc-import") && (S.files.get(file)?.text ?? "").includes(part.replace(/^.*\//, "").replace(/\.dc\.html$/, ""));
 
@@ -100,7 +112,7 @@ function run(/** @type {Item} */ item) {
   item.run = frame;
   // What the folder has is what runs: a change just made here is on its way there.
   const go = () => { if (item.run === frame) frame.src = `${net.run(item.file, "still")}&at=${Date.now()}`; };
-  if (S.saving) { const wait = () => { if (S.saving) setTimeout(wait, 60); else go(); }; wait(); } else go();
+  const wait = () => { if (onItsWay()) setTimeout(wait, 60); else go(); }; wait();
   document.body.append(frame);
 }
 function heard(/** @type {Item} */ item, /** @type {any} */ said) {

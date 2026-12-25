@@ -206,7 +206,7 @@ function replacePicture(/** @type {any} */ _at) { const pick = h("input", { type
 on("replace-picture", () => replacePicture(null));
 on("say-words", ({ words }) => { const said = words || markedWords(); stopWriting(); sayChosen(said); });
 on("name-section", (/** @type {string} */ id) => nameSection(id));
-function nameSection(/** @type {string} */ id) { const note = S.index.notes[id], at = stage.getBoundingClientRect(); if (note) void askLine({ x: note.x * S.cam.z + S.cam.x + at.left, y: note.y * S.cam.z + S.cam.y + at.top - 38 }, String(note.name ?? ""), "这一片叫什么").then(name => { if (name !== null && name.trim() !== note.name) commit("改名", { index: draft => { draft.notes[id].name = name.trim(); } }); }); }
+function nameSection(/** @type {string} */ id) { const note = S.index.notes[id], at = stage.getBoundingClientRect(); if (note) void askLine({ x: note.x * S.cam.z + S.cam.x + at.left, y: note.y * S.cam.z + S.cam.y + at.top - 38 }, String(note.name ?? ""), "这一片叫什么").then(name => { if (name !== null && name.trim() !== note.name) commit("改名", { index: draft => { if (draft.notes[id]) draft.notes[id].name = name.trim(); } }); }); }
 on("pressed", () => endCrop());
 on("open-link", (/** @type {string} */ href) => { if (/^https?:/.test(href)) window.open(href, "_blank", "noopener"); });
 on("live", said => { if (said.type === "open") leave(said.href); if (said.type === "go" && S.index.boards[said.file]) fitBoard(said.file); if (said.type === "key" && said.key === "Escape") { S.live.delete(said.file); emit("page"); stage.focus(); } });

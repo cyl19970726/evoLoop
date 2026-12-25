@@ -64,12 +64,10 @@ export function writeEl(board, mark, at = null) {
     doc.getSelection()?.removeAllRanges();
     item.box.classList.remove("writing"); S.writing = null;
     document.querySelector(/** @type {any} */ (".stage"))?.focus({ preventScroll: true });
-    if (keep && el.innerHTML !== before) {
-      // The file may have changed meanwhile: the words go into the element they were typed in, wherever it stands now.
-      const now = S.files.get(file)?.text, to = now === undefined ? null : refind(html, now, place), mark = own.slice(0, own.length - place.length) + to;
-      if (to === null) { homeless(wordsOf(el)); el.innerHTML = before; select(S.index.boards[board] ? { boards: [board] } : {}, true); }
-      else { if (!setWords(board, mark, clean(el, html), now === html)) el.innerHTML = before; if (mark !== own) select({ board, els: [mark] }, true); }
-    } else el.innerHTML = before;
+    // The file may have changed meanwhile: the words go into the element they were typed in, wherever it stands now.
+    const now = S.files.get(file)?.text, to = now === undefined ? null : refind(html, now, place), mark = own.slice(0, own.length - place.length) + to, wrote = keep && el.innerHTML !== before;
+    if (to === null) { if (wrote) homeless(wordsOf(el)); el.innerHTML = before; select(S.index.boards[board] ? { boards: [board] } : {}, true); }
+    else { if (!wrote || !setWords(board, mark, clean(el, html), now === html)) el.innerHTML = before; if (mark !== own) select({ board, els: [mark] }, true); }
     emit("texts", { files: [board], drawn: false });
     emit("select");
   };
@@ -106,8 +104,12 @@ function clean(el, html) {
 }
 /** Words inside a drawing cannot be typed into: a field stands over them. @param {string} board @param {string} mark @param {HTMLElement} el */
 function writeSvg(board, mark, el) {
-  const area = boxOf(board, el), at = toStage(area.x, area.y), stage = stageBox();
-  void askLine({ x: at.x + stage.left - 10, y: at.y + stage.top - 8, w: area.w * S.cam.z + 40 }, el.textContent?.trim() ?? "", "改字").then(made => { if (made !== null && made !== el.textContent?.trim()) setWords(board, mark, made.replace(/&/g, "&amp;").replace(/</g, "&lt;"), false); });
+  const area = boxOf(board, el), at = toStage(area.x, area.y), stage = stageBox(), { file, id } = owner(board, mark), html = textOf(file), said = el.textContent?.trim() ?? "";
+  void askLine({ x: at.x + stage.left - 10, y: at.y + stage.top - 8, w: area.w * S.cam.z + 40 }, said, "改字").then(made => {
+    if (made === null || made === said) return;
+    const now = S.files.get(file)?.text, to = now === undefined ? null : refind(html, now, id);
+    if (to === null) homeless(made); else setWords(board, mark.slice(0, mark.length - id.length) + to, made.replace(/&/g, "&amp;").replace(/</g, "&lt;"), false);
+  });
   return true;
 }
 

@@ -3,9 +3,9 @@ import { blankBoard, bounds, onPage } from "/lib/format.mjs";
 import { S, commit, emit, on, select, shownBoards, shownNotes } from "./store.mjs";
 import { fit, fitBoard, moveTo, pan, stageBox, toStage, toWorld, zoomAt } from "./camera.mjs";
 import { boxOf, docOf, elOf, hit, isGround, markOf, owner } from "./frames.mjs";
-import { addBoard, addNote, addToBoard, chosenLoose, duplicate, free, putInto, shift, shiftEls, style, textOf } from "./edit.mjs";
+import { PLACE, addBoard, addNote, addToBoard, askInstead, chosenLoose, duplicate, free, putInto, reach, shift, shiftEls, style, textOf, workedOut } from "./edit.mjs";
 import { parse, refind } from "/lib/source.mjs";
-import { INKS, areaOf, kindOf } from "./notes.mjs";
+import { INKS, anew, areaOf, kindOf } from "./notes.mjs";
 import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
 import { holder, stopWriting, writeEl, writeNote } from "./typing.mjs";
 import { clamp, closeMenu, h } from "./ui.mjs";
@@ -92,10 +92,11 @@ function follow(event, work) {
   try { stage.setPointerCapture(id); } catch { /* the press is over already */ }
   const onmove = (/** @type {PointerEvent} */ next) => { if (next.pointerId !== id) return; if (!gone && Math.hypot(next.clientX - x, next.clientY - y) < 4) return; gone = true; work.moved?.(next.clientX - x, next.clientY - y, next); };
   const end = (/** @type {PointerEvent} */ next) => { if (next.pointerId !== id) return; quit(); work.up?.(gone && next.type !== "pointercancel", next); };
-  const key = (/** @type {KeyboardEvent} */ press) => { if (press.key === "Escape") { press.preventDefault(); press.stopPropagation(); quit(); work.stop?.(); help(); emit("index"); } };
+  const key = (/** @type {KeyboardEvent} */ press) => { if (press.key === "Escape") { press.preventDefault(); press.stopPropagation(); pressed?.(); } };
   const quit = () => { stage.removeEventListener("pointermove", onmove); stage.removeEventListener("pointerup", end); stage.removeEventListener("pointercancel", end); removeEventListener("keydown", key, true); pressed = null; stage.classList.remove("grabbing"); };
   stage.addEventListener("pointermove", onmove); stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end); addEventListener("keydown", key, true);
-  pressed = quit;
+  // Given up half way: what was pulled stands where it stood.
+  pressed = () => { quit(); work.stop?.(); help(); emit("index"); };
 }
 /** @type {null | (() => void)} */ let pressed = null;
 
@@ -106,7 +107,7 @@ function down(/** @type {PointerEvent} */ event) {
   if (event.pointerType === "touch") {
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const gone = () => fingers.delete(event.pointerId); addEventListener("pointerup", gone, { once: true }); addEventListener("pointercancel", gone, { once: true });
-    if (fingers.size === 2) { pressed?.(); help(); return pinch(); }
+    if (fingers.size === 2) { pressed?.(); return pinch(); }
   }
   if (S.writing) stopWriting();
   stage.focus({ preventScroll: true }); closeMenu();
@@ -213,7 +214,7 @@ function lasso(/** @type {PointerEvent} */ event, /** @type {boolean} */ more) {
 // Moving boards and notes, with lines where they come to stand straight with others
 
 function moveLoose(/** @type {PointerEvent} */ event, /** @type {() => void} */ click) {
-  const what = chosenLoose(), areas = [...what.boards.map(file => S.index.boards[file]), ...what.notes.map(areaOf)], whole = bounds(areas.map(area => ({ ...area })));
+  const what = chosenLoose(), areas = [...what.boards.map(file => S.index.boards[file]), ...what.notes.map(id => areaOf(id, false))], whole = bounds(areas.map(area => ({ ...area })));
   if (!whole) return follow(event, { up: moved => { if (!moved) click(); } });
   const others = near(what), els = [...what.boards.map(file => /** @type {HTMLElement | null} */ (stage.querySelector(`.board[data-file="${CSS.escape(file)}"]`))), ...what.notes.map(id => /** @type {HTMLElement | null} */ (stage.querySelector(`.note[data-note="${CSS.escape(id)}"]`)))].filter(el => !!el);
   const old = els.map(el => el.style.translate);
@@ -237,7 +238,7 @@ function moveLoose(/** @type {PointerEvent} */ event, /** @type {() => void} */ 
     stop: () => { els.forEach((el, i) => { el.style.translate = old[i]; }); emit("moving", null); },
   });
 }
-const near = (/** @type {{ boards: string[], notes: string[] }} */ but) => { const all = [...shownBoards().filter(file => !but.boards.includes(file)).map(file => S.index.boards[file]), ...shownNotes().filter(id => !but.notes.includes(id)).map(areaOf)], eye = stageBox(), a = toWorld(eye.left, eye.top), b = toWorld(eye.right, eye.bottom); return all.filter(box => box.x < b.x && box.x + box.w > a.x && box.y < b.y && box.y + box.h > a.y); };
+const near = (/** @type {{ boards: string[], notes: string[] }} */ but) => { const all = [...shownBoards().filter(file => !but.boards.includes(file)).map(file => S.index.boards[file]), ...shownNotes().filter(id => !but.notes.includes(id)).map(id => areaOf(id, false))], eye = stageBox(), a = toWorld(eye.left, eye.top), b = toWorld(eye.right, eye.bottom); return all.filter(box => box.x < b.x && box.x + box.w > a.x && box.y < b.y && box.y + box.h > a.y); };
 /** How far to go so that an edge or the middle stands in line with another's. @param {{ x: number, y: number, w: number, h: number }} box @param {Array<{ x: number, y: number, w: number, h: number }>} others @param {{ x?: Array<"a" | "m" | "b">, y?: Array<"a" | "m" | "b"> }} [sides] */
 function straighten(box, others, sides = {}) {
   const reach = 6 / S.cam.z, out = { x: 0, y: 0, lines: /** @type {HTMLElement[]} */ ([]) };
@@ -280,14 +281,17 @@ export function measure() {
 
 /** @type {null | { parent: string, index: number }} */ let drop = null;
 /** @type {null | { x: number, y: number }} */ let gone = null;
+/** Shown where it stood before the pull. */ let back = () => {};
 function moveEl(/** @type {PointerEvent} */ _event, /** @type {string} */ file, /** @type {string} */ mark) {
   const el = elOf(file, mark);
-  drop = null; gone = null;
+  drop = null; gone = null; back = () => {};
   if (!el || el.closest("[data-locked]")) return {};
   // Several chosen ones go together.
   const loose = /absolute|fixed/.test(getComputedStyle(el).position), all = loose ? S.sel.els.map(one => elOf(file, one)).filter(one => !!one && free(one) && !one.closest("[data-locked]")).map(one => { const it = /** @type {HTMLElement} */ (one), look = getComputedStyle(it); return { el: it, left: parseFloat(look.left) || 0, top: parseFloat(look.top) || 0, old: it.style.cssText }; }) : [], area = boxOf(file, el), board = S.index.boards[file];
   const doc = docOf(file), others = loose && el.parentElement ? [board, ...[...el.parentElement.children].filter(one => !all.some(item => item.el === one) && one.getBoundingClientRect().width).map(one => boxOf(file, one))] : [];
   const old = el.style.cssText;
+  if (loose && workedOut(file, mark, PLACE)) { let said = false; return { moved: () => { if (!said) askInstead(); said = true; } }; }
+  back = () => { for (const one of all) one.el.style.cssText = one.old; };
   return {
     moved: (/** @type {number} */ dx, /** @type {number} */ dy, /** @type {PointerEvent} */ now) => {
       const x = dx / S.cam.z, y = dy / S.cam.z;
@@ -324,10 +328,11 @@ const finishing = (/** @type {string} */ file, /** @type {string} */ mark, /** @
     if (!moved) return click();
     const by = gone, to = drop, id = owner(file, mark);
     gone = null; drop = null;
+    if (by) back();
     // Written anew by someone else during the pull: what was found then is found again, and a place among others is not guessed.
     if (textOf(id.file) !== start) { if (by && refind(start, textOf(id.file), id.id) !== null) shiftEls(by.x, by.y); else emit("texts", { files: [file], drawn: false }); return; }
-    if (by && now.altKey) { emit("texts", { files: [file], drawn: false }); duplicate(); return shiftEls(by.x, by.y, "再来一份"); }
-    if (by) { for (const one of S.sel.els.map(item => elOf(file, item))) if (one && free(one)) { const was = parse(textOf(owner(file, markOf(one)).file)).byId.get(owner(file, markOf(one)).id)?.attrs.find(item => item.name === "style")?.value ?? ""; one.style.cssText = was; } return shiftEls(by.x, by.y); }
+    if (by && now.altKey) { const goes = reach(by.x, by.y); duplicate(); return shiftEls(by.x, by.y, "再来一份", false, goes); }
+    if (by) return shiftEls(by.x, by.y);
     if (to) putInto(file, mark, to.parent, to.index);
   },
 });
@@ -362,10 +367,10 @@ function resize(/** @type {PointerEvent} */ event, /** @type {string} */ corner)
     up: moved => {
       help();
       if (!moved) return;
-      if (one.kind === "el" && was) return style({ ...east || west ? { width: `${next.w}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...north || south ? { height: `${next.h}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...loose && west ? { left: `${was.left + from.w - next.w}px` } : {}, ...loose && north ? { top: `${was.top + from.h - next.h}px` } : {} }, "改大小");
-      commit("改大小", { index: draft => { const at = one.kind === "board" ? draft.boards[one.id] : draft.notes[one.id]; at.x = Math.round(next.x); at.y = Math.round(next.y); at.w = next.w; if (kind !== "sticky" || north || south) at.h = next.h; if (kind === "link") at.h = Math.max(40, next.h - 44); } });
+      if (one.kind === "el" && was) { if (!style({ ...east || west ? { width: `${next.w}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...north || south ? { height: `${next.h}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...loose && west ? { left: `${was.left + from.w - next.w}px` } : {}, ...loose && north ? { top: `${was.top + from.h - next.h}px` } : {} }, "改大小") && el && old !== undefined) el.style.cssText = old; return; }
+      commit("改大小", { index: draft => { const at = one.kind === "board" ? draft.boards[one.id] : draft.notes[one.id]; if (!at) return; at.x = Math.round(next.x); at.y = Math.round(next.y); at.w = next.w; if (kind !== "sticky" || north || south) at.h = next.h; if (kind === "link") at.h = Math.max(40, next.h - 44); } });
     },
-    stop: () => { if (el && old !== undefined) el.style.cssText = old; },
+    stop: () => { if (el && old !== undefined) el.style.cssText = old; else anew(one.id); },
   });
 }
 function turn(/** @type {PointerEvent} */ event) {
@@ -373,7 +378,7 @@ function turn(/** @type {PointerEvent} */ event) {
   if (one?.kind !== "note") return;
   const middle = toStage(one.area.x + one.area.w / 2, one.area.y + one.area.h / 2), at = stageBox(), box = /** @type {HTMLElement | null} */ (stage.querySelector(`.note[data-note="${CSS.escape(one.id)}"]`));
   let deg = Number(S.index.notes[one.id].rotate) || 0;
-  follow(event, { moved: (_dx, _dy, now) => { deg = Math.round(Math.atan2(now.clientY - at.top - middle.y, now.clientX - at.left - middle.x) * 180 / Math.PI + 90); if (now.shiftKey) deg = Math.round(deg / 15) * 15; if (box) box.style.transform = `rotate(${deg}deg)`; }, up: moved => { if (moved) commit("转一下", { index: draft => { const to = ((deg % 360) + 360) % 360; if (to) draft.notes[one.id].rotate = to; else delete draft.notes[one.id].rotate; } }); } });
+  follow(event, { moved: (_dx, _dy, now) => { deg = Math.round(Math.atan2(now.clientY - at.top - middle.y, now.clientX - at.left - middle.x) * 180 / Math.PI + 90); if (now.shiftKey) deg = Math.round(deg / 15) * 15; if (box) box.style.transform = `rotate(${deg}deg)`; }, stop: () => anew(one.id), up: moved => { if (moved) commit("转一下", { index: draft => { const to = ((deg % 360) + 360) % 360; if (!draft.notes[one.id]) return; if (to) draft.notes[one.id].rotate = to; else delete draft.notes[one.id].rotate; } }); } });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -427,7 +432,7 @@ function make(tool, shape, file, area, at, from, points) {
   }
   const line = shape === "line" || shape === "arrow", box = area ?? { x: at.x, y: at.y, w: shape === "table" ? 480 : shape === "section" ? 1200 : line ? 200 : 160, h: shape === "table" ? 160 : shape === "section" ? 800 : line ? 0 : 120 };
   if (shape === "table") {
-    const cell = "border: 1px solid #d6d9df; padding: 0.6em 0.8em; text-align: left", row = (/** @type {string} */ tag, /** @type {string[]} */ words) => `<tr>${words.map(word => `<${tag} style="${cell}${tag === "th" ? "; font-weight: 600; background: #f3f4f6" : ""}">${word}</${tag}>`).join("")}</tr>`;
+    const cell = "border: 1px solid #d6d9df; padding: 0.6em 0.8em; height: 1.5em; text-align: left", row = (/** @type {string} */ tag, /** @type {string[]} */ words) => `<tr>${words.map(word => `<${tag} style="${cell}${tag === "th" ? "; font-weight: 600; background: #f3f4f6" : ""}">${word}</${tag}>`).join("")}</tr>`;
     const table = `<table style="border-collapse: collapse; width: 100%; font-size: 15px; background: #ffffff; color: #1a1d24">\n<tbody>\n${row("th", ["一列", "二列", "三列"])}\n${row("td", ["", "", ""])}\n${row("td", ["", "", ""])}\n</tbody>\n</table>`;
     if (file && board) return void addToBoard(file, table.replace('style="', `style="position: absolute; left: ${Math.round(box.x - board.x)}px; top: ${Math.round(box.y - board.y)}px; `).replace("width: 100%", `width: ${Math.round(Math.max(200, box.w))}px`).replace("font-size: 15px", `font-size: ${sizeOn(file, 15)}px`));
     return void addBoard({ ...box, w: Math.max(320, box.w), h: Math.max(180, box.h) }, { title: "表格", html: blankBoard("表格", Math.round(Math.max(320, box.w)), Math.round(Math.max(180, box.h)), `\n${table}\n`) });

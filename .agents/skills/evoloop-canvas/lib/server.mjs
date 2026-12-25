@@ -105,7 +105,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       if (ask.method !== "POST") return send(405, "no", "text/plain");
       // A header no form and no other site can set without asking first, and the asking is never answered.
       if (ask.headers["x-canvas"] !== "1" || ask.headers.origin && ask.headers.origin !== from) return send(403, "only the canvas's own page writes", "text/plain");
-      const body = await take(ask, path === "/api/upload" ? LIMITS.asset : 24 * 1024 * 1024);
+      const body = await take(ask, path === "/api/upload" ? LIMITS.asset : 32 * 1024 * 1024);
       if (path === "/api/upload") return json({ path: await folder.addAsset(url.searchParams.get("name") ?? "", body) });
       const given = JSON.parse(body.toString("utf8") || "{}");
       if (path === "/api/picture") { const made = await studio.picture(given); return send(200, made.body, made.type, { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(made.name)}` }); }

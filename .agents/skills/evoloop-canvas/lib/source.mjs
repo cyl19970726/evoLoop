@@ -353,31 +353,39 @@ export function merge(base, mine, theirs) {
  * The same element after someone else changed the text round it. Ids are places, so one put in above moves them all: the opening tag is followed from
  * the old text to the new one. Null when it is gone. @param {string} was @param {string} now @param {string} id @returns {string | null}
  */
-export function refind(was, now, id) {
-  if (was === now) return id;
-  const old = parse(was), el = old.byId.get(id), doc = parse(now);
-  if (!el) return null;
-  const text = was.slice(el.start, el.end), alike = (/** @type {Doc} */ from) => [...from.byId.values()].filter(one => one.tag === el.tag && from.html.slice(one.start, one.end) === text), same = alike(doc);
-  if (same.length === 1 && alike(old).length === 1) return same[0].id;
-  const from = tokens(was), cuts = hunks(from, tokens(now)), size = (/** @type {number} */ a, /** @type {number} */ b) => from.slice(a, b).join("").length;
-  let at = 0, i = 0; while (i < from.length && at < el.start) at += from[i++].length;
-  let shift = 0, spot = -1;
-  for (const cut of cuts) {
-    if (cut.start > i) break;
-    if (cut.end > i) {
-      // The tag itself was written anew: it is the one that came for it, when that is the same kind of tag.
-      let place = size(0, cut.start) + shift, more = from.slice(cut.start, i).filter(one => tagOf(one) === el.tag).length;
-      for (const one of tokens(cut.text)) { if (tagOf(one) === el.tag && more-- === 0) { spot = place; break; } place += one.length; }
-      if (spot < 0) return null;
-      break;
+export const refind = (was, now, id) => finder(was, now)(id);
+/** The same for many elements of one text: what they share is worked out once. @param {string} was @param {string} now @returns {(id: string) => string | null} */
+export function finder(was, now) {
+  if (was === now) return id => id;
+  const old = parse(was), doc = parse(now), written = (/** @type {Doc} */ from) => { const all = /** @type {Map<string, El[]>} */ (new Map()); for (const el of from.byId.values()) { const said = from.html.slice(el.start, el.end), list = all.get(said); if (list) list.push(el); else all.set(said, [el]); } return all; };
+  const before = written(old), after = written(doc), opens = new Map([...doc.byId.values()].map(el => [el.start, el]));
+  const from = tokens(was), cuts = hunks(from, tokens(now)), ends = [0];
+  for (const token of from) ends.push(ends[ends.length - 1] + token.length);
+  return id => {
+    const el = old.byId.get(id);
+    if (!el) return null;
+    const text = was.slice(el.start, el.end), same = after.get(text) ?? [];
+    if (same.length === 1 && before.get(text)?.length === 1) return same[0].id;
+    // The token its opening tag is.
+    let i = 0, high = from.length; while (i < high) { const mid = i + high >> 1; if (ends[mid] < el.start) i = mid + 1; else high = mid; }
+    let shift = 0, spot = -1;
+    for (const cut of cuts) {
+      if (cut.start > i) break;
+      if (cut.end > i) {
+        // The tag itself was written anew: it is the one that came for it, when that is the same kind of tag.
+        let place = ends[cut.start] + shift, more = from.slice(cut.start, i).filter(one => tagOf(one) === el.tag).length;
+        for (const one of tokens(cut.text)) { if (tagOf(one) === el.tag && more-- === 0) { spot = place; break; } place += one.length; }
+        if (spot < 0) return null;
+        break;
+      }
+      shift += cut.text.length - (ends[cut.end] - ends[cut.start]);
     }
-    shift += cut.text.length - size(cut.start, cut.end);
-  }
-  const start = spot < 0 ? el.start + shift : spot, found = [...doc.byId.values()].find(one => one.start === start);
-  if (found?.tag !== el.tag) return null;
-  const said = now.slice(found.start, found.end);
-  // Its neighbour, moved up into the place it left, is not it.
-  return said !== text && [...old.byId.values()].some(one => one !== el && was.slice(one.start, one.end) === said) ? null : found.id;
+    const found = opens.get(spot < 0 ? el.start + shift : spot);
+    if (found?.tag !== el.tag) return null;
+    const said = now.slice(found.start, found.end);
+    // Its neighbour, moved up into the place it left, is not it.
+    return said !== text && before.get(said)?.some(one => one !== el) ? null : found.id;
+  };
 }
 const tagOf = (/** @type {string} */ token) => /^<([a-z][\w-]*)/i.exec(token)?.[1].toLowerCase() ?? "";
 /** @typedef {{ start: number, end: number, text: string }} Hunk */

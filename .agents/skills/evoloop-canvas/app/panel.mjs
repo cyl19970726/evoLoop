@@ -36,8 +36,8 @@ export const openTab = () => isOpen() ? tab : "";
 export function openPanel(/** @type {string} */ to = tab) { tab = to; panel.classList.add("open"); panel.parentElement?.classList.add("with-panel"); draw(); change(); }
 export function closePanel() { panel.classList.remove("open"); panel.parentElement?.classList.remove("with-panel"); change(); }
 export const togglePanel = (/** @type {string} */ to) => isOpen() && (tab === to || to === "look" && TABS.some(([id]) => id === tab)) ? closePanel() : openPanel(to);
-/** Code written and not put in yet: nobody else's change takes it away. @type {HTMLElement | null} */ let typed = null;
-const soon = later(() => { if (isOpen()) { if (tab === "code" && typed?.isConnected) return; if (inside.contains(document.activeElement) && /^(input|textarea|select)$/.test(document.activeElement?.localName ?? "") && !/^(checkbox|color)$/.test(/** @type {any} */ (document.activeElement).type)) { dirty = true; return; } draw(); } }, 40);
+/** Code written and not put in yet, as it stands in the panel: nobody else's change takes it away, and it is there again after a look at another tab. @type {any[] | null} */ let typed = null;
+const soon = later(() => { if (isOpen()) { if (tab === "code" && typed) return; if (inside.contains(document.activeElement) && /^(input|textarea|select)$/.test(document.activeElement?.localName ?? "") && !/^(checkbox|color)$/.test(/** @type {any} */ (document.activeElement).type)) { dirty = true; return; } draw(); } }, 40);
 
 function draw() {
   dirty = false;
@@ -106,7 +106,7 @@ function wallLook() {
 }
 const SIZES = /** @type {Array<[string, string]>} */ ([["1440x900", "电脑 1440 × 900"], ["1280x800", "电脑 1280 × 800"], ["1920x1080", "幻灯片 1920 × 1080"], ["768x1024", "平板 768 × 1024"], ["390x844", "手机 390 × 844"], ["794x1123", "A4 竖"], ["1123x794", "A4 横"], ["1080x1080", "方图 1080"], ["1080x1440", "竖图 1080 × 1440"]]);
 function boardLook(/** @type {string} */ file) {
-  const board = S.index.boards[file], put = (/** @type {Record<string, any>} */ given, merge = "") => commit("改这一块", { index: draft => { for (const [key, value] of Object.entries(given)) if (value === undefined || value === "" || value === false) delete draft.boards[file][key]; else draft.boards[file][key] = value; } }, merge ? { merge: `${merge}:${file}` } : {});
+  const board = S.index.boards[file], put = (/** @type {Record<string, any>} */ given, merge = "") => commit("改这一块", { index: draft => { const at = draft.boards[file]; if (at) for (const [key, value] of Object.entries(given)) if (value === undefined || value === "" || value === false) delete at[key]; else at[key] = value; } }, merge ? { merge: `${merge}:${file}` } : {});
   const whole = (/** @type {string} */ key, /** @type {number} */ least = -1e6) => (/** @type {string} */ value) => { const n = Math.round(parseFloat(value)); if (Number.isFinite(n)) put({ [key]: Math.min(8000, Math.max(least, n)) || 0 }, key); };
   const doc = docOf(file), ground = /** @type {HTMLElement | null} */ (doc?.body.querySelector(":scope [data-cv]")), high = doc?.body ? Math.max(doc.body.scrollHeight, ground?.scrollHeight ?? 0) : 0, guides = Array.isArray(board.guides) ? board.guides : [];
   const mark = ground ? markOf(ground) : "", tune = props(textOf(file)), named = Object.entries(tune).filter(([key]) => !key.startsWith("$"));
@@ -190,7 +190,7 @@ function elLook(/** @type {number} */ count) {
 }
 const sameShadow = (/** @type {string} */ a, /** @type {string} */ b) => { const el = document.createElement("i"); el.style.boxShadow = a; return el.style.boxShadow === b; };
 function noteLook(/** @type {string} */ id) {
-  const note = S.index.notes[id], kind = kindOf(note), put = (/** @type {Record<string, any>} */ given) => commit("改样子", { index: draft => { for (const [key, value] of Object.entries(given)) if (value === undefined || value === "" || value === false) delete draft.notes[id][key]; else draft.notes[id][key] = value; } }, { merge: `note:${id}:${Object.keys(given).join()}` }), n = (/** @type {string} */ key, least = -1e6) => (/** @type {string} */ value) => { const said = parseFloat(value); if (Number.isFinite(said)) put({ [key]: Math.max(least, Math.round(said)) }); };
+  const note = S.index.notes[id], kind = kindOf(note), put = (/** @type {Record<string, any>} */ given) => commit("改样子", { index: draft => { const at = draft.notes[id]; if (at) for (const [key, value] of Object.entries(given)) if (value === undefined || value === "" || value === false) delete at[key]; else at[key] = value; } }, { merge: `note:${id}:${Object.keys(given).join()}` }), n = (/** @type {string} */ key, least = -1e6) => (/** @type {string} */ value) => { const said = parseFloat(value); if (Number.isFinite(said)) put({ [key]: Math.max(least, Math.round(said)) }); };
   /** The first is what it is when nothing is said. */
   const dots = (/** @type {string} */ key, /** @type {number} */ shade, /** @type {[string, string] | null} */ plain = null) => h("div.dots", null, plain ? h("button", { type: "button", title: plain[0], "aria-label": plain[0], class: note[key] ? "" : "on", style: { background: plain[1] }, onclick: () => put({ [key]: undefined }) }) : null, Object.entries(INKS).map(([name, inks]) => h("button", { type: "button", title: COLORS[name], "aria-label": COLORS[name], class: note[key] === name ? "on" : "", style: { background: inks[shade] }, onclick: () => put({ [key]: note[key] === name ? undefined : name }) })));
   const text = kind === "title1" || kind === "sticky", line = ["line", "arrow", "pen", "rect", "oval"].includes(kind), area = areaOf(id);
@@ -235,21 +235,24 @@ function rowsOf(file, el, deep) {
 // The text itself
 
 function code() {
+  if (typed) return typed;
   const board = S.sel.board, mark = S.sel.els[0], file = board && mark ? owner(board, mark).file : [...S.sel.boards][0];
   if (!file) return [h("p.empty", null, "先点一样东西。")];
   const html = textOf(file), id = board && mark ? owner(board, mark).id : null, said = id ? outer(html, id) : html;
   const area = h("textarea", { spellcheck: false, value: said, "aria-label": "代码", style: { height: "calc(100vh - 170px)", width: "100%" } });
   const put = () => {
     if (area.value === said) return;
+    if (!S.files.has(file)) return void toast("这一块已经拿掉了", { label: "复制", run: () => void navigator.clipboard.writeText(area.value).catch(() => undefined) });
     // Put together with what was written into the file since this was opened.
     const mine = id ? replace(html, id, area.value) : area.value, made = merge(html, mine, textOf(file));
     typed = null;
     if (made === null) return toast("智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => commit("改代码", { files: { [file]: mine } }) });
     commit("改代码", { files: { [file]: made } });
   };
-  area.addEventListener("input", () => { typed = area.value === said ? null : area; });
+  area.addEventListener("input", () => { typed = area.value === said ? null : all; });
   area.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => { event.stopPropagation(); if (event.key === "Enter" && (event.metaKey || event.ctrlKey) || event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); put(); } else if (event.key === "Tab") { event.preventDefault(); area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end"); } });
-  return [h("p.what-is", null, id && board && elOf(board, mark) ? callIt(/** @type {Element} */ (elOf(board, mark))) : file), area, h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, h("button.tb.main", { type: "button", onclick: put }, "放进去"), h("button.tb.edge", { type: "button", onclick: () => { typed = null; drawPanel(); } }, "不要了"))];
+  const all = [h("p.what-is", null, id && board && elOf(board, mark) ? callIt(/** @type {Element} */ (elOf(board, mark))) : file), area, h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, h("button.tb.main", { type: "button", onclick: put }, "放进去"), h("button.tb.edge", { type: "button", onclick: () => { typed = null; drawPanel(); } }, "不要了"))];
+  return all;
 }
 const drawPanel = () => draw();
 export { elements, drawPanel };

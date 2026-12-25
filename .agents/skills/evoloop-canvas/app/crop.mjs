@@ -64,7 +64,7 @@ export async function crop(what) {
     if (!keep) return;
     const n = (/** @type {number} */ x) => `${Math.round(x * 10000) / 100}%`, uncut = cut.l < 0.001 && cut.t < 0.001 && cut.r > 0.999 && cut.b > 0.999, view = uncut ? null : `inset(${n(cut.t)} ${n(1 - cut.r)} ${n(1 - cut.b)} ${n(cut.l)})`;
     const next = { x: Math.round(at.x + cut.l * full.w), y: Math.round(at.y + cut.t * full.h), w: Math.round((cut.r - cut.l) * full.w), h: Math.round((cut.b - cut.t) * full.h) };
-    if (note && what.note) { const id = what.note; commit("裁图", { index: draft => { const one = draft.notes[id]; Object.assign(one, next); one.css = { ...one.css, objectViewBox: view ?? undefined }; if (!Object.values(one.css).some(value => value !== undefined)) delete one.css; } }); return; }
+    if (note && what.note) { const id = what.note; commit("裁图", { index: draft => { const one = draft.notes[id]; if (!one) return; Object.assign(one, next); one.css = { ...one.css, objectViewBox: view ?? undefined }; if (!Object.values(one.css).some(value => value !== undefined)) delete one.css; } }); return; }
     const free = /absolute|fixed/.test(look?.position ?? "");
     style({ "object-view-box": view, "object-fit": null, width: `${next.w}px`, height: `${next.h}px`, ...free ? { left: `${Math.round(parseFloat(look?.left ?? "0") + next.x - area.x)}px`, top: `${Math.round(parseFloat(look?.top ?? "0") + next.y - area.y)}px` } : {} }, "裁图");
   };

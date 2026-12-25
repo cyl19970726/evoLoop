@@ -73,7 +73,7 @@ export function rename(file) {
   if (!box || S.index.boards[file]?.locked) return;
   const what = /** @type {HTMLElement} */ (box.querySelector(".what")), field = h("input", { type: "text", value: S.index.boards[file].title ?? nameOf(S.index, file), "aria-label": "这一块叫什么" });
   let over_ = false;
-  const end = (/** @type {boolean} */ keep) => { if (over_) return; over_ = true; delete box.dataset.typing; const title = field.value.trim(); field.replaceWith(what); if (keep && title) commit("改名", { index: draft => { draft.boards[file].title = title; } }); soon(); };
+  const end = (/** @type {boolean} */ keep) => { if (over_) return; over_ = true; delete box.dataset.typing; const title = field.value.trim(); field.replaceWith(what); if (keep && title) commit("改名", { index: draft => { if (draft.boards[file]) draft.boards[file].title = title; } }); soon(); };
   field.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => { event.stopPropagation(); if (event.isComposing) return; if (event.key === "Enter") end(true); else if (event.key === "Escape") end(false); });
   field.addEventListener("blur", () => end(true));
   box.dataset.typing = "1"; what.replaceWith(field); field.focus(); field.select();

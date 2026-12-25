@@ -78,17 +78,18 @@ function itemOf(item) {
     h("span.menu-tick", null, item.on ? icon("check", 14) : item.icon ? icon(item.icon, 15) : null), h("span.menu-label", null, item.label), item.keys ? h("kbd", null, keysSaid(item.keys)) : null);
 }
 
-/** @type {HTMLElement | null} */
-let line = null;
-let lineTimer = 0;
-/** @param {string} text @param {{ label: string, run: () => void } | null} [act] @param {number} [ms] */
-export function toast(text, act = null, ms = act ? 9000 : 3600) {
-  line?.remove(); clearTimeout(lineTimer);
+const lines = h("div.toasts");
+/** One of a kind takes the place of the one before it; one that offers something is not pushed away by the next word. @param {string} text @param {{ label: string, run: () => void } | null} [act] @param {number} [ms] @param {string} [kind] */
+export function toast(text, act = null, ms = act ? 9000 : 3600, kind = act ? act.label : "said") {
+  clearToast(kind);
   const made = h("div.toast", { role: "status" }, h("span", null, text), act ? h("button", { type: "button", onclick: () => { made.remove(); act.run(); } }, act.label) : null);
-  line = made; document.body.append(made);
-  lineTimer = window.setTimeout(() => made.remove(), ms);
+  made.dataset.kind = kind;
+  if (!lines.isConnected) document.body.append(lines);
+  lines.append(made); while (lines.children.length > 3) lines.firstElementChild?.remove();
+  setTimeout(() => made.remove(), ms);
+  return made;
 }
-export const clearToast = () => line?.remove();
+export const clearToast = (/** @type {string} */ kind) => { for (const one of [...lines.children]) if (/** @type {HTMLElement} */ (one).dataset.kind === kind) one.remove(); };
 /** A choice that cannot be taken back, or a page over the page. @param {string} title @param {any[]} inside @param {{ wide?: boolean, onclose?: () => void }} [how] */
 export function dialog(title, inside, how = {}) {
   const close = () => { back.remove(); removeEventListener("keydown", keys, true); how.onclose?.(); };

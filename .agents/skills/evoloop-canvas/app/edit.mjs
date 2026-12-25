@@ -2,7 +2,7 @@
 // in that text (lib/source.mjs).
 import { GAP, blankBoard, boardsOn, freeSpot, pageOf, tidy as tidied } from "/lib/format.mjs";
 import { attr, elements, hasHole, insert, move, outer, parse, remove, setAttr, setInner, setStyle, unwrap, wrap } from "/lib/source.mjs";
-import { S, commit, pageId, select, shownBoards, shownNotes } from "./store.mjs";
+import { S, commit, lastDone, pageId, select, shownBoards, shownNotes, takeBack } from "./store.mjs";
 import { elOf, elsOf, isGround, markOf, owner } from "./frames.mjs";
 import { chosen } from "./overlay.mjs";
 import { areaOf, newId } from "./notes.mjs";
@@ -26,13 +26,21 @@ export function spotOf(el) {
 /** @param {Element} el */
 function holderOf(el) { let up = el.parentElement; while (up && getComputedStyle(up).position === "static" && up.parentElement) up = up.parentElement; return up; }
 
-/** Shown at once and written behind it. @param {Record<string, string | null>} change @param {string} [label] */
+/** One of these is worked out by the board's own data: written over it would be the same for every row, and the data would no longer say it. @param {string} board @param {string} mark @param {string[]} props */
+export function workedOut(board, mark, props) {
+  const { file, id } = owner(board, mark), said = parse(text(file)).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? "";
+  return /^\s*\{\{/.test(said) || [...said.matchAll(/([\w-]+)\s*:([^;{]*(?:\{\{[^}]*\}\}[^;{]*)*)/g)].some(one => one[2].includes("{{") && props.includes(one[1]));
+}
+export const askInstead = () => toast("这里是照数据算出来的，点着它说一句让智能体改");
+/** Shown at once and written behind it. False when it was not done. @param {Record<string, string | null>} change @param {string} [label] */
 export function style(change, label = "改样子") {
   const board = S.sel.board;
-  if (!board || !S.sel.els.length) return;
+  if (!board || !S.sel.els.length) return false;
+  if (S.sel.els.some(mark => workedOut(board, mark, Object.keys(change)))) { askInstead(); return false; }
   const runs = S.sel.els.some(mark => elsOf(board, mark).length > 1 || mark.includes("#"));
   for (const mark of S.sel.els) for (const el of elsOf(board, mark)) for (const [prop, value] of Object.entries(change)) if (value === null || value === "") el.style.removeProperty(prop); else el.style.setProperty(prop, value);
   commit(label, { files: each(board, S.sel.els, (html, id) => setStyle(html, id, change)) }, { merge: `style:${S.sel.els.join()}:${Object.keys(change).join()}`, drawn: !runs || !needsAnew(board) });
+  return true;
 }
 const needsAnew = (/** @type {string} */ board) => /\{\{|<sc-|<dc-import/.test(text(board));
 /** @param {string} name @param {string | null} value */
@@ -52,14 +60,15 @@ export function removeChosen() {
   if (!files.length && !notes.size) return;
   commit(files.length ? `删掉 ${files.length} 块` : "删掉", { files: Object.fromEntries(files.map(file => [file, null])), index: draft => { for (const file of files) { delete draft.boards[file]; if (draft.launch?.file === file) delete draft.launch; } draft.order = draft.order.filter(path => draft.boards[path]); for (const id of notes) delete draft.notes[id]; } });
   select();
-  if (files.length) toast(files.length === 1 ? "删掉了一块" : `删掉了 ${files.length} 块`, { label: "放回来", run: () => void import("./store.mjs").then(store => store.undo()) });
+  const one = lastDone();
+  if (files.length) toast(files.length === 1 ? "删掉了一块" : `删掉了 ${files.length} 块`, { label: "放回来", run: () => takeBack(one) }, 9000, "undo");
 }
 /** What lies in a section and goes with it: half its width and half its height are in. @param {string} id */
 export function within(id) {
   const area = areaOf(id), out = /** @type {Array<{ kind: "board" | "note", id: string }>} */ ([]);
   const half = (/** @type {{ x: number, y: number, w: number, h: number }} */ box) => Math.min(box.x + box.w, area.x + area.w) - Math.max(box.x, area.x) >= box.w / 2 && Math.min(box.y + box.h, area.y + area.h) - Math.max(box.y, area.y) >= box.h / 2 && !(box.w >= area.w && box.h >= area.h);
   for (const file of shownBoards()) if (!S.index.boards[file].locked && half(S.index.boards[file])) out.push({ kind: "board", id: file });
-  for (const note of shownNotes()) if (note !== id && !S.index.notes[note].locked && half(areaOf(note))) out.push({ kind: "note", id: note });
+  for (const note of shownNotes()) if (note !== id && !S.index.notes[note].locked && half(areaOf(note, false))) out.push({ kind: "note", id: note });
   return out;
 }
 
@@ -138,15 +147,26 @@ export function place(html, id) { const el = parse(html).byId.get(id); if (!el?.
 
 /** Placed by a number of its own, not by what stands before it. @param {Element} el */
 export const free = el => { const look = getComputedStyle(el); return /absolute|fixed/.test(look.position) || look.position === "relative" && !!(/** @type {HTMLElement} */ (el).style.left || /** @type {HTMLElement} */ (el).style.top); };
-/** Each chosen element by the same distance from where it stands itself. @param {number} dx @param {number} dy */
-export function shiftEls(dx, dy, label = "挪位置", joined = false) {
+export const PLACE = ["left", "top", "right", "bottom", "inset"];
+/** Where each chosen element comes to stand when it goes by this much; null for one that does not go. @param {number} dx @param {number} dy @returns {Array<Record<string, string | null> | null>} */
+export function reach(dx, dy) {
+  const { board, els } = S.sel;
+  return els.map(mark => {
+    const el = board ? elOf(board, mark) : null;
+    if (!board || !el || !free(el) || el.closest("[data-locked]")) return null;
+    if (workedOut(board, mark, PLACE)) { askInstead(); return null; }
+    const look = getComputedStyle(el);
+    return { ...dx ? { left: `${Math.round((parseFloat(look.left) || 0) + dx)}px`, right: null } : {}, ...dy ? { top: `${Math.round((parseFloat(look.top) || 0) + dy)}px`, bottom: null } : {} };
+  });
+}
+/** Each chosen element by the same distance from where it stands itself; `goes`: worked out before, for copies that are not drawn yet. @param {number} dx @param {number} dy */
+export function shiftEls(dx, dy, label = "挪位置", joined = false, goes = reach(dx, dy)) {
   const { board, els } = S.sel;
   if (!board) return;
   const to = /** @type {Map<string, Record<string, string | null>>} */ (new Map());
-  for (const mark of els) {
-    const el = elOf(board, mark);
-    if (!el || !free(el) || el.closest("[data-locked]")) continue;
-    const look = getComputedStyle(el), go = { ...dx ? { left: `${Math.round((parseFloat(look.left) || 0) + dx)}px`, right: null } : {}, ...dy ? { top: `${Math.round((parseFloat(look.top) || 0) + dy)}px`, bottom: null } : {} };
+  for (const [i, mark] of els.entries()) {
+    const go = goes[i];
+    if (!go) continue;
     to.set(mark, go);
     for (const one of elsOf(board, mark)) for (const [prop, value] of Object.entries(go)) if (value) one.style.setProperty(prop, value); else one.style.removeProperty(prop);
   }
@@ -173,8 +193,10 @@ export function chosenLoose() {
   for (const id of [...notes]) if (S.index.notes[id]?.kind === "section") for (const inside of within(id)) (inside.kind === "board" ? boards : notes).add(inside.id);
   return { boards: [...boards], notes: [...notes] };
 }
+/** Those of them that are still there: an agent may have taken one away during the pull. @param {any} draft @param {{ boards: Iterable<string>, notes: Iterable<string> }} what @returns {any[]} */
+export const standing = (draft, what) => [...[...what.boards].map(file => draft.boards[file]), ...[...what.notes].map(id => draft.notes[id])].filter(Boolean);
 /** @param {{ boards: string[], notes: string[] }} what */
-export const shift = (what, /** @type {number} */ dx, /** @type {number} */ dy, merge = "") => commit("挪位置", { index: draft => { for (const file of what.boards) { draft.boards[file].x = Math.round(draft.boards[file].x + dx); draft.boards[file].y = Math.round(draft.boards[file].y + dy); } for (const id of what.notes) { draft.notes[id].x = Math.round(draft.notes[id].x + dx); draft.notes[id].y = Math.round(draft.notes[id].y + dy); } } }, merge ? { merge: `${merge}:${what.boards.join()}:${what.notes.join()}` } : {});
+export const shift = (what, /** @type {number} */ dx, /** @type {number} */ dy, merge = "") => commit("挪位置", { index: draft => { for (const at of standing(draft, what)) { at.x = Math.round(at.x + dx); at.y = Math.round(at.y + dy); } } }, merge ? { merge: `${merge}:${what.boards.join()}:${what.notes.join()}` } : {});
 
 /** One place on or back among its siblings; boards and notes to the front or back. @param {1 | -1} by */
 export function step(by, all = false) {
@@ -239,7 +261,7 @@ export function ungroup() {
 export function lock(/** @type {boolean} */ to) {
   const { board, els } = S.sel;
   if (board && els.length) return void commit(to ? "锁住" : "解开", { files: each(board, els, (html, id) => setAttr(html, id, "data-locked", to ? "" : null)) });
-  commit(to ? "锁住" : "解开", { index: draft => { for (const file of S.sel.boards) if (to) draft.boards[file].locked = true; else delete draft.boards[file].locked; for (const id of S.sel.notes) if (to) draft.notes[id].locked = true; else delete draft.notes[id].locked; } });
+  commit(to ? "锁住" : "解开", { index: draft => { for (const at of standing(draft, S.sel)) if (to) at.locked = true; else delete at.locked; } });
 }
 /** @param {"x" | "y"} axis */
 export function flip(axis) {
@@ -249,14 +271,14 @@ export function flip(axis) {
 }
 /** @param {"left" | "center" | "right" | "top" | "middle" | "bottom" | "across" | "down"} how */
 export function align(how) {
-  const { board, els } = S.sel, all = chosen().filter(one => !one.locked);
+  const { board, els } = S.sel, all = chosen().filter(one => !one.locked).map(one => one.kind === "note" ? { ...one, area: areaOf(one.id, false) } : one);
   if (all.length < 2) {
     // One free thing lines up with its board.
     if (all.length !== 1 || all[0].kind !== "el" || !board) return;
     const el = elOf(board, els[0]), holder = /** @type {HTMLElement | null} */ (el && holderOf(el));
     if (!el || !holder || getComputedStyle(el).position !== "absolute") return;
     const own = spotOf(el);
-    return style(how === "left" ? { left: "0px", right: null } : how === "center" ? { left: `${Math.round((holder.clientWidth - own.w) / 2)}px`, right: null } : how === "right" ? { left: `${holder.clientWidth - own.w}px`, right: null } : how === "top" ? { top: "0px", bottom: null } : how === "middle" ? { top: `${Math.round((holder.clientHeight - own.h) / 2)}px`, bottom: null } : { top: `${holder.clientHeight - own.h}px`, bottom: null }, "对齐");
+    return void style(how === "left" ? { left: "0px", right: null } : how === "center" ? { left: `${Math.round((holder.clientWidth - own.w) / 2)}px`, right: null } : how === "right" ? { left: `${holder.clientWidth - own.w}px`, right: null } : how === "top" ? { top: "0px", bottom: null } : how === "middle" ? { top: `${Math.round((holder.clientHeight - own.h) / 2)}px`, bottom: null } : { top: `${holder.clientHeight - own.h}px`, bottom: null }, "对齐");
   }
   const x = Math.min(...all.map(one => one.area.x)), y = Math.min(...all.map(one => one.area.y)), right = Math.max(...all.map(one => one.area.x + one.area.w)), bottom = Math.max(...all.map(one => one.area.y + one.area.h));
   const by = /** @type {Map<string, { dx: number, dy: number }>} */ (new Map());
@@ -304,7 +326,8 @@ export function removePage(/** @type {string} */ id) {
     for (const [key, note] of Object.entries(draft.notes)) if (note.page === id) delete draft.notes[key];
     draft.pages = draft.pages.filter(page => page.id !== id);
   } });
-  toast(`删掉了“${name}”和上面的 ${files.length} 块`, { label: "放回来", run: () => void import("./store.mjs").then(store => store.undo()) });
+  const one = lastDone();
+  toast(`删掉了“${name}”和上面的 ${files.length} 块`, { label: "放回来", run: () => takeBack(one) }, 9000, "undo");
 }
 /** @param {string} id */
 export function duplicatePage(id) {
@@ -319,7 +342,7 @@ export function duplicatePage(id) {
   } });
   return next;
 }
-export function toPage(/** @type {string} */ id) { const what = chosenLoose(); commit("挪到别的页", { index: draft => { for (const file of what.boards) draft.boards[file].page = id; for (const note of what.notes) draft.notes[note].page = id; } }); select(); }
+export function toPage(/** @type {string} */ id) { const what = chosenLoose(); commit("挪到别的页", { index: draft => { for (const at of standing(draft, what)) at.page = id; } }); select(); }
 
 /** Whether the words of this element are its own, to be typed over. @param {string} board @param {string} mark */
 export function ownWords(board, mark) { const { file, id } = owner(board, mark), html = text(file), el = parse(html).byId.get(id); return !!el && !el.raw && !hasHole(html.slice(el.openEnd, el.closeStart)) && !/<(sc-|dc-import)/.test(html.slice(el.openEnd, el.closeStart)); }
