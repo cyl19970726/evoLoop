@@ -290,6 +290,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal((await sent("own.branches")).at(-1).q, "fix");
     await page.getByRole("button", { name: "模型：示例模型" }).click();
     await page.getByRole("menuitem", { name: "另一个模型" }).click();
+    // The menu gives focus back to its button on a timer of its own: a key pressed before that has happened can land on the button.
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "模型：另一个模型");
     await box.press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     await page.getByText("金额换行了，修一下").waitFor({ timeout: 5_000 });
