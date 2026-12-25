@@ -102,3 +102,21 @@ test("while a provider is paused, a Delivery in a Flow is still work waiting whe
   const stall = (await p.pool.query("SELECT details FROM ops_alert WHERE project_id=$1 AND kind='stall'", [p.projectId])).rows;
   assert.deepEqual(stall.map(row => row.details.pending), [{ ready: 0, queued: 0, awaitingAcceptance: 1 }]);
 });
+
+test("a Flow's Delivery counts as waiting for acceptance on the Sessions page until any step sent it back or all of them passed, whichever answers first", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+      { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+  });
+  const says = async (taskId: string) => [await p.uow.read(p.projectId, async reader => (await reader.sessionObservation!("").directory({ limit: 1, membership: "all" })).attention.pendingAcceptance),
+    (await readLeaderWorkTask(p.pool, p.projectId, taskId))!.phase];
+  const back = [{ number: 1, result: "failed" as const, reason: "Breaks the boundary" }];
+  // The declared consumer is only the first of the steps: the other one's return is a return all the same, and its silence is still to be waited for.
+  const returned = await p.createTask(), first = await p.firstDelivery(returned, "impl"); await p.tickChecks(); assert.deepEqual(await says(returned), [1, "awaiting_acceptance"]);
+  await p.observe("architecture", returned, first.deliveryId, "notUsed", back); assert.deepEqual(await says(returned), [0, "rework"], "sent back while the first step had yet to answer");
+  const again = await p.reworkDelivery(returned, "impl"); assert.deepEqual(await says(returned), [1, "awaiting_acceptance"], "delivered again");
+  await p.withdrawStale("check"); await p.withdrawStale("architecture"); await p.tickChecks();
+  await p.observe("check", returned, again.deliveryId, "used"); assert.deepEqual(await says(returned), [1, "awaiting_acceptance"], "one step passed it, the other has yet to answer");
+  await p.observe("architecture", returned, again.deliveryId, "used"); assert.deepEqual(await says(returned), [0, "awaiting_close"]);
+});
