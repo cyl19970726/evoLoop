@@ -15,11 +15,16 @@ const answered = (candidate: GroupAnswerCandidate, text: string) => one(candidat
 const YES = ["可以", "可以的", "同意", "确认", "好", "好的", "行", "没问题", "就这样", "照办"];
 const NO = ["不行", "不可以", "不同意", "不用", "不要", "先别", "算了"];
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const SEP = "[\\s，,。.！!～~]";
+// The judge's own character sets, written out: ASCII space, tab, newline, return and the ideographic space are whitespace; nothing else
+// invisible is (NBSP, U+FEFF, U+2028, zero-width characters are noise).
+const WS = "[ \\t\\n\\r\\u3000]";
+const SEP = "[ \\t\\n\\r\\u3000，,。.！!～~]";
+/** Rule 4 at the end: whitespace, at most one closing mark, whitespace. */
+const END = `${WS}*(?:[。.！!～~]${WS}*)?$`;
 /** Rule 1: at most one short id, at the start or the end. Rule 4: only these separators between pieces and at the end. */
 function judge(text: string, body: string, id: string): boolean {
   const ID = `(?:${escape(id)})`;
-  return [`^${body}${SEP}*$`, `^${ID}${SEP}+${body}${SEP}*$`, `^${body}${SEP}+${ID}${SEP}*$`].some(shape => new RegExp(shape, "u").test(text));
+  return [`^${body}${END}`, `^${ID}${SEP}+${body}${END}`, `^${body}${SEP}+${ID}${END}`].some(shape => new RegExp(shape, "u").test(text));
 }
 /** Rule 2: a request without options takes one yes word, two yes words, or one no word. */
 const NO_OPTIONS_BODY = `(?:${YES.map(escape).join("|")})(?:${SEP}+(?:${YES.map(escape).join("|")}))?|(?:${NO.map(escape).join("|")})`;
@@ -27,8 +32,10 @@ const judgeFree = (text: string) => judge(text, `(?:${NO_OPTIONS_BODY})`, "0c0ff
 /** Rule 3: a request with options takes its option letter or an option's text exactly. */
 const judgeOptions = (text: string) => judge(text, `(?:[ABab]|${release.options.map(escape).join("|")})`, "a1b2c3d4");
 
-const NOISE = ["不", "不同意", "别", "Leader：", "不行：", "[OK]", "[不同意]", "「", "」", "“", "”", "（", "）", "(", ")", "😂", "👍", "但是…", "？", "?", "3", "12", "\n另一句"];
-const ALLOWED = ["。", "，", " ", "！", "～", ".", "!", "~", ","];
+const NOISE = ["不", "不同意", "别", "Leader：", "不行：", "[OK]", "[不同意]", "「", "」", "“", "”", "（", "）", "(", ")", "😂", "👍", "但是…", "？", "?", "3", "12", "\n另一句",
+  "\u200B", "\u0338", "Ａ", "\uFEFF", "\u00A0", "\u2028", "...", "。。", "～～", "……"];
+/** What may follow a piece at the end: whitespace and at most one closing mark. */
+const ALLOWED = ["。", " ", "！", "～", ".", "!", "~", "\u3000", "\n", "。 ", " 。"];
 const combos = (word: string) => NOISE.flatMap(noise => [noise + word, word + noise, noise + word + noise]);
 
 test("the implementation and the reference judge agree on every word with every noise fragment; noise is never an answer", () => {
@@ -62,7 +69,8 @@ test("every sentence misjudged in the five review rounds is no answer", () => {
     "没有没有，不用", "要不要都行", "同意 不 用改", "没什么", "稍等", "我看看", "可以不", "是吧", "A还是B", "怎么都行", "可以，但是……", "好的吧？", "好的，不用",
     "那就A吧", "那就这样吧", "不需要人工跟进", "不需要了。", "不用了", "行吧", "就这样吧", "算了吧", "好好好", "不用不用", "好的[OK]", "可以[OK]", "确认👍", "Leader：可以",
     "不同意：可以", "不行：可以", "不用：可以", "不：可以", "先别付款：可以", "要先问财务：可以", "等我确认：好", "可以吗：可以", "可以：不行", "可以[不同意]",
-    "好的[不要]", "可以[别付钱]", "可以[先问财务]", "「可以」", "“可以”", "选 B。", "Ａ", " 可以"])
+    "好的[不要]", "可以[别付钱]", "可以[先问财务]", "「可以」", "“可以”", "选 B。", "Ａ", " 可以", "可以...", "可以。。。。。。", "好～～～", "可以……", "可以，", "。 0c0ffee1",
+    "\uFEFF可以", "可以\u00A0", "可\u200B以", "可以\u2028"])
     assert.notEqual(one(free, said).kind, "answer", said);
   // With options, only the letter or an option's exact text: no yes or no is mapped onto options that happen to read like yes and no.
   const yesNo: GroupAnswerCandidate = { ...free, options: ["同意", "不同意"] };
@@ -159,4 +167,22 @@ test("an amount of money is a currency next to a number; order numbers, cursors,
     "200 pesos", "P500", "USDT 100", "100USDT", "500円", "金额：300", "服务费: 50", "US$5"]) assert.equal(mentionsMoney(money), true, money);
   for (const plain of ["群 101–118 的邀请受阻", "原单 0a1b2c3d", "共 3 个号", "11-30 当天", "游标 7001", "#5501 报告", "第 9 版", "USD1234X", "CNY2024A", "元旦", "3 元素",
     "一个元组", "P1 优先级", "P2"]) assert.equal(mentionsMoney(plain), false, plain);
+});
+
+test("an option whose text is a single letter is taken only as text, never by position", () => {
+  const swapped: GroupAnswerCandidate = { ...free, options: ["B", "A"] };
+  assert.deepEqual(one(swapped, "A"), { kind: "answer", requestId: swapped.id, answer: "A", resolves: null });
+  assert.deepEqual(one(swapped, "B"), { kind: "answer", requestId: swapped.id, answer: "B", resolves: null });
+  const mixed: GroupAnswerCandidate = { ...free, options: ["拒绝", "Y"] };
+  assert.equal(code(one(mixed, "A")), "ANSWER_NOT_AN_OPTION", "A is not 拒绝 here");
+  assert.deepEqual(one(mixed, "Y"), { kind: "answer", requestId: mixed.id, answer: "Y", resolves: null });
+  assert.deepEqual(one(mixed, "拒绝"), { kind: "answer", requestId: mixed.id, answer: "拒绝", resolves: null });
+});
+
+test("a message far longer than any answer is no answer, before any parsing", () => {
+  const long = "可以".repeat(10_000);
+  assert.equal(long.length, 20_000);
+  assert.equal(code(one(free, long)), "NOT_AN_ANSWER");
+  assert.equal(code(one(release, "可以" + " ".repeat(20_000))), "NOT_AN_ANSWER");
+  assert.equal(code(one(free, "0c0ffee1-0000-4000-8000-000000000003 可以，好的。")), "answer", "a whole id and two yes words still fit");
 });

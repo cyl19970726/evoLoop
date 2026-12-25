@@ -6,7 +6,8 @@
 //   1. at most one short id, at the start or at the end;
 //   2. for a request without options, one word from a fixed list: a yes word, two yes words, or one no word;
 //   3. for a request with options, its option letter or the option's text exactly;
-//   4. between pieces and at the end, only whitespace and ， , 。 . ！ ! ～ ~.
+//   4. between pieces, only whitespace (space, tab, newline, return, the ideographic space) and ， , 。 . ！ ! ～ ~; at the end, whitespace
+//      and at most one of 。 . ！ ! ～ ~ (“可以……”“可以。。。”“好～～～” trail off and are not answers). Nothing before the first piece.
 // A message that fits several requests gets one 是指哪一条 question, never a pick.
 
 /** An open request of the speaker, created before the message was written. */
@@ -27,15 +28,23 @@ export type GroupAnswerMatch =
 /** The words a request without options takes, exactly as written. */
 export const YES_WORDS = ["可以", "可以的", "同意", "确认", "好", "好的", "行", "没问题", "就这样", "照办"] as const;
 export const NO_WORDS = ["不行", "不可以", "不同意", "不用", "不要", "先别", "算了"] as const;
-/** The only characters allowed between pieces and at the end. */
-const SEPARATOR = "[\\s，,。.！!～~]";
+/** The whitespace allowed: space, tab, newline, return, the ideographic space. Any other invisible character (NBSP, U+FEFF, U+2028) is noise. */
+const SPACE = "[ \\t\\n\\r\\u3000]";
+/** The only characters allowed between pieces. */
+const SEPARATOR = "[ \\t\\n\\r\\u3000，,。.！!～~]";
+/** The end of a message: whitespace, at most one closing mark, whitespace. */
+const END = `${SPACE}*(?:[。.！!～~]${SPACE}*)?$`;
 /** A short id: 8 to 32 hex digits, or a whole id with its dashes. */
 const SHORT_ID = "[0-9A-Fa-f](?:-?[0-9A-Fa-f]){7,31}";
 /** The whole message: an optional short id at the start, the answer, an optional short id at the end, separators between and after. */
-const SHAPE = new RegExp(`^(?:(${SHORT_ID})${SEPARATOR}+)?(.*?)(?:${SEPARATOR}+(${SHORT_ID}))?${SEPARATOR}*$`, "su");
-const ONLY_ID = new RegExp(`^(${SHORT_ID})${SEPARATOR}*$`, "u");
+const SHAPE = new RegExp(`^(?:(${SHORT_ID})${SEPARATOR}+)?(.*?)(?:${SEPARATOR}+(${SHORT_ID}))?${END}`, "su");
+const ONLY_ID = new RegExp(`^(${SHORT_ID})${END}`, "u");
 const TWO_YES = new RegExp(`^(${YES_WORDS.join("|")})${SEPARATOR}+(${YES_WORDS.join("|")})$`, "u");
 const LETTER = /^[A-Za-z]$/u;
+/** Two yes words and a separator: the longest answer a request without options takes. */
+const LONGEST_WORDS = 2 * Math.max(...YES_WORDS.map(word => word.length)) + 2;
+/** A message to a request without options is never longer than this. */
+const MAX_FREE_MESSAGE = 200;
 
 const compact = (id: string): string => id.toLowerCase().replace(/-/g, "");
 
@@ -46,7 +55,8 @@ export function messagePieces(text: string): { id: string | null; body: string }
   const shape = SHAPE.exec(text);
   if (!shape) return null;
   const [, first, body, last] = shape;
-  if (first && last) return null;
+  // Two short ids; or nothing but separators before a short id at the end (“。 0c0ffee1”): no piece may follow a separator at the start.
+  if ((first && last) || (!body && last)) return null;
   return { id: first ? compact(first) : last ? compact(last) : null, body: body! };
 }
 
@@ -131,7 +141,8 @@ const NOT_CLEAR = "没有选项的请求只收整句就是“可以”“同意�
 function settle(target: GroupAnswerCandidate, body: string): GroupAnswerMatch | { answer: string } {
   if (!body) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
   if (target.options.length) {
-    if (LETTER.test(body)) {
+    // An option whose text is itself one letter: letters are taken only as option text, never by position (options B, A: “A” is A).
+    if (LETTER.test(body) && !target.options.some(option => LETTER.test(option))) {
       const option = target.options[body.toUpperCase().charCodeAt(0) - 65];
       if (option !== undefined) return { answer: option };
     } else if (target.options.includes(body)) return { answer: body };
@@ -161,6 +172,10 @@ export function matchGroupAnswer(input: { text: string; candidates: readonly Gro
 function matchPieces(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null;
   shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
   const { candidates, pending } = input;
+  // Longer than any answer could be (the longest option, or two yes words, with a whole id and a little room): no answer, before any parsing.
+  const longest = Math.max(0, ...candidates.flatMap(candidate => candidate.options.map(option => option.length)));
+  if (input.text.length > Math.min(candidates.some(candidate => candidate.options.length) ? Infinity : MAX_FREE_MESSAGE, Math.max(longest, LONGEST_WORDS) + 36 + 12))
+    return { kind: "refuse", code: "NOT_AN_ANSWER", message: NOT_CLEAR };
   const ref = input.requestRef === undefined || input.requestRef === null ? null : compact(input.requestRef.trim());
   if (ref !== null && !/^[0-9a-f]{8,32}$/u.test(ref)) return { kind: "refuse", code: "INVALID_REQUEST_REF", message: "--request 要写短号（8 位以上十六进制）或完整的请求编号。" };
   const pieces = messagePieces(input.text);
