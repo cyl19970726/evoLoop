@@ -23,16 +23,18 @@ export function git(args: string[], options: GitOptions): Promise<GitAnswer> {
   const { answers = [0], timeoutMs = 60_000, maxBytes = 64 * 1024 * 1024 } = options;
   return new Promise((resolve, reject) => {
     const child = spawn("git", [...fixed, ...args], { cwd: options.cwd, env: { ...plain(), ...options.env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
-    const out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null;
+    // The command itself, after what is only set for it.
+    let first = 0; while (args[first] === "-c") first += 2;
+    const name = args[first] ?? args[0]!, out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null;
     const stop = (why: string) => { stopped ??= why; try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } };
     const timer = setTimeout(() => stop(`no answer within ${timeoutMs} ms`), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) stop("answer too large"); else out.push(chunk); });
     child.stderr.on("data", (chunk: Buffer) => { if (words.length < 2000) words += chunk.toString("utf8"); });
     child.stdin.on("error", () => undefined);
-    child.on("error", error => { clearTimeout(timer); reject(new GitError(args[0]!, null, error.message)); });
-    child.on("close", code => {
+    child.on("error", error => { clearTimeout(timer); reject(new GitError(name, null, error.message)); });
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
-      if (stopped || code === null || !answers.includes(code)) { reject(new GitError(args[0]!, code, stopped ?? words.trim().slice(0, 500))); return; }
+      if (stopped || code === null || !answers.includes(code)) { reject(new GitError(name, code, stopped ?? [signal && `ended by ${signal}`, words.trim().slice(0, 500)].filter(Boolean).join(": "))); return; }
       const all = Buffer.concat(out);
       resolve({ code, out: all, get text() { return all.toString("utf8"); } });
     });
