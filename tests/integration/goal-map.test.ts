@@ -403,6 +403,9 @@ test("Tasks written before the rule that nobody could sign for wait for their ow
     assert.match(listed.nextAction, /task\.reopen[\s\S]*"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"/);
     assert.deepEqual([listed.responsible.kind, listed.responsible.id], ["role", roleId]);
   }
+  // Where the identity file does not hold the person (a Hub account), they are known for one as they read it themselves, by nobody else.
+  const elsewhere = createLeaderWorkIndexReader(pool, async () => () => false), kind = async (principal: Principal) => (await elsewhere.task(principal, projectId, old[0]!) as LeaderWorkTask).responsible.kind;
+  assert.deepEqual([await kind(person), await kind(lead)], ["role", "consumer"]);
   await sameAsTheOtherLists();
   // Following it to the letter puts the Task back in front of the person, once it is delivered again.
   for (const taskId of old) {
