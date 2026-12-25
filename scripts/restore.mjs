@@ -1,8 +1,7 @@
 import { lstat, mkdtemp, readFile, rename, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import pg from "pg";
-import { copyTree, externalPath, listFiles, overlaps, pgEnvironment, runPg, safeErrorMessage, sha256File } from "./backup.mjs";
+import { copied, copyTree, externalPath, listFiles, overlaps, pgEnvironment, runPg, safeErrorMessage, sha256File } from "./backup.mjs";
 
 const leaseKey = 731209842;
 const absent = async path => { try { await lstat(path); return false; } catch (error) { if (error.code === "ENOENT") return true; throw error; } };
@@ -34,7 +33,7 @@ export async function verifyArchive(source) {
   return { root, manifest };
 }
 
-export async function restore({ databaseUrl, from, blobRoot, wikiSnapshotOut = null }) {
+export async function restore({ databaseUrl, from, blobRoot, wikiSnapshotOut = null, copying = {} }) {
   if (!databaseUrl) throw new Error("EVOLOOP_DATABASE_URL is required");
   const { root, manifest } = await verifyArchive(from); // no target mutation before full verification
   const blobs = await externalPath(blobRoot);
@@ -63,10 +62,10 @@ export async function restore({ databaseUrl, from, blobRoot, wikiSnapshotOut = n
       WHERE nspname NOT IN ('public','pg_catalog','information_schema') AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp%'`);
     if (relations.rows[0]?.n !== 0 || schemas.rows[0]?.n !== 0) throw new Error("Target database is not empty");
     blobStage = await mkdtemp(`${blobs}.partial-`);
-    await copyTree(join(root, "blobs"), join(blobStage, "payload"), "blobs", []);
+    const copies = { blobs: await copyTree(join(root, "blobs"), join(blobStage, "payload"), "blobs", [], copying) };
     if (wiki) {
       wikiStage = await mkdtemp(`${wiki}.partial-`);
-      await copyTree(join(root, "wiki"), join(wikiStage, "payload"), "wiki", []);
+      copies.wiki = await copyTree(join(root, "wiki"), join(wikiStage, "payload"), "wiki", [], copying);
     }
     await runPg("pg_restore", ["--single-transaction", "--exit-on-error", "--no-owner", "--no-acl",
       `--dbname=${pgEnvironment(databaseUrl).PGDATABASE}`, join(root, "db.dump")], databaseUrl);
@@ -78,7 +77,7 @@ export async function restore({ databaseUrl, from, blobRoot, wikiSnapshotOut = n
       await rm(wikiStage, { recursive: true, force: true }); wikiStage = null;
     }
     return { database: pgEnvironment(databaseUrl).PGDATABASE, blobRoot: blobs,
-      wikiSnapshotOut: wiki, wikiRemoteImportRequired: manifest.wiki.mode === "external-snapshot" };
+      wikiSnapshotOut: wiki, wikiRemoteImportRequired: manifest.wiki.mode === "external-snapshot", copies };
   } finally {
     if (blobStage) await rm(blobStage, { recursive: true, force: true });
     if (wikiStage) await rm(wikiStage, { recursive: true, force: true });
@@ -96,10 +95,12 @@ function argumentsFrom(argv) {
   return options;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Undefined, and not false, on a Node that does not have it yet: then this would do nothing and exit 0.
+if (import.meta.main === undefined) throw new Error(`Node 24.2 or a later 24 is needed, this is ${process.version}`);
+if (import.meta.main) {
   try {
     const result = await restore({ ...argumentsFrom(process.argv.slice(2)), databaseUrl: process.env.EVOLOOP_DATABASE_URL });
-    console.log(`Restored empty database ${result.database} and blobs at ${result.blobRoot}.`);
+    console.log(`Restored empty database ${result.database} and blobs at ${result.blobRoot}. ${copied(result.copies)}`);
     if (result.wikiRemoteImportRequired) console.log(`Wiki export unpacked at ${result.wikiSnapshotOut}; import and validate it in OpenViking before enabling Wiki writes.`);
   } catch (error) { console.error(`Restore failed: ${safeErrorMessage(error, process.env.EVOLOOP_DATABASE_URL)}`); process.exitCode = 1; }
 }

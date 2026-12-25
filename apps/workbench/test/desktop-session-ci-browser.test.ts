@@ -577,6 +577,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual(await sent("external.open"), []);
   });
 
+  await t.test("what the button said in its earlier words is still one line", async t => {
+    const before = "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
+    const { page } = await open(t, dist, { chat: chatOf([words("q", before)], [turn()]), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
+    await enter(page, "核对口径");
+    await page.getByText("你让它开 PR").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("what the button said for the person is one line that says so; the words are there for whoever opens it", async t => {
     const { page } = await open(t, dist, { chat: chatOf([words("q", ownSessionPullRequestText)], [turn()]), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
     await enter(page, "核对口径");
