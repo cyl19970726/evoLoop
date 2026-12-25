@@ -38,7 +38,8 @@ export function taskFacts(detail: Pick<TaskDetail, "task" | "proposal" | "delive
     add("检查", delivery?.technicalResult === "passed", null, checkFailed);
     // The acceptance and real use are two things: a Task may wait for the one with the other still far off.
     const wanted = (detail.completion?.boundary ?? detail.proposal?.completionBoundary) === "used" || used, unserved = tried?.result === "bad";
-    const accepted = standing?.place === "handed_over" || used;
+    // A delivery somebody really used was accepted before: sent back by that use, nobody is accepting it.
+    const accepted = standing?.place === "handed_over" || used || unserved;
     if (detail.proposal?.useRequired || wanted) add("验收", accepted, null, standing?.place === "rework" && !unserved);
     if (wanted) steps.push({ name: "真用过", state: used ? "done" : unserved ? "bad" : "ahead", at: tried?.usedAt ?? null });
     add("完成", done, closure?.createdAt ?? null);

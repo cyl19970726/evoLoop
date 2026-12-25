@@ -59,7 +59,7 @@ test("waiting for the acceptance is not yet real use, and only a Task that asks 
   // Sent back by the acceptance it is the acceptance that did not pass; sent back by a real use, it is the use.
   assert.deepEqual(shown("used", "rework"), ["验收:bad", "真用过:ahead", "完成:ahead"]);
   const unserved = { completion: { boundary: "used", liveUse: { records: [{ deliveryId: "d1", result: "bad", createdAt: at(3), usedAt: at(3) }] } } };
-  assert.deepEqual(shown("used", "rework", unserved), ["验收:now", "真用过:bad", "完成:ahead"]);
+  assert.deepEqual(shown("used", "rework", unserved), ["验收:done", "真用过:bad", "完成:ahead"]);
   // The goal map not read: neither is lit.
   assert.deepEqual(shown("used", null), ["验收:ahead", "真用过:ahead", "完成:ahead"]);
 });
