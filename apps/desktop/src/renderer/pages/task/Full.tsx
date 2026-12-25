@@ -11,7 +11,7 @@ import { ask, useResource, useSpace } from "../../data/hooks";
 import { ink, mark, placeOf } from "../goals/look";
 import { repository, type Neighbours, type Turn } from "./side";
 import { referenceOf, type Piece } from "./pieces";
-import { PieceList, states } from "./Pieces";
+import { PieceList, states } from "./PieceList";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
 import { Acceptance, Story } from "./Spec";

@@ -26,7 +26,7 @@ import { Full } from "./task/Full";
 import { neighboursOf, addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
 import { piecesOf } from "./task/pieces";
-import { PiecesHanded } from "./task/Pieces";
+import { PiecesHanded } from "./task/PieceList";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { resultsOf } from "./task/results";

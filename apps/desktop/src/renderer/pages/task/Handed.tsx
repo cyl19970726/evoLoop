@@ -10,7 +10,7 @@ import { ask, useLink, useResource, useSpace } from "../../data/hooks";
 import { Markdown, PlaceImage } from "../agent/Markdown";
 import { DocumentImages } from "./Pictures";
 import { headingOf, referenceOf, type Piece } from "./pieces";
-import { button, CopyButton, PieceIcon, shutWords } from "./Pieces";
+import { button, CopyButton, PieceIcon, shutWords } from "./PieceList";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 
