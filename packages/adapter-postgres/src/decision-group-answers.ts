@@ -49,11 +49,12 @@ type Message = { text: string; speaker: string; label: string | null; at: string
 /** How far back a message sent to the group counts as the group having been shown a request's short id. */
 export const GROUP_SHOWN_DAYS = 14;
 /**
- * Request categories a group answer never settles: the group's records come from the group assistant's own read commands, not from a source
- * independent of it, so money and what cannot be undone stay with the answerer's own answer (workbench or CLI). The plan to add a group (its
- * approval request) likewise.
+ * The only request category a group answer settles. The group's records come from the group assistant's own read commands, not from a source
+ * independent of it, so money (`spend`), what cannot be undone (`irreversible`) and a request marked with no category at all (it may be either)
+ * stay with the answerer's own answer in evoLoop (workbench or CLI); an unmarked request is never taken as allowed. The plan to add a group
+ * (its approval request) likewise.
  */
-export const NOT_IN_GROUP_CATEGORIES = ["spend", "irreversible"] as const;
+export const GROUP_ANSWERABLE_CATEGORIES = ["outbound"] as const;
 
 export class PgDecisionGroupAnswers {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
@@ -174,10 +175,12 @@ export class PgDecisionGroupAnswers {
           question: pending ? null : match.question, asked_in: askedIn, ...who });
       }
       const target = open.find(r => r.request_id === match.requestId)!;
-      if (target.group_add || (NOT_IN_GROUP_CATEGORIES as readonly string[]).includes(target.category))
+      if (target.group_add || !(GROUP_ANSWERABLE_CATEGORIES as readonly string[]).includes(target.category))
         return refuse("NOT_ANSWERABLE_IN_GROUP", target.group_add
-          ? "这条是加群的批准请求，只认本人在工作台或命令行的答复。"
-          : "这条请求涉及付款或做了收不回的事；群里的记录来自群助手自己的读群命令，不能替本人答这类请求，请本人在工作台或命令行答复。", who);
+          ? "这条是加群的批准请求，只认本人在 evoLoop（工作台或命令行）的答复。"
+          : target.category === null
+            ? "这条请求没有标类别，群里的答复不收：请本人在 evoLoop（工作台或命令行）答复。"
+            : "这条请求涉及付款或做了收不回的事；群里的记录来自群助手自己的读群命令，不能替本人答这类请求，请本人在 evoLoop（工作台或命令行）答复。", who);
       const request = target;
       const group = (await client.query("SELECT label FROM message_group WHERE project_id=$1 AND group_id=$2", [this.projectId, row.group_id])).rows[0];
       const own = row.evidence_kind === "incoming" ? { kind: "incoming" as const, cursor: row.evidence_ref, senderLabel: message.label } : { kind: "outbound" as const, outboundId: row.evidence_ref };

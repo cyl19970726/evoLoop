@@ -354,7 +354,7 @@ test("an existing database upgrades: old records stay as they were, nothing is a
     const read = async () => Promise.all(["project_goal", "runtime_session", "decision_request"].map(async t => (await db.query(`SELECT * FROM ${t}`)).rows));
     const before = await read();
     await migrate(url, old);
-    // Old records keep every value they had; a column a later migration added reads null on them (210: decision_request.answer_relay).
+    // Old records keep every value they had; a column a later migration added reads null on them (215: decision_request.answer_relay).
     const after = await read();
     assert.deepEqual(after.map((rows, i) => rows.map(row => Object.fromEntries(Object.keys(before[i]![0] ?? {}).map(key => [key, row[key]])))), before);
     assert.ok(after.every((rows, i) => rows.every(row => Object.keys(row).filter(key => !(key in (before[i]![0] ?? {}))).every(key => row[key] === null))));

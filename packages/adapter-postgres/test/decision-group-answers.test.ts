@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = Array.from({ length: 14 }, () => randomUUID());
+const groups = Array.from({ length: 15 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -55,12 +55,13 @@ after(async () => {
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 /** An open request for `from`, addressed to its subject, raised `age` minutes ago. */
-async function request(from: string, options: string[], age = 60, more: { id?: string; category?: string; state?: string } = {}): Promise<string> {
+/** By default marked `outbound`, the one category a group answer settles. */
+async function request(from: string, options: string[], age = 60, more: { id?: string; category?: string | null; state?: string } = {}): Promise<string> {
   const id = more.id ?? randomUUID(), state = more.state ?? "open";
   await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,subject,question,options,state,version,created_at,updated_at,recipient_subjects,category,
       answer,answered_by,answered_at)
     VALUES($1,$2,'group-assistant',$3,$4,'要不要发？',$5::jsonb,$8,1,$6,$6,$7,$9,$10,$11,$12)`, [p, id, from, `请求 ${id.slice(0, 8)}`, JSON.stringify(options), minutesAgo(age),
-    [`local:${from}`], state, more.category ?? null, state === "answered" ? "x" : null, state === "answered" ? from : null, state === "answered" ? minutesAgo(age) : null]);
+    [`local:${from}`], state, more.category === undefined ? "outbound" : more.category, state === "answered" ? "x" : null, state === "answered" ? from : null, state === "answered" ? minutesAgo(age) : null]);
   return id;
 }
 const row = async (id: string) => (await pool.query("SELECT state,answer,answered_by,answer_relay FROM decision_request WHERE project_id=$1 AND request_id=$2", [p, id])).rows[0];
@@ -304,4 +305,20 @@ test("a verified message never changes: a later read with other words, plain or 
   assert.equal((await settled(g, "91", "owner13")).refusal?.code, "NOT_AN_ANSWER");
   const again = await submit(g, "91");
   assert.deepEqual([again.retried, again.claim.state], [undefined, "refused"]);
+});
+
+test("category decides: a request with no category is never answered in the group, spend neither; an outbound one is", async () => {
+  const g = groups[14]!;
+  const unmarked = await request("owner14", [], 60, { category: null });
+  await said(g, "100", sender("owner14"), `${unmarked.slice(0, 8)} 可以`);
+  const none = await settled(g, "100", "owner14");
+  assert.equal(none.refusal?.code, "NOT_ANSWERABLE_IN_GROUP");
+  assert.match(none.refusal!.message, /没有标类别[\s\S]*evoLoop/);
+  const spend = await request("owner14", [], 60, { category: "spend" });
+  await said(g, "101", sender("owner14"), `${spend.slice(0, 8)} 可以`);
+  assert.equal((await settled(g, "101", "owner14")).refusal?.code, "NOT_ANSWERABLE_IN_GROUP");
+  const outbound = await request("owner14", [], 60, { category: "outbound" });
+  await said(g, "102", sender("owner14"), `${outbound.slice(0, 8)} 可以`);
+  assert.equal((await settled(g, "102", "owner14")).state, "answered");
+  assert.deepEqual([(await row(unmarked)).state, (await row(spend)).state, (await row(outbound)).state], ["open", "open", "answered"]);
 });

@@ -66,7 +66,7 @@ test("every read the broad default sees is a read and stores its messages; only 
   const page = JSON.stringify({ events: [{ cursor: 7, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
   const facts = (command: string, output = page) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: output, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
     projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming;
-  const plain = facts("/bin/zsh -lc 'python3 ~/.claude/skills/wechat-group-agent/scripts/wechat.py read --id g --after 6'");
+  const plain = facts("/bin/zsh -lc 'python3 ~/tools/wx/wechat.py read --id g --after 6'");
   assert.deepEqual(plain.map(e => [e.cursor, e.verified, e.sentAt]), [["7", true, "2025-12-22T02:00:00.000Z"]], "the message's own time is kept");
   assert.deepEqual(facts("cd ~/work && python3 wechat.py read --id g").map(e => [e.cursor, e.verified]), [["7", false]], "a read after cd is still a read, not verified");
   assert.deepEqual(facts("/bin/zsh -lc 'cd ~/work && python3 wechat.py read --id g > page.json; cat page.json'").map(e => [e.cursor, e.verified]), [["7", false]],
@@ -99,8 +99,8 @@ test("the real read form Codex records is verified: python3 -B, stderr to /dev/n
   const page = JSON.stringify({ events: [{ cursor: 8, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
   const verified = (command: string) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
     projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming.map(e => e.verified);
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B .agents/skills/wechat-group-agent/scripts/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50'"), [true]);
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B .agents/skills/wechat-group-agent/scripts/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50 2>/dev/null'"), [true]);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50'"), [true]);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50 2>/dev/null'"), [true]);
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 4100'`), [true], "shlex's '\"'\"' escape");
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '\\''内部 群'\\'' --after 4100'`), [true], "the '\\'' escape");
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id g 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
