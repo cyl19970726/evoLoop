@@ -2,7 +2,7 @@
 
 这一页回答：客户端怎样连上项目事件流，收到每种帧该做什么，断了怎样接上，谁看得到什么。读者是写客户端的人，和在服务里加新表的人。它在整体里的位置见[桌面客户端](desktop-client.md#3-推送口)。
 
-**状态：服务这边已实现，还没有客户端在用。** 类型在 `packages/contracts/src/project-events.ts`（`@evoloop/contracts/project-events`）。
+**状态：服务和桌面客户端两边都已实现**（客户端怎样用见[数据层](desktop-data-layer.md)）。类型在 `packages/contracts/src/project-events.ts`（`@evoloop/contracts/project-events`）。
 
 ## 1. 先记住一条：两类帧
 

@@ -2,7 +2,7 @@
 
 本页只写工作台怎样实现。页面内容见[页面说明](README.md#页面说明)，共同原则见[设计原则](principles.md)，外壳见[布局](layout.md)，产品理由见[产品工作台](../product/workbench.md)；字段、状态与权限以[接口合同](../architecture/contracts.md)为准。
 
-使用者的主要入口决定换成 Mac 桌面客户端（[DEC-076](../decisions.md#用户已确定的方向)，尚未实现），见[桌面客户端](../architecture/desktop-client.md)。本页的网页工作台维持现状，只修问题，不再加新功能。
+使用者的主要入口换成 Mac 桌面客户端（[DEC-076](../decisions.md#用户已确定的方向)，第一版已合进主线），见[桌面客户端](../architecture/desktop-client.md)。本页的网页工作台维持现状，只修问题，不再加新功能。
 
 “现状”指当前 main 的代码。“原目标”是[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 里已选定、还没做的网页方向，换客户端后不再实施，留作记录。
 
