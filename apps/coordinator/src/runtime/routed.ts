@@ -5,7 +5,7 @@ import type { ManagedRuntime } from "./runner.js";
 
 /** Binding-scoped optional methods: present when any runtime has them, unsupported for a binding whose runtime lacks them. */
 const routedOptional = ["compactThread", "observeCompaction", "readThreadName", "setThreadName", "readWorkPage", "readWorkspaceHistory",
-  "archiveThread", "isThreadArchived", "isThreadListed", "startConversationTurn", "qualifyConversationThread", "activateExecutionProfile",
+  "persistThread", "archiveThread", "isThreadArchived", "isThreadListed", "startConversationTurn", "qualifyConversationThread", "activateExecutionProfile",
   "inspectExecutionProfileActivation", "reapplyExecutionProfile", "steerTurn", "qualifyConnectorReceiver", "startConnectorTurn", "observeTurnEffort"] as const;
 type Subscription = { subscribe: (child: ManagedRuntime) => (() => void) | undefined; codexOnly: boolean;
   active: Map<RuntimeProvider, () => void> };
@@ -25,6 +25,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   readonly observeCompaction?: NonNullable<ManagedRuntime["observeCompaction"]>;
   readonly readThreadName?: NonNullable<ManagedRuntime["readThreadName"]>;
   readonly setThreadName?: NonNullable<ManagedRuntime["setThreadName"]>;
+  readonly persistThread?: NonNullable<ManagedRuntime["persistThread"]>;
   readonly readWorkPage?: NonNullable<ManagedRuntime["readWorkPage"]>;
   readonly readWorkspaceHistory?: NonNullable<ManagedRuntime["readWorkspaceHistory"]>;
   readonly archiveThread?: NonNullable<ManagedRuntime["archiveThread"]>;

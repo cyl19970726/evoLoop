@@ -1,3 +1,4 @@
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import type { AppliedResult, Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/session-line";
@@ -52,6 +53,7 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
 
   if (command.type === "line.append") {
     const session = await tx.getRuntimeSession(command.sessionId) ?? fail("NOT_FOUND", "runtime session was not found");
+    if (isOwnSessionScope(session.authorizationScope)) fail("OWN_SESSION", "使用者自己开的会话不接任务。");
     if (session.state !== "ready") fail("SESSION_NOT_READY", "only a ready Session has a line");
     const task = await tx.getTask(command.taskId) ?? fail("NOT_FOUND", "Task was not found");
     if (task.version !== command.expectedTaskVersion) throw new DomainError("VERSION_CONFLICT", "Task changed", task.version);

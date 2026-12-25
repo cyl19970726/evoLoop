@@ -91,6 +91,9 @@ export class SeatService {
     if (!hasDecisionAuthority(principal, projectId, "management"))
       throw new DomainError("FORBIDDEN", "登记席位或换主会话需要本项目的管理决定权限。");
   }
+  private requireTeamSeat(seat: SeatRecord) {
+    if (seat.kind) throw new DomainError("FORBIDDEN", "这是使用者自己开的会话，不换会话。");
+  }
   private requireWrite() {
     if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "服务现在不能写入，稍后再试。");
   }
@@ -143,7 +146,8 @@ export class SeatService {
     return this.deps.uow.read(projectId, async reader => {
       const held = await seats(reader).heldMessages(null);
       const result: SeatSummary[] = [];
-      for (const seat of await seats(reader).list()) result.push(await this.summary(reader, seat, messagesEnabled, held));
+      // The seat of an own Session is not a team member.
+      for (const seat of await seats(reader).list()) if (!seat.kind) result.push(await this.summary(reader, seat, messagesEnabled, held));
       return result;
     });
   }
@@ -202,6 +206,8 @@ export class SeatService {
         return;
       }
       if (!await tx.getRole(request.roleId)) notFound("这个职责");
+      if ((await tx.ownSessions?.roleIds())?.includes(request.roleId))
+        throw new DomainError("FORBIDDEN", "这个职责是给使用者自己开会话用的，不能登记团队席位。");
       const existing = await store.list();
       if (existing.some(seat => seat.seatId === request.seatId)) throw new DomainError("ALREADY_EXISTS", "这个席位编号已经用过了。");
       if (existing.some(seat => seat.name === request.name)) throw new DomainError("SEAT_NAME_TAKEN", "这个项目里已经有同名席位。");
@@ -224,6 +230,7 @@ export class SeatService {
     const config = await this.deps.grants(projectId), identities = await this.deps.identities();
     return this.deps.uow.read(projectId, async reader => {
       const store = seats(reader), seat = await store.get(seatId) ?? notFound("这个席位");
+      this.requireTeamSeat(seat);
       if (await this.teamMember(store, seat.name)) this.followsTeam();
       await this.usableSession(reader, store, seat.roleId, sessionId, seatId);
       const previous = seat.currentSessionId;
@@ -246,6 +253,7 @@ export class SeatService {
         return;
       }
       const seat = await store.get(seatId) ?? notFound("这个席位");
+      this.requireTeamSeat(seat);
       if (await this.teamMember(store, seat.name)) this.followsTeam();
       if (seat.currentSeq !== request.expectedSeq) throw new DomainError("SEAT_CHANGED", "席位的主会话已经变过，请重新读取后再换。");
       if (seat.currentSessionId === request.sessionId) throw new DomainError("SEAT_SESSION_UNUSABLE", "这个会话已经是该席位的主会话。");
@@ -296,6 +304,7 @@ export class SeatService {
     const { messagesEnabled } = await this.deps.grants(projectId);
     const saved = await this.transaction(projectId, async (tx, store) => {
       const seat = await store.get(seatId) ?? notFound("这个席位");
+      if (seat.kind && seat.createdBy !== principal.actorId) throw new DomainError("FORBIDDEN", "这是别人自己开的会话，只有开的人能在里面说话。");
       if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
         throw new DomainError("FORBIDDEN", "这个身份无权给该会话发消息。");
       const prior = await store.message(request.messageId) ?? await store.messageByOperation(request.operationId);
@@ -304,6 +313,15 @@ export class SeatService {
           prior.senderActorId !== principal.actorId || prior.content !== request.content || prior.whenBusy !== request.whenBusy ||
           prior.context?.taskId !== request.context?.taskId || prior.context?.taskRevisionId !== request.context?.taskRevisionId) conflict();
         return { row: prior, fresh: false };
+      }
+      if (seat.kind === "own") {
+        // While it ends, only the words that ask for its pull request still go in; anything else would be lost with it.
+        const own = (await tx.ownSessions?.list())?.find(value => value.seatId === seatId);
+        if (own && (own.state === "ended" || own.state === "ending" && own.pullRequestMessageId !== request.messageId))
+          throw new DomainError("INVALID_STATE", own.state === "ended" ? "这个会话已经结束了。" : "这个会话正在结束，发不进去了。");
+        // New words to a Session put aside take it up again, in the transaction that saves them; a repeat does not get here.
+        if (own?.state === "kept" && !await tx.ownSessions!.update({ ...own, state: "open", problem: null, version: own.version + 1, lastAt: this.deps.now() }))
+          throw new DomainError("VERSION_CONFLICT", "这个会话刚刚变过，再发一次。");
       }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
       if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("这个任务版本");

@@ -9,7 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
-import { Unclear, leftRunning, listServices } from "./processes.js";
+import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
 import type { TurnStarts } from "./runtime.js";
@@ -48,9 +48,13 @@ interface Place { worktree: string; dir: string; shadow: Shadow; marks: TurnMark
   stuck: { since: number; times: number; why: string } | null;
   /** Why it could not be told last time whether something of the agent's still runs. */
   unclear: string | null }
-interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; comparing: boolean; again: boolean; last: number; rest: number; seen: string | null; services: string | null }
+interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; comparing: boolean; again: boolean; last: number; rest: number; seen: string | null; services: string | null;
+  /** Services looked at sooner than every SERVICES_MS (a terminal at work): when, and the one timer for all of it. */
+  soon: number[]; soonTimer: NodeJS.Timeout | null; checking: boolean }
 
 const LOOK_MS = 30 * 60_000, SETTLE_MS = 300, SPACE_MS = 1_000, SERVICES_MS = 10_000, IDLE_COPY_MS = 24 * 60 * 60_000;
+/** After a terminal says the owner is at work, its Session's services are looked at after these; once more when done. */
+export const TERMINAL_AT_WORK_LOOKS = [1_000, 3_000, 6_000, 10_000], TERMINAL_DONE_LOOKS = [300];
 /** How long a start waits for an undo that was cut off, and how long that may keep a Session from working. */
 const FINISH_MS = 4_000, STUCK_MS = 30_000, STUCK_TIMES = 3;
 /** After this long somebody who was told "not known" is told to look again. */
@@ -65,6 +69,8 @@ export class SceneService implements TurnStarts {
   private readonly looks = new Map<string, Look>();
   private readonly listeners = new Set<(event: SceneChanged) => void>();
   private poll: NodeJS.Timeout | null = null;
+  /** Closed: no timer is set again (a look under way when it closed included). */
+  private closed = false;
   constructor(private readonly deps: SceneDeps) {}
 
   // --- what the runtimes and the other parts of the service call ---
@@ -111,11 +117,15 @@ export class SceneService implements TurnStarts {
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
       const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
-      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(inner), passed: check.passed }));
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: check.passed }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
-  async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> { await this.ownPlace(projectId, sessionId)?.marks.terminal(terminalId, active); }
+  async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> {
+    // A server started in a terminal (or stopped with Ctrl-C) shows within seconds, not at the next round.
+    this.servicesSoon(projectId, sessionId, active ? TERMINAL_AT_WORK_LOOKS : TERMINAL_DONE_LOOKS);
+    await this.ownPlace(projectId, sessionId)?.marks.terminal(terminalId, active);
+  }
   /** Reads a new working tree once, so that its first Turn does not have to. Never throws. */
   async warm(worktree: string): Promise<void> {
     if (!this.deps.canWrite()) return;
@@ -126,24 +136,25 @@ export class SceneService implements TurnStarts {
     const place = this.place(worktree); this.places.delete(worktree);
     await place.marks.serial(() => place.shadow.remove()).catch(error => this.deps.note(`copies were not removed: ${words(error)}`));
   }
-  /** The latest check of an own Session; null when there is none on record. */
+  /** The latest check of an own Session; null when there is none on record. Throws when there may be one and it cannot be read. */
   async latestCheck(projectId: string, sessionId: string): Promise<SceneCheck | null> {
     const place = this.ownPlace(projectId, sessionId);
     if (!place || !this.deps.canWrite()) return null;
-    try {
-      const ref = (await place.shadow.refs("refs/check")).at(0);
-      if (!ref) return null;
-      const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
-      const now = await place.shadow.look(view => view.snapshot());
-      return { ...saved, staleSinceChange: now.tree !== tree };
-    } catch (error) { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; }
+    const ref = (await place.shadow.refs("refs/check")).at(0);
+    if (!ref) return null;
+    const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
+    const now = await place.shadow.look(view => view.snapshot());
+    return { ...saved, staleSinceChange: now.tree !== tree };
   }
-  /** What listens on a port from inside the Session's working directory. */
+  /** What listens on a port from inside the Session's working directory. Throws where that cannot be found out. */
   async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
     const cwd = this.deps.own(projectId, sessionId)?.worktree ?? (await this.deps.session(projectId, sessionId))?.cwd;
-    return cwd ? await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }) ?? [] : [];
+    if (!cwd) return [];
+    const found = await listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] });
+    if (found === null) throw new Error("this machine has no way to tell what is listening");
+    return found;
   }
-  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId)).some(service => service.port === port); }
+  async servesPort(projectId: string, sessionId: string, port: number): Promise<boolean> { return (await this.services(projectId, sessionId).catch(() => [])).some(service => service.port === port); }
   /** A runtime went away: how its Turns ended is not known unless it says so later. */
   runtimeLost(): void { for (const place of this.places.values()) place.marks.lost(); }
   /** Uncommitted changes and the tree they were counted on, for the dialog that ends a Session and for lists. */
@@ -201,7 +212,15 @@ export class SceneService implements TurnStarts {
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.deps.shared(projectId, sessionId, cwd);
     this.look(projectId, sessionId, null, null);
-    const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId)]);
+    const [commands, services, check] = await Promise.all([this.deps.commands(principal, projectId, sessionId), shared ? [] : listServices(cwd, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [] }), this.latestCheck(projectId, sessionId).catch(error => { this.deps.note(`the latest check could not be read: ${words(error)}`); return null; })]);
+    // What the reader has: a change after it is news (also at the first look after this read). Somebody else may be looking too: what this
+    // reader found differs from what was last told, so the others are told first.
+    const look = this.looks.get(`${projectId}:${sessionId}`);
+    if (look && services) {
+      const seen = JSON.stringify(services.map(s => [s.pid, s.port]));
+      if (look.services !== null && look.services !== seen) this.emit(projectId, sessionId, ["processes"]);
+      look.services = seen;
+    }
     return { commands, services: services ?? [], check, asOf: this.deps.now(), unavailable: shared ? "有几个会话共用这个目录，分不清是谁开的" : services === null ? "这台机器上查不到谁在监听端口（没有 lsof）" : null };
   }
 
@@ -269,9 +288,18 @@ export class SceneService implements TurnStarts {
     if (now.tree !== expected) throw new DomainError("SCENE_CHANGED", "看过之后文件又变了，请重新看一遍");
     return now;
   }
+  /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
+  async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
+    const place = this.ownPlace(projectId, sessionId);
+    if (!place) return [];
+    const settling = place.marks.doings.settling(Date.now());
+    const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
+    if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
+    return all;
+  }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
-    let all: SceneRunning[]; const settling = place.marks.doings.settling(Date.now());
+    let all: LeftRunning[]; const settling = place.marks.doings.settling(Date.now());
     try {
       all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
       if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
@@ -283,7 +311,7 @@ export class SceneService implements TurnStarts {
       return { services: [], reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看" };
     }
     const others = all.filter(one => one.port === null), names = others.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、");
-    return { services: all.filter(one => one.port !== null), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
+    return { services: all.filter(one => one.port !== null).map(({ group: _, ...said }) => said), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
   }
   private readonly again = new Map<string, NodeJS.Timeout>();
   /** Tells whoever has the page open to read it once more. */
@@ -371,7 +399,7 @@ export class SceneService implements TurnStarts {
   }
   /** Somebody read this scene: its working tree is watched for a while. Nobody looking, nothing watched. */
   private look(projectId: string, sessionId: string, place: Place | null, now: Snapshot | null): void {
-    const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, comparing: false, again: false, last: 0, rest: SPACE_MS, seen: null, services: null };
+    const key = `${projectId}:${sessionId}`, look: Look = this.looks.get(key) ?? { projectId, sessionId, place: null, at: 0, watcher: null, timer: null, comparing: false, again: false, last: 0, rest: SPACE_MS, seen: null, services: null, soon: [], soonTimer: null, checking: false };
     look.at = Date.now(); this.looks.set(key, look);
     if (now) look.seen = stateOf(now); // What the reader has: a change after it is news.
     if (place && !look.watcher) {
@@ -406,23 +434,56 @@ export class SceneService implements TurnStarts {
   }
   private async rounds(): Promise<void> {
     for (const [key, look] of this.looks) {
-      if (Date.now() - look.at > LOOK_MS) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); this.looks.delete(key); continue; }
+      if (Date.now() - look.at > LOOK_MS) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); if (look.soonTimer) clearTimeout(look.soonTimer); this.looks.delete(key); continue; }
       if (!this.listeners.size) continue;
       const cwd = look.place?.worktree ?? this.deps.own(look.projectId, look.sessionId)?.worktree;
       // A commit changes no file in the working tree.
       if (look.place) this.stir(look);
-      const services = cwd ? await listServices(cwd).catch(() => null) : null;
-      if (!services) continue;
-      const seen = JSON.stringify(services.map(s => [s.pid, s.port]));
-      if (look.services !== null && look.services !== seen) this.emit(look.projectId, look.sessionId, ["processes"]);
-      look.services = seen;
+      if (cwd) await this.lookAtServices(look, cwd);
     }
     if (!this.looks.size && this.poll) { clearInterval(this.poll); this.poll = null; }
   }
+  /** This Session's services looked at; a change is news to whoever looks. One look at a time per Session. */
+  private async lookAtServices(look: Look, cwd: string): Promise<void> {
+    if (look.checking) return;
+    look.checking = true;
+    try {
+      const services = await listServices(cwd, { terminalPids: this.deps.terminalPids?.(look.sessionId) ?? [] }).catch(() => null);
+      if (!services) return;
+      const seen = JSON.stringify(services.map(s => [s.pid, s.port]));
+      if (look.services !== null && look.services !== seen) this.emit(look.projectId, look.sessionId, ["processes"]);
+      look.services = seen;
+    } finally { look.checking = false; }
+  }
+  /**
+   * Services looked at after each of `after` (ms from now), for a Session somebody is looking at; nobody looking, nothing done. Several
+   * terminals at work at once share one timer and one look at each moment (those within a quarter second of each other are one).
+   */
+  private servicesSoon(projectId: string, sessionId: string, after: number[]): void {
+    const look = this.looks.get(`${projectId}:${sessionId}`);
+    if (this.closed || !look || Date.now() - look.at > LOOK_MS || !this.listeners.size) return;
+    const now = Date.now();
+    look.soon = [...look.soon, ...after.map(ms => now + ms)].sort((a, b) => a - b).filter((at, i, all) => i === 0 || at - all[i - 1]! >= 250);
+    this.soonNext(look);
+  }
+  private soonNext(look: Look): void {
+    if (look.soonTimer) { clearTimeout(look.soonTimer); look.soonTimer = null; }
+    if (this.closed) { look.soon = []; return; }
+    const next = look.soon[0];
+    if (next === undefined) return;
+    look.soonTimer = setTimeout(() => {
+      look.soonTimer = null;
+      look.soon = look.soon.filter(at => at > Date.now() + 100);
+      const cwd = look.place?.worktree ?? this.deps.own(look.projectId, look.sessionId)?.worktree;
+      void (cwd && this.looks.get(`${look.projectId}:${look.sessionId}`) === look ? this.lookAtServices(look, cwd) : Promise.resolve()).finally(() => this.soonNext(look));
+    }, Math.max(0, next - Date.now()));
+    look.soonTimer.unref();
+  }
   close(): void {
+    this.closed = true;
     if (this.poll) clearInterval(this.poll); this.poll = null;
     for (const timer of this.again.values()) clearTimeout(timer); this.again.clear();
-    for (const look of this.looks.values()) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); }
+    for (const look of this.looks.values()) { look.watcher?.close(); if (look.timer) clearTimeout(look.timer); if (look.soonTimer) clearTimeout(look.soonTimer); look.soonTimer = null; look.soon = []; }
     this.looks.clear(); this.listeners.clear();
   }
 }

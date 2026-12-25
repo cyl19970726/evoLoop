@@ -5,6 +5,8 @@ export interface LineRecipientConfig {
   materialCli: Array<{ projectId: string; sessionId?: string | undefined; roleId?: string | undefined; taskId?: string | undefined; sessionActorId: string; cliActorId: string }>;
   /** Resident-queue `roleActors`: one actor per Role. */
   roleActors: Array<{ projectId: string; roleId: string; actorId: string }>;
+  /** The owner's own Sessions name their receiving identity one by one (own-sessions/composition.ts). */
+  own?: Array<{ projectId: string; sessionId: string; actorId: string }> | undefined;
 }
 export type LineRecipient = { actorId: string } | { unresolved: string };
 
@@ -21,6 +23,8 @@ export type LineRecipient = { actorId: string } | { unresolved: string };
 export function lineRecipientBinding(session: LineSession, config: LineRecipientConfig, liveSessionsOfRole: number) {
   const exact = config.materialCli.find(entry => entry.projectId === session.projectId && entry.sessionId === session.id &&
     entry.sessionActorId === session.actorId && entry.taskId === undefined);
+  const own = config.own?.find(entry => entry.projectId === session.projectId && entry.sessionId === session.id)?.actorId;
+  if (own) return { actorId: own, how: "the receiving identity of the owner's own Session" };
   let actorId = exact?.cliActorId;
   let how = "its own runtime.materialCli entry";
   if (!actorId && liveSessionsOfRole === 1) {

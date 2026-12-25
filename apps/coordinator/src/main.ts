@@ -73,7 +73,7 @@ import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -169,6 +169,10 @@ import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
+import { OwnSessionService } from "./own-sessions/service.js";
+import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
+import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
@@ -241,8 +245,16 @@ const refreshTeams = async () => {
 await refreshTeams();
 useTeamCompositions(() => teamSnapshot);
 useRoleCompositions(() => roleSnapshot);
+const ownSessionSnapshot = new OwnSessionSnapshot(pool);
+await ownSessionSnapshot.refresh();
+useOwnSessions(ownSessionSnapshot.records);
 setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+// A mistake in the ownSessions section turns that feature off only; say once what to correct.
+if (integrations.ownSessionsError) console.warn(integrations.ownSessionsError);
+/** As the file allows, and the worktrees of the owner's own Sessions, which come and go while the service runs. */
+const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolean> => await integrations.allowedRuntimeCwd(projectId, cwd) ||
+  ownSessionSnapshot.hasDirectory(projectId, cwd) && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
 const currentIdentity = async () => parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
 const currentProjectWriter = async (projectId:string,actorId:string) =>
@@ -262,8 +274,8 @@ const resolveSessionLineRecipient=async(projectId:string,sessionId:string)=>{
     if(!row)return null;
     const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return resolveLineRecipient({projectId,id:sessionId,roleId:row.role_id,actorId:row.actor_id},
-      {materialCli:configured.runtime?.enabled?configured.runtime.materialCli:[],roleActors:configured.residentQueue?.enabled?configured.residentQueue.roleActors:[]},
-      row.live,currentProjectWriter);
+      {materialCli:configured.runtime?.enabled?configured.runtime.materialCli:[],roleActors:configured.residentQueue?.enabled?configured.residentQueue.roleActors:[],
+        own:configured.ownSessionActors},row.live,currentProjectWriter);
   };
 const sessionLineBusinessActor=async(projectId:string,sessionId:string)=>{
   const found=await resolveSessionLineRecipient(projectId,sessionId);
@@ -532,7 +544,8 @@ const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWri
   session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
   executionAuthorized: async (session, actorId) => await currentProjectWriter(session.projectId, actorId) &&
     await currentSessionExecutionAuthority(session),
-  mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId),
+  mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId) ||
+    ownSessionSnapshot.hasRole(session.projectId, session.roleId),
   answerWithinMs: (runtimeConfig?.nativeUserInputAnswerHours ?? 6) * 3600_000,
 });
 const verifyRuntimeBinding = async (binding: RuntimeBinding) => {
@@ -545,6 +558,8 @@ const roleSkillSelection = async (projectId: string, roleId: string): Promise<Ro
     : defaultRoleSkillSelection();
 /** Business SKILL.md paths the Role always carries: its configured ones, else the evoLoop workflow skill. */
 const roleBusinessSkillPaths = async (projectId: string, roleId: string): Promise<string[]> => {
+  // The owner's own Sessions are not doing evoLoop work.
+  if (ownSessionSnapshot.hasRole(projectId, roleId)) return [];
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   return current.runtime?.roleSkills.find(value => value.projectId === projectId && value.roleId === roleId)?.paths ??
     [".agents/skills/evoloop-workflow/SKILL.md"];
@@ -622,12 +637,20 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
 };
 const sceneRoot = process.env.EVOLOOP_SCENE_ROOT ?? join(dirname(blobRoot), "scene");
 if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_SCENE_ROOT must be an absolute data directory outside the development checkout.");
+/** The project owner for own Sessions, their terminals, previews and undo; null when the settings name none that can be. */
+async function configuredOwner(projectId: string): Promise<string | null> {
+  const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  const project = current.ownSessions?.projects.find(value => value.projectId === projectId);
+  return ownerFault(projectId, project, await currentIdentity()) ? null : ownSessionOwner(projectId, project, current.projectOwners);
+}
 /**
  * What a Session changes, holds and runs (docs/architecture/session-scene.md). Copies of the working tree, and with them undo, are made only for
- * the Sessions `own` names; until the owner can open their own there are none, and every other Session's Turns start exactly as before.
+ * the owner's own Sessions; every other Session's Turns start exactly as before.
  */
-const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, own: () => null, canWrite: lease.canWrite,
-  isOwner: async (projectId, actorId) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId),
+const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, canWrite: lease.canWrite,
+  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId),
+  isOwner: async (projectId, actorId) => await configuredOwner(projectId) === actorId,
+  terminalPids: sessionId => terminalManager.terminalPids(sessionId),
   lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
 /** One runtime, or one per driven provider behind a router; each Session goes to the runtime it was reserved for. */
 const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
@@ -704,7 +727,7 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   blobsForPrincipal,
   // Beside the Blob root (outside the checkout): the pictures a Task Run's first message carries, one folder per Run.
   taskImageRoot: join(dirname(blobRoot), "task-images"),
-  principals: credentials, canWrite: lease.canWrite, allowedCwd: integrations.allowedRuntimeCwd,
+  principals: credentials, canWrite: lease.canWrite, allowedCwd: sessionCwdAllowed,
   mayCreateSession: async session => {
     if(!await mayStartManaged(session.projectId,"session",session.id))return false;
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -826,7 +849,8 @@ const messageService = new SessionMessageService({ uow, clock, ids,
 // Whether a Session can start work now, judged from the same facts as the Session line's recipient (private configuration + project writers).
 const sessionUsability = createSessionUsability({ query: (sql, params) => pool.query(sql, params as never[]) as never,
   config: async () => { const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }; },
+    return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [],
+      own: configured.ownSessionActors }; },
   projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId) });
 const acceptanceIdentity = new AcceptanceIdentityProbe();
 const sessionCommunicationGrant = async (projectId: string, session: RuntimeSessionRecord, sender: string,
@@ -1415,14 +1439,13 @@ const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), s
   mayReadTask: (principal, projectId, taskId) => service.getTask(principal, projectId, taskId) });
 const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
 // The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
-// on. Which Session the owner opened, and its working directory, come from own Sessions (S1); until that is wired, none is, and every terminal
-// and tunnel request is refused.
-const terminalOwnSession: (projectId: string, sessionId: string) => Promise<OwnSessionFacts | null> = async () => null;
+// on. Which Session the owner opened, and its working directory, come from own Sessions (the service further down).
+const terminalOwnSession = (projectId: string, sessionId: string): Promise<OwnSessionFacts | null> => ownSessions.ownSession(projectId, sessionId);
 const terminalGate: GateDeps = {
   identities: currentIdentity,
-  owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+  owner: configuredOwner,
   settings: async projectId => {
-    const own = ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)) as { ownSessions?: { projects: Array<{ projectId: string; terminal?: boolean }> } }).ownSessions;
+    const own = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions;
     const entry = own?.projects.find(value => value.projectId === projectId);
     return entry ? { terminal: entry.terminal === true } : null;
   },
@@ -1431,6 +1454,8 @@ const terminalGate: GateDeps = {
 };
 const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,
   listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets),
+  // The scene is told the owner is at work in a terminal (a line typed) and done (the prompt back): what they change then is theirs.
+  activity: (projectId, sessionId, terminalId, active) => scene.terminalActive(projectId, sessionId, terminalId, active),
   stillAllowed: async (projectId, sessionId, actorId) => { const access = await checkAccess(terminalGate, "terminal", projectId, sessionId, actorId); return "status" in access ? access.reason : null; },
   onError: (error, context) => console.error(`Terminal ${context} failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`) });
 const databasePort = (() => { try { return Number(new URL(databaseUrl).port || "5432"); } catch { return 5432; } })();
@@ -1481,10 +1506,18 @@ const messageSendAuthority = async (principal: Principal, projectId: string, ses
   if (!mayAccessSession(principal, projectId, sessionId))
     return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
   try {
-    const check = (reader: NonNullable<typeof within>) => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
-      origin:principal.origin, action:"message", taskId});
-    await (within ? check(within) : uow.read(projectId, check));
-    return null;
+    // Read with the caller's transaction when it has one: a second one is not opened inside it.
+    const look = async (reader: NonNullable<typeof within>) => {
+      // Only the one who opened an own Session speaks in it, whatever else would let another identity through.
+      const scope = (await reader.getRuntimeSession(sessionId))?.authorizationScope;
+      const own = isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope!.slice("own-session:".length)) ?? null : null;
+      if (own && own.owner !== principal.actorId)
+        return {code:"FORBIDDEN", message:"这是别人自己开的会话，只有开的人能在里面说话。"};
+      await communication.check(reader, {projectId, sessionId, sender:principal.actorId,
+        origin:principal.origin, action:"message", taskId});
+      return null;
+    };
+    return await (within ? look(within) : uow.read(projectId, look));
   } catch (error) {
     if (!(error instanceof DomainError)) throw error;
     return {code:error.code, message:error.message};
@@ -1505,6 +1538,26 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
         grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
   } });
 const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => heldSeatProjects(pool), canWrite: lease.canWrite });
+// The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
+const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  configuration: async () => {
+    const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
+      messages: !!current.sessionMessages?.enabled, inputs: !!current.directInputs?.enabled };
+  },
+  identities: currentIdentity,
+  execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+  say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
+  unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
+  refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
+  providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],
+  roots: new MachineCredentialSource().current()?.allowedRoots ?? null,
+  nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); },
+  hooks: { closeTerminals: (projectId, sessionId, why) => terminalManager.closeSession(projectId, sessionId, why),
+    openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
+    latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
+    leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId),
+    warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;
@@ -1530,7 +1583,7 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
-const app = await buildServer({ service, seats: seatService, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
+const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
   acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
@@ -1553,7 +1606,8 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
-  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity },
+  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity,
+    openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
   leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
@@ -1607,7 +1661,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
       const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       const materialCli = configured.runtime?.enabled ? configured.runtime.materialCli : [];
       const binding = lineRecipientBinding({ projectId, id: sessionId, roleId: row.role_id, actorId: row.actor_id },
-        { materialCli, roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }, row.live);
+        { materialCli, roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [], own: configured.ownSessionActors }, row.live);
       if (binding.unresolved !== undefined) return { how: "none", command: null };
       const own = binding.how.startsWith("its own");
       // The CLI command of the entry it signs with: a new Session of the same Role signs through the same command.
@@ -1706,7 +1760,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   ...(runner ? { runtime: runner, readEvaluationPacket: (principal, projectId, runId) =>
     runner.readEvaluationPacket(principal, projectId, runId),
     listRuntimeModels: async provider => await runner.listModelsFor(provider ?? runtimeConfig!.provider) ??
-      { status: "unavailable" as const, models: [], options: [], error: "This runtime does not list models", observedAtUtc: new Date().toISOString() } } : {}), allowedRuntimeCwd: integrations.allowedRuntimeCwd,
+      { status: "unavailable" as const, models: [], options: [], error: "This runtime does not list models", observedAtUtc: new Date().toISOString() } } : {}), allowedRuntimeCwd: sessionCwdAllowed,
   allowedRuntimeCwds: integrations.allowedRuntimeCwds,
   hasRuntimeGrant: async scope => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).hasRuntimeGrant(scope),
   isDynamicSession: sessionOrigin.isDynamicSession,
@@ -1724,7 +1778,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   authorizeDynamicMessageRecovery: async (principal,session) => hasDecisionAuthority(principal,session.projectId,"session") &&
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
-  runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
+  runtimeGrants: (projectId, actorId) => integrations.team.runtime?.enabled ? integrations.team.runtime.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
   mergeReviewFacts: async (projectId, repository, pr) => {
     const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const target = config.leaderResultNotices?.targets.find(item => item.projectId === projectId);
@@ -1791,7 +1845,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await ownSessions.stop(); await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); unfollowScene(); scene.close(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
@@ -1810,7 +1864,7 @@ const stopOnSignal = () => void shutdown().catch(error => {
 });
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

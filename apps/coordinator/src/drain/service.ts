@@ -7,6 +7,7 @@ import type { Pool } from "pg";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { recordInstanceDrainChange } from "@evoloop/adapter-postgres/instance-drain";
+import { teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 
 import type { DrainInFlight, DrainState, DrainStatus } from "@evoloop/contracts/instance-drain";
 export type { DrainInFlight, DrainState, DrainStatus };
@@ -34,12 +35,15 @@ export class DrainControl {
     if (!row) throw new DomainError("DRAIN_UNAVAILABLE", "Drain state is not initialised (migration 097)");
     const runs = await this.pool.query(`SELECT project_id,run_id,task_id,session_id,state,updated_at,count(*) OVER () AS total FROM runtime_run
       WHERE state IN ('dispatching','running','unknown') ORDER BY updated_at,run_id LIMIT ${listLimit}`);
-    const turns = await this.pool.query(`SELECT p.project_id,p.message_id,p.session_id,p.state,p.updated_at,count(*) OVER () AS total FROM session_message_processing p
-      WHERE p.state IN ('dispatching','running','unknown') ORDER BY p.updated_at,p.message_id LIMIT ${listLimit}`);
+    // A Turn of the owner's own Session holds the stop like any other, so it is counted; it is not named to whoever reads this.
+    const turns = await this.pool.query(`WITH flying AS (SELECT p.project_id,p.message_id,p.session_id,p.state,p.updated_at,count(*) OVER () AS total
+      FROM session_message_processing p WHERE p.state IN ('dispatching','running','unknown'))
+      SELECT f.*,${teamSessionSql("f.project_id", "f.session_id")} AS listed FROM flying f ORDER BY listed DESC,f.updated_at,f.message_id LIMIT ${listLimit}`);
     // `total` is only on returned rows; an empty list has none.
     const runCount = runs.rows[0] ? Number(runs.rows[0].total) : 0, turnCount = turns.rows[0] ? Number(turns.rows[0].total) : 0;
     const queuedRuns = Number((await this.pool.query("SELECT count(*) AS n FROM runtime_run WHERE state='requested'")).rows[0].n);
-    const queuedMessages = Number((await this.pool.query("SELECT count(*) AS n FROM session_message WHERE state='queued' AND target_kind='owned'")).rows[0].n);
+    const queuedMessages = Number((await this.pool.query(`SELECT count(*) AS n FROM session_message WHERE state='queued' AND target_kind='owned'
+      AND ${teamSessionSql("session_message.project_id", "session_message.session_id")}`)).rows[0].n);
     const draining = row.state === "draining";
     const total = runCount + turnCount;
     const state: DrainState = !draining ? "active" : total === 0 ? "drained" : "draining";
@@ -48,7 +52,7 @@ export class DrainControl {
       queued: { runs: queuedRuns, messages: queuedMessages },
       inFlight: { counts: { runs: runCount, messageTurns: turnCount, total },
         runs: runs.rows.map(r => ({ projectId: r.project_id, runId: r.run_id, taskId: r.task_id, sessionId: r.session_id, state: r.state, updatedAt: iso(r.updated_at) })),
-        messageTurns: turns.rows.map(r => ({ projectId: r.project_id, messageId: r.message_id, sessionId: r.session_id, state: r.state, updatedAt: iso(r.updated_at) })) },
+        messageTurns: turns.rows.filter(r => r.listed).map(r => ({ projectId: r.project_id, messageId: r.message_id, sessionId: r.session_id, state: r.state, updatedAt: iso(r.updated_at) })) },
       safeToStop: state === "drained", observedAt: new Date().toISOString(),
     };
   }

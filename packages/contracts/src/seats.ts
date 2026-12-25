@@ -147,6 +147,8 @@ export interface SeatSuccessionPreview {
 export interface SeatRecord {
   projectId: string; seatId: string; roleId: string; name: string; currentSeq: number; currentSessionId: string | null;
   operationId: string; createdReason: string | null; createdBy: string; createdAt: string;
+  /** Present on the seat of an own Session (own-sessions.ts): not a team member, and only its creator writes to it. */
+  kind?: "own";
 }
 export interface SeatTenureRecord extends SeatTenure {
   seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[];

@@ -19,6 +19,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 - 一个不属于任何工作树的服务，用来试“别的端口不许连”。
 - `bin/gh`：假的 `gh`，PR 记在 `gh/prs.json`，每次调用记在 `gh/calls.log`。只认 `pr list|view|create|merge|close` 和 `auth status`，别的直接报错。
 - `bin/prepare`：给仓库配置的 `prepare` 用的命令。
+- 自己开会话：大项目开着（仓库就是上面那个，带终端）。没有写 `projectOwners`，所有者是这一段里的 `ownerActorId`。
 
 ## 场面
 
@@ -32,7 +33,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gateway http://127.0.0.1:<端口>/v1 --codex <codex 0.170.0 的路径>
 ```
 
-网关地址和程序路径也可以放在 `EVOLOOP_STAND_GATEWAY`、`EVOLOOP_STAND_CODEX`。`--model` 换模型，默认 `kimi-code-cn/k3.2-flash`。仓库和席位同 `--own`；场面里的那些话和 `push=lie` 只对假引擎有用，直接对开发席位说要做什么。
+网关地址和程序路径也可以放在 `EVOLOOP_STAND_GATEWAY`、`EVOLOOP_STAND_CODEX`。`--model` 换模型，默认 `kimi-code-cn/kimi-for-coding`。仓库和席位同 `--own`；场面里的那些话和 `push=lie` 只对假引擎有用，直接对开发席位说要做什么。
 
 引擎的 `CODEX_HOME` 在试场里，不读也不复制 `~/.codex`。它跑命令用的是完全权限，所以放在 `sandbox-exec` 里：读写不了主目录下的 `.codex`、`.claude`、`.ssh`、`.config`、`.local/share`、`.aws`、`.netrc`。**别的地方它都能动**，对它说的话要当真。
 
@@ -69,7 +70,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gat
 ## 现在试不到的
 
 - 只假了 Codex，没有假 Claude。
-- 服务还没有的接口，试场也没有。`--own` 现在不写 `ownSessions` 配置，接口合进主线后再接。
+- 服务还没有的接口，试场也没有。
 
 ## 写接口的人注意
 

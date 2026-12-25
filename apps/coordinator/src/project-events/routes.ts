@@ -6,7 +6,7 @@ import type { ProjectEventRow } from "@evoloop/adapter-postgres/project-events";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { publicEntry } from "../session-timeline/index.js";
-import { accessKey, currentAccess, maySee, maySeeChat } from "./access.js";
+import { accessKey, audienceOfOwn, currentAccess, maySee, maySeeChat } from "./access.js";
 import type { ProjectEventHub, ProjectEventReads } from "./hub.js";
 import type { LiveChat, LiveChatFeed } from "./live.js";
 import type { SceneChanged } from "../scene/service.js";
@@ -16,6 +16,8 @@ export interface ProjectEventRouteDeps {
   reads: ProjectEventReads; hub: ProjectEventHub; live: LiveChatFeed;
   /** What changed in the working directory of a Session somebody looks at. */
   scene?: { subscribe(listener: (event: SceneChanged) => void): () => void };
+  /** Who opened this own Session, answered from memory; null for every other Session. */
+  openerOf?: (projectId: string, sessionId: string) => string | null;
   /** The credential file as it is now; a failed read keeps what each connection has until the next check. */
   readCredentials: () => Promise<AuthConfig>;
   beatMs?: number; recheckMs?: number; maxBufferedBytes?: number;
@@ -155,11 +157,12 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
       write({ kind: "ready", protocol: projectEventProtocol, head: position, instanceId, chat, at: new Date().toISOString() }, position);
       ready = true;
       if (chat && !closed) {
-        const send = (event: LiveChat) => { if (closed) return; const frame = liveFrame(event, access, projectId, deps.hub.seatOf(projectId, event.sessionId)); if (frame) write(frame); };
+        const mayHear = (sessionId: string) => audienceOfOwn(access, deps.openerOf?.(projectId, sessionId));
+        const send = (event: LiveChat) => { if (closed || !mayHear(event.sessionId)) return; const frame = liveFrame(event, access, projectId, deps.hub.seatOf(projectId, event.sessionId)); if (frame) write(frame); };
         for (const item of deps.live.running(projectId)) send(item);
         if (!closed) {
           const stopChat = deps.live.subscribe(send), stopScene = deps.scene?.subscribe(event => {
-            if (!closed && event.projectId === projectId && maySeeChat(access, projectId, event.sessionId)) write({ kind: "scene.changed", at: new Date().toISOString(), sessionId: event.sessionId,
+            if (!closed && event.projectId === projectId && maySeeChat(access, projectId, event.sessionId) && mayHear(event.sessionId)) write({ kind: "scene.changed", at: new Date().toISOString(), sessionId: event.sessionId,
               sessionKey: `owned:${event.sessionId}`, seatId: deps.hub.seatOf(projectId, event.sessionId), what: event.what });
           });
           stopLive = () => { stopChat(); stopScene?.(); };

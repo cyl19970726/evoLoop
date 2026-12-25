@@ -1739,7 +1739,7 @@ export class WorkflowService {
       const holds=await reader.recovery.listProviderHolds(20);
       const items:ProviderHoldView[]=[];
       for(const hold of holds){
-        const impact=hold.state==='held'?await reader.recovery.providerHoldImpact(hold.provider):[];
+        const impact=hold.state==='held'?await reader.recovery.providerHoldImpact(hold.provider,{teamOnly:true}):[];
         items.push({...hold,impact,queuedMessages:impact.reduce((n,i)=>n+i.queuedMessages,0)});
       }
       return {items,observedAtUtc:this.deps.clock.now()};

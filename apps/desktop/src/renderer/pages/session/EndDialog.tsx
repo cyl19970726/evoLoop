@@ -1,6 +1,6 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Clock, FileDiff, GitBranch, GitCommitHorizontal, MessageSquare, Minus, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
@@ -80,6 +80,8 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
             {unread("services") ? <Unread icon={Server} name="开发服务" /> : !!stands.services.length && <Stands icon={Server} name={stands.services.length > 1 ? `开发服务 ${stands.services.length}` : "开发服务"}>结束后停掉</Stands>}
             {unread("terminals") ? <Unread icon={SquareTerminal} name="终端" /> : !!stands.terminals.length && <Stands icon={SquareTerminal} name={`终端 ${stands.terminals.length}`}>结束后关掉</Stands>}
             {code && !gone && <Unread icon={Trash2} name="会删掉的忽略文件" />}
+            {!!stands.repositories?.length && <Listed title="里面另有的仓库，删之前整个存一份，留 7 天" label="另有的仓库" names={stands.repositories} more={stands.moreRepositories} />}
+            {!!stands.submoduleCommits?.length && <Listed title="子模块里没推的提交，删之前存一份，留 7 天" label="有没推提交的子模块" names={stands.submoduleCommits} />}
             {!!(goneCount || partial.length) && <li className="flex gap-3 border-b border-border py-2.5 text-small">
               <Trash2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
               <div className="min-w-0 flex-1">
@@ -111,6 +113,22 @@ function Stands({ icon: Icon, name, children }: { icon: LucideIcon; name: string
       <Icon size={14} aria-hidden="true" className="flex-none text-text-secondary" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="flex-none text-text-secondary">{children}</span>
+    </li>
+  );
+}
+
+/** Directories with a git history of their own, one by one. */
+function Listed({ title, label, names, more }: { title: string; label: string; names: string[]; more?: number | undefined }) {
+  return (
+    <li className="flex gap-3 border-b border-border py-2.5 text-small">
+      <FolderGit2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
+      <div className="min-w-0 flex-1">
+        <p>{title}</p>
+        <ul aria-label={label} className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
+          {names.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
+        </ul>
+        {!!more && <p className="text-label text-text-secondary">另有 {more} 个</p>}
+      </div>
     </li>
   );
 }

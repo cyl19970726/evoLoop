@@ -36,7 +36,8 @@ interface Situation {
 }
 
 class Unreadable extends Error { constructor(readonly reason: "configuration_unreadable" | "identities_unreadable") { super(reason); } }
-const config = (snapshot: Snapshot) => { if (!snapshot.integrations) throw new Unreadable("configuration_unreadable"); return snapshot.integrations; };
+// The own Sessions' authorizations are left out: what a project can do is what its team was set up to do.
+const config = (snapshot: Snapshot): Integrations => { if (!snapshot.integrations) throw new Unreadable("configuration_unreadable"); return { ...snapshot.integrations, ...snapshot.integrations.team }; };
 const identities = (snapshot: Snapshot) => { if (!snapshot.identities) throw new Unreadable("identities_unreadable"); return snapshot.identities; };
 const on = (): ProjectCapabilityJudgment => ({ state: "configured", reason: null });
 const off = (reason: ProjectCapabilityReason): ProjectCapabilityJudgment => ({ state: "not_configured", reason });

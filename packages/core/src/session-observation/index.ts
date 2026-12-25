@@ -25,7 +25,7 @@ export class SessionObservationService {
     });
   }
   private observer(reader: Reader, principal: Principal) {
-    const observer = reader.sessionObservation?.(scopeOf(principal));
+    const observer = reader.sessionObservation?.(scopeOf(principal), principal.actorId);
     if (!observer) throw new DomainError("CAPABILITY_UNAVAILABLE", "Session observation is unavailable");
     return observer;
   }

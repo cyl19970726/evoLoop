@@ -155,8 +155,13 @@ test("what stands before ending is read as it is now, and ending is sent as the 
   const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
   await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
   assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: stands });
-  answer = { changes: null };
-  assert.equal((await ask("own.ending", { spaceId, id }) as { error: { code: string } }).error.code, "SERVICE_SHAPE");
+  // A service that lists the repositories inside the worktree, and one from before that says nothing of them.
+  answer = { ...stands, repositories: ["tools/inner"] };
+  assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: answer });
+  for (const bad of [{ ...stands, repositories: "tools/inner" }, { ...stands, moreRepositories: "3" }, { ...stands, submoduleCommits: "sub" }, { changes: null }]) {
+    answer = bad;
+    assert.equal((await ask("own.ending", { spaceId, id }) as { error: { code: string } }).error.code, "SERVICE_SHAPE");
+  }
   const end = { operationId: uuid(1), expectedVersion: 2, expectedTree: "abc", how: "keep" };
   assert.deepEqual(await ask("own.end", { spaceId, id, end }), { ok: true, value: session });
   assert.equal((await ask("own.end", { spaceId, id, end: { ...end, how: "delete" } }) as { ok: boolean }).ok, false);

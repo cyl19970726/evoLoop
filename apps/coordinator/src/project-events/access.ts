@@ -6,13 +6,16 @@ import { authenticate } from "../auth.js";
  * The rule of the read each event points to, as far as the row alone can tell. A few reads ask for more (the author of a message, decision
  * authority on a Role proposal), so a member may get the ID of something it cannot open; the event says nothing else about it.
  */
-export function maySee(principal: Principal, projectId: string, { event, audience }: ProjectEventRow): boolean {
+export function maySee(principal: Principal, projectId: string, { event, audience, openedBy }: ProjectEventRow): boolean {
   if (!isProjectMember(principal, projectId)) return false;
+  if (audienceOfOwn(principal, openedBy) === false) return false;
   if (event.kind === "object.changed" && event.objectType === "direct_input") return event.sessionId !== null && mayAccessSession(principal, projectId, event.sessionId);
   if (event.kind !== "decision.changed") return true;
   if (event.decisionType === "session_question") return event.sessionId !== null && mayAccessSession(principal, projectId, event.sessionId);
   return (audience ?? []).includes(principal.actorId) || hasDecisionAuthority(principal, projectId, "task");
 }
+/** What is about an own Session is for who opened it, and nobody else, whatever their permissions. */
+export const audienceOfOwn = (principal: Principal, openedBy: string | null | undefined): boolean => openedBy === null || openedBy === undefined || openedBy === principal.actorId;
 /** Chat frames need the Session's full record, the same rule as the native part of its timeline. */
 export const maySeeChat = (principal: Principal, projectId: string, sessionId?: string): boolean =>
   hasPermission(principal, projectId, "session") && (sessionId === undefined || mayAccessSession(principal, projectId, sessionId));

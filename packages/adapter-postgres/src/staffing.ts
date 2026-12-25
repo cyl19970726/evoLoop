@@ -3,6 +3,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { staffingReadLimitCode } from "@evoloop/contracts/staffing";
 import type { PoolClient } from "pg";
 import type { StaffingFacts, StaffingFactsReader, StaffingLayer } from "@evoloop/contracts/staffing";
+import { teamRoleSql } from "./own-sessions.js";
 
 const iso = (value: unknown): string => new Date(value as string | Date).toISOString();
 const maxRows = 2000;
@@ -23,7 +24,7 @@ export class PgStaffing implements StaffingFactsReader {
         COALESCE(rr.proposal->>'title','') AS title,rr.proposal->>'roleClass' AS role_class
       FROM role_definition rd
       LEFT JOIN role_revision rr ON rr.project_id=rd.project_id AND rr.revision_id=rd.current_revision_id
-      WHERE rd.project_id=$1 ORDER BY rd.created_at_utc,rd.role_id LIMIT $2`, [this.projectId, maxRows + 1]);
+      WHERE rd.project_id=$1 AND ${teamRoleSql("$1", "rd.role_id")} ORDER BY rd.created_at_utc,rd.role_id LIMIT $2`, [this.projectId, maxRows + 1]);
     if (roles.rows.length > maxRows) throw new DomainError(staffingReadLimitCode, `staffing check exceeds ${maxRows} roles`);
     const sessions = await this.client.query(`SELECT s.session_id,s.role_id,s.state,s.created_at,sp.display_name,sp.tenure,
         COALESCE(r.runs,0) AS runs,COALESCE(r.open_runs,0) AS open_runs,r.last_run_at,
@@ -45,7 +46,7 @@ export class PgStaffing implements StaffingFactsReader {
               WHERE l.project_id=o.project_id AND l.observation_id=o.observation_id AND a.session_id=dr.session_id)
           LIMIT 1) used ON true
         WHERE dl.project_id=s.project_id AND dr.session_id=s.session_id) d ON true
-      WHERE s.project_id=$1 AND s.state<>'closed' ORDER BY s.created_at,s.session_id LIMIT $2`, [this.projectId, maxRows + 1]);
+      WHERE s.project_id=$1 AND s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")} ORDER BY s.created_at,s.session_id LIMIT $2`, [this.projectId, maxRows + 1]);
     if (sessions.rows.length > maxRows) throw new DomainError(staffingReadLimitCode, `staffing check exceeds ${maxRows} open sessions`);
     return {
       roles: roles.rows.map(row => ({ roleId: row.role_id, title: row.title, state: row.state,
