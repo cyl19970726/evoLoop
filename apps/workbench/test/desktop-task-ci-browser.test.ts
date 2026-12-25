@@ -1065,7 +1065,7 @@ test("the Task page: what the person pressed there changes it without a word, wh
       revision: { ...detail().revision, id: `r${index}`, state: stateOf, reason, actorId: actorId ?? "owner", createdAt: at(index + 1) } })));
     const { page } = await open(t, dist, made);
     await toTask(page);
-    await records(page).catch(() => undefined);
+    await records(page);
     const list = page.getByRole("list", { name: "记录" });
     for (const told of ["写下任务", "开始做一轮", "自动派出去做", "按日程生成的", "按每天重复生成的", "以后各次也照这样改", "照着人写的理由改"])
       await list.getByText(told, { exact: true }).waitFor({ timeout: 5_000 });

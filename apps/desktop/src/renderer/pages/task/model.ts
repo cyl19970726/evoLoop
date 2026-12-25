@@ -145,6 +145,18 @@ export const unwritten = (detail: Facts): Array<{ number: number; missing: "how"
     ...item.expect ? [] : [{ number: index + 1, missing: "expect" as const }],
   ]);
 
+/** A few reasons of a wording are written by the service, for agents and logs. */
+const serviceReasons: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Initial task$/, "写下任务"],
+  [/^Runtime dispatch reserved$/, "开始做一轮"],
+  [/^Managed dispatch [0-9a-f-]{36}$/i, "自动派出去做"],
+  [/^schedule [0-9a-f-]{36} at \S+$/i, "按日程生成的"],
+  [/^Task timing series [0-9a-f-]{36} at \S+$/i, "按每天重复生成的"],
+  [/^Task content updated for future occurrences$/, "以后各次也照这样改"],
+];
+/** Such a reason in Chinese, with no identifier. Null: a person wrote it, and it is shown as written. */
+export const toldByService = (reason: string): string | null => serviceReasons.find(([written]) => written.test(reason))?.[1] ?? null;
+
 /** A page with one box fills the other field of the record with its own sentence: the service's for an opinion, the web page's for an acceptance. */
 const filled = new Set([taskOpinionReason, taskAcceptanceReason]);
 /** What whoever made the record wrote. */

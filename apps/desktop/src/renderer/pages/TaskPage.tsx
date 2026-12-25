@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
-import { ExternalLink } from "lucide-react";
+import { Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
@@ -197,12 +197,15 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
   const asksUse = mayRecordUse(detail, me);
   // What did not serve stays on top of what the Task is until somebody says it served; said of an earlier delivery, that is written on it.
   const lastUse = newest(records);
-  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== newest(detail.deliveries)?.id} /> : null;
+  const latest = newest(detail.deliveries)?.id;
+  const complaint = lastUse?.result === "bad" ? <UseRecord record={lastUse} name={name} day={day} earlier={lastUse.deliveryId !== latest} /> : null;
+  // Said to serve, and nothing more is asked of the person: one line over what the Task is says so, and the rest is among the records.
+  const served = shown === "done" && !asksUse && lastUse?.result === "good" ? lastUse : null;
 
   const acceptanceCount = places.length;
 
   // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
-  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
+  const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) && !served ? "use" : "spec";
   // Another delivery in the place of the one this page has shown for acceptance is said, unless the person handed it in themselves.
   const [seen, setSeen] = useState<string | null>(null);
   const [replaced, setReplaced] = useState(false);
@@ -211,7 +214,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
     setSeen(delivery.id);
   }
   const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
-  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
+  const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
@@ -281,15 +284,23 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           ) : lead === "use" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
-              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
+              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
-            <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
-              <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} />
-              <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
-              <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
-            </Tabs>
+            <>
+              {served && (
+                <p role="status" className="flex flex-none items-center gap-2 px-5 pt-3 font-semibold">
+                  <Check size={16} aria-hidden="true" className="text-(--role-green)" />{name(served.actorId)} {day(served.usedAt)} 说好用
+                  {served.deliveryId !== latest && <span className="text-label font-normal text-muted-foreground">上一版的</span>}
+                </p>
+              )}
+              <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
+                <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} />
+                <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
+                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
+              </Tabs>
+            </>
           )}
         </section>
         {/* What is asked stands first: stacked, the column it is in goes above the other. */}

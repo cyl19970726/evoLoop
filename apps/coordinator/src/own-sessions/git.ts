@@ -566,8 +566,10 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   if (state.dirty) return nothing("还有没提交的改动。");
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
-  const remote = (await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).catch(() => "")).split("\t")[0];
-  if (remote !== head) return nothing("远端的分支还不是本地这一版。");
+  // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
+  const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
+  if (remote === null) return nothing("连不上 GitHub，不知道推上去没有。");
+  if (remote !== head) return nothing(remote ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上还没有这条分支。");
   let found: Array<{ number: number; url: string; state: string }>;
   try {
     found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],

@@ -36,10 +36,12 @@ export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecor
   );
 }
 
-export function Use({ situation, taskId, deliveryId, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+export function Use({ situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
   situation: Situation;
   taskId: string;
   deliveryId: string;
+  /** The last delivery there has been: what was said of one before it is marked so. */
+  latest: string | undefined;
   records: readonly LiveUseRecord[];
   /** Those of them that the person wrote of this delivery. */
   mine: readonly string[]; current: Current;
@@ -109,7 +111,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
     <div className="flex flex-col gap-3.5">
       {records.length > 0 && (
         <ul aria-label="用过的记录" className="flex flex-col gap-2.5">
-          {records.map(record => <li key={record.id}><UseRecord record={record} name={name} day={day} /></li>)}
+          {records.map(record => <li key={record.id}><UseRecord record={record} name={name} day={day} earlier={record.deliveryId !== latest} /></li>)}
         </ul>
       )}
       {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
