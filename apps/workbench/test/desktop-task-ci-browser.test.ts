@@ -970,14 +970,16 @@ test("the Task page: what the person pressed there changes it without a word, wh
   const bad = used(700, "bad", "第三列还是英文", 7), again = { ...delivery, id: uuid(303), createdAt: at(8) };
   /** The work being done again, as it is after 让它接着改. */
   const rework = (deliveries: unknown[], records: unknown[]) => {
-    const made = scene(detail({ task: state, deliveries, completion: toUse(records, null) }));
+    const made = scene(detail({ task: state, revision: { ...detail().revision, actorId: "owner", reason: "照着改" }, deliveries, completion: toUse(records, null) }));
     made.resources!["resource:goalMap"] = map("rework", false);
     return made;
   };
   const card = (page: any, region: string) => page.getByRole("region", { name: region }).getByRole("group", { name: "不好用" });
   const records = async (page: any) => {
     await page.getByRole("tab", { name: "记录" }).click();
-    return page.getByRole("list", { name: "记录" }).getByRole("group");
+    const list = page.getByRole("list", { name: "记录" });
+    await list.getByRole("listitem").first().waitFor({ timeout: 5_000 });
+    return list.getByRole("group");
   };
 
   await t.test("said not to serve: the words stay on top of what the Task is, and are among the records", async t => {
