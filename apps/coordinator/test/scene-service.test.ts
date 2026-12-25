@@ -188,11 +188,11 @@ test("who may look: the Session's own permission, and only the Sessions it names
 test("the latest check: its own command, whether it passed, and whether something changed since; also after a restart", async t => {
   const w = await world(t), check = async () => (await w.get<SceneProcesses>("processes")).body.check; assert.equal(await check(), null);
   const ran = async (command: string, exit: number | null) => { w.state.scene.onCommand(projectId, own, command, exit); await w.state.scene.uncommitted(w.wt); };
-  await ran("/bin/zsh -lc 'TOKEN=abc npm test'", 1); assert.deepEqual(await check(), { command: "[redacted] npm test", passed: false, staleSinceChange: false });
+  await ran("/bin/zsh -lc 'TOKEN=abc npm test -- TOKEN=abc'", 1); assert.deepEqual(await check(), { command: "npm test -- [redacted]", passed: false, staleSinceChange: false });
   await ran("git status", 0); await ran("npm test", null); assert.equal((await check())!.passed, false, "neither is a finished check");
   w.put("a.txt", "fixed\n"); assert.equal((await check())!.staleSinceChange, true);
-  await ran("npm test | tail -3", 0); assert.deepEqual(await check(), { command: "npm test | tail -3", passed: null, staleSinceChange: false });
-  w.restart(); assert.deepEqual(await w.state.scene.latestCheck(projectId, own), { command: "npm test | tail -3", passed: null, staleSinceChange: false });
+  await ran("npm test | tail -3", 0); assert.deepEqual(await check(), { command: "npm test", passed: null, staleSinceChange: false });
+  w.restart(); assert.deepEqual(await w.state.scene.latestCheck(projectId, own), { command: "npm test", passed: null, staleSinceChange: false });
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };
