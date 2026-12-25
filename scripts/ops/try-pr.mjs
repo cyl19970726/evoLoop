@@ -330,6 +330,8 @@ export async function clear(config, record, why = record.why ?? null) {
     await endStand(config, record);
     const sitting = sittingIn(record.dir);
     if (sitting.length) throw new Left(`还有进程在它的目录里（${sitting.join("、")}），看不出是不是这一趟起的，没动`);
+    // Its files first, and not by git: cut short in the middle of them, git no longer takes it for a worktree and refuses it from then on. Of one that is gone it only drops its note.
+    rmSync(record.worktree, { recursive: true, force: true });
     // Twice --force: a worktree whose making was cut short is still locked by git.
     if (git(config, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${record.worktree}`)) git(config, "worktree", "remove", "--force", "--force", record.worktree);
     rmSync(record.dir, { recursive: true, force: true });

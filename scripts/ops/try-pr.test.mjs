@@ -199,6 +199,15 @@ test("a worktree git still holds locked, as one whose making was cut short, goes
   const f = fixture(); await f.up(); f.git(f.at("repo"), "worktree", "lock", f.record().worktree); await f.down(); await nothingLeft(f);
 });
 
+test("cut short while the worktree itself is being removed, git no longer takes it for one: the next down removes it all the same", async () => {
+  const f = fixture(); await f.up(); const { worktree } = f.record(), git = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  // As git does it: the files go, the one that makes it a worktree among them, and it is ended before it takes its own note of it away.
+  writeFileSync(f.at("bin/git"), `#!/bin/sh\ncase "$*" in *"worktree remove"*) rm -rf '${worktree}/.git' '${worktree}/package.json'; kill -KILL $$;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+  await assert.rejects(f.down(), /没收干净/); assert.equal(f.record().state, "stuck"); assert.ok(existsSync(f.config.lock));
+  rmSync(f.at("bin/git")); mkdirSync(worktree, { recursive: true }); writeFileSync(join(worktree, "still here"), "");
+  await f.down(); await nothingLeft(f);
+});
+
 test("down ends only what is written down with the moment it started", async () => {
   const f = fixture(); await f.up();
   const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", cwd: base });
