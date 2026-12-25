@@ -124,6 +124,14 @@ test("a read-only identity or lost coordinator lease cannot reply", async () => 
   assert.equal(f.sends, 0);
 });
 
+test("a listed question names the Task when a Run started its Turn, and none when a message did", async () => {
+  const f = setup(); await f.emit({ type: "requested", request: f.capture });
+  const listed = async () => (await f.bridge.sessionQuestions(f.principal, f.projectId))[0];
+  assert.equal((await listed())?.taskId, (f.record!.source as { taskId: string }).taskId);
+  f.record!.source = { kind: "message", messageId: randomUUID(), processingId: randomUUID(), operationId: randomUUID(), actorId: "worker" };
+  assert.equal((await listed())?.taskId, null);
+});
+
 test("a question a Turn is blocked on is listed for whoever may answer it, and leaves the list once answered or closed", async () => {
   const f = setup(); await f.emit({ type: "requested", request: f.capture });
   const [question] = await f.bridge.sessionQuestions(f.principal, f.projectId);

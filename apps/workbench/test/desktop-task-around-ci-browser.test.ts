@@ -27,13 +27,16 @@ test("the Task page spread over the window: what comes before and after", { skip
   const two = (page: any) => page.getByRole("region", { name: "说明和验收" });
   const open_ = async (page: any) => { await two(page).getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); };
 
-  await t.test("a question in the Session the Task has to itself is mine to answer, and pressing goes to it", async t => {
-    const own = uuid(830);
-    const question = { id: uuid(821), sessionId: own, version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
-      questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] };
-    const scene_ = spread(made(), waiting);
+  const asks = (id: string, in_: string, of: string | null | undefined) => ({ id, sessionId: in_, ...of === undefined ? {} : { taskId: of },
+    version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
+    questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] });
+  const forMe = (...questions: unknown[]) => read({ items: [], observedAt: at(59), sessionQuestions: questions, recentlyAnswered: [], recentlyExpired: [] });
+  const answer = (page: any) => beside(page, "轮到谁").getByRole("button", { name: /你.*回答问题/ });
+
+  await t.test("a question from a Turn this Task's Run started is mine to answer, and pressing goes to it", async t => {
+    const own = uuid(830), question = asks(uuid(821), own, taskId), scene_ = spread(made(), waiting);
     scene_.resources![`resource:taskAssignment:${taskId}`] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId: own } } });
-    scene_.resources!["resource:decisions"] = read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] });
+    scene_.resources!["resource:decisions"] = forMe(question);
     scene_.resources![`resource:inputs:${own}`] = read([question]);
     const { page } = await open(t, dist, scene_);
     await toTask(page);
@@ -41,21 +44,23 @@ test("the Task page spread over the window: what comes before and after", { skip
     await page.getByRole("tab", { name: "记录" }).click();
     await page.getByRole("button", { name: "铺满" }).click();
     await whole(page).waitFor({ timeout: 5_000 });
-    await beside(page, "轮到谁").getByRole("button", { name: /你.*回答问题/ }).click();
+    await answer(page).click();
     await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
   });
 
-  await t.test("while the team is not read, whose Session it is cannot be told: no question is said to be this Task's", async t => {
-    const question = { id: uuid(822), sessionId, version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
-      questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] };
+  await t.test("a question is this Task's only where it says so: not another Task's in the same conversation, not one a message started", async t => {
+    // A resident agent's conversation, which holds this Task and others. The last is from a service before this one.
+    const others = [asks(uuid(822), sessionId, uuid(398)), asks(uuid(823), sessionId, null), asks(uuid(824), sessionId, undefined)];
     const scene_ = seated(spread(made(), waiting));
-    scene_.resources!["resource:team"] = { data: null, readAt: null, freshness: "checking", error: null };
-    scene_.resources!["resource:decisions"] = read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] });
+    scene_.resources!["resource:decisions"] = forMe(...others);
     const { page } = await open(t, dist, scene_);
     await toTask(page);
     await page.getByRole("button", { name: "铺满" }).click();
     await beside(page, "轮到谁").waitFor({ timeout: 5_000 });
     assert.equal(await beside(page, "轮到谁").getByText(/回答问题/).count(), 0);
+    // One of this Task's Run in the same conversation is said, whoever holds the conversation.
+    await push(page, "resource:decisions", forMe(...others, asks(uuid(825), sessionId, taskId)));
+    await answer(page).waitFor({ timeout: 5_000 });
   });
 
   const before = uuid(360), after = uuid(370), doing = uuid(361);

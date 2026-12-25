@@ -80,17 +80,20 @@ test("the first block is set larger only where it is one short paragraph", () =>
     assert.equal(leadFirst(content), false, content.slice(0, 12));
 });
 
-test("a question of the seat's conversation is this Task's, unless it names another", () => {
-  const now = new Date(at(2)), question = { id: "q", sessionId: "s1", questions: [{ id: "a" }] };
-  const request = (more: object) => ({ kind: "decision_request", id: "d", sessionId: "s1", taskId: null, ...more });
-  const asked = (items: unknown[], sessionQuestions: unknown[] = []) => askedInChat({ items, sessionQuestions, observedAt: at(1) } as never, ["s1"], now);
-  assert.equal(asked([], [question]), true);
-  assert.equal(asked([], [{ ...question, sessionId: "s2" }]), false);
-  assert.equal(asked([request({})]), true);
-  // One that names a Task is that Task's card, this one's too: it is not looked for here.
-  assert.equal(asked([request({ taskId: "t1" })]), false);
-  assert.equal(asked([request({ taskId: "t2" })]), false);
-  assert.equal(askedInChat(null, ["s1"], now), false);
+test("a question in the Task's conversation is this Task's only where it says so", () => {
+  const now = new Date(at(2)), question = { id: "q", sessionId: "s1", taskId: "t1", questions: [{ id: "a" }] };
+  const asked = (sessionQuestions: unknown[], items: unknown[] = []) => askedInChat({ items, sessionQuestions, observedAt: at(1) } as never, ["s1"], "t1", now);
+  assert.equal(asked([question]), true);
+  // Another Task's in the same conversation; one a message started; one from a service before this.
+  assert.equal(asked([{ ...question, taskId: "t2" }]), false);
+  assert.equal(asked([{ ...question, taskId: null }]), false);
+  assert.equal(asked([{ ...question, taskId: undefined }]), false);
+  // It is answered in this conversation or not said here at all.
+  assert.equal(asked([{ ...question, sessionId: "s2" }]), false);
+  // A request made in the conversation that names no Task is not this one's; one that names it is its card.
+  assert.equal(asked([], [{ kind: "decision_request", id: "d", sessionId: "s1", taskId: null }]), false);
+  assert.equal(asked([], [{ kind: "decision_request", id: "d", sessionId: "s1", taskId: "t1" }]), false);
+  assert.equal(askedInChat(null, ["s1"], "t1", now), false);
 });
 
 test("a hand-in's address is the one it writes, whatever stands behind the number", () => {
