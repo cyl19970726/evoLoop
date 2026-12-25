@@ -196,6 +196,14 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
 
   // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
   const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
+  // Another delivery in the place of the one this page has shown for acceptance is said, unless the person handed it in themselves.
+  const [seen, setSeen] = useState<string | null>(null);
+  const [replaced, setReplaced] = useState(false);
+  if (lead === "review" && delivery && seen !== delivery.id) {
+    if (seen) setReplaced((delivery.submittedByActorId ?? delivery.actorId) !== me);
+    setSeen(delivery.id);
+  }
+  const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
   const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
@@ -239,10 +247,10 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask }: { detail: TaskDe
           {headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
             <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
-        {voided && <span role="status" className="text-warning">要看的换过了，之前点的没交，作废了</span>}
-        {goal && !voided && <span className="truncate">{goal.outcome}</span>}
+        {changed && <span role="status" className="text-warning">{changed}</span>}
+        {goal && !changed && <span className="truncate">{goal.outcome}</span>}
         {shown === "cancelled" && <span>已经取消</span>}
-        {heldBy && !voided && <span className="flex-none">{heldBy}</span>}
+        {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
       <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
