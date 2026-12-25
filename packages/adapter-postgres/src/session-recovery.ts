@@ -28,11 +28,13 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
  */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
-  // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts).
+  // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts); `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
       COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
         AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
         AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
+      EXISTS(SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=g.project_id AND c.session_id=g.session_id
+        AND c.cause_id=g.cause_id AND c.version=g.version) AS child_loss_releasing,
       CASE WHEN g.cause_kind='run' AND EXISTS(SELECT 1 FROM resident_queue_claim c WHERE c.project_id=g.project_id
             AND c.claim_id=g.claim_id AND c.released_at IS NULL)
           AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.state<>'completed')
@@ -46,6 +48,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId])).rows[0];
   return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
+    childLossReleasing:row.child_loss_releasing,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,

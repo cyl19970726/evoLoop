@@ -1,10 +1,11 @@
 // Gets the instance going again after a model provider said no. A spent quota pauses the provider; when its reset time comes, this makes one
 // smallest request, and only an answer releases the pause, through the same command a person uses. A pause whose tries are used up stays for
-// a person, who can release it at any time. Gates a rate limit closed open again by themselves after a short wait.
-import { PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
+// a person, who can release it at any time. Gates a rate limit closed open again by themselves after a short wait, and so do gates closed
+// by a Turn that a lost Codex child cut off, once the child is back (`canStart` holds only while the runtime is ready).
+import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { claimDueProbes, listRateLimitedGates, settleProbe } from "@evoloop/adapter-postgres/provider-recovery";
+import { claimDueProbes, listChildLossGates, listRateLimitedGates, settleProbe, type ChildLossGate } from "@evoloop/adapter-postgres/provider-recovery";
 
 export interface ProviderRecoveryDeps {
   pool: Parameters<typeof claimDueProbes>[0];
@@ -21,8 +22,20 @@ export interface ProviderRecoveryDeps {
 }
 
 /** Only this pump holds it: it exists in no identity file, and no token resolves to it. */
-const recoveryPrincipal = (projectId: string): Principal =>
-  ({ actorId: PROVIDER_RECOVERY_ACTOR, projectIds: [projectId], permissions: ["session"], decisions: true, identityKind: "agent" });
+const recoveryPrincipal = (projectId: string, actorId = PROVIDER_RECOVERY_ACTOR): Principal =>
+  ({ actorId, projectIds: [projectId], permissions: ["session"], decisions: true, identityKind: "agent" });
+
+const lossText: Record<string, string> = { process_exited: "子进程退出", stdout_closed: "子进程输出关闭", stdin_error: "子进程不再读输入", line_limit: "一行输出超过上限，连接被本侧切断" };
+/**
+ * What the resume records, for whoever reads the Session's recovery afterwards. The interrupted message or Run is not sent again: the
+ * existing rule sends a message again only when the model service had no room (provider-hold.ts, retriesAfterWait), and never reruns a Run.
+ */
+export function childLossResumeReason(gate: Pick<ChildLossGate, "causeKind" | "lossReason">): string {
+  const original = gate.causeKind === "run"
+    ? "被打断的 Run 不自动重跑，它的 Leader 照常收到失败通知"
+    : "被打断的那条消息按现有规则不重发（只有模型服务没有容量时才自动重发），发送方需要时请重发";
+  return `Codex ${lossText[gate.lossReason] ?? gate.lossReason}，打断了上一轮；原生历史读回结果明确是中断。引擎已重新接上，自动恢复接活。${original}。`;
+}
 
 export class ProviderRecoveryPump {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -40,7 +53,7 @@ export class ProviderRecoveryPump {
   private async scan(): Promise<void> {
     if (!await this.deps.canStart()) return;
     for (const projectId of new Set(await this.deps.projects()))
-      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId)])
+      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId), () => this.openChildLossGates(projectId)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
   }
 
@@ -69,6 +82,18 @@ export class ProviderRecoveryPump {
         sessionId: gate.sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId, resumeMessageId: gate.resumeMessageId,
         evidenceRef: `rate-limited outcome ${gate.causeId}`, reason: "上一轮因模型服务没有容量而失败，结果明确，等待后自动恢复接活。" });
       if (resumed.status === "rejected") this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a rate limit: ${resumed.code}.`);
+    }
+  }
+
+  private async openChildLossGates(projectId: string): Promise<void> {
+    const before = new Date(Date.parse(this.now()) - CHILD_LOSS_GATE_WAIT_MS).toISOString();
+    for (const gate of await listChildLossGates(this.deps.pool, projectId, before)) {
+      const resumed = await this.deps.execute(recoveryPrincipal(projectId, CHILD_LOSS_RECOVERY_ACTOR), { projectId, operationId: this.deps.nextId(),
+        type: "runtime.session.recovery.resume", sessionId: gate.sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId,
+        resumeMessageId: gate.resumeMessageId, evidenceRef: `child-loss ${gate.lossReason} at ${gate.lostAt}; interrupted ${gate.causeKind} ${gate.causeId}`,
+        reason: childLossResumeReason(gate) });
+      // Refused: someone else decided first, or the Session changed. The on-call notice of the loss then goes out (session-attention/pump.ts).
+      if (resumed.status === "rejected") this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
     }
   }
 }

@@ -158,7 +158,13 @@ const MAX_SEEN_TOOL_CALLS = 10_000;
 const TURN_LIST_ATTACH_RETRIES = 5;
 const TURN_LIST_ATTACH_DELAY_MS = 100;
 
-export type NativeChildStopReason = 'adapter_closed' | 'stdout_closed' | 'stdin_error' | 'process_exited' | 'spawn_error' | 'protocol_error';
+/**
+ * `line_limit`: one stdout line passed `maxLineBytes`, so this side cut the connection (and so the child) itself. That is our own memory bound, not something the
+ * child got wrong: JSON-RPC over stdio sets no line size. It was reported as `protocol_error` before; a `plugin/list` answer over 64 MiB ended the owner child that
+ * way three times on one host (Task: child exit recovery). `protocol_error` is kept for what the child really got wrong (malformed JSON, a non-object message, an
+ * invalid method or response id) and for refusals of our own observers.
+ */
+export type NativeChildStopReason = 'adapter_closed' | 'stdout_closed' | 'stdin_error' | 'process_exited' | 'spawn_error' | 'line_limit' | 'protocol_error';
 /** Transport loss and child exit are separate observations. Neither proves a native Turn result. */
 export interface NativeChildDiagnostic {
   startId: string;
@@ -772,7 +778,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   /** Newline-delimited JSON with a per-line ceiling; an oversized line cannot be resynchronized. */
   private readLines(child: ChildProcessWithoutNullStreams): void {
     let buffered: Buffer[] = [], bufferedBytes = 0;
-    const overflow = (): void => { buffered = []; bufferedBytes = 0; if (this.child === child) this.disconnect("stdout line exceeded limit", "protocol_error"); };
+    const overflow = (): void => { buffered = []; bufferedBytes = 0; if (this.child === child) this.disconnect("stdout line exceeded limit", "line_limit"); };
     const emit = (bytes: Buffer): void => {
       const text = bytes.toString("utf8");
       this.receive(text.endsWith("\r") ? text.slice(0, -1) : text);

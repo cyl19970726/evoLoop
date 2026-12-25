@@ -205,7 +205,7 @@
 
 ### 失败、恢复门与恢复
 
-任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开：
+任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开（系统自己开的只有两种：模型服务没有容量关的门，和 [Codex 子进程断开打断的那一轮](#被子进程断开打断的会话自动放开)关的门）：
 
 - 结果未知时，只按原 Run 或原消息的 ID 回读原生历史。查不到不等于没发生，保持 `unknown`，不换 ID 重发。通用的派发对账顺序见[领域合同 · Coordinator](contracts.md#coordinator派发对账与恢复)和[架构总览的恢复图](overview.md#派发结果未知先对账再决定)。
 - 已确认失败的 Run，只能由登记的队列控制者用 `queue.retryFailed` 重试一次，并消耗同一队列预算。重试完成后先放行故障时排在最前的那条消息（`message_pending`）；之后 Session 仍要等原 Task 验收通过、原占用被释放（`awaiting_acceptance`），才启动下一个 Turn，普通消息和队列下一项都在等，避免在没验收的结果上继续堆新工作。
@@ -260,8 +260,19 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **只在证据已证实时。** 断开的只是 Codex 运行时（只驱动 Claude，或 Claude 一方断开，不自动恢复），并且最近一条子进程诊断是 `exitObserved:true` 且不是 `adapter_closed`。断开后最多等 30 秒看退出是否被观察到；没观察到就不恢复（旧子进程可能还活着），`status().error` 写明“没有观察到旧子进程已退出”，`autoRecover.state` 为 `no_exit_evidence`，仍要有权者显式恢复。
 - **退避与上限。** 第 1、2、3 次分别在 5 秒、30 秒、2 分钟后尝试；30 分钟窗口内最多 3 次。第 3 次也失败（或新子进程起不来）就停止，`autoRecover.state` 为 `exhausted`，`status().error` 写“自动恢复已尝试 3 次仍未成功，已停止，需要检查后显式恢复”，`autoRecover.lastError` 留最后一次失败原因的前 200 个字符。有权者显式 `runtime.recover` 随时有效，并让还没到点的自动恢复让位。审批回执失败等其他不可用原因不触发自动恢复。
 - **开关。** 协调服务启动时默认打开；环境变量 `EVOLOOP_RUNTIME_AUTO_RECOVER=off` 关闭（`autoRecover.state` 为 `disabled`）。`RuntimeRunner` 自身默认关闭，只有协调服务的装配处（`apps/coordinator/src/main.ts`）打开，所以测试或工具里构造的 runner 不会自己拉起子进程。不需要改私有配置。
-- **在途消息与恢复门不变。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算；读不回或不明确就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。自动关门之后不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
+- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；读不回或不明确就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
 - **状态。** `GET /api/projects/{id}/runtime` 带 `autoRecover`：`state`（`disabled|idle|waiting_for_exit|scheduled|recovering|exhausted|no_exit_evidence`）、`attempts`、`maxAttempts`、`nextAttemptAtUtc`、`lastError`、`reason`。
+
+#### 被子进程断开打断的会话自动放开
+
+12-22 一台主机上 Codex 子进程跑了两天后退出（退出码 0），四个正在跑的 Session 的恢复门全部 `blocked`，要人逐个放行。原因：`plugin/list` 的答复一行超过 64 MiB，适配器按行上限切断连接，并向子进程组发 SIGTERM，子进程正常退出。当时这算 `protocol_error`。之后能力清单改在单独的探测子进程里读（[开工前试能力](#开工前试能力)），这一行不再打断工作；但子进程因为别的原因断开时，被打断的会话仍要人放行。现在系统自己放开：
+
+- **断开原因分两类。** `line_limit`：一行超过本侧上限（`maxLineBytes`），是本侧切断，不是子进程违反协议；JSON-RPC 本身不限行长。`protocol_error` 只留给子进程真的发错东西（不是 JSON、不是对象、方法或回包编号不合法、回包缺结果）和本侧观察者拒绝（审批证据不可用等）。`process_exited`、`stdout_closed`、`stdin_error` 是子进程或管道自己没了。前三类加 `line_limit` 系统自己恢复；`protocol_error` 不自动放开，告诉值守（见下）。
+- **记下谁在途。** 子进程首次丢失的诊断入库时，触发器给当时在途的每条消息和 Run 记一条执行中断关注（`session_attention`，`cause=connection_unavailable`，迁移 152），迁移 214 起同时记下断开原因 `loss_reason`。更早的记录没有原因，它们关的门照旧留给人。
+- **什么样的门系统自己开。** 视图 `child_loss_recoverable_gate` 列出：门关着，关它的正是断开时在途的那条消息或 Run；断开原因可恢复；原生历史读回是中断（消息 `Native Turn interrupted` 或没有完成时间的中断，Run 为 `interrupted`），没有人叫停或插话中断，没有失败类别；没有队伍认领（那要队伍控制者决定重试）、模型设置已确认、该提供方没有暂停；30 分钟内系统没为这个 Session 做过同样的放行（一个 Session 自己的活反复弄断子进程时，留给人）。
+- **怎样开。** 门关上 30 秒后、且运行时已就绪（`ProviderRecoveryPump` 的 `canStart`：有写入租约、运行时就绪、能开新 Turn、没有排空），由 `system:runtime-recovery` 提交普通的 `runtime.session.recovery.resume`，留一条恢复决定。去处和人放行一样：门里钉着排在最前的消息就进 `message_pending`，否则 `open`。
+- **被打断的那一轮不重做。** 现有规则只有模型服务没有容量的消息会自动重发（`retriesAfterWait`），Task Run 不自动重跑。被子进程断开打断的消息保持 `failed`，Run 保持 `interrupted`，Run 的 Leader 照常收到失败通知。原因写在恢复决定的 `reason` 里（断开原因、“原消息按现有规则不重发，发送方需要时请重发”），证据 `evidenceRef` 写断开原因、丢失时间和原消息或 Run。门关着等待期间，会话的 `RECOVERY_BLOCKED` 说明是“引擎接上后会话会自动恢复；被打断的那一轮不会重做”，`canRelease` 为 false。
+- **不能自动恢复时告诉值守一次。** 用现有的执行中断关注（`SessionAttentionPump`，发给需求 Session，没有时由 Leader 代收；不是另一套告警）。可恢复的断开先等系统自己恢复：原轮次还没读回时、或门是系统会开的门且关上不到 3 分钟时不发。超过 3 分钟仍没接上（运行时没回来、自动放行被拒），或读回结果不明、属于队伍认领，或断开原因是 `protocol_error`，照常发一次；正文写明为什么系统没有自己放开。
 
 **Codex 拒绝恢复仍加载着的线程。** `thread/resume` 在 `turn/start` 之前，这个方法被拒本身就证明没有发出过任何 Turn，适配器也还没有消耗这次操作（`fullTurnAttempts` 在发出 `turn/start` 前才登记），所以同一个已保留的操作可以再试：
 
@@ -269,7 +280,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **处理。** 消息保持 `processing/dispatching` 与原操作 ID（不新开派发，不会重复），记一条 `RESUME_REJECTED_RETRY: …` 阻塞说明（只有方法、分类、错误码、第几次），恢复门不关；5 秒、30 秒、2 分钟后各再试一次，共 4 次。第 2 次失败后、第 2 次重试之前换一次 Codex 子进程：每条消息最多一次，且只在没有任何别的工作跑在 Codex 上时（没有其他 Codex 消息 Turn，没有 Run 在 `dispatching`、`running`、`unknown`，没有进行中的原生 Turn；Claude 的 Turn 不算也不受影响）；有别的工作就不换，说明里写 “not replaced”。4 次都被拒就 `failed` 并关恢复门，原因里写明 “after 4 attempts”，仍由有权者处理。每次明确拒绝按原处理号、派发操作、尝试序号、连接、请求号和输入摘要入账，重启沿用已登记的次数和退避截止时间。协调器在领取前取得项目和消息专属的 PostgreSQL 咨询锁，直至原生结果落库。接任者可以先读历史；若原持有者仍在登记结果，空历史或缺少 rollout 的观察跳过本次状态更新。连接断开会释放锁，后续扫描继续核对原操作。历史返回时消息或处理版本已变化，就丢弃这次过时的未启动判断。这条路径不调用 `thread/unsubscribe`：固定的协议面里没有它。
 - **私有诊断。** 每次拒绝，原生拒绝的方法、错误码、分类、原文与数据写进主机私有诊断目录的 `codex-refusal-<时间>-<消息前 8 位>-<第几次>.json`（文件 0600，目录 0700，每个文本最多 4000 字符，保留最新 50 个）；日志只有一行，写方法、分类、错误码和文件路径。原文不进数据库、API、阻塞说明、失败原因和日志正文：`RuntimeServerError.privateNative` 不可枚举，不在 `message`、JSON 或错误对象的任何拷贝里。
 
-**子进程退出时留下的私有诊断。** 子进程 stdio 关闭后，它的 stderr 末尾（最多 16 KiB）和退出前最后 40 条协议行（只有方向、种类、方法名和 ID，不含参数和结果）写成这台主机上的一个文件：`$EVOLOOP_DIAGNOSTICS_DIR`（默认 `~/.evoloop/diagnostics`，目录 0700）下的 `codex-child-<退出时间>-<startId 前 8 位>.json`，文件 0600，每行最多 600 字符，保留最新 20 个。服务日志只有一行：退出码或信号、首次丢失原因、stderr 字节数和这个文件的路径。stderr 不进数据库、不进任何 API 答复、不进 `nativeChildDiagnostics`、不进日志正文，因为它可能含私有路径或内容；读它要有这台主机上的文件权限。
+**子进程退出时留下的私有诊断。** 子进程 stdio 关闭后，它的 stderr 末尾（最多 16 KiB）和退出前最后 40 条协议行（只有方向、种类、方法名和 ID，不含参数和结果）写成这台主机上的一个文件：`$EVOLOOP_DIAGNOSTICS_DIR`（默认 `~/.evoloop/diagnostics`，目录 0700）下的 `codex-child-<退出时间>-<startId 前 8 位>.json`，文件 0600，每行最多 600 字符，保留最新 20 个。服务日志只有一行：退出码或信号、首次丢失原因、stderr 字节数和这个文件的路径。文件里的 `firstLossDetail` 是首次丢失的具体原因（例如 `stdout line exceeded limit`、`malformed JSON`）。stderr 不进数据库、不进任何 API 答复、不进 `nativeChildDiagnostics`、不进日志正文，因为它可能含私有路径或内容；读它要有这台主机上的文件权限。
 
 **影响范围。** Codex 的所有 Session 共用一个 App Server 子进程，连接断开会影响所有在途 Turn；Claude 每个 Turn 一个进程，一个 Turn 出问题不影响别的 Turn。同时驱动两种运行时时，恢复只替换失去就绪的那一种；但合成后的运行时只有在两者都就绪时才算就绪，所以 Codex 断开期间，Claude Session 的消息泵也会暂停，直到协调服务恢复，正在运行的 Claude Turn 不会被打断。
 
@@ -328,6 +339,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 | 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 | false |
 | 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false |
 | 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复 | false |
+| 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做 | false |
 | 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false |
 | 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |

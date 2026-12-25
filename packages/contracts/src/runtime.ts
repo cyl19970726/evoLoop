@@ -149,7 +149,8 @@ export interface RuntimeRecordEvent {
 /** Only bounded transport facts may cross the native child diagnostic boundary. */
 const nativeDiagnosticUtc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   .refine(value => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
-const nativeStopReason = z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "protocol_error"]);
+/** `line_limit`: a native line passed our own size bound and this side cut the connection; `protocol_error`: the child sent something invalid. */
+const nativeStopReason = z.enum(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
 export const nativeChildDiagnosticSchema = z.strictObject({
   startId: z.uuid(), pid: z.number().int().positive().refine(Number.isSafeInteger).nullable(),
   startedAtUtc: nativeDiagnosticUtc, observedAtUtc: nativeDiagnosticUtc,

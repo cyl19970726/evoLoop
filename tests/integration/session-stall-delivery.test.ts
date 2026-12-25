@@ -162,10 +162,11 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   };
   await checkReceipt();
 
-  // The pump as it is now needs two things from later migrations: the idle-queue columns of 158, and the own_session table of
-  // 209_own_session, which keeps the owner's own Sessions out of the team's alarms. Exercise it at the first checkpoint with
-  // both (the service always migrates before it starts), after verifying the original receipt at 154.
-  const firstUsable = expected.indexOf("209_own_session");
+  // The pump as it is now needs three things from later migrations: the idle-queue columns of 158, the own_session table of
+  // 209_own_session, which keeps the owner's own Sessions out of the team's alarms, and the loss reason and recoverable-gate view of
+  // 214_child_loss_gate_recovery. Exercise it at the first checkpoint with all of them (the service always migrates before it starts),
+  // after verifying the original receipt at 154. A row from before 214 has no loss reason, so its notice reads as it did.
+  const firstUsable = expected.indexOf("214_child_loss_gate_recovery");
   if (firstUsable !== -1) {
     const checkpoint = expected.slice(0, firstUsable + 1);
     await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",

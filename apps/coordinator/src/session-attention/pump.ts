@@ -5,11 +5,14 @@ import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAtte
   markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip,
   RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
 import type { WorkflowService } from "@evoloop/core";
+import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES } from "@evoloop/contracts/provider-hold";
 import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 
-export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null; causeQueueEntryId?: string | null }
+export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null; causeQueueEntryId?: string | null;
+  /** Execution loss only: why the Codex child connection was lost (`firstLossReason`); absent for one recorded before migration 214. */
+  lossReason?: string }
 export interface AttentionRecipient { sessionId: string; actorId: string }
 interface AttentionDelivery {
   recipientSessionId: string;
@@ -54,9 +57,17 @@ export function stallNextStep(messageId: string | null, queueEntryId: string | n
   const inspect = messageId ? `用 work message ${messageId} 核对原消息和处理记录` : "查看会话恢复闸门记录的原因";
   return `${inspect}，再核对原生连接和回合；处理结果不明时保留原操作，恢复前先确认占用已解除。`;
 }
+/** Why the system did not take this loss over by itself; empty for a loss recorded before it could. */
+function lossNote(reason: string | undefined): string {
+  if (!reason) return "";
+  if (reason === "protocol_error") return "断开原因是协议错误（子进程发来不合规的内容），系统不自动放行。";
+  if (RECOVERABLE_CHILD_LOSSES.includes(reason))
+    return "系统没能自动接上（原轮次还读不回、结果不明、属于队伍认领、30 分钟内已自动放行过一次，或自动放行被拒），要人核对后放行。";
+  return "";
+}
 export function attentionText(item: AttentionItem): string {
   if (item.originalId) {
-    return `【Codex 执行连接中断】Session ${item.sessionId} 于 ${item.createdAt} 中断。请从工作台的智能体目录打开该 Session，核对原消息或 Run（${item.originalId}）的原轮次与恢复闸门。`;
+    return `【Codex 执行连接中断】Session ${item.sessionId} 于 ${item.createdAt} 中断。${lossNote(item.lossReason)}请从工作台的智能体目录打开该 Session，核对原消息或 Run（${item.originalId}）的原轮次与恢复闸门。`;
   }
   if (item.startedAt) {
     return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null, item.causeQueueEntryId)}`;
@@ -129,7 +140,8 @@ export class SessionAttentionPump {
 }
 
 /** A resolved incident stays in the scan only while an attempted delivery still needs a receipt. */
-export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> }): SessionAttentionStore {
+export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> },
+  { childLossHoldMs = CHILD_LOSS_ALERT_HOLD_MS }: { childLossHoldMs?: number } = {}): SessionAttentionStore {
   return {
     open: async days => (await pool.query(`WITH items AS (
       SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
@@ -144,7 +156,17 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
               WHERE x.project_id=a.project_id AND x.attention_id=a.attention_id)
             AND (a.created_at <= now() - interval '10 seconds' OR EXISTS (SELECT 1 FROM session_recovery_gate g
               WHERE g.project_id=a.project_id AND g.session_id=a.session_id AND g.phase='blocked' AND g.cause_id=a.event_id))
-        END AS active
+            -- A loss the system recovers from by itself (migration 214) is told only when that has not happened in time: the original
+            -- Turn is still not read back, or its gate, which the system would open, is still closed. Once read back as unknown, or held by a
+            -- queue claim, it is told at once; so is a protocol violation, and a loss recorded before migration 214.
+            AND NOT (COALESCE(a.loss_reason = ANY($3::text[]),false) AND a.created_at > now() - $4::int * interval '1 millisecond' AND (
+              EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=a.project_id AND p.message_id=a.event_id
+                AND p.state IN ('dispatching','running'))
+              OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=a.project_id AND r.run_id=a.event_id AND r.state IN ('dispatching','running'))))
+            AND NOT EXISTS (SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=a.project_id AND c.attention_id=a.attention_id
+              AND c.blocked_since > now() - $4::int * interval '1 millisecond')
+        END AS active,
+        a.loss_reason
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
       -- An own Session's is its opener's to see, in the Session itself; nobody else is told.
       WHERE ${teamSessionSql("a.project_id", "a.session_id")}
@@ -152,10 +174,11 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
     SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
       WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted'
         AND d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM $2)
-    ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
+    ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED, RECOVERABLE_CHILD_LOSSES, childLossHoldMs])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
       active: r.active === true,
       ...(r.original_id ? { originalId: String(r.original_id) } : {}),
+      ...(r.original_id && r.loss_reason ? { lossReason: String(r.loss_reason) } : {}),
       ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null,
         ...(r.cause_queue_entry_id ? { causeQueueEntryId: String(r.cause_queue_entry_id) } : {}) } : {}) })),
     deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,recipient_actor_id,state,message_id,operation_id
