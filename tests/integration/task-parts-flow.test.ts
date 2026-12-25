@@ -2,8 +2,9 @@
 // refused when it is written, with the way out in the words, and nothing about a Task without pieces changes. A handoff to an acceptor
 // lists the pieces of the fixed Delivery beside its entry.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { flowProject } from "./flow-fixture.js";
@@ -35,6 +36,19 @@ test("a Task its Flow takes over asks for no pieces and brings none; the same Ta
     technicalEvidence: "Checked", reason: "Again", parts: [{ kind: "link", name: "说明", artifactRef: "https://example.test/a", artifactRevision: "2026-12-26" }] }, p.actors.impl);
   assert.equal(more.code, "TASK_PARTS_UNSUPPORTED");
   assert.match(more.message, /流转只看提交号/);
+
+  // What a method page asks for by itself is not put on a Task its Flow takes over: it would be refused for words nobody wrote.
+  const workflow = new WorkflowService({ uow: p.uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: text => createHash("sha256").update(text).digest("hex") },
+    taskMethods: { describe: async name => ({ name, title: "改软件", maturity: "trial", parts: ["pull_request"] }), resultReviewer: () => null } });
+  const wanted = async (fields: Record<string, unknown>) => {
+    const { type, ...rest } = create({ method: "method-change-software", ...fields });
+    const made = await workflow.execute(p.owner, { type, projectId: p.projectId, operationId: randomUUID(), ...rest } as never);
+    assert.equal(made.status, "applied", JSON.stringify(made));
+    return (await workflow.getTask(p.owner, p.projectId, rest.taskId as string)).proposal;
+  };
+  const taken = await wanted({});
+  assert.deepEqual([taken?.flowName, "parts" in taken!], ["code-change", false]);
+  assert.deepEqual((await wanted({ consumer: "somebody-else" }))?.parts, [{ kind: "pull_request", name: "PR", fromMethod: true }]);
 });
 
 test("a handoff lists what this Delivery brings beside its entry; for a single thing the message is word for word what it was", async t => {

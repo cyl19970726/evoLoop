@@ -1,7 +1,7 @@
 import { pullRequestUrl, type Task, type TaskProposal, type TaskRevision } from "@evoloop/contracts";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
-import { partTitle, partWords, type DeliveryPart, type PartKind, type TaskPart, type TaskPartInput } from "@evoloop/contracts/task-parts";
+import { maxParts, partTitle, partWords, type DeliveryPart, type PartKind, type TaskPart, type TaskPartInput } from "@evoloop/contracts/task-parts";
 
 type Pictures = TaskRevision["visualEvidence"];
 interface Piece { artifactRef: string; artifactRevision: string }
@@ -22,7 +22,36 @@ export function namedParts(written: TaskPartInput[]): TaskPart[] | undefined {
     throw new DomainError("TASK_PARTS_INVALID", "parts 里只能有一个 PR。要两个 PR 的活，登记成两件任务。");
   return parts.length ? parts : undefined;
 }
-export const sameParts = (a: TaskPart[] | undefined, b: TaskPart[] | undefined): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+const plain = (parts: TaskPart[] | undefined) => (parts ?? []).map(({ kind, name, without }) => ({ kind, name, ...(without && { without }) }));
+/** Whether two lists ask for the same, whoever asked. */
+export const sameParts = (a: TaskPart[] | undefined, b: TaskPart[] | undefined): boolean => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+
+/**
+ * The pieces of a Task: what was written, or what its method page asks for. Worked out again only when the method, the list or 改不改页面
+ * changed; any other change keeps the list as it is, so an old Task never gains a piece by being renamed. `page` is null when the Task
+ * takes nothing from its page (a Flow has it, it only decides, the page names nothing).
+ */
+export function agreedParts(input: { written: TaskPartInput[] | undefined; prior: TaskPart[] | undefined; methodChanged: boolean;
+  interface: boolean; interfaceChanged: boolean; page: { title: string; parts: PartKind[] } | null }): TaskPart[] | undefined {
+  const { prior, page } = input, written = input.written && namedParts(input.written);
+  if (!input.methodChanged && !input.interfaceChanged && (!input.written || sameParts(written, prior))) return prior;
+  // A page that asks for anything also asks for the drawing when the Task changes what users see.
+  const asked: PartKind[] = page?.parts.length ? [...new Set([...page.parts, ...(input.interface ? ["prototype" as const] : [])])] : [];
+  // Not written: the page's pieces make way for the new page's, and what somebody asked for on their own stays.
+  const kept = input.written ? plain(written) : plain(prior?.filter(part => !part.fromMethod || !input.methodChanged && (part.kind !== "prototype" || asked.includes("prototype"))));
+  const missing = asked.filter(kind => !kept.some(part => part.kind === kind));
+  if (input.written && missing.length)
+    throw new DomainError("TASK_PARTS_INVALID", `方法「${page!.title}」默认要${missing.map(kind => partWords[kind].title).join("、")}，parts 里没写。${missing.map(kind =>
+      kind === "prototype" && input.interface ? `改页面的任务画稿拿不掉，加上 ${JSON.stringify({ kind })}。`
+        : `要${partWords[kind].title}就加上 ${JSON.stringify({ kind })}；不要，也写上，带原因：${JSON.stringify({ kind, without: "为什么不要" })}。`).join("")}`);
+  const ofPage = asked.map(kind => kept.find(part => part.kind === kind) ?? { kind, name: partWords[kind].title });
+  const parts: TaskPart[] = input.written ? kept : [...ofPage, ...kept.filter(part => !ofPage.includes(part))];
+  if (parts.length > maxParts) throw new DomainError("TASK_PARTS_INVALID", `加上方法「${page?.title}」默认的，parts 有 ${parts.length} 样，最多 ${maxParts} 样。去掉几样，或者拆成两件任务。`);
+  // One of each kind the page asks for is the page's; a second of the kind is somebody's own. A page edited since does not take the mark away.
+  const first = new Set(asked.map(kind => parts.findIndex(part => part.kind === kind)));
+  const already = (part: TaskPart) => !input.methodChanged && !!prior?.some(old => old.fromMethod && old.kind === part.kind && old.name === part.name);
+  return namedParts(parts)?.map((part, index) => first.has(index) || already(part) ? { ...part, fromMethod: true as const } : part);
+}
 
 /** What a Task with pieces cannot be, said when it is registered or changed and not when it is handed in. */
 export function taskPartsProblem(parts: TaskPart[] | undefined, task: { boundary: string | null | undefined; affectsInterface: boolean | undefined; flowName: string | null | undefined; decisionOnly?: boolean }): DomainError | null {
