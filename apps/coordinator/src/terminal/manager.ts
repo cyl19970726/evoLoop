@@ -92,7 +92,7 @@ interface Live {
   /** Before the first prompt: the other members of the shell's group at the last look, and how many looks in a row they were the same. After
    * it: those, its settings' own (a program they left in the shell's group), which never count as the owner's work. */
   members: string | null; same: number; settings: Set<string>;
-  /** A line was typed before the first prompt was seen (then only what started before it can be the settings' own). */
+  /** The owner has typed a line (then, at a first prompt, only what started before the line can be the settings' own). */
   typed: boolean;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
@@ -196,7 +196,7 @@ export class TerminalManager {
     if (live.command !== null && live.commandExit === null) {
       const code = exitMarker(seen, live.nonce);
       // The re-run is over; the interactive shell that follows loads its settings first: its first prompt is waited for again.
-      if (code !== null) { live.commandExit = code; live.prompted = false; live.typed = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
+      if (code !== null) { live.commandExit = code; live.prompted = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
     }
     if (live.state === "open") {
       const code = shellEndMarker(seen, live.nonce);
@@ -328,6 +328,8 @@ export class TerminalManager {
         if (live.state !== "open" || live.attachment !== attachment) return;
         const text = decoder.decode(data, { stream: true });
         const line = /[\r\n]/.test(text);
+        // A line the owner typed (not the re-run's own start): kept across the re-run's end, so the shell that follows knows a line came.
+        if (line) live.typed = true;
         live.chain = live.chain.then(async () => {
           if (line) {
             if (this.deps.activity && !live.active) {
@@ -372,7 +374,6 @@ export class TerminalManager {
   private async atWork(live: Live): Promise<void> {
     if (!this.deps.activity || live.state !== "open") return;
     live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
-    if (!live.prompted) live.typed = true;
     // Already at work: the line that started it is still running (an Enter typed while it runs moves nothing). Its start stays where it was,
     // or what that line started would no longer count as its work.
     if (live.active) return;
@@ -392,7 +393,8 @@ export class TerminalManager {
    * exit marker. What cannot be told is taken as still at work: later, never early.
    */
   private watchCalm(live: Live): void {
-    if (live.state !== "open" || !live.pty) { this.calm(live); return; }
+    // Ended or exited: the watch stops; "done" is told by end() and exited() once its processes are ended, never before.
+    if (live.state !== "open" || !live.pty) { if (live.calmTimer) { clearInterval(live.calmTimer); live.calmTimer = null; } return; }
     // Its first prompt known and nobody at work: nothing to watch until the next line.
     if (!live.active && live.prompted) { this.calm(live); return; }
     if (live.command !== null && live.commandExit === null) { live.calmSince = null; return; }
@@ -402,8 +404,9 @@ export class TerminalManager {
       if (live.inner === null) await this.look(live).catch(() => {});
       const state = live.inner === null ? null : await (this.deps.shellState ?? shellState)(live.inner).catch(() => null);
       if (live.state !== "open" || (!live.active && live.prompted)) return;
-      // Cannot tell, a command in front, or the shell running a loop of its own: at work.
-      if (!state || !state.front || !state.asleep) { live.calmSince = null; live.members = null; live.same = 0; return; }
+      // Cannot tell, a command in front, the shell running a loop of its own, or not waiting in its line editor (its settings still loading,
+      // `x=$(sleep 2)`, `sleep 2 & wait`; a shell without one): at work.
+      if (!state || !state.front || !state.asleep || state.editing !== true) { live.calmSince = null; live.members = null; live.same = 0; return; }
       const key = (p: { id: string }) => p.id;
       if (!live.prompted) {
         // The first prompt: the shell in front and asleep, its output quiet, and what else is in its group the same at two looks in a row.

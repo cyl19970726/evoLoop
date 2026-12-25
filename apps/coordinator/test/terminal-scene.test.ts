@@ -113,7 +113,7 @@ test("the shell's own process group back in front for half a second: the scene h
   const asked: number[] = [];
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made),
-    calmTickMs: 100, shellState: async pid => { asked.push(pid); return { front, asleep: true, others: [] }; } });
+    calmTickMs: 100, shellState: async pid => { asked.push(pid); return { front, asleep: true, editing: true, others: [] }; } });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(4));
@@ -134,7 +134,7 @@ test("the shell's own process group back in front for half a second: the scene h
 test("a re-run is at work until its exit marker, even with the shell's group in front (zsh -c runs it under the shell's name)", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, others: [] }) });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
   const cwd = await folder();
   try {
     await m.open(projectId, sessionId, "owner", cwd, { ...opening(9), command: "npm test" });
@@ -152,7 +152,7 @@ test("a re-run is at work until its exit marker, even with the shell's group in 
 test("another line starts the half second again", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, others: [] }) });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(10));
@@ -273,21 +273,24 @@ test("a program's name is its executable's file name, not a title it set or its 
   } finally { child.kill("SIGKILL"); }
 });
 
-test("a shell's state from ps: in front, asleep, the rest of its group; any failure is not knowing", async () => {
+test("a shell's state from ps and stty: in front, asleep, in its line editor, the rest of its group; any failure is not knowing", async () => {
   const { shellState } = await import("../src/terminal/processes.ts");
-  // ps -o pid,pgid,tpgid,stat,lstart, as run in UTC.
-  const ps = (...rows: string[]) => async () => rows.join("\n");
-  const shell = "100 100 100 Ss+ Thu Dec 24 10:00:00 2026";
+  // ps -o pid,pgid,tpgid,stat,tty,lstart (run in UTC); stty -a of its terminal.
+  const answers = (rows: string[], stty = "speed 38400 baud; lflags: -icanon -isig iexten -echo") => async (file: string) => file === "stty" ? stty : rows.join("\n");
+  const shell = "100 100 100 Ss+ ttys9 Thu Dec 24 10:00:00 2026";
   const noKernel = async () => null;
-  assert.deepEqual(await shellState(100, ps(shell, "120 100 100 S+ Thu Dec 24 10:00:31 2026", "121 121 100 S Thu Dec 24 10:00:31 2026"), noKernel),
-    { front: true, asleep: true, others: [{ id: "120@2026-12-24T10:00:31.000Z", pid: 120, startedAt: "2026-12-24T10:00:31.000Z", slack: process.platform === "linux" ? 3000 : 1000 }] });
+  assert.deepEqual(await shellState(100, answers([shell, "120 100 100 S+ ttys9 Thu Dec 24 10:00:31 2026", "121 121 100 S ttys9 Thu Dec 24 10:00:31 2026"]), noKernel),
+    { front: true, asleep: true, editing: true, others: [{ id: "120@2026-12-24T10:00:31.000Z", pid: 120, startedAt: "2026-12-24T10:00:31.000Z", slack: process.platform === "linux" ? 3000 : 1000 }] });
+  assert.equal((await shellState(100, answers([shell], "lflags: icanon isig iexten echo"), noKernel))!.editing, false, "canonical: its settings loading, x=$(sleep 2), sleep 2 & wait");
+  assert.equal((await shellState(100, async file => { if (file === "stty") throw new Error("no"); return shell; }, noKernel))!.editing, null, "stty failed: cannot tell");
+  assert.equal((await shellState(100, answers(["100 100 100 Ss+ ?? Thu Dec 24 10:00:00 2026"]), noKernel))!.editing, null, "no terminal");
   // Linux: ps counts from the second the machine started and may be 2 s early; the kernel's own time is taken, to a tenth.
   const kernel = Date.UTC(2026, 11, 24, 10, 0, 32, 640);
-  assert.deepEqual((await shellState(100, ps(shell, "120 100 100 S+ Thu Dec 24 10:00:30 2026"), async () => kernel))!.others,
+  assert.deepEqual((await shellState(100, answers([shell, "120 100 100 S+ ttys9 Thu Dec 24 10:00:30 2026"]), async () => kernel))!.others,
     [{ id: "120@2026-12-24T10:00:30.000Z", pid: 120, startedAt: "2026-12-24T10:00:32.640Z", slack: 200 }]);
-  assert.equal((await shellState(100, ps("100 100 140 Ss Thu Dec 24 10:00:00 2026"), noKernel))!.front, false, "a command in front");
-  assert.equal((await shellState(100, ps("100 100 100 Rs+ Thu Dec 24 10:00:00 2026"), noKernel))!.asleep, false, "a loop of its own");
-  assert.equal(await shellState(100, ps()), null, "not there");
+  assert.equal((await shellState(100, answers(["100 100 140 Ss ttys9 Thu Dec 24 10:00:00 2026"]), noKernel))!.front, false, "a command in front");
+  assert.equal((await shellState(100, answers(["100 100 100 Rs+ ttys9 Thu Dec 24 10:00:00 2026"]), noKernel))!.asleep, false, "a loop of its own");
+  assert.equal(await shellState(100, answers([]), noKernel), null, "not there");
   assert.equal(await shellState(100, async () => { throw new Error("ps: timed out"); }), null, "ps failed or ran out of time: cannot tell, never idle");
 });
 
@@ -297,7 +300,7 @@ test("done: a program the settings left in the shell's group never holds it back
   let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [{ id: "9001@a", pid: 9001, startedAt: at(-60_000), slack: 1000 }];    // left by the settings
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
-    shellState: async () => ({ front: true, asleep: true, others }) });
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(20));
@@ -326,7 +329,7 @@ test("Enter pressed while a line still runs does not move its start: x=$(sleep 7
   let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [];
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
-    shellState: async () => ({ front: true, asleep: true, others }) });
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(21));
@@ -362,7 +365,7 @@ test("a line typed before the first prompt: only what started before it is the s
   const made: Fake[] = [];
   let others: Array<{ id: string; pid: number; startedAt: string; slack: number }> = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
-    shellState: async () => ({ front: true, asleep: true, others }) });
+    shellState: async () => ({ front: true, asleep: true, editing: true, others }) });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(22));

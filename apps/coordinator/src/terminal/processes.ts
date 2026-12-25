@@ -46,7 +46,7 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
 }
 /** A shell as its terminal shows it: whether its own group is in front, whether it is asleep, and what else is in its group. */
 /** `others`: the rest of its group, each with a stable `id` (pid and ps's start), its start time, and how far that may be off (ms). */
-export interface ShellState { front: boolean; asleep: boolean; others: Array<{ id: string; pid: number; startedAt: string; slack: number }> }
+export interface ShellState { front: boolean; asleep: boolean; editing: boolean | null; others: Array<{ id: string; pid: number; startedAt: string; slack: number }> }
 /**
  * When a process started, as the kernel counts it on Linux (in hundredths, from the machine's start): ps's own time there counts from the
  * second the machine started and may be two seconds early. null elsewhere, or when it cannot be read.
@@ -69,16 +69,16 @@ const strict: Run = (file, args) => new Promise((resolve, reject) =>
  * the same name. What counts as idle is the manager's to say.
  */
 export async function shellState(pid: number, exec: Run = strict, started: (pid: number) => Promise<number | null> = kernelStart): Promise<ShellState | null> {
-  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,lstart="]).catch(() => null);
+  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,tty=,lstart="]).catch(() => null);
   if (out === null) return null;
-  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 9);
+  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 10);
   const shell = rows.find(p => Number(p[0]) === pid);
   if (!shell || !(Number(shell[2]) > 0)) return null;
   const group = shell[1];
   const others: ShellState["others"] = [];
   for (const p of rows) {
     if (p[1] !== group || Number(p[0]) === pid) continue;
-    const shown = startTimeOf(p[4]!, p[5]!, p[6]!, p[7]!, p[8]!);
+    const shown = startTimeOf(p[5]!, p[6]!, p[7]!, p[8]!, p[9]!);
     if (!shown) return null;
     // The kernel's time where there is one (Linux: to a tenth); else ps's, in whole seconds (up to a second late on macOS).
     const kernel = await started(Number(p[0])).catch(() => null);
@@ -86,7 +86,19 @@ export async function shellState(pid: number, exec: Run = strict, started: (pid:
     others.push(kernel !== null ? { id, pid: Number(p[0]), startedAt: new Date(kernel).toISOString(), slack: 200 }
       : { id, pid: Number(p[0]), startedAt: shown, slack: process.platform === "linux" ? 3000 : 1000 });
   }
-  return { front: shell[2] === group, asleep: /^[SI]/.test(shell[3]!), others };
+  return { front: shell[2] === group, asleep: /^[SI]/.test(shell[3]!), editing: await lineEditing(shell[4]!, exec), others };
+}
+/**
+ * Whether the terminal is in its line editor's hands (zsh's zle, bash's readline turn canonical mode off while they wait for a line): what
+ * tells a shell at its prompt from one asleep in its settings, in `x=$(sleep 2)` or in `sleep 2 & wait`, which keep the terminal canonical.
+ * null when it cannot be told (no device, stty failed).
+ */
+export async function lineEditing(tty: string, exec: Run = strict): Promise<boolean | null> {
+  if (!tty || /^\?+$/.test(tty)) return null;
+  const out = await exec("stty", [process.platform === "linux" ? "-F" : "-f", `/dev/${tty}`, "-a"]).catch(() => null);
+  if (out === null) return null;
+  const words = out.split(/\s+/);
+  return words.includes("-icanon") ? true : words.includes("icanon") ? false : null;
 }
 
 /**
