@@ -38,16 +38,25 @@ if (mode === "stays") { console.error("数据库没停下（进程 1）"); proce
 for (const pid of readFileSync(root + "/own", "utf8").split("\\n").filter(Boolean)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
 rmSync(root, { recursive: true, force: true });`;
 
+/** Stands in for Electron: it says where it listens, as Chromium does, and answers with its window. */
+const CLIENT = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"; import { createServer } from "node:http";
+const control = readFileSync("control", "utf8"), mode = existsSync(control + "/client") ? readFileSync(control + "/client", "utf8") : "";
+appendFileSync(control + "/pids", process.pid + "\\n"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+if (mode === "fail") { console.error("no window"); process.exit(3); }
+const server = createServer((request, response) => response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }]))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
+
 /** A repository with PR 1, its clone, a seed with dependencies, a workspace and a lock nobody holds. */
 function fixture() {
   const root = mkdtempSync(join(base, "f")), at = name => join(root, name), git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  for (const dir of ["w", "control", "bin", "seed/node_modules/tsx", "src/apps/desktop/scripts/stand"]) mkdirSync(at(dir), { recursive: true });
+  for (const dir of ["w", "control", "bin", "seed/node_modules/tsx", "seed/node_modules/electron/dist", "src/apps/desktop/scripts/stand"]) mkdirSync(at(dir), { recursive: true });
   const lock = version => JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "apps/one": {}, "node_modules/one": { link: true }, "node_modules/tsx": { version }, "node_modules/for-another-system": { version: "1.0.0", optional: true } } });
   const install = version => writeFileSync(at("seed/node_modules/tsx/package.json"), JSON.stringify({ name: "tsx", version, type: "module", exports: "./index.js" }));
   writeFileSync(at("seed/node_modules/tsx/index.js"), ""); install("1.0.0");
+  writeFileSync(at("seed/node_modules/electron/path.txt"), "run"); writeFileSync(at("seed/node_modules/electron/dist/client.mjs"), CLIENT); writeFileSync(at("seed/node_modules/electron/dist/run"), `#!/bin/sh\nexec node "$(dirname "$0")/client.mjs" "$@"\n`, { mode: 0o755 });
   const src = at("src"), write = (name, text) => writeFileSync(join(src, name), text);
   git(src, "init", "-q", "-b", "main");
-  write("package.json", JSON.stringify({ name: "tried", private: true, scripts: { build: "node build.mjs" } })); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
+  write("package.json", JSON.stringify({ name: "tried", private: true, workspaces: ["apps/desktop"], scripts: { build: "node build.mjs" } }));
+  write("apps/desktop/package.json", JSON.stringify({ name: "@evoloop/desktop", version: "0.0.0", scripts: { build: "node build.mjs" } })); write("apps/desktop/build.mjs", `import { existsSync, mkdirSync, writeFileSync } from "node:fs"; if (existsSync("broken")) process.exit(1); mkdirSync("dist", { recursive: true }); writeFileSync("dist/main.cjs", "");`); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
   write("apps/desktop/scripts/stand/stand.ts", STAND);
   const commit = message => { git(src, "add", "-A"); git(src, "commit", "-q", "-m", message); return git(src, "rev-parse", "HEAD"); };
   const start = commit("main");
@@ -118,6 +127,21 @@ test("opened, used and put back: the commit that was asked for, no token anywher
   await assert.rejects(f.up(), error => error.later && /已经开着 PR 1/.test(error.message));
   await f.down(); await nothingLeft(f); await f.down(); assert.match(f.said.at(-1), /没有开着的/);
   const kept = readFileSync(f.at("w/try-pr-last.log"), "utf8"); assert.match(kept, /said by mistake/); assert.doesNotMatch([kept, said, JSON.stringify(record), readFileSync(f.at("w/try-pr-last.json"), "utf8"), ...f.said].join("\n"), /secret-token/);
+});
+
+test("with its desktop client: in this version's shell, with data of its own, ended with the rest; one that changes the client is not opened without it", async () => {
+  const f = fixture(); f.git(f.src, "checkout", "-q", "pr"); f.write("apps/desktop/changed", "x"); f.head = f.commit("the client"); f.git(f.src, "update-ref", "refs/pull/1/head", f.head); f.answer();
+  await assert.rejects(f.up(), /改了桌面端，要加 --desktop/); await nothingLeft(f);
+  process.env.GH_TOKEN = "a-login-of-this-machine"; try { await f.up({ desktop: true }); } finally { delete process.env.GH_TOKEN; }
+  const { client, dir, worktree } = f.record(), { args, env } = JSON.parse(readFileSync(f.at("control/client.json"), "utf8"));
+  assert.deepEqual(args, [fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell", import.meta.url)), `--user-data-dir=${join(dir, "client/data")}`, "--use-mock-keychain", "--remote-debugging-port=0"]);
+  assert.equal(env.EVOLOOP_SHELL_APP, join(worktree, "apps/desktop/dist/main.cjs")); assert.ok(existsSync(env.EVOLOOP_SHELL_APP)); assert.equal(env.EVOLOOP_SHELL_DIR, client.dir); assert.equal(env.GH_TOKEN, undefined);
+  assert.match(f.status(), new RegExp(`客户端 seat-browser attach ${client.port}（`)); await f.down(); await nothingLeft(f);
+  const plain = fixture(); await plain.up(); assert.equal(plain.record().client, undefined); assert.doesNotMatch(plain.status(), /客户端/); await plain.down(); await nothingLeft(plain);
+  const broken = fixture(); broken.git(broken.src, "checkout", "-q", "pr"); broken.write("apps/desktop/broken", ""); broken.head = broken.commit("breaks"); broken.git(broken.src, "update-ref", "refs/pull/1/head", broken.head); broken.answer();
+  await assert.rejects(broken.up({ desktop: true }), /“打包客户端”没做成/); await nothingLeft(broken);
+  const shut = fixture(); shut.mode("client", "fail"); await assert.rejects(shut.up({ desktop: true }), /“起客户端”没做成（退出码 3）/); await nothingLeft(shut);
+  assert.match(readFileSync(shut.at("w/try-pr-last.log"), "utf8"), /no window/);
 });
 
 test("a step that fails clears up first: the code, the dependencies, the build, the database, the service, an address that does not answer", async () => {
