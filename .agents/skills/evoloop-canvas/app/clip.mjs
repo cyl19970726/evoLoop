@@ -1,9 +1,9 @@
 // Copy, paste and drop: boards, notes and elements among canvases, pictures and files from anywhere, cells of a spreadsheet, and copies made for elsewhere.
 import { blankBoard, boardsOn, bounds, freeSpot, isBoard } from "/lib/format.mjs";
-import { insert, outer, parse, replace } from "/lib/source.mjs";
+import { insert, outer, parse, replace, setStyle, styles } from "/lib/source.mjs";
 import { S, commit, flush, pageId, select } from "./store.mjs";
 import { stageBox, toWorld } from "./camera.mjs";
-import { elOf, owner } from "./frames.mjs";
+import { docOf, elOf, owner } from "./frames.mjs";
 import { addBoard, addNote, addToBoard, chosenLoose, freeName, place, removeChosen, style, textOf, attribute } from "./edit.mjs";
 import { newId } from "./notes.mjs";
 import { boardAt, paper, pointerAt } from "./pointer.mjs";
@@ -53,7 +53,9 @@ export function swap() {
   const { board, els } = S.sel, pieces = keptPieces();
   if (!board || els.length !== 1 || !pieces) return;
   const { file, id } = owner(board, els[0]);
-  commit("换成复制的", { files: { [file]: replace(textOf(file), id, pieces.join("\n")) } });
+  // It stands where the other stood, not where it was copied.
+  const html = textOf(file), stood = styles(parse(html).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? ""), to = Object.fromEntries(["position", "left", "top", "right", "bottom", "inset", "translate", "grid-area", "grid-column", "grid-row", "order"].map(prop => [prop, stood.findLast(item => item.prop === prop)?.value ?? null]));
+  commit("换成复制的", { files: { [file]: setStyle(replace(html, id, pieces.join("\n")), id, to) } });
   select({ board, els });
 }
 /** @param {ClipboardEvent} event */
@@ -133,7 +135,7 @@ export async function dropFiles(files, at, into = false) {
       if (!/^(image|video)\//.test(file.type)) { toast(`${file.name} 这种文件放不上来`); continue; }
       const path = await net.upload(file, file.name || `图片.${file.type.slice(6)}`), video = file.type.startsWith("video/"), size = await natural(path, video);
       const { board, els } = S.sel, picked = into && board && els.length === 1 ? elOf(board, els[0]) : null;
-      if (picked && picked.localName === "img") { attribute("src", relative(board ?? "", path)); continue; }
+      if (picked && picked.localName === (video ? "video" : "img")) { attribute("src", relative(board ?? "", path)); continue; }
       const one = into && S.sel.notes.size === 1 ? [...S.sel.notes][0] : null;
       if (one && ["image", "video"].includes(S.index.notes[one]?.kind ?? "")) { commit("换图", { index: draft => { draft.notes[one].src = path; draft.notes[one].kind = video ? "video" : "image"; } }); continue; }
       const on = boardAt(x, at.y), most = on ? S.index.boards[on].w * 0.6 : 960, k = Math.min(1, most / size.w), w = Math.round(size.w * k), h = Math.round(size.h * k);
@@ -170,8 +172,9 @@ export async function copyAs(how) {
   if (!file) return;
   if (how === "html") { const said = board && els.length ? els.map(mark => { const at = owner(board, mark); return outer(textOf(at.file), at.id); }).join("\n") : textOf(file); if (await write({ "text/plain": said })) toast("HTML 已复制"); return; }
   if (how === "svg") {
-    const el = board && els.length === 1 ? elOf(board, els[0]) : null, svg = el?.localName === "svg" ? el : el?.querySelector("svg");
-    if (!svg) return toast("这一件不是图形，没有 SVG");
+    // A drawing that fills its board is the board's ground: with the board chosen, that one is meant.
+    const el = board && els.length === 1 ? elOf(board, els[0]) : null, large = docOf(file)?.querySelector("svg"), svg = el ? el.localName === "svg" ? el : el.querySelector("svg") : large && large.getBoundingClientRect().width * large.getBoundingClientRect().height > S.index.boards[file].w * S.index.boards[file].h / 2 ? large : null;
+    if (!svg) return toast(el ? "这一件不是图形，没有 SVG" : "这一块不是一张图形，没有 SVG");
     const copyOf = /** @type {Element} */ (svg.cloneNode(true)); copyOf.setAttribute("xmlns", "http://www.w3.org/2000/svg"); for (const one of [copyOf, ...copyOf.querySelectorAll("*")]) one.removeAttribute("data-cv");
     if (await write({ "text/plain": copyOf.outerHTML })) toast("SVG 已复制");
     return;

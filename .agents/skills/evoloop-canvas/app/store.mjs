@@ -125,10 +125,13 @@ function back(/** @type {typeof done} */ from, /** @type {typeof done} */ to, /*
   const boardOf = (/** @type {Step} */ step) => step[side] === undefined && /^(file|boards):/.test(step.key) ? step.key.slice(step.key.indexOf(":") + 1) : "", stays = new Set(stuck.map(boardOf).filter(Boolean));
   const free = one.steps.filter(step => !stuck.includes(step) && !stays.has(boardOf(step))), joined = /** @type {Step[]} */ ([]);
   for (const step of stuck) { const now = got(step.key), after = rejoin(step.key, step[other], step[side], now); if (after !== null) joined.push({ key: step.key, before: now, after }); }
-  const texts = wasIn([...free, ...joined]);
+  const texts = wasIn([...free, ...joined]), pages = copy(S.index.pages);
   for (const step of free) set(step.key, step[side]);
   for (const step of joined) set(step.key, step.after);
   if (free.length + joined.length) to.push(one);
+  // A page goes only when nothing is left on it: what stays keeps its page.
+  const kept = pages.filter((/** @type {any} */ page) => !S.index.pages.some(now => now.id === page.id) && [...Object.values(S.index.boards), ...Object.values(S.index.notes)].some(item => item.page === page.id));
+  if (kept.length) set("pages", S.index.pages.length ? [...S.index.pages, ...kept] : pages);
   const turned = setRight();
   if (free.length + joined.length) told([...free, ...joined], false, texts);
   if (turned) emit("page");
@@ -161,7 +164,7 @@ function turnPage() {
 export const undo = () => { clearToast("undo"); back(done, undone, "before"); };
 /** This one change, whatever was done after it. @param {ReturnType<typeof lastDone>} one */
 export function takeBack(one) { const at = one ? done.indexOf(one) : -1; if (at < 0) return; done.push(...done.splice(at, 1)); undo(); }
-export const redo = () => back(undone, done, "after");
+export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // To the folder and back
@@ -231,12 +234,19 @@ async function once() {
   if (late) await refresh().catch(() => undefined);
   return true;
 }
-/** What was written here and gave way to an agent's: offered back, all of it at once. @type {Map<string, string>} */
+/** What was written here and gave way to an agent's: offered back, all of it at once. `left`: the text that was left standing; `want`: the same with the person's in the places both had touched. @type {Map<string, { left: string, want: string }>} */
 const gaveWay = new Map();
+function giveWay(/** @type {string} */ path, /** @type {string} */ base, /** @type {string} */ had, /** @type {string} */ theirs) {
+  // What gave way a moment ago and is still on offer goes with it.
+  const before = gaveWay.get(path), mine = before ? merge(before.left, before.want, had, true) ?? had : had;
+  gaveWay.set(path, { left: theirs, want: merge(base, mine, theirs, true) ?? mine });
+}
 /** @type {HTMLElement | null} */
 let offer = null;
 function offerMine() {
-  offer = toast(gaveWay.size > 1 ? `智能体刚改了同一处，${gaveWay.size} 块，留下的是它的` : "智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => { const files = Object.fromEntries([...gaveWay].filter(([path]) => S.files.has(path))); gaveWay.clear(); commit("用我的", { files }); } }, 30_000, "mine");
+  offer = toast(gaveWay.size > 1 ? `智能体刚改了同一处，${gaveWay.size} 块，留下的是它的` : "智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => {
+    // What either did on the board since stays.
+    const files = Object.fromEntries([...gaveWay].flatMap(([path, { left, want }]) => { const now = S.files.get(path)?.text; return now === undefined ? [] : [[path, merge(left, want, now, true) ?? want]]; })); gaveWay.clear(); commit("用我的", { files }); } }, 30_000, "mine");
 }
 /** Everything the folder has now, put together with what is here. */
 export async function refresh() {
@@ -263,11 +273,15 @@ function follow(was) {
 
 /** Taken away here in the moment an agent wrote it anew: it stays away, and what comes back is what the agent wrote. @param {string} path @param {string} text */
 function rewritten(path, text) {
-  const find = (/** @type {typeof done} */ list, /** @type {"before" | "after"} */ now, /** @type {"before" | "after"} */ then) => { for (const one of [...list].reverse()) { const step = one.steps.find(item => item.key === `file:${path}` && item[now] === undefined && typeof item[then] === "string"); if (step) return { one, step, then }; } return null; };
-  const at = find(done, "after", "before") ?? find(undone, "before", "after");
-  if (!at || at.step[at.then] === text) return;
-  at.step[at.then] = text;
-  toast("你拿掉的那一块，智能体刚好改过", { label: "放回来", run: () => { if (done.includes(at.one)) takeBack(at.one); else redo(); } }, 30_000, "undo");
+  // The last thing done to it here: a making that was undone, else a taking away.
+  const last = (/** @type {typeof done} */ list) => [...list].reverse().find(one => one.steps.some(step => step.key === `file:${path}`)), unmade = last(undone), one = unmade ?? last(done);
+  const then = unmade ? "after" : "before", step = one?.steps.find(item => item.key === `file:${path}`), at = one?.steps.find(item => item.key === `boards:${path}`)?.[then];
+  if (!step || step[unmade ? "before" : "after"] !== undefined || step[then] === text) return;
+  step[then] = text;
+  toast("你拿掉的那一块，智能体刚好改过", { label: "放回来", run: () => {
+    if (S.files.has(path)) return;
+    commit("放回来", { files: { [path]: text }, index: draft => { if (!at || draft.boards[path]) return; draft.boards[path] = { ...copy(at), page: draft.pages.some(page => page.id === at.page) ? at.page : draft.pages.length ? pageId() : undefined }; draft.order = [...draft.order.filter(file => file !== path), path]; } });
+  } }, 30_000, "undo");
 }
 
 /** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
@@ -294,7 +308,7 @@ export function take(news) {
     const had = mine.text, both = !held && had === mine.base ? theirs.text : merge(mine.base, had, theirs.text);
     if (both === null) {
       dirtyFiles.delete(path);
-      gaveWay.set(path, had); gave = true;
+      giveWay(path, mine.base, had, theirs.text); gave = true;
     } else if (held && !sendingFiles.has(path)) dirtyFiles.add(path);
     if ((both ?? theirs.text) !== had) { changed.push(path); was.set(path, had); }
     Object.assign(mine, { text: both ?? theirs.text, base: theirs.text, hash: theirs.hash });

@@ -42,6 +42,8 @@ test("two edits in different places are put together, in the same place they are
   const both = source.merge(base, mine, theirs);
   assert.ok(both.includes("退款三步") && both.includes("<b>13</b>"));
   assert.equal(source.merge(base, mine, source.setInner(base, idOf(base, "h1"), "别的")), null);
+  // Asked to take the person's: only the place both touched is theirs, the rest of what the agent wrote stays.
+  assert.equal(source.merge(base, mine, source.setInner(theirs, idOf(base, "h1"), "别的"), true), both);
   assert.equal(source.merge(base, base, theirs), theirs);
 });
 

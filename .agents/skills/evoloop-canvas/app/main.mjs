@@ -202,7 +202,13 @@ stage.addEventListener("drop", event => { event.preventDefault(); const files = 
 
 whenPressed({ play: file => { runHere(file); }, open: file => void play(file, { still: true }), take: (at, file) => menu(at, [...saveItems([file]), { line: true }, { label: "这一页全部", sub: saveItems(shownBoards()) }, S.sel.boards.size > 1 && { label: `选中的 ${S.sel.boards.size} 块`, sub: saveItems([...S.sel.boards]) }, { label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }]), pin: id => showThread(id) });
 whenPointed({ say: at => { sayAt(at); setTool("select"); }, menu: chosenMenu, tool: (tool, shape) => setTool(tool, shape), picture: at => { void crop(at).then(done => { if (!done) replacePicture(at); }); return true; } });
-function replacePicture(/** @type {any} */ _at) { const pick = h("input", { type: "file", accept: "image/*,video/*" }); pick.addEventListener("change", () => { const file = pick.files?.[0]; if (file) void dropFiles([file], { x: 0, y: 0 }, true); }); pick.click(); return true; }
+function replacePicture(/** @type {any} */ _at) {
+  // On a board a picture is one kind of element and a film another; on the wall one may take the other's place.
+  const kind = S.sel.board && S.sel.els.length === 1 ? elOf(S.sel.board, S.sel.els[0])?.localName : "", spot = stage.getBoundingClientRect();
+  const pick = h("input", { type: "file", accept: kind === "video" ? "video/*" : kind ? "image/*" : "image/*,video/*" });
+  pick.addEventListener("change", () => { const file = pick.files?.[0]; if (file) void dropFiles([file], { x: (spot.width / 2 - S.cam.x) / S.cam.z, y: (spot.height / 2 - S.cam.y) / S.cam.z }, true); });
+  pick.click(); return true;
+}
 on("replace-picture", () => replacePicture(null));
 on("say-words", ({ words }) => { const said = words || markedWords(); stopWriting(); sayChosen(said); });
 on("name-section", (/** @type {string} */ id) => nameSection(id));

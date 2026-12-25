@@ -1,7 +1,7 @@
 // What can be done to what is chosen. Boards and notes are entries of the index; an element is a piece of its board's text, and every change to it is a cut
 // in that text (lib/source.mjs).
 import { GAP, blankBoard, boardsOn, freeSpot, pageOf, tidy as tidied } from "/lib/format.mjs";
-import { attr, elements, hasHole, insert, move, outer, parse, remove, setAttr, setInner, setStyle, unwrap, wrap } from "/lib/source.mjs";
+import { attr, elements, hasHole, insert, move, outer, parse, remove, setAttr, setInner, setStyle, styles, unwrap, wrap } from "/lib/source.mjs";
 import { S, commit, lastDone, pageId, select, shownBoards, shownNotes, takeBack } from "./store.mjs";
 import { elOf, elsOf, isGround, markOf, owner } from "./frames.mjs";
 import { chosen } from "./overlay.mjs";
@@ -29,7 +29,9 @@ function holderOf(el) { let up = el.parentElement; while (up && getComputedStyle
 /** One of these is worked out by the board's own data: written over it would be the same for every row, and the data would no longer say it. @param {string} board @param {string} mark @param {string[]} props */
 export function workedOut(board, mark, props) {
   const { file, id } = owner(board, mark), said = parse(text(file)).byId.get(id)?.attrs.find(item => item.name === "style")?.value ?? "";
-  return /^\s*\{\{/.test(said) || [...said.matchAll(/([\w-]+)\s*:([^;{]*(?:\{\{[^}]*\}\}[^;{]*)*)/g)].some(one => one[2].includes("{{") && props.includes(one[1]));
+  // `padding` says `padding-top` as well, and the other way round.
+  const about = (/** @type {string} */ a, /** @type {string} */ b) => a === b || b.startsWith(`${a}-`) && b !== "border-radius" || a === "inset" && /^(left|top|right|bottom)$/.test(b);
+  return /^\s*\{\{/.test(said) || styles(said).some(one => one.value.includes("{{") && props.some(prop => about(one.prop, prop) || about(prop, one.prop)));
 }
 export const askInstead = () => toast("这里是照数据算出来的，点着它说一句让智能体改");
 /** Shown at once and written behind it. False when it was not done. @param {Record<string, string | null>} change @param {string} [label] */
@@ -235,6 +237,7 @@ export function group(how = "group") {
   const parts = els.map(mark => owner(board, mark)), file = parts[0].file, parents = new Set(parts.map(part => part.id.slice(0, Math.max(0, part.id.lastIndexOf(".")))));
   if (parents.size !== 1 || parts.some(part => part.file !== file)) return toast("不在同一层里，合不到一起");
   const areas = els.map(mark => elOf(board, mark)).filter(el => !!el), free = areas.every(el => /absolute/.test(getComputedStyle(el).position));
+  if (free && how === "group" && els.some(mark => workedOut(board, mark, PLACE))) return askInstead();
   let html = text(file), open = `<div data-group style="${how === "row" ? "display: flex; gap: 16px; align-items: center" : how === "column" ? "display: flex; flex-direction: column; gap: 16px" : how === "grid" ? "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px" : ""}">`;
   if (free) {
     const at = areas.map(spotOf), left = Math.min(...at.map(one => one.x)), top = Math.min(...at.map(one => one.y)), right = Math.max(...at.map(one => one.x + one.w)), bottom = Math.max(...at.map(one => one.y + one.h));
@@ -287,6 +290,7 @@ export function align(how) {
     let at = how === "across" ? x : y;
     for (const one of list) { by.set(one.id, how === "across" ? { dx: at - one.area.x, dy: 0 } : { dx: 0, dy: at - one.area.y }); at += one.area[side] + gap; }
   } else for (const { id, area } of all) by.set(id, { dx: how === "left" ? x - area.x : how === "center" ? (x + right) / 2 - area.x - area.w / 2 : how === "right" ? right - area.x - area.w : 0, dy: how === "top" ? y - area.y : how === "middle" ? (y + bottom) / 2 - area.y - area.h / 2 : how === "bottom" ? bottom - area.y - area.h : 0 });
+  if (board && els.some(mark => workedOut(board, mark, PLACE))) return askInstead();
   if (board && els.length) return void commit("对齐", { files: each(board, els, (html, id) => { const mark = els.find(item => owner(board, item).id === id), el = mark ? elOf(board, mark) : null, go = mark ? by.get(mark) : null; return el && go && getComputedStyle(el).position === "absolute" ? setStyle(html, id, { left: `${Math.round(spotOf(el).x + go.dx)}px`, top: `${Math.round(spotOf(el).y + go.dy)}px`, right: null, bottom: null }) : html; }) });
   commit("对齐", { index: draft => { for (const [id, go] of by) { const at = draft.boards[id] ?? draft.notes[id]; at.x = Math.round(at.x + go.dx); at.y = Math.round(at.y + go.dy); } } });
 }

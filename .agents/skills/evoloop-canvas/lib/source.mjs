@@ -328,9 +328,9 @@ export function search(html, needle, { exact = false } = {}) {
 /**
  * Two changes to the same text made at the same time: both are kept when they touch different places, null when they do not. Compared tag by tag and
  * text by text; within one tag or one text, only when something they both left alone stands between the two.
- * @param {string} base @param {string} mine @param {string} theirs
+ * `first`: where both touched the same, mine stands. @param {string} base @param {string} mine @param {string} theirs
  */
-export function merge(base, mine, theirs) {
+export function merge(base, mine, theirs, first = false) {
   if (mine === base || mine === theirs) return theirs;
   if (theirs === base) return mine;
   const from = tokens(base), a = hunks(from, tokens(mine)), b = hunks(from, tokens(theirs)), out = /** @type {string[]} */ ([]);
@@ -340,7 +340,7 @@ export function merge(base, mine, theirs) {
     if (one && two && one.start === two.start && one.end === two.end && one.text === two.text) { i++; j++; out.push(...from.slice(at, one.start), one.text); at = one.end; continue; }
     if (one && two && touch(one, two)) {
       const both = one.start === two.start && one.end === two.end && one.end - one.start === 1 && inOne(from[one.start], one.text, two.text);
-      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) return null;
+      if (!both || a[i + 1] && touch(a[i + 1], two) || b[j + 1] && touch(one, b[j + 1])) { if (!first) return null; j++; continue; }
       out.push(...from.slice(at, one.start), both); at = one.end; i++; j++; continue;
     }
     const next = !two || one && one.start < two.start || one && one.start === two.start && one.end < two.end ? (i++, one) : (j++, two);

@@ -1,9 +1,9 @@
 // Typing over words where they stand: in a board's own frame, or in a note.
 import { S, commit, emit, select } from "./store.mjs";
 import { stageBox, toStage } from "./camera.mjs";
-import { boxOf, elOf, elsOf, items, markOf, owner, wordsOf } from "./frames.mjs";
+import { boxOf, elOf, elsOf, items, markAnew, markOf, owner, wordsOf } from "./frames.mjs";
 import { needsRun } from "/lib/page.mjs";
-import { parse, refind, words } from "/lib/source.mjs";
+import { finder, parse, refind, words } from "/lib/source.mjs";
 import { ownWords, setWords, textOf } from "./edit.mjs";
 import { noteEl } from "./notes.mjs";
 import { askLine, toast } from "./ui.mjs";
@@ -66,8 +66,10 @@ export function writeEl(board, mark, at = null) {
     document.querySelector(/** @type {any} */ (".stage"))?.focus({ preventScroll: true });
     // The file may have changed meanwhile: the words go into the element they were typed in, wherever it stands now.
     const now = S.files.get(file)?.text, to = now === undefined ? null : refind(html, now, place), mark = own.slice(0, own.length - place.length) + to, wrote = keep && el.innerHTML !== before;
+    const made = wrote && to !== null ? clean(el, html) : "";
+    if (now !== undefined && now !== html) { const find = finder(html, now); if (!wrote) el.innerHTML = before; markAnew([el, ...el.querySelectorAll("[data-cv]")], board, (from, id) => from === file ? find(id) : id); }
     if (to === null) { if (wrote) homeless(wordsOf(el)); el.innerHTML = before; select(S.index.boards[board] ? { boards: [board] } : {}, true); }
-    else { if (!wrote || !setWords(board, mark, clean(el, html), now === html)) el.innerHTML = before; if (mark !== own) select({ board, els: [mark] }, true); }
+    else { if (wrote ? !setWords(board, mark, made, now === html) : now === html) el.innerHTML = before; if (mark !== own) select({ board, els: [mark] }, true); }
     emit("texts", { files: [board], drawn: false });
     emit("select");
   };

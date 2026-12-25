@@ -68,10 +68,12 @@ export function sayAt(at) {
   if (thread.file) delete thread.page;
   const key = JSON.stringify([thread.file, thread.el, thread.note, thread.file ? 0 : Math.round(spot.x)]);
   const own = thread.el ? owner(thread.file, thread.el) : null, html = own ? textOf(own.file) : "";
+  // For when the element is gone by then: the same point, counted on the board.
+  const onBoard = board ? { x: clamp((at.x - board.x) / board.w, 0, 1), y: clamp((at.y - board.y) / board.h, 0, 1) } : thread.spot;
   const { field, button } = writer(key, "想说什么", async text => {
     // What was put in above it while this was written has moved it.
     const now = own ? S.files.get(own.file)?.text : undefined, to = own && now !== undefined ? refind(html, now, own.id) : null;
-    const made = await net.say({ ...thread, ...own ? { el: to === null ? undefined : thread.el.slice(0, -own.id.length) + to } : {}, text }); if (made?.id) { drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); }
+    const made = await net.say({ ...thread, ...own ? to === null ? { el: undefined, spot: onBoard } : { el: thread.el.slice(0, -own.id.length) + to } : {}, text }); if (made?.id) { drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); }
   });
   put(h("div.say", { role: "dialog", "aria-label": "说一句" }, h("div.at", null, about), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), () => toStage(spot.x, spot.y));
 }

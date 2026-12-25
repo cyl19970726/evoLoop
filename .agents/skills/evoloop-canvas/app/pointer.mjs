@@ -56,7 +56,7 @@ export function startPointer(/** @type {HTMLElement} */ stageEl) {
   stage.addEventListener("wheel", wheel, { passive: false });
   stage.addEventListener("pointerdown", down);
   stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerleave", () => setHover(null));
+  stage.addEventListener("pointerleave", () => { clearTimeout(later); setHover(null); });
   stage.addEventListener("dblclick", twice);
   stage.addEventListener("contextmenu", event => { event.preventDefault(); if (writingAt(event)) return; const at = under(event.clientX, event.clientY); chooseFor(at, event); acts.menu(event); });
   // Safari and the trackpad's pinch, where they come as gestures.
@@ -410,6 +410,10 @@ function draw(/** @type {PointerEvent} */ event) {
     up: (moved, now) => { help(); make(tool, shape, file, moved && (area.w > 3 || area.h > 3 || points.length > 2) ? area : null, start, from, points); if (!now.shiftKey || tool !== "pen") acts.tool("select", shape); },
   });
 }
+/** Typing begins once the new words stand there: a board that has to run is drawn a moment later. */
+function writeNew(/** @type {string} */ file, /** @type {string} */ mark, left = 60) {
+  setTimeout(() => { if (S.writing || S.sel.board !== file || S.sel.els[0] !== mark) return; if (elOf(file, mark)) writeEl(file, mark); else if (left) writeNew(file, mark, left - 1); }, 60);
+}
 /** A sticker that can be read where it is made, however far away the wall is. @param {number} w */
 export const paper = w => { const size = Math.max(20, Math.round(16 / S.cam.z)); return { w: Math.round(w * size / 20), ...size > 20 ? { size } : {} }; };
 /** Words new on a board: as large as fits the board, and readable from here while there is nothing else to go by. @param {string} file @param {number} base */
@@ -420,7 +424,7 @@ function make(tool, shape, file, area, at, from, points) {
   if (tool === "frame") { const box = area && area.w > 40 && area.h > 40 ? area : { x: at.x, y: at.y, w: 960, h: 640 }, made = addBoard(box); setTimeout(() => rename(made), 60); return; }
   if (tool === "note") { const id = addNote({ x: area ? area.x : at.x, y: area ? area.y : at.y, ...paper(240), ...area ? { w: Math.round(Math.max(120, area.w)) } : {}, text: "", fill: "orange" }); setTimeout(() => writeNote(id, true), 30); return; }
   if (tool === "text") {
-    if (file && board) { const mark = addToBoard(file, `<div style="position: absolute; left: ${Math.round(at.x - board.x)}px; top: ${Math.round(at.y - board.y)}px;${area && area.w > 40 ? ` width: ${Math.round(area.w)}px;` : ""} font-size: ${sizeOn(file, 20)}px; line-height: 1.5">写在这里</div>`); if (mark) setTimeout(() => writeEl(file, mark), 60); return; }
+    if (file && board) { const mark = addToBoard(file, `<div style="position: absolute; left: ${Math.round(at.x - board.x)}px; top: ${Math.round(at.y - board.y)}px;${area && area.w > 40 ? ` width: ${Math.round(area.w)}px;` : ""} font-size: ${sizeOn(file, 20)}px; line-height: 1.5">写在这里</div>`); if (mark) writeNew(file, mark); return; }
     const id = addNote({ kind: "title1", x: at.x, y: at.y, text: "写在这里", size: Math.max(16, Math.round(28 / S.cam.z)) }); setTimeout(() => writeNote(id, true), 30); return;
   }
   if (tool === "pen") {
@@ -475,7 +479,8 @@ function move(/** @type {PointerEvent} */ event) {
 }
 function twice(/** @type {MouseEvent} */ event) {
   if (writingAt(event) || S.tool !== "select") return;
-  const target = /** @type {HTMLElement} */ (event.target), name = target.closest(".name"), section = target.closest(".sect");
+  // The press was held by the wall, which the event then names: what lies there is asked for anew.
+  const target = document.elementFromPoint(event.clientX, event.clientY) ?? stage, name = target.closest(".name"), section = target.closest(".sect");
   if (target.closest("button")) return;
   if (name instanceof HTMLElement) return target.closest(".what") ? rename(name.dataset.file ?? "") : fitBoard(name.dataset.file ?? "");
   if (section instanceof HTMLElement) return void emit("name-section", section.dataset.section);

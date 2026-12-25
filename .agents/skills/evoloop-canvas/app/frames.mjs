@@ -27,13 +27,20 @@ export function startFrames(/** @type {HTMLElement} */ worldEl) {
 }
 /** A board that has to run shows its old drawing for a moment longer. Its marks are made to mean the new text at once: a press on it then finds what it shows, not its neighbour. @param {Map<string, string>} was */
 function remark(was) {
-  const find = new Map([...was].flatMap(([file, text]) => { const now = S.files.get(file)?.text; return now === undefined || now === text ? [] : [[file, finder(text, now)]]; }));
-  if (find.size) for (const item of items.values()) {
+  const found = /** @type {Map<string, (id: string) => string | null>} */ (new Map());
+  // Worked out only for a text that some drawing on the wall needs it for.
+  const find = (/** @type {string} */ file, /** @type {string} */ id) => { const before = was.get(file), now = S.files.get(file)?.text; if (before === undefined || now === undefined || now === before) return id; let how = found.get(file); if (!how) found.set(file, how = finder(before, now)); return how(id); };
+  for (const item of items.values()) {
     if (!item.ready || !item.text || !needsRun(item.text)) continue;
-    for (const el of item.frame?.contentDocument?.querySelectorAll("[data-cv]") ?? []) {
-      const { file, id } = owner(item.file, markOf(el)), to = find.get(file)?.(id);
-      if (to === null) el.removeAttribute("data-cv"); else if (to !== undefined && to !== id) el.setAttribute("data-cv", markOf(el).slice(0, -id.length) + to);
-    }
+    // Words that are being typed keep the marks they had when the typing began: it is by those that they are written.
+    markAnew([...item.frame?.contentDocument?.querySelectorAll("[data-cv]") ?? []].filter(el => !el.closest("[contenteditable]")), item.file, find);
+  }
+}
+/** @param {Iterable<Element>} els @param {string} board @param {(file: string, id: string) => string | null} find */
+export function markAnew(els, board, find) {
+  for (const el of els) {
+    const { file, id } = owner(board, markOf(el)), to = find(file, id);
+    if (to === null) el.removeAttribute("data-cv"); else if (to !== id) el.setAttribute("data-cv", markOf(el).slice(0, markOf(el).length - id.length) + to);
   }
 }
 const takesIn = (/** @type {string} */ file, /** @type {string} */ part) => (S.files.get(file)?.text ?? "").includes("<dc-import") && (S.files.get(file)?.text ?? "").includes(part.replace(/^.*\//, "").replace(/\.dc\.html$/, ""));

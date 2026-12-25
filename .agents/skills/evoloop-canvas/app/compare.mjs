@@ -20,7 +20,8 @@ export async function backTo(n) {
   const then = await net.version(n);
   const files = /** @type {Record<string, string | null>} */ (Object.fromEntries([...S.files.keys()].map(path => [path, null])));
   for (const [path, file] of Object.entries(then.files)) files[path] = /** @type {any} */ (file).text;
-  commit(`回到第 ${n} 版`, { files, index: draft => { for (const key of Object.keys(draft)) delete draft[key]; Object.assign(draft, then.index); } });
+  const went = commit(`回到第 ${n} 版`, { files, index: draft => { for (const key of Object.keys(draft)) delete draft[key]; Object.assign(draft, then.index); } });
+  if (!went) return void toast(`现在就和第 ${n} 版一样`);
   const one = lastDone();
   toast(`回到第 ${n} 版了`, { label: "退回来", run: () => takeBack(one) }, 9000, "undo");
 }
