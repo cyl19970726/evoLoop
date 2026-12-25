@@ -163,6 +163,8 @@ export type DecisionItem =
  */
 export interface SessionQuestion {
   id: string; title: string; detail: string; proposedBy: string; at: string; sessionId: string; turnId: string | null; version: number;
+  /** The Task whose Run started the Turn that asks. Null: a message started it, and no Task is known. A service from before has no such field. */
+  taskId?: string | null;
   questions: { id: string; header: string; question: string; options: { label: string; description: string }[] | null; isOther: boolean }[];
 }
 /** A request that closed in the last day: answered by the owner, or expired and settled by its default. Not counted among what waits. */

@@ -2,7 +2,7 @@
 import { pullRequestUrl } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
-import type { GoalMapTask } from "../../../shared/goal-map";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { askedOf } from "../today/order";
 import type { Facts } from "./model";
@@ -13,12 +13,14 @@ export interface Turn { who: string; /** What the person is to do, when it is th
 /** Where a question that waits for me stands: a card of this page, or one in the conversation of the seat that has the Task. */
 export type Asked = "card" | "chat" | null;
 
-/** Whether that conversation draws a question that is this Task's: a Turn's question names no Task at all. */
-export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, now: Date): boolean {
+/**
+ * Whether that conversation draws a question that is this Task's. Only one that says so: a conversation may be about many things, and what was
+ * asked without naming a Task is shown in today's list and in that conversation, not here.
+ */
+export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, taskId: string, now: Date): boolean {
   if (!decisions) return false;
-  const open = stillWaiting(decisions, now), mine = new Set(sessions);
-  return (open.sessionQuestions ?? []).some(question => mine.has(question.sessionId) && question.questions.length > 0)
-    || open.items.some(item => item.kind === "decision_request" && !item.taskId && !!item.sessionId && mine.has(item.sessionId));
+  const mine = new Set(sessions);
+  return (stillWaiting(decisions, now).sessionQuestions ?? []).some(question => question.taskId === taskId && mine.has(question.sessionId) && question.questions.length > 0);
 }
 
 /** The pull request address in a hand-in, cut after the number: whatever stands behind it, it is that one, of that repository. */
@@ -81,4 +83,18 @@ export function peopleOf(detail: Facts, revisions: ReadonlyArray<{ actorId: stri
 export function leadFirst(content: string): boolean {
   const first = content.trim().split(/\n\s*\n/)[0] ?? "";
   return first.length > 0 && first.length <= 80 && !first.includes("\n") && !/^(#|[-*+] |\d+[.)、] ?|>|```|~~~|\||!\[|<)/.test(first);
+}
+
+/** What a Task waits for and what waits for it, as the goal map has them. `unread`: how many it waits for are not in the map; `more`: the map
+ *  did not read all, so there may be others waiting for it. */
+export interface Neighbours { before: GoalMapTask[]; unread: number; after: GoalMapTask[]; more: boolean }
+
+/** Null: there is nothing on either side to show, or the service does not say (one from before), which is not that there are none. */
+export function neighboursOf(map: GoalMap | null | undefined, taskId: string): Neighbours | null {
+  const here = map?.tasks.find(task => task.id === taskId);
+  if (!map || !here?.dependsOn) return null;
+  const byId = new Map(map.tasks.map(task => [task.id, task]));
+  const before = here.dependsOn.flatMap(id => byId.get(id) ?? []), unread = here.dependsOn.length - before.length;
+  const after = map.tasks.filter(task => task.dependsOn?.includes(taskId));
+  return before.length || unread || after.length || map.truncated ? { before, unread, after, more: map.truncated } : null;
 }

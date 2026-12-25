@@ -719,7 +719,8 @@ export class OwnSessionService {
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
+    // Where one is open it was to be brought up to date: it is there, so it is not said to be missing. The client knows both ways of saying it.
+    else await this.move(record, { pullRequestMessageId: null, problem: `${record.pullRequest?.state === "open" ? "PR 没更新成" : "没建成 PR"}：${facts.missing}`,
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 
