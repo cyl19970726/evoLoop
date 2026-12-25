@@ -1437,3 +1437,117 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     assert.ok(column.y > words.y && column.x <= words.x + 1);
   });
 });
+
+test("the Task page: what a walk through it asked for", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const conditions = ["重放一遍", "只回第 1 条"];
+  const wording = (id: string, list: string[]) => ({ id, content: "## 出了什么事\n导出对不上", acceptance: list.map((text, index) => `${index + 1}. ${text}`).join("\n"), createdAt: at(1), basisSetId: null, actorId: "owner", reason: "写下任务" });
+  const state = { id: taskId, title: "把导出改对", state: "in_progress", owner: uuid(100), content: "导出对不上", currentRevisionId: "rev", version: 4 };
+  const proposal = { consumer: "tester", acceptanceMode: "independent_agent", completionBoundary: "delivered" };
+  const handIn = (n: number, hour: number, more: Record<string, unknown> = {}) => ({ ...delivery, id: uuid(310 + n), createdAt: at(hour), ...more });
+  /** A record of one delivery, condition by condition: a pass, or what was wrong. */
+  const tried = (n: number, of: string, hour: number, list: string[], said: Array<[string, string?]>) => ({ id: uuid(610 + n), deliveryId: of, observer: "tester", observerKind: "agent", actorId: "tester",
+    result: "notUsed", reason: "看过了", evidence: "看过了", createdAt: at(hour), conditionReview: { taskRevisionId: "rev", results: said.map(([result, seen], index) =>
+      ({ number: index + 1, condition: list[index], result, ...seen ? { seen } : {}, ...result === "failed" ? { reason: seen ?? "不对" } : {} })) } });
+  const task = (more: Record<string, unknown>) => detail({ task: state, revision: wording("rev", conditions), proposal, completion: undefined, ...more });
+  const waiting = (made: unknown, place: Record<string, unknown> = {}) => {
+    const of = waitingMap(), made_ = scene(made);
+    made_.resources!["resource:goalMap"] = read({ ...of, tasks: [{ ...of.tasks[0]!, place: "waiting_other", waitingOn: "独立体验", forYou: false, ...place }] });
+    return made_;
+  };
+  const left = (page: any) => page.getByRole("region", { name: "说明和验收" });
+  const table = async (page: any) => {
+    await left(page).getByRole("tab", { name: /^验收/ }).click();
+    const found = left(page).getByRole("table", { name: "验收" });
+    await found.waitFor({ timeout: 5_000 });
+    return found;
+  };
+  const row = (found: any, number: number) => found.getByRole("row").nth(number);
+  /** Deliveries in order, each with a record that says what was wrong with the first condition, the last one passing it. */
+  const rounds = (count: number) => {
+    const deliveries = Array.from({ length: count }, (_, n) => handIn(n, 3 + n * 2));
+    return { deliveries, observations: deliveries.map((each, n) => tried(n, each.id, 4 + n * 2, conditions,
+      [[n === count - 1 ? "passed" : "failed", `第 ${n + 1} 回看到的`], ["passed"]])) };
+  };
+
+  await t.test("a mark pressed says what was seen that time, and pressed again the latest; a new hand-in does not move it", async t => {
+    const made = task(rounds(3));
+    const { page } = await open(t, dist, waiting(made));
+    await toTask(page);
+    const found = await table(page), first = row(found, 1);
+    await first.getByText("第 3 回看到的").waitFor({ timeout: 5_000 });
+    const second = first.getByRole("button", { name: "第 2 次，没过，看原因" });
+    await second.click();
+    await first.getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 2_000 });
+    assert.equal(await second.getAttribute("aria-pressed"), "true");
+    await second.click();
+    await first.getByText("第 3 回看到的").waitFor({ timeout: 2_000 });
+    // Nothing was written of the second condition: nothing there to press.
+    assert.equal(await row(found, 2).getByRole("button").count(), 0);
+    await second.click();
+    await push(page, `resource:task:${taskId}`, read(task(rounds(4))));
+    await left(page).getByRole("tab", { name: /^验收/ }).click();
+    await row(found, 1).getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("only the last three are kept, and the ones before are in the records", async t => {
+    const { page } = await open(t, dist, waiting(task(rounds(4))));
+    await toTask(page);
+    const found = await table(page);
+    await found.getByRole("button", { name: "前面还有 1 次" }).click();
+    await page.getByRole("tab", { name: "记录", selected: true }).waitFor({ timeout: 5_000 });
+    // Spread over the window it goes back to the records too.
+    await page.getByRole("button", { name: "铺满" }).click();
+    await page.getByRole("region", { name: "铺开" }).getByRole("button", { name: "前面还有 1 次" }).click();
+    await page.getByRole("tab", { name: "记录", selected: true }).waitFor({ timeout: 5_000 });
+
+    const three = await open(t, dist, waiting(task(rounds(3))));
+    await toTask(three.page);
+    assert.equal(await (await table(three.page)).getByRole("button", { name: /前面还有/ }).count(), 0);
+  });
+
+  await t.test("a condition written anew says so until the next hand-in is there to be tried", async t => {
+    const before = ["旧的一条", "只回第 1 条"], after = ["换过的一条", "只回第 1 条"];
+    const old = handIn(0, 3), seen = [tried(0, old.id, 4, before, [["failed", "不对"], ["passed"]])];
+    const written = { task: { ...state, currentRevisionId: "rev2" }, revision: wording("rev2", after) };
+    const { page } = await open(t, dist, waiting(task({ ...written, deliveries: [old], observations: seen })));
+    await toTask(page);
+    const found = await table(page);
+    await row(found, 1).getByText("新改的").waitFor({ timeout: 5_000 });
+    assert.equal(await row(found, 2).getByText("新改的").count(), 0);
+    await push(page, `resource:task:${taskId}`, read(task({ ...written, deliveries: [old, handIn(1, 7, { taskRevisionId: "rev2" })], observations: seen })));
+    await row(found, 1).getByRole("img", { name: "还没试" }).waitFor({ timeout: 5_000 });
+    assert.equal(await found.getByText("新改的").count(), 0);
+  });
+
+  await t.test("with nobody named to try it work can still be set going, and the lead is asked to name one first", async t => {
+    const todo = { task: { ...state, state: "todo" }, deliveries: [] };
+    const { page, sent } = await open(t, dist, scene(detail({ ...todo, proposal: { completionBoundary: "delivered", acceptanceMode: "independent_agent" } })));
+    await toTask(page);
+    const main = page.locator("main");
+    await main.getByText("还没定谁来试", { exact: true }).waitFor({ timeout: 5_000 });
+    await main.getByText("谁来试还没定，开工前由统筹定").waitFor({ timeout: 5_000 });
+    await main.getByRole("button", { name: "让统筹开工" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'chat.send')");
+    assert.equal((await sent("chat.send"))[0].content, "任务“把导出改对”写清楚了，还没定谁来试。请先定一个没参与做的人来试，写进任务，再安排开工。");
+
+    const neither = await open(t, dist, scene(detail({ task: { ...todo.task, owner: null }, deliveries: [], proposal: { completionBoundary: "delivered" } })));
+    await toTask(neither.page);
+    await neither.page.locator("main").getByText("谁做、谁来试还没定，开工前由统筹定").waitFor({ timeout: 5_000 });
+
+    // What is not written still holds it.
+    const unwritten = await open(t, dist, scene(detail({ ...todo, revision: { ...wording("rev", []), acceptance: "" }, proposal: { completionBoundary: "delivered" } })));
+    await toTask(unwritten.page);
+    await unwritten.page.locator("main").getByText(/样，补齐才能开工/).waitFor({ timeout: 5_000 });
+    assert.equal(await unwritten.page.locator("main").getByRole("button", { name: "让统筹开工" }).count(), 0);
+  });
+
+  await t.test("a Task put under a goal after it was written says the goal at its head", async t => {
+    const made = waiting(task({ deliveries: [delivery] }), { goalId: "g1" });
+    made.resources!["resource:goals"] = read({ items: [{ id: "g1", outcome: "订单页让对账的人一次办完" }], nextCursor: null });
+    const { page } = await open(t, dist, made);
+    await toTask(page);
+    await page.locator("header").getByText("订单页让对账的人一次办完").waitFor({ timeout: 5_000 });
+  });
+});
