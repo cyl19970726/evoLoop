@@ -1,7 +1,8 @@
 // A real pseudo-terminal and real WebSockets (skipped where node-pty did not install): Chinese, Ctrl-C, a re-run's exit code; a server left
 // running in the background is gone, and its port free, once the terminal is closed; and over the wire, who gets in and the tunnel.
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,10 +21,10 @@ const pty = loadPty();
 const skip = "problem" in pty ? pty.problem : false;
 const projectId = "10000000-0000-4000-8000-000000000001", sessionId = "20000000-0000-4000-8000-000000000001", token = "o".repeat(32);
 
-function realManager(activity?: ManagerDeps["activity"]) {
+function realManager(activity?: ManagerDeps["activity"], env: NodeJS.ProcessEnv = process.env) {
   const rows = new Map<string, TerminalRecord>();
   let id = 0;
-  return new TerminalManager({ ...(activity ? { activity } : {}), pty: loadPty, host: "test", env: process.env, now: () => new Date().toISOString(),
+  return new TerminalManager({ ...(activity ? { activity } : {}), pty: loadPty, host: "test", env, now: () => new Date().toISOString(),
     ids: () => `30000000-0000-4000-8000-${String(++id).padStart(12, "0")}`, listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets, 3000),
     stillAllowed: async () => null, onError: error => { throw error; },
     store: {
@@ -153,22 +154,35 @@ test("a job that ignores SIGHUP (nohup, disowned) is ended both when the termina
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("100 terminals opened and closed: the system's terminal devices are back where they were (node-pty 1.1.0 kept one each)", { skip: skip || (process.platform !== "darwin" && "macOS devices") }, async () => {
+test("100 terminals opened and closed: this process holds no more terminal masters than before (node-pty 1.1.0 kept one each)", { skip }, async () => {
   const { execFileSync } = await import("node:child_process");
-  const devices = () => Number(execFileSync("sh", ["-c", "ls /dev/ttys* 2>/dev/null | wc -l"]).toString().trim());
+  const { readdir, readlink } = await import("node:fs/promises");
+  // This process's own open /dev/ptmx (the master side of each terminal): exact, unlike the whole machine's devices, which other programs
+  // open and close all the time.
+  const masters = async () => {
+    if (process.platform === "linux") {
+      const links = await Promise.all((await readdir("/proc/self/fd")).map(fd => readlink(`/proc/self/fd/${fd}`).catch(() => "")));
+      return links.filter(l => /\/dev\/(pts\/)?ptmx$/.test(l)).length;
+    }
+    return execFileSync("lsof", ["-n", "-P", "-p", String(process.pid), "-Fn"]).toString().split("\n").filter(l => l === "n/dev/ptmx").length;
+  };
+  const machine = () => process.platform === "darwin" ? Number(execFileSync("sh", ["-c", "ls /dev/ttys* 2>/dev/null | wc -l"]).toString().trim()) : 0;
   const m = realManager(), cwd = await mkdtemp(join(tmpdir(), "term-leak-"));
   try {
-    const before = devices();
+    const before = await masters(), machineBefore = machine();
     for (let i = 0; i < 100; i++) {
       const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`, cols: 80, rows: 24 });
       await m.close(projectId, t.id, "closed");
     }
     await new Promise(r => setTimeout(r, 500));
-    assert.ok(devices() <= before + 1, `devices before ${before}, after ${devices()}`);
+    const after = await masters();
+    assert.equal(after, before, `this process held ${before} terminal masters before, ${after} after 100 terminals`);
+    // The whole machine's count moves by itself; only a difference of dozens says something.
+    assert.ok(machine() - machineBefore < 30, `the machine's terminal devices: ${machineBefore} before, ${machine()} after`);
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("third review B: a nohup job, then `exit` at once (before any periodic look): the look before the `exit` line finds it; its port freed", { skip }, async () => {
+test("third review B: a nohup job, then `exit` at once (before any periodic look): the holding sh keeps it on the device until it is ended; its port freed", { skip }, async () => {
   const cwd = await mkdtemp(join(tmpdir(), "term-nohup-quick-"));
   const m = realManager();
   try {
@@ -205,7 +219,7 @@ test("the scene with a real shell: at work while a command runs in front (a slee
     await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000402", cols: 100, rows: 30, command: "sleep 2" });
     await new Promise(r => setTimeout(r, 1500));
     assert.deepEqual(told, [true], "the re-run has not finished");
-    await until(() => told.length === 2, 8000);
+    await until(() => told.length === 2, 12000);
     assert.deepEqual(told, [true, false]);
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
@@ -227,4 +241,127 @@ test("Ctrl-C (and Ctrl-\\) during a re-run stops the command only (a shell loop 
       assert.ok(await until(() => run.got.out.includes("still-5")), "still there for typing");
     }
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("a shell killed with kill -9 (plain, or a re-run's): its exit is told, and none of the launch script reaches the page", { skip }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const cwd = await mkdtemp(join(tmpdir(), "term-kill9-"));
+  const m = realManager();
+  try {
+    for (const [n, command] of [[1, undefined], [2, "sleep 30"]] as const) {
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-00000000060${n}`, cols: 200, rows: 30, ...(command ? { command } : {}) });
+      const run = collect();
+      m.attach(projectId, t.id, run.a);
+      await new Promise(r => setTimeout(r, 1500));
+      // The owner's shell (or the re-run's script) is the holder's child.
+      const shell = Number(execFileSync("pgrep", ["-P", String(m.terminalPids(sessionId).at(-1))]).toString().trim().split("\n")[0]);
+      execFileSync("kill", ["-9", String(shell)]);
+      assert.ok(await until(() => run.got.text.some(f => (f as { type: string }).type === "exit"), 8000), "the exit is told");
+      // What the page shows, without the invisible markers.
+      const shown = run.got.out.replace(/\u001b\]777;[^\u0007]*\u0007/g, "");
+      for (const word of ["Killed", "trap", "EVOLOOP_RUN", "evoloop", "/bin/sh"]) assert.ok(!shown.includes(word), `the page shows ${JSON.stringify(word)}: ${JSON.stringify(shown.slice(-300))}`);
+    }
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+
+/** A login shell (bash or zsh) in a home of its own, its settings as given; the scene's calls with their times. */
+async function calmShell(shell: string, settings: string, n: number) {
+  const home = await mkdtemp(join(tmpdir(), "term-home-"));
+  await writeFile(join(home, shell.endsWith("zsh") ? ".zshrc" : ".bashrc"), settings);
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: Array<[boolean, number]> = [];
+  const at = Date.now();
+  const m = realManager(async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, { ...process.env, HOME: home, SHELL: shell });
+  const t = await m.open(projectId, sessionId, "owner", home, { operationId: `40000000-0000-4000-8000-0000000007${String(n).padStart(2, "0")}`, cols: 100, rows: 30 });
+  const got = collect();
+  const link = m.attach(projectId, t.id, got.a);
+  return { told, at, link, out: () => got.got.out, done: async () => { await m.stopAll(); await rm(home, { recursive: true, force: true }); } };
+}
+/** bash everywhere; zsh where there is one. */
+const calmShells = ["/bin/bash", ...(existsSync("/bin/zsh") ? ["/bin/zsh"] : [])];
+
+test("not done before the first prompt: a line typed while slow settings load stays at work until it finishes (bash, zsh)", { skip }, async () => {
+  for (const [i, shell] of calmShells.entries()) {
+    // Settings that take two to three seconds, in the shell itself (builtins only: no other process to see).
+    const s = await calmShell(shell, "end=$((SECONDS+3)); while [ $SECONDS -lt $end ]; do :; done\n", 10 + i);
+    try {
+      s.link.input(Buffer.from("sleep 3; echo typed-ahead-$((40+2))\r"));     // typed before the first prompt
+      assert.ok(await until(() => s.out().includes("typed-ahead-42"), 15000), `${shell}: ${s.out().slice(-300)}`);
+      const finished = Date.now() - s.at;
+      await until(() => s.told.length === 2, 8000);
+      assert.equal(s.told.length, 2, `${shell}: ${JSON.stringify(s.told)}`);
+      assert.ok(s.told[1]![1] >= finished - 200, `${shell}: done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
+    } finally { await s.done(); }
+  }
+});
+
+test("not done while $(…) runs: x=$(sleep 3) stays at work until it finishes (bash, zsh)", { skip }, async () => {
+  for (const [i, shell] of calmShells.entries()) {
+    const s = await calmShell(shell, "\n", 20 + i);
+    try {
+      await new Promise(r => setTimeout(r, 1500));     // at the prompt
+      s.link.input(Buffer.from("x=$(sleep 3); echo sub-$((40+2))\r"));
+      assert.ok(await until(() => s.out().includes("sub-42"), 10000), `${shell}: ${s.out().slice(-300)}`);
+      const finished = Date.now() - s.at;
+      await until(() => s.told.length === 2, 8000);
+      assert.equal(s.told.length, 2, `${shell}: ${JSON.stringify(s.told)}`);
+      assert.ok(s.told[1]![1] >= finished - 200, `${shell}: done at ${s.told[1]![1]} ms, the line finished at ${finished} ms`);
+    } finally { await s.done(); }
+  }
+});
+
+test("the same under dash (Linux's /bin/sh): a shell killed with kill -9 leaves no \"Killed\" on the page", { skip: skip || (!existsSync("/bin/dash") && "no dash") }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { shellLaunch } = await import("../src/terminal/pty.ts");
+  const pty = loadPty() as { spawn(file: string, args: string[], options: object): { pid: number; onData(l: (d: string) => void): void; kill(s: string): void } };
+  for (const command of [null, "sleep 30"]) {
+    const launch = shellLaunch("/bin/bash", command, "n0nce");     // bash: every machine has it (the CI one has no zsh)
+    const p = pty.spawn("/bin/dash", launch.args, { cwd: tmpdir(), env: { HOME: tmpdir(), PATH: "/usr/bin:/bin", TERM: "xterm", ...launch.extraEnv } });
+    let out = "";
+    p.onData(d => { out += d; });
+    try {
+      await new Promise(r => setTimeout(r, 1500));
+      execFileSync("kill", ["-9", execFileSync("pgrep", ["-P", String(p.pid)]).toString().trim().split("\n")[0]!]);
+      assert.ok(await until(() => out.includes("evoloop-shell;n0nce;137"), 5000), "the holder told the shell's end");
+      const shown = out.replace(/\u001b\]777;[^\u0007]*\u0007/g, "");
+      for (const word of ["Killed", "trap", "evoloop"]) assert.ok(!shown.includes(word), `${command ?? "plain"}: the page shows ${JSON.stringify(word)}: ${JSON.stringify(shown.slice(-200))}`);
+    } finally { p.kill("SIGKILL"); }
+  }
+});
+
+test("bash whose settings leave a program in the shell's own group: done still comes once the line has finished", { skip }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "term-bash-"));
+  // bash keeps both of these in its own process group.
+  await writeFile(join(home, ".bashrc"), "(sleep 600 &)\nsleep 601 & disown\n");
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); }, { ...process.env, HOME: home, SHELL: "/bin/bash" });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", home, { operationId: "40000000-0000-4000-8000-000000000801", cols: 100, rows: 30 });
+    const got = collect();
+    const link = m.attach(projectId, t.id, got.a);
+    await new Promise(r => setTimeout(r, 2000));
+    link.input(Buffer.from("sleep 2; echo bash-$((40+2))\r"));
+    assert.ok(await until(() => got.got.out.includes("bash-42"), 8000), got.got.out.slice(-200));
+    assert.ok(await until(() => told.length === 2, 8000), `done never came: ${JSON.stringify(told)}`);
+    assert.deepEqual(told, [true, false]);
+  } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
+});
+
+test("bash whose settings leave programs in its group, a line typed before the first prompt: done still comes once it has finished", { skip }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "term-bash-ahead-"));
+  await writeFile(join(home, ".bashrc"), "sleep 620 &\n(sleep 621 &)\nnohup sleep 622 >/dev/null 2>&1 & disown\nexec 2> >(tee /dev/null >&2)\n");
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); }, { ...process.env, HOME: home, SHELL: "/bin/bash" });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", home, { operationId: "40000000-0000-4000-8000-000000000802", cols: 100, rows: 30 });
+    const got = collect();
+    const link = m.attach(projectId, t.id, got.a);
+    link.input(Buffer.from("sleep 2; echo ahead-$((40+2))\r"));            // before the settings have run
+    assert.ok(await until(() => got.got.out.includes("ahead-42"), 10000), got.got.out.slice(-200));
+    assert.ok(await until(() => told.length === 2, 10000), `done never came: ${JSON.stringify(told)}`);
+    assert.deepEqual(told, [true, false]);
+  } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
 });

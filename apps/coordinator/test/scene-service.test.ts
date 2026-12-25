@@ -222,3 +222,33 @@ test("what is written while a comparison is under way is not lost", async t => {
   for (let i = 0; i < 90 && heard.filter(e => e.what.includes("changes")).length < 2; i++) await pause(100);
   assert.equal(heard.filter(e => e.what.includes("changes")).length, 2, "told of both"); assert.notEqual((await w.get<SceneChanges>("changes")).body.tree, first);
 });
+
+test("two looking: a server that one reader finds first is still told to the other", async t => {
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+  const w = await world(t), heard: SceneChanged[] = []; w.state.scene.subscribe(event => heard.push(event));
+  const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+  assert.deepEqual((await w.get<SceneProcesses>("processes")).body.services, [], "the first reader: nothing yet");
+  const port = await new Promise<number>(done => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => done(p)); }); });
+  // A server in the working tree, not a child of this process (the service leaves its own children out).
+  spawn("sh", ["-c", `${JSON.stringify(process.execPath)} -e "require('net').createServer().listen(${port},'127.0.0.1');setTimeout(()=>{},60000)" >/dev/null 2>&1 &`], { cwd: w.wt, stdio: "ignore" });
+  t.after(() => { spawn("pkill", ["-f", `listen\\(${port},`]); });
+  let found: SceneProcesses["services"] = [];
+  for (let i = 0; i < 50 && !found.length; i++) { await pause(100); found = (await w.get<SceneProcesses>("processes")).body.services; }   // the second reader
+  assert.equal(found[0]?.port, port, "the second reader finds it");
+  assert.ok(heard.some(e => e.what.includes("processes")), "and the first is told to read again");
+});
+
+test("closed: no look at services is set again, not even by one under way when it closed", async t => {
+  const w = await world(t), scene = w.state.scene as unknown as { looks: Map<string, { soon: number[]; soonTimer: NodeJS.Timeout | null }>; closed: boolean };
+  w.state.scene.subscribe(() => {});
+  await w.get("processes");
+  const look = [...scene.looks.values()][0]!;
+  await w.state.scene.terminalActive(projectId, own, "t", true);
+  assert.ok(look.soonTimer, "looks are coming");
+  w.state.scene.close();
+  assert.equal(look.soonTimer, null);
+  assert.deepEqual(look.soon, [], "nothing left to look at");
+  (w.state.scene as unknown as { soonNext(l: unknown): void }).soonNext(look);          // a look that was under way finishes
+  assert.equal(look.soonTimer, null, "and sets nothing");
+});
