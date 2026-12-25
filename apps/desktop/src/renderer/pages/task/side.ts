@@ -20,7 +20,7 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
   const other = standing.waitingTaskId ? titleOf(standing.waitingTaskId) : undefined;
   if (other) return { who: other, what: null, mine: false, taskId: standing.waitingTaskId };
   // A real use of mine whose day has not come is nobody's turn yet: the step says when and where, and my own name is not waited for.
-  if (standing.place === "handed_over" && detail.completion?.liveUse.plan?.by === me) return null;
+  if (standing.place === "handed_over" && detail.completion?.liveUse?.plan?.by === me) return null;
   // The map falls back to the identifier where it has no name.
   return standing.waitingOn && !identifier.test(standing.waitingOn) ? { who: standing.waitingOn, what: null, mine: false, taskId: null } : null;
 }
