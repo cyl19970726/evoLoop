@@ -58,8 +58,9 @@ export async function applySchedule(tx: SchedulingTransaction, principal: Princi
     }
   }
   if (command.type === "schedule.create" && (Date.parse(command.watermarkUtc) > Date.parse(now) || Date.parse(command.watermarkUtc) < Date.parse(now) - 370 * 86400000)) throw new DomainError("INVALID_WATERMARK", "Initial watermark must be within the bounded past window");
-  // Only one that will make Tasks: a schedule written before the rule can still be paused and stopped.
-  if (isHumanActor && command.state === "active") {
+  // A schedule written before the rule can still be paused, stopped and given another hour: looked at again only when who accepts changes.
+  const accepts = ({ consumer, acceptanceMode }: ScheduleRevision["template"]) => `${acceptanceMode ?? "independent_agent"} ${consumer ?? ""}`;
+  if (isHumanActor && !command.template.managedTarget && (!current || accepts(command.template) !== accepts(current.revision.template))) {
     const { consumer, acceptanceMode } = command.template;
     if (await personWhoCannotAccept(command.projectId, consumer, acceptanceMode ?? "independent_agent", isHumanActor))
       throw new DomainError("ACCEPTANCE_UNSIGNABLE", `日程模板的 consumer 写的 ${consumer} 是真人，验收方式却是由智能体验：到时候 ${consumer} 签不了，别人也签不了。` +
