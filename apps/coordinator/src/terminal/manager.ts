@@ -10,6 +10,14 @@ import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal"
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
 import { executableNames, leftByExitedShell, shellState, terminalProcesses, type ProcessFact, type ShellState } from "./processes.js";
 
+/**
+ * Input that is only escape sequences: what a terminal reports by itself (focus ESC[I / ESC[O, the cursor's place ESC[r;cR, a mouse
+ * report, an OSC reply) or a key that only moves (arrows, Home, End). None of them answers a question or runs anything.
+ */
+export function onlyReports(text: string): boolean {
+  return /^(?:\u001b\[[\d;?<>]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001bO[@-~]|\u001b\[M[\s\S]{3})+$/.test(text);
+}
+
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
   const out = new Map<string, { pid: number; startedAt: string }>();
@@ -94,6 +102,8 @@ interface Live {
   members: string | null; same: number; settings: Set<string>;
   /** The owner has typed a line (then, at a first prompt, only what started before the line can be the settings' own). */
   typed: boolean;
+  /** Its processes being ended (by exited() or end()): a later close waits for it before it tells "done". */
+  settling: Promise<void> | null;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
 }
@@ -163,7 +173,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set(), typed: false };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set(), typed: false, settling: null };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -217,13 +227,16 @@ export class TerminalManager {
     live.state = "exited"; live.exitCode = exitCode; live.exitedAt = Date.now();
     live.attachment?.sendText({ type: "exit", code: exitCode, signal: null });
     const holder = live.shell, handle = live.pty, exitedAt = Date.now();
-    const all = await this.deps.listProcesses().catch(() => null);
-    // Held: the device is still this terminal's, so all on it or under the holder. Gone: only what can be tied to the holder (seen as its,
-    // or descending from it or from those, started before it went); a device the system gave to a new window meanwhile is not enough.
-    const found = !all || !holder ? [] : how === "held" ? terminalProcesses(all, holder, live.tty, live.openedAt) : leftByExitedShell(all, holder, live.seen, live.openedAt, exitedAt);
-    await this.deps.endProcesses(union(found, live.seen).filter(p => p.pid !== holder?.pid)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
-    // Then the holder, through our own handle (it is waiting; the device goes back to the system with it).
-    if (how === "held" && handle) try { handle.kill("SIGKILL"); } catch { /* already gone */ }
+    live.settling = (async () => {
+      const all = await this.deps.listProcesses().catch(() => null);
+      // Held: the device is still this terminal's, so all on it or under the holder. Gone: only what can be tied to the holder (seen as its,
+      // or descending from it or from those, started before it went); a device the system gave to a new window meanwhile is not enough.
+      const found = !all || !holder ? [] : how === "held" ? terminalProcesses(all, holder, live.tty, live.openedAt) : leftByExitedShell(all, holder, live.seen, live.openedAt, exitedAt);
+      await this.deps.endProcesses(union(found, live.seen).filter(p => p.pid !== holder?.pid)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+      // Then the holder, through our own handle (it is waiting; the device goes back to the system with it).
+      if (how === "held" && handle) try { handle.kill("SIGKILL"); } catch { /* already gone */ }
+    })();
+    await live.settling;
     this.calm(live);
     // After this the device and the holder's pid are no longer this terminal's: the next terminal often gets the same device, and the pid
     // goes to someone else; closing this one later reaches neither.
@@ -248,16 +261,21 @@ export class TerminalManager {
     live.attachment?.sendText({ type: "closed", reason: CLOSE_WORDS[reason] });
     live.attachment?.close(reason === "access_lost" ? 4403 : 1000, reason);
     live.attachment = null;
-    // Listed first, while the shell and its children are still linked (once the shell is gone, a background job is nobody's child and may
-    // be off the device); then the shell; then all of them, those that ignore SIGHUP (nohup) killed after the grace.
-    const all = wasOpen ? await this.deps.listProcesses().catch(() => null) : null;
-    const targets = wasOpen ? union(all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [], live.seen) : [];
-    // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
-    if (wasOpen && live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
-    if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    // Already being ended (closed twice, or its shell exited and its processes are still being ended): "done" waits for that.
+    if (!wasOpen) { await live.settling; this.calm(live); live.closedAt ??= this.deps.now(); return; }
+    live.settling = (async () => {
+      // Listed first, while the shell and its children are still linked (once the shell is gone, a background job is nobody's child and may
+      // be off the device); then the shell; then all of them, those that ignore SIGHUP (nohup) killed after the grace.
+      const all = await this.deps.listProcesses().catch(() => null);
+      const targets = union(all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [], live.seen);
+      // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
+      if (live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
+      if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    })();
+    await live.settling;
     this.calm(live);
     live.closedAt ??= this.deps.now();
-    if (wasOpen) await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
+    await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
 
   /** The Session ends or is kept (S1 calls this before it touches the working directory): its terminals are ended first. */
@@ -330,8 +348,11 @@ export class TerminalManager {
         const line = /[\r\n]/.test(text);
         // A line the owner typed (not the re-run's own start): kept across the re-run's end, so the shell that follows knows a line came.
         if (line) live.typed = true;
+        // Not at work: any key the owner presses says so first, Enter or not (zsh's [yn] before rm *, setopt correct, read -q answer with
+        // one key). What a terminal sends by itself (focus in and out, where the cursor is) and keys that only move (arrows) do not.
+        const key = line || (text.length > 0 && !live.active && !onlyReports(text));
         live.chain = live.chain.then(async () => {
-          if (line) {
+          if (key) {
             if (this.deps.activity && !live.active) {
               let timer: NodeJS.Timeout | undefined;
               await Promise.race([this.atWork(live).catch(() => {}), new Promise(r => { timer = setTimeout(r, BEFORE_LINE_MS); })]);

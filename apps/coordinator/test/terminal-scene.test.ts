@@ -41,7 +41,7 @@ function manager(more: Partial<ManagerDeps> = {}) {
 }
 async function folder() { return mkdtemp(join(tmpdir(), "term-scene-")); }
 
-test("a line waits for the scene to hear the owner is at work; keys before and after it keep their order", async () => {
+test("the first key waits for the scene to hear the owner is at work; keys after it keep their order", async () => {
   const told: boolean[] = [];
   const { m, made } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); if (active) await delay(60); } });
   const cwd = await folder();
@@ -50,7 +50,7 @@ test("a line waits for the scene to hear the owner is at work; keys before and a
     const link = m.attach(projectId, t.id, quiet);
     link.input(Buffer.from("npm run dev")); link.input(Buffer.from("\r")); link.input(Buffer.from("x"));
     await delay(20);
-    assert.deepEqual(made[0]!.written, ["npm run dev"], "the line waits; what follows waits behind it");
+    assert.deepEqual(made[0]!.written, [], "the first key waits (not yet at work); what follows waits behind it");
     await delay(80);
     assert.deepEqual(made[0]!.written, ["npm run dev", "\r", "x"]);
     assert.deepEqual(told, [true]);
@@ -381,4 +381,54 @@ test("a line typed before the first prompt: only what started before it is the s
     assert.ok(await until(() => told.length === 2, 3000), JSON.stringify(told));
     await m.stopAll();
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("an idle terminal: any key says at work (an answer to [yn] needs no Enter); the terminal's own reports and arrows do not", async () => {
+  const { onlyReports } = await import("../src/terminal/manager.ts");
+  for (const report of ["\u001b[I", "\u001b[O", "\u001b[12;40R", "\u001b[A", "\u001bOB", "\u001b]11;rgb:0000/0000/0000\u0007", "\u001b[<0;10;5M", "\u001b[I\u001b[O"]) assert.equal(onlyReports(report), true, JSON.stringify(report));
+  for (const key of ["y", "q", "\u001b[Ay", "\u0003", "ls"]) assert.equal(onlyReports(key), false, JSON.stringify(key));
+  const told: boolean[] = [];
+  const made: Fake[] = [];
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
+    shellState: async () => ({ front: true, asleep: true, editing: true, others: [] }) });
+  const cwd = await folder();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, opening(23));
+    made.push(...madeHere);
+    const link = m.attach(projectId, t.id, quiet);
+    await delay(500);
+    for (const report of ["\u001b[I", "\u001b[12;40R", "\u001b[O"]) link.input(Buffer.from(report));
+    await delay(300);
+    assert.deepEqual(told, [], "the terminal's own reports are not the owner at work");
+    link.input(Buffer.from("y"));
+    await delay(50);
+    assert.deepEqual(told, [true], "one key, no Enter");
+    assert.deepEqual(madeHere[0]!.written.slice(-1), ["y"], "and it goes on to the shell");
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("closed twice, or closed while its exited shell's processes are still being ended: done only once they are", async () => {
+  for (const how of ["twice", "after exit"] as const) {
+    const told: Array<[boolean, number]> = [];
+    let ended = 0;
+    const at = Date.now();
+    const made: Fake[] = [];
+    const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push([active, Date.now() - at]); }, listProcesses: shells(made), calmTickMs: 100,
+      shellState: async () => ({ front: false, asleep: true, editing: false, others: [] }),
+      endProcesses: async targets => { await delay(400); ended = Date.now() - at; return targets.length; } });
+    const cwd = await folder();
+    try {
+      const t = await m.open(projectId, sessionId, "owner", cwd, opening(how === "twice" ? 24 : 25));
+      made.push(...madeHere);
+      m.attach(projectId, t.id, quiet).input(Buffer.from("npm run dev\r"));
+      await delay(100);
+      if (how === "twice") { const first = m.close(projectId, t.id, "closed"); await delay(50); await m.close(projectId, t.id, "closed").catch(() => {}); await first; }
+      else { madeHere[0]!.exit(0); await delay(50); await m.close(projectId, t.id, "closed").catch(() => {}); }
+      await delay(500);
+      const done = told.find(([active]) => !active);
+      assert.ok(done, `${how}: told done`);
+      assert.ok(done![1] >= ended, `${how}: done at ${done![1]} ms, processes ended at ${ended} ms`);
+    } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+  }
 });

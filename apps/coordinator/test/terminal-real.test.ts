@@ -400,6 +400,28 @@ test("closing while a program that ignores SIGHUP is in front: done only once it
   }
 });
 
+test("zsh asks before rm * and the owner answers y after 3 s: the key itself says at work, before the files go", { skip: skip || (!existsSync("/bin/zsh") && "zsh") }, async () => {
+  const { existsSync: there } = await import("node:fs");
+  const s = await calmShell("/bin/zsh", "\n", 70);
+  try {
+    const dir = join(s.home, "d");
+    await import("node:fs/promises").then(fs => fs.mkdir(dir)).then(() => Promise.all(["a", "b"].map(n => writeFile(join(dir, n), n))));
+    await new Promise(r => setTimeout(r, 2000));
+    s.link.input(Buffer.from(`cd ${dir} && rm *\r`));
+    assert.ok(await until(() => /\[yn\]/.test(s.out()), 8000), s.out().slice(-200));
+    await until(() => s.told.at(-1)?.[0] === false, 6000);            // waiting for the answer: "done" by then
+    await new Promise(r => setTimeout(r, 3000));
+    assert.equal(s.told.at(-1)?.[0], false, JSON.stringify(s.told));
+    const before = s.told.length, pressed = Date.now() - s.at;
+    s.link.input(Buffer.from("y"));                                    // one key, no Enter
+    let gone = 0;
+    assert.ok(await until(() => { if (!there(join(dir, "a"))) gone = Date.now() - s.at; return gone > 0; }, 5000), "the files go");
+    const atWork = s.told.slice(before).find(([active]) => active);
+    assert.ok(atWork, `the key said at work: ${JSON.stringify(s.told)}`);
+    assert.ok(atWork![1] >= pressed && atWork![1] <= gone + 50, `at work at ${atWork![1]} ms, key at ${pressed} ms, files gone at ${gone} ms`);
+  } finally { await s.done(); }
+});
+
 test("the same under dash (Linux's /bin/sh): a shell killed with kill -9 leaves no \"Killed\" on the page", { skip: skip || (!existsSync("/bin/dash") && "no dash") }, async () => {
   const { execFileSync } = await import("node:child_process");
   const { shellLaunch } = await import("../src/terminal/pty.ts");
