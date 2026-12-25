@@ -1462,15 +1462,40 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     // Nothing was written of the second condition: nothing there to press.
     assert.equal(await row(found, 2).getByRole("button").count(), 0);
     await second.click();
+    // Narrow, one column is kept, and beside it the one being read: it is seen there and can be pressed again.
     await page.setViewportSize({ width: 1000, height: 800 });
+    await first.getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 2_000 });
+    await second.click();
     await first.getByText("第 3 回看到的").waitFor({ timeout: 2_000 });
-    assert.equal(await first.getByText("第 2 次 · tester：第 2 回看到的").isVisible(), false);
+    assert.equal(await second.isVisible(), false);
     await page.setViewportSize({ width: 1280, height: 800 });
+    await second.click();
     await first.getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 2_000 });
     await push(page, `resource:task:${taskId}`, read(task(rounds(4))));
     await left(page).getByRole("tab", { name: /^验收/ }).click();
     await found.getByRole("columnheader", { name: "第 4 次" }).waitFor({ timeout: 5_000 });
     await row(found, 1).getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the one being read is not put out of the table by what is handed in after it, until another is pressed", async t => {
+    const { page } = await open(t, dist, waiting(task(rounds(3))));
+    await toTask(page);
+    const found = await table(page), first = row(found, 1), oldest = first.getByRole("button", { name: "第 1 次，没过，看原因" });
+    await oldest.click();
+    await push(page, `resource:task:${taskId}`, read(task(rounds(4))));
+    await left(page).getByRole("tab", { name: /^验收/ }).click();
+    await found.getByRole("columnheader", { name: "第 4 次" }).waitFor({ timeout: 5_000 });
+    await first.getByText("第 1 次 · tester：第 1 回看到的").waitFor({ timeout: 2_000 });
+    assert.equal(await oldest.getAttribute("aria-pressed"), "true");
+    assert.equal(await found.getByRole("button", { name: /前面还有/ }).count(), 0);
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await first.getByText("第 1 次 · tester：第 1 回看到的").waitFor({ timeout: 2_000 });
+    assert.ok(await oldest.isVisible());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Another pressed: the old one is put away as usual.
+    await first.getByRole("button", { name: "第 3 次，没过，看原因" }).click();
+    await found.getByRole("columnheader", { name: "第 1 次" }).waitFor({ state: "detached", timeout: 2_000 });
+    await found.getByRole("button", { name: "前面还有 1 次" }).waitFor({ timeout: 2_000 });
   });
 
   await t.test("only the last three are kept, and the ones before are in the records", async t => {
