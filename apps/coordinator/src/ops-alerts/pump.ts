@@ -172,7 +172,7 @@ export class OpsAlertPump {
     const { pool } = this.deps;
     const holdMs = this.deps.childLossHoldMs ?? CHILD_LOSS_ALERT_HOLD_MS, now = this.now().toISOString();
     for (const ended of await endedChildLossBlockAlerts(pool, projectId)) {
-      const details = { ...ended.details, ...(ended.closed ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+      const details = { ...ended.details, endedBy: ended.endedBy, ...(ended.endedBy === "closed" ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
         ...(ended.reason ? { releaseReason: ended.reason } : {}) };
       await resolveChildLossBlockAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: now, details });
     }

@@ -8,8 +8,24 @@ import { teamSessionSql } from "./own-sessions.js";
 type Queryable = Pick<Pool | PoolClient, "query">;
 const alias = (name: string) => { if (!/^[a-z_]+$/.test(name)) throw new Error("alias must be a plain identifier"); return name; };
 
-/** The on-call alert key of one Session a loss left blocked: the Session and the original message or Run the lost child cut off. */
-export const childLossBlockKey = (sessionId: string, originalId: string) => `child-loss:${sessionId}:${originalId}`;
+/**
+ * The on-call alert key of one Session a loss left blocked, for one span: the Session, the original message or Run the lost child cut off,
+ * and the span: the moment (ms) the original closed the gate, or `in-flight` while the original is still being read back. A gate the same
+ * original closes again later is a new span with its own key and its own alert, as `session_quota_block` keys its spans (migration 211).
+ */
+export const childLossBlockKey = (sessionId: string, originalId: string, span: string) => `child-loss:${sessionId}:${originalId}:${span}`;
+
+/** SQL text: the current span of the loss record `a` (see childLossBlockKey). */
+export function childLossSpanSql(a: string): string {
+  alias(a);
+  return `COALESCE((SELECT (extract(epoch from date_trunc('milliseconds',sg.blocked_since))*1000)::bigint::text FROM session_recovery_gate sg
+    WHERE sg.project_id=${a}.project_id AND sg.session_id=${a}.session_id AND sg.phase='blocked' AND sg.cause_id=${a}.event_id),'in-flight')`;
+}
+/** SQL text: the alert key of the current span of the loss record `a`. */
+export function childLossKeySql(a: string): string {
+  alias(a);
+  return `('child-loss:'||${a}.session_id::text||':'||${a}.event_id::text||':'||${childLossSpanSql(a)})`;
+}
 /** The on-call record of one lost child. */
 export const childLossKey = (startId: string) => `child-loss-child:${startId}`;
 
@@ -65,28 +81,49 @@ export function childLossWhySql(a: string): string {
     FROM (SELECT 1) one LEFT JOIN session_recovery_gate g ON g.project_id=${a}.project_id AND g.session_id=${a}.session_id)`;
 }
 
-/**
- * SQL: the on-call has this loss of `a`: its `child_loss_block` alert is open, its opening message got through the outlet, and it belongs to
- * the current span: made from this very record, and not older than the gate this original closes now (a gate closed again later by the same
- * original is a new span that an old alert does not cover).
- */
+/** SQL: the on-call has the current span of this loss of `a`: its `child_loss_block` alert is open and its opening message got through. */
 export function childLossAlertDeliveredSql(a: string): string {
   alias(a);
   return `EXISTS (SELECT 1 FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.state='open'
-    AND ca.alert_key='child-loss:'||${a}.session_id::text||':'||${a}.event_id::text AND ca.open_delivered_at IS NOT NULL
-    AND ca.details->>'attentionId'=${a}.attention_id::text
-    AND NOT EXISTS (SELECT 1 FROM session_recovery_gate cg WHERE cg.project_id=${a}.project_id AND cg.session_id=${a}.session_id AND cg.phase='blocked'
-      AND cg.cause_id=${a}.event_id AND cg.blocked_since > ca.opened_at))`;
+    AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NOT NULL)`;
 }
-/** SQL: the on-call alert of this loss of `a` was tried and has not got through (a failing outlet): the old channel is used meanwhile. */
+/** SQL: the on-call alert of the current span was tried and has not got through (a failing outlet): the old channel is used meanwhile. */
 export function childLossAlertFailingSql(a: string): string {
   alias(a);
   return `EXISTS (SELECT 1 FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block'
-    AND ca.alert_key='child-loss:'||${a}.session_id::text||':'||${a}.event_id::text AND ca.open_delivered_at IS NULL AND ca.open_attempts>0)`;
+    AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NULL AND ca.open_attempts>0)`;
+}
+
+/**
+ * SQL: when the notice of the loss record `a` became due by executionLossNoticeSql: when its original closed the gate (plus `$hold` when it
+ * is a gate the system opens itself), or, still in flight, the loss plus its wait (10 seconds for a loss the system does not recover from).
+ */
+export function childLossDueAtSql(a: string, p: { recoverable: string; hold: string; undatedHold: string }): string {
+  alias(a);
+  return `(SELECT CASE WHEN dg.blocked_since IS NOT NULL THEN dg.blocked_since + CASE WHEN EXISTS (SELECT 1 FROM child_loss_recoverable_gate dc
+        WHERE dc.project_id=${a}.project_id AND dc.attention_id=${a}.attention_id) THEN ${p.hold}::int ELSE 0 END * interval '1 millisecond'
+      WHEN COALESCE(${a}.loss_reason = ANY(${p.recoverable}),false) THEN ${a}.created_at + CASE WHEN EXISTS (SELECT 1 FROM session_message dm
+        WHERE dm.project_id=${a}.project_id AND dm.message_id=${a}.event_id AND dm.blocked_reason LIKE '等待原生终态核对：%') THEN ${p.undatedHold}::int ELSE ${p.hold}::int END
+        * interval '1 millisecond'
+      ELSE ${a}.created_at + interval '10 seconds' END
+    FROM (SELECT 1) one LEFT JOIN session_recovery_gate dg ON dg.project_id=${a}.project_id AND dg.session_id=${a}.session_id AND dg.phase='blocked'
+      AND dg.cause_id=${a}.event_id)`;
+}
+
+/**
+ * SQL: the requirements Session or the Leader is told of the loss record `a` (the old channel), given that the notice is due: not while the
+ * on-call has the current span; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
+ * has had `$first` ms: counted from the current span's alert, or, with none, from when the notice became due.
+ */
+export function childLossOldChannelSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string }): string {
+  alias(a);
+  return `(NOT ${childLossAlertDeliveredSql(a)} AND (${p.first}::int = 0 OR ${childLossAlertFailingSql(a)}
+    OR COALESCE((SELECT ca.opened_at FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)}),
+      ${childLossDueAtSql(a, p)}) <= now() - ${p.first}::int * interval '1 millisecond'))`;
 }
 
 export interface ChildLossBlock {
-  attentionId: string; sessionId: string; role: string | null; originalId: string; originalKind: "message" | "run" | null;
+  key: string; span: string; attentionId: string; sessionId: string; role: string | null; originalId: string; originalKind: "message" | "run" | null;
   lossReason: string | null; lostAt: string; why: string;
 }
 const roleSql = (s: string) => `(SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id
@@ -98,22 +135,23 @@ const iso = (value: unknown) => new Date(value as string | Date).toISOString();
 /** Team Sessions a loss left blocked and that are worth telling now (`executionLossNoticeSql`), from the last 7 days. */
 export async function listChildLossBlocks(db: Queryable, projectId: string, recoverable: readonly string[], holdMs: number, undatedHoldMs: number): Promise<ChildLossBlock[]> {
   const rows = (await db.query(`SELECT a.attention_id,a.session_id,a.event_id,a.loss_reason,a.created_at,${roleSql("s")} AS role,${kindSql("a")} AS original_kind,
-      ${childLossWhySql("a")} AS why
+      ${childLossWhySql("a")} AS why,${childLossSpanSql("a")} AS span
     FROM session_attention a JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id=a.session_id
     WHERE a.project_id=$1 AND a.cause='connection_unavailable' AND a.task_id IS NULL AND a.created_at > now() - interval '7 days'
       AND NOT EXISTS (SELECT 1 FROM session_stall_incident i WHERE i.project_id=a.project_id AND i.attention_id=a.attention_id)
       AND ${teamSessionSql("a.project_id", "a.session_id")}
       AND ${executionLossNoticeSql("a", { recoverable: "$2::text[]", hold: "$3", undatedHold: "$4" })}
     ORDER BY a.created_at,a.session_id LIMIT 100`, [projectId, recoverable, holdMs, undatedHoldMs])).rows;
-  return rows.map(row => ({ attentionId: String(row.attention_id), sessionId: String(row.session_id), role: row.role ?? null, originalId: String(row.event_id),
+  return rows.map(row => ({ key: childLossBlockKey(String(row.session_id), String(row.event_id), String(row.span)), span: String(row.span),
+    attentionId: String(row.attention_id), sessionId: String(row.session_id), role: row.role ?? null, originalId: String(row.event_id),
     originalKind: row.original_kind ?? null, lossReason: row.loss_reason ?? null, lostAt: iso(row.created_at), why: String(row.why) }));
 }
 
-/** Opens the on-call alert of one Session a loss left blocked; an alert with the key already there is left as it is. */
+/** Opens the on-call alert of one span of a Session a loss left blocked; an alert with the key already there is left as it is. */
 export async function openChildLossBlockAlert(db: Queryable, value: { projectId: string; block: ChildLossBlock; openedAt: string }): Promise<void> {
   const { block } = value;
   await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'child_loss_block',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
-    [value.projectId, childLossBlockKey(block.sessionId, block.originalId), block.sessionId, value.openedAt, JSON.stringify(block)]);
+    [value.projectId, block.key, block.sessionId, value.openedAt, JSON.stringify(block)]);
 }
 
 /** Resolves an open `child_loss_block` alert and replaces its details with how the block ended. */
@@ -123,21 +161,30 @@ export async function resolveChildLossBlockAlert(db: Queryable, value: { project
 }
 
 /**
- * Open `child_loss_block` alerts whose Session no longer waits on that original (its gate was resumed or the original settled and the gate is
- * not closed by it), or whose Session is closed; with the recovery decision on the original, when one is recorded.
+ * Open `child_loss_block` alerts whose span is over, with how it ended (`endedBy`): `closed` (the Session was closed), `reclosed` (the same
+ * original closes the gate now in a new span, which has its own alert), `other_cause` (the gate is now closed by something else), `released`
+ * (the gate no longer waits on that original); with the recovery decision on the original, when one is recorded.
  */
 export async function endedChildLossBlockAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; details: Record<string, unknown>;
-  actorId: string | null; reason: string | null; closed: boolean }>> {
-  const rows = (await db.query(`SELECT a.alert_key,a.details,s.state AS session_state,d.actor_id,d.reason
-    FROM ops_alert a
-    LEFT JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id::text=a.subject
-    LEFT JOIN LATERAL (SELECT d.actor_id,d.reason FROM session_recovery_decision d WHERE d.project_id=a.project_id AND d.session_id::text=a.subject
-        AND d.cause_id::text=a.details->>'originalId' ORDER BY d.created_at DESC LIMIT 1) d ON true
-    WHERE a.project_id=$1 AND a.kind='child_loss_block' AND a.state='open'
-      AND (s.session_id IS NULL OR s.state='closed' OR NOT EXISTS (SELECT 1 FROM active_execution_loss_attention x
-        WHERE x.project_id=a.project_id AND x.attention_id::text=a.details->>'attentionId'))`, [projectId])).rows;
-  return rows.map(row => ({ alertKey: String(row.alert_key), details: row.details ?? {}, actorId: row.actor_id ?? null, reason: row.reason ?? null,
-    closed: row.session_state === "closed" || row.session_state == null }));
+  actorId: string | null; reason: string | null; endedBy: "closed" | "reclosed" | "other_cause" | "released" }>> {
+  const rows = (await db.query(`SELECT o.alert_key,o.details,s.state AS session_state,d.actor_id,d.reason,
+      (g.phase='blocked' AND g.cause_id::text=o.details->>'originalId') AS reclosed,(g.phase='blocked' AND g.cause_id::text IS DISTINCT FROM o.details->>'originalId') AS other_cause
+    FROM ops_alert o
+    LEFT JOIN runtime_session s ON s.project_id=o.project_id AND s.session_id::text=o.subject
+    LEFT JOIN session_recovery_gate g ON g.project_id=o.project_id AND g.session_id::text=o.subject
+    LEFT JOIN session_attention a ON a.project_id=o.project_id AND a.attention_id::text=o.details->>'attentionId'
+    LEFT JOIN LATERAL (SELECT d.actor_id,d.reason FROM session_recovery_decision d WHERE d.project_id=o.project_id AND d.session_id::text=o.subject
+        AND d.cause_id::text=o.details->>'originalId' ORDER BY d.created_at DESC LIMIT 1) d ON true
+    WHERE o.project_id=$1 AND o.kind='child_loss_block' AND o.state='open'
+      AND (s.session_id IS NULL OR s.state='closed' OR a.attention_id IS NULL
+        OR NOT EXISTS (SELECT 1 FROM active_execution_loss_attention x WHERE x.project_id=a.project_id AND x.attention_id=a.attention_id)
+        OR o.alert_key IS DISTINCT FROM ${childLossKeySql("a")})`, [projectId])).rows;
+  return rows.map(row => {
+    const closed = row.session_state === "closed" || row.session_state == null;
+    const endedBy = closed ? "closed" as const : row.reclosed ? "reclosed" as const : row.other_cause ? "other_cause" as const : "released" as const;
+    return { alertKey: String(row.alert_key), details: row.details ?? {}, actorId: endedBy === "released" ? row.actor_id ?? null : null,
+      reason: endedBy === "released" ? row.reason ?? null : null, endedBy };
+  });
 }
 
 export interface ChildLossRecord {
@@ -191,11 +238,6 @@ export async function recordChildLoss(db: Queryable, value: { projectId: string;
 
 export interface ChildLossSenderNotice { messageId: string; sessionId: string; senderSessionId: string; noticeMessageId: string; noticeOperationId: string; lostAt: string }
 
-/**
- * Interrupted messages whose Session the system got going again after a loss, whose sender is an agent Session of the team, and whose sender
- * has not been told yet. The notice's message and operation ids are derived from the interrupted message, so a notice is posted once however
- * often this is read. A sender that is no Session (a person, a script) is never told this way.
- */
 /** SQL: a fixed UUID (version 8, RFC variant, as command schemas require) derived from `kind` and the text `expr`. */
 const derivedUuidSql = (kind: string, expr: string) => {
   if (!/^[a-z-]+$/.test(kind)) throw new Error("kind must be plain");
@@ -203,19 +245,29 @@ const derivedUuidSql = (kind: string, expr: string) => {
   return `(substr(${h},1,8)||'-'||substr(${h},9,4)||'-8'||substr(${h},14,3)||'-8'||substr(${h},18,3)||'-'||substr(${h},21,12))::uuid`;
 };
 
-export async function listChildLossSenderNotices(db: Queryable, projectId: string): Promise<ChildLossSenderNotice[]> {
+/**
+ * Interrupted messages whose Session the system got going again after a loss, sent from an agent Session of the team, whose sender has not been
+ * told yet. The sending Session is the one the message was recorded as sent from (`session_message_sender`, migration 204; through an agent
+ * seat, its seat message), never a Session that merely belongs to the same actor: whoever reserved a Session is its actor, and that may be a
+ * person who sent the message as themselves. A message with no such record (a person, a script) is never answered this way. The notice's ids
+ * are derived from the interrupted message, so it is posted once however often this is read. `skip`: messages given up on or waiting a retry.
+ */
+export async function listChildLossSenderNotices(db: Queryable, projectId: string, skip: readonly string[] = []): Promise<ChildLossSenderNotice[]> {
   const rows = (await db.query(`SELECT m.message_id,m.session_id,sender.session_id AS sender_session_id,a.created_at,
       ${derivedUuidSql("child-loss-sender-message", "m.message_id::text")} AS notice_message_id,${derivedUuidSql("child-loss-sender-operation", "m.message_id::text")} AS notice_operation_id
     FROM session_recovery_decision d
     JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.cause_id AND m.state='failed'
     JOIN session_attention a ON a.project_id=d.project_id AND a.event_id=d.cause_id AND a.cause='connection_unavailable'
-    JOIN LATERAL (SELECT x.project_id,x.session_id FROM runtime_session x WHERE x.project_id=m.project_id AND x.actor_id=m.sender_actor_id AND x.state='ready'
-        AND x.session_id<>m.session_id) sender ON true
+    JOIN LATERAL (SELECT x.project_id,x.session_id FROM session_message_sender ms
+        JOIN runtime_session x ON x.project_id=ms.project_id AND x.session_id=ms.sender_session_id AND x.state='ready'
+        WHERE ms.project_id=m.project_id AND x.session_id<>m.session_id AND (ms.message_id=m.message_id
+          OR ms.message_id IN (SELECT sm.message_id FROM agent_seat_message sm WHERE sm.project_id=m.project_id AND sm.session_message_id=m.message_id))
+        LIMIT 1) sender ON true
     WHERE d.project_id=$1 AND d.actor_id='system:runtime-recovery' AND d.created_at > now() - interval '7 days'
+      AND NOT (m.message_id = ANY($2::uuid[]))
       AND ${teamSessionSql("sender.project_id", "sender.session_id")}
-      AND (SELECT count(*) FROM runtime_session y WHERE y.project_id=m.project_id AND y.actor_id=m.sender_actor_id AND y.state='ready') = 1
       AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=d.project_id AND n.message_id=${derivedUuidSql("child-loss-sender-message", "m.message_id::text")})
-    ORDER BY d.created_at LIMIT 20`, [projectId])).rows;
+    ORDER BY d.created_at LIMIT 20`, [projectId, skip])).rows;
   return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),
     noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), lostAt: iso(row.created_at) }));
 }

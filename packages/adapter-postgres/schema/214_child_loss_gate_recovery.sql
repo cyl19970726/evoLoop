@@ -76,11 +76,15 @@ CREATE VIEW child_loss_recoverable_gate AS
      AND (
        (g.cause_kind='message' AND g.cause_state='failed' AND EXISTS (SELECT 1 FROM session_message_processing p
           WHERE p.project_id=g.project_id AND p.message_id=g.cause_id AND p.session_id=g.session_id AND p.state='failed'
+            -- The very attempt the child was lost under: a message sent again later (after a service without room) keeps its id and this record.
+            AND p.started_at <= a.created_at
             AND p.native_turn_id IS NOT NULL AND p.failure_category IS NULL AND p.interrupt_operation_id IS NULL
             AND (p.failure='Native Turn interrupted' OR p.failure LIKE '原生一侧已中断，没有完成时间%')))
        OR (g.cause_kind='run' AND g.cause_state='interrupted' AND EXISTS (SELECT 1 FROM runtime_run r
           WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.session_id=g.session_id AND r.state='interrupted'
-            AND r.native_turn_id IS NOT NULL AND NOT r.interrupt_requested AND r.stop_requested_at IS NULL AND r.failure_category IS NULL))
+            AND r.native_turn_id IS NOT NULL AND NOT r.interrupt_requested AND r.stop_requested_at IS NULL AND r.failure_category IS NULL
+            AND EXISTS (SELECT 1 FROM runtime_record_event e WHERE e.project_id=r.project_id AND e.run_id=r.run_id AND e.kind='run.dispatching'
+              AND e.created_at <= a.created_at)))
      )
      AND NOT EXISTS (SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id
                      AND e.activation_state<>'active')

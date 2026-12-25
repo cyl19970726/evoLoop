@@ -6,7 +6,7 @@ import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAtte
   RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
 import type { WorkflowService } from "@evoloop/core";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs, childLossWhyText } from "@evoloop/contracts/provider-hold";
-import { childLossAlertDeliveredSql, childLossAlertFailingSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
+import { childLossOldChannelSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
 import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
@@ -155,13 +155,10 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
             AND ${executionLossNoticeSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5" })}
-            -- Once the operations on-call has this loss (its child_loss_block alert got through the outlet), nobody else is told: the
+            -- Once the operations on-call has this loss (the current span's child_loss_block alert got through the outlet), nobody else is told: the
             -- requirements Session or the Leader may run on the same broken runtime, and would only turn it into a question for the owner.
-            -- With an outlet configured the on-call is given $6 ms first; without one ($6 = 0), or while its delivery fails, it goes here.
-            AND NOT ${childLossAlertDeliveredSql("a")}
-            AND ($6::int = 0 OR ${childLossAlertFailingSql("a")} OR COALESCE((SELECT g.blocked_since FROM session_recovery_gate g
-              WHERE g.project_id=a.project_id AND g.session_id=a.session_id AND g.phase='blocked' AND g.cause_id=a.event_id),a.created_at)
-              <= now() - $6::int * interval '1 millisecond')
+            -- With an outlet configured the on-call is given $6 ms first; without one ($6 = 0), or while its delivery fails, it comes here.
+            AND ${childLossOldChannelSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6" })}
         END AS active,
         a.loss_reason,CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN ${childLossWhySql("a")} END AS loss_why
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)

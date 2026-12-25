@@ -19,6 +19,8 @@ export interface AlertDetails {
   releasedHoldId?: string; releasedAt?: string; resumeRefused?: string; gatePhase?: string;
   /** Lost Codex child: why the connection was lost, when, the original Turn it cut off, why the system did not take it over (child-loss.ts). */
   lossReason?: string | null; lostAt?: string; originalId?: string; originalKind?: "message" | "run" | null; why?: string;
+  /** How one span of a Session a loss left blocked ended (child-loss.ts, endedChildLossBlockAlerts). */
+  endedBy?: "closed" | "reclosed" | "other_cause" | "released";
   /** A lost child's record: every team Turn it cut off (at most 20) and how many there were. */
   turns?: Array<{ sessionId: string; role: string | null; kind: "message" | "run" | null; originalId: string; sender: string | null; state: string | null;
     gateBlocked: boolean; resumedBySystem: boolean }>; turnTotal?: number;
@@ -71,8 +73,15 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     text = `【evoLoop 告警·运营值守】会话 ${who} 被 Codex 子进程断开（${lossText(details.lossReason)}，${details.lostAt ?? openedAt}）打断后没有自动恢复：${childLossWhyText(details.why) || "原因未记录"}。被打断的是${original}，它不会重做。请核对原轮次后用 runtime.session.recovery.resume 放行这个会话。这是运营的事，不用找负责人，不开决定请求。放行后会再发一条恢复消息。`;
   } else if (kind === "child_loss_block") {
     const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
-    const how = details.gatePhase === "closed" ? "会话已关闭" : details.releasedBy ? `放行人 ${details.releasedBy}` : "闸门已不再等被打断的那一轮";
-    text = `【evoLoop 恢复】会话 ${who} 不再被 ${details.lostAt ?? openedAt} 的 Codex 子进程断开挡住，共 ${duration(details.lostAt ?? openedAt, resolvedAt ?? openedAt)}。${how}。${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+    const since = `${details.lostAt ?? openedAt} 的 Codex 子进程断开`;
+    if (details.endedBy === "reclosed")
+      text = `【evoLoop 更新】会话 ${who}：${since}打断的那一轮已读回，会话门在 ${resolvedAt} 关上了，这一条到此结束。门关着若系统没能自动放开，会另发一条告警。`;
+    else if (details.endedBy === "other_cause")
+      text = `【evoLoop 更新】会话 ${who}：会话门不再等${since}打断的那一轮，但现在因为别的原因关着（${resolvedAt} 起），这一条到此结束；那个原因有它自己的提醒。`;
+    else if (details.endedBy === "closed")
+      text = `【evoLoop 恢复】会话 ${who} 已关闭，${since}的这一条到此结束（${resolvedAt}）。`;
+    else
+      text = `【evoLoop 恢复】会话 ${who} 不再被${since}挡住，共 ${duration(details.lostAt ?? openedAt, resolvedAt ?? openedAt)}。${details.releasedBy ? `放行人 ${details.releasedBy}。` : "闸门已不再等被打断的那一轮。"}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
   } else if (kind === "child_loss") {
     const turns = details.turns ?? [];
     const listed = turns.map(t => `${t.role ?? "未命名职责"}（${t.sessionId.slice(0, 8)}）的${t.kind === "run" ? `Run ${t.originalId.slice(0, 8)}` : `消息 ${t.originalId.slice(0, 8)}${t.sender ? `（发送方 ${t.sender}）` : ""}`}${t.resumedBySystem ? "，已自动接回" : t.gateBlocked ? "，仍挡着" : ""}`).join("；");

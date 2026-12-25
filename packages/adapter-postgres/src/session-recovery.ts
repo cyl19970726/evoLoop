@@ -27,7 +27,7 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
  * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
  */
-export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
+export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
   // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts); `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
       COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
@@ -47,7 +47,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
     FROM session_recovery_gate g CROSS JOIN LATERAL (SELECT COALESCE((SELECT p.failure_category FROM session_message_processing p
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
-    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,CHILD_LOSS_ALERT_HOLD_MS])).rows[0];
+    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs])).rows[0];
   return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
     childLossReleasing:row.child_loss_releasing,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;

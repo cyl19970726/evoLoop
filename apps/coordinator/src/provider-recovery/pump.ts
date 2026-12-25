@@ -24,7 +24,8 @@ export interface ProviderRecoveryDeps {
    * Tells the agent Session that sent a message a lost child cut off, after its Session was got going again, that the message was not sent
    * again (the existing notice path: an ordinary message from the notice sender). Never a person. The ids are fixed per interrupted message.
    */
-  tellSender?(projectId: string, senderSessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean }>;
+  tellSender?(projectId: string, senderSessionId: string, content: string, messageId: string, operationId: string):
+    Promise<{ ok: true } | { ok: false; reason: string; definitelyRejected?: boolean }>;
 }
 
 const SENDER_RETRY_MS = 10 * 60_000;
@@ -56,6 +57,8 @@ export class ProviderRecoveryPump {
   /** Each refusal is noted once, not every round; a sender notice that failed waits this long before it is tried again. */
   private readonly noted = new Set<string>();
   private readonly senderRetryAt = new Map<string, number>();
+  /** Sender notices refused for good (no notice sender, a refused post): not tried again by this coordinator, and kept out of the batch. */
+  private readonly senderGivenUp = new Set<string>();
   private busy: Promise<void> | null = null;
   constructor(private readonly deps: ProviderRecoveryDeps, private readonly pollMs = 30_000) {}
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
@@ -119,16 +122,24 @@ export class ProviderRecoveryPump {
     }
   }
 
-  /** The agent Sessions whose message a lost child cut off hear that it was not sent again; at most once each, retried after a failure. */
+  /**
+   * The agent Sessions whose message a lost child cut off hear that it was not sent again: at most once each. A failed post is tried again
+   * after SENDER_RETRY_MS; one refused for good is noted once and left. Neither keeps newer notices out of the batch.
+   */
   private async tellSenders(projectId: string): Promise<void> {
     if (!this.deps.tellSender) return;
     const now = Date.parse(this.now());
-    for (const notice of await listChildLossSenderNotices(this.deps.pool, projectId)) {
-      if ((this.senderRetryAt.get(notice.messageId) ?? 0) > now) continue;
+    for (const [id, at] of this.senderRetryAt) if (at <= now) this.senderRetryAt.delete(id);
+    const skip = [...this.senderGivenUp, ...this.senderRetryAt.keys()];
+    for (const notice of await listChildLossSenderNotices(this.deps.pool, projectId, skip)) {
       const sent = await this.deps.tellSender(projectId, notice.senderSessionId, childLossSenderText(notice), notice.noticeMessageId, notice.noticeOperationId)
-        .catch(() => ({ ok: false }));
-      if (sent.ok) this.senderRetryAt.delete(notice.messageId);
-      else this.senderRetryAt.set(notice.messageId, now + SENDER_RETRY_MS);
+        .catch((): { ok: false; reason: string; definitelyRejected?: boolean } => ({ ok: false, reason: "POST_FAILED" }));
+      if (sent.ok) continue;
+      if (sent.definitelyRejected || sent.reason.startsWith("NOTICE_SENDER_UNAVAILABLE")) {
+        this.senderGivenUp.add(notice.messageId);
+        if (this.senderGivenUp.size > 10_000) this.senderGivenUp.delete(this.senderGivenUp.values().next().value!);
+        this.deps.onNote?.(`The sender of interrupted message ${notice.messageId} cannot be told it was not resent: ${sent.reason.slice(0, 80)}.`);
+      } else this.senderRetryAt.set(notice.messageId, now + SENDER_RETRY_MS);
     }
   }
 }
