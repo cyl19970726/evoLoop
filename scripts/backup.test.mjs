@@ -2,13 +2,14 @@
 import "./test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import pg from "pg";
 import { migrate } from "@evoloop/adapter-postgres";
-import { backup } from "./backup.mjs";
+import { backup, repoRoot } from "./backup.mjs";
 import { restore, verifyArchive } from "./restore.mjs";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
@@ -70,4 +71,40 @@ test("stopped-writer PostgreSQL 18, blob and Wiki snapshot backup restores into 
     /Target database is not empty/);
   await writeFile(join(archive, "wiki", "living.md"), "tampered");
   await assert.rejects(() => verifyArchive(archive), /checksum mismatch/);
+});
+
+test("run through a symbolic link to the release, the backup is really written and the restore really fills the empty database", async t => {
+  const nonce = randomUUID().replaceAll("-", "").slice(0, 10);
+  const sourceDb = `evoloop_backup_source_${nonce}_test`, targetDb = `evoloop_backup_target_${nonce}_test`;
+  const root = await mkdtemp(join(tmpdir(), "evoloop-backup-test-")), current = join(root, "current");
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  t.after(async () => {
+    for (const name of [sourceDb, targetDb]) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.end();
+    await rm(root, { recursive: true, force: true });
+  });
+  for (const name of [sourceDb, targetDb]) await admin.query(`CREATE DATABASE ${name}`);
+  await migrate(databaseUrl(sourceDb));
+  const query = async (name, text, values) => {
+    const client = new pg.Client({ connectionString: databaseUrl(name) });
+    await client.connect();
+    try { return (await client.query(text, values)).rows; } finally { await client.end(); }
+  };
+  const projectId = randomUUID(), blobs = join(root, "blobs"), archive = join(root, "archive"), restored = join(root, "restored-blobs");
+  await query(sourceDb, "INSERT INTO project(project_id,title,created_at) VALUES($1,'Through the link',now())", [projectId]);
+  await mkdir(blobs);
+  await writeFile(join(blobs, "artifact"), "fixed artifact bytes");
+  await symlink(repoRoot, current);
+  const run = (script, name, ...args) => spawnSync(process.execPath, [join(current, "scripts", script), ...args], { encoding: "utf8", env: { ...process.env, EVOLOOP_DATABASE_URL: databaseUrl(name) } });
+
+  const saved = run("backup.mjs", sourceDb, "--out", archive, "--blob-root", blobs, "--wiki-disabled");
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.match(saved.stdout, /^Backup verified at /);
+  assert.equal((await verifyArchive(archive)).manifest.files.length, 2);
+  const back = run("restore.mjs", targetDb, "--from", archive, "--blob-root", restored);
+  assert.equal(back.status, 0, back.stderr);
+  assert.match(back.stdout, /^Restored empty database /);
+  assert.deepEqual(await query(targetDb, "SELECT title FROM project WHERE project_id=$1", [projectId]), [{ title: "Through the link" }]);
+  assert.equal(await readFile(join(restored, "artifact"), "utf8"), "fixed artifact bytes");
 });
