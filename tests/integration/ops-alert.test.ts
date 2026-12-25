@@ -616,3 +616,93 @@ test("an open Leader alert and its receipts survive a restart; a single-seat gap
   assert.deepEqual(h.received.map(item => item.event),["opened","resolved","opened"]);
   assert.equal((await receipts()).length,2);
 });
+
+/**
+ * A Session that a spent quota stopped and that the release of the provider's pause could not take back (in the case this comes from, its
+ * execution profile was being changed, so the resume was refused with PROFILE_NOT_ACTIVE and the gate stayed closed for many hours with no
+ * alert). The real failure opens the pause and closes the gate; the real release skips the Session; the real resume ends the block.
+ */
+async function quotaBlockedAfterRelease(h: Awaited<ReturnType<typeof harness>>, category = "quota_exhausted") {
+  const failing = await h.run("running");
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", `Native failure; category=${category}`, { completedAtUtc: new Date().toISOString(), failureCategory: category });
+  const gate = async () => (await h.pool.query("SELECT phase,version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [h.projectId, failing.sessionId])).rows[0];
+  assert.deepEqual([(await gate()).phase, (await gate()).cause_id], ["blocked", failing.runId], "the failed Turn closed the Session's gate");
+  // The Session's execution profile is being changed: a resume is refused until it is confirmed.
+  await h.pool.query("UPDATE session_execution_profile SET activation_state='pending' WHERE project_id=$1 AND session_id=$2", [h.projectId, failing.sessionId]);
+  return { ...failing, gate };
+}
+const releaseHold = async (h: Awaited<ReturnType<typeof harness>>) => {
+  const [hold] = await h.holds();
+  const result = await h.workflow.execute(h.reviewer, { type: "runtime.providerHold.release", projectId: h.projectId, operationId: randomUUID(), provider: "codex", holdId: hold!.hold_id,
+    expectedVersion: hold!.version, evidenceRef: "ops://balance-restored", reason: "Balance restored" } as never);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+  return (await h.pool.query("SELECT release_summary FROM runtime_provider_hold WHERE project_id=$1 AND hold_id=$2", [h.projectId, hold!.hold_id])).rows[0].release_summary;
+};
+
+test("a Session that a spent quota keeps blocked after the pause is released: one alert to the on-call outlet, one recovery when it is resumed; no message to any Session, no decision request", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  const blocked = await quotaBlockedAfterRelease(h);
+  const messagesBefore = Number((await h.pool.query("SELECT count(*) FROM session_message WHERE project_id=$1", [h.projectId])).rows[0].count);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened"], "while the provider is paused, the pause's own alert is the one message");
+  const summary = await releaseHold(h);
+  assert.deepEqual(summary.skipped, [{ code: "PROFILE_NOT_ACTIVE", sessionId: blocked.sessionId }], "the release could not take this Session back");
+  assert.equal((await blocked.gate()).phase, "blocked");
+  await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved", "session_quota_block:opened"]);
+  const alert = h.received[2]!;
+  assert.equal(alert.key, `quota-block:${blocked.sessionId}:${blocked.runId}`);
+  assert.match(alert.text, /运营值守/); assert.match(alert.text, /因模型额度用完被挡住/); assert.match(alert.text, /没有跟着接回（PROFILE_NOT_ACTIVE）/);
+  assert.match(alert.text, /quota_exhausted/); assert.match(alert.text, /不用找负责人，不开决定请求/); assert.ok(alert.text.includes(blocked.runId));
+  assert.deepEqual([alert.facts.sessionId, alert.facts.causeKind, alert.facts.causeId, alert.facts.category, alert.facts.resumeRefused],
+    [blocked.sessionId, "run", blocked.runId, "quota_exhausted", "PROFILE_NOT_ACTIVE"]);
+  // Repeated looks and a restart during the same span send nothing more.
+  h.state.offsetMs = 3600_000; await pump.tick(); await pump.tick(); await h.pump().tick();
+  assert.equal(h.received.length, 3, "one alert per blocked span");
+  // The on-call confirms the profile and resumes the Session through the real recovery command.
+  await h.pool.query("UPDATE session_execution_profile SET activation_state='active' WHERE project_id=$1 AND session_id=$2", [h.projectId, blocked.sessionId]);
+  const gate = await blocked.gate();
+  const resumed = await h.workflow.execute(h.reviewer, { type: "runtime.session.recovery.resume", projectId: h.projectId, operationId: randomUUID(), sessionId: blocked.sessionId,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, evidenceRef: "ops://model-switched", reason: "Model switched by the on-call" } as never);
+  assert.equal(resumed.status, "applied", JSON.stringify(resumed));
+  await pump.tick();
+  assert.deepEqual(h.received.slice(3).map(m => `${m.kind}:${m.event}`), ["session_quota_block:resolved"]);
+  assert.match(h.received[3]!.text, /不再被额度挡住，共挡住/); assert.match(h.received[3]!.text, /放行人 lead/); assert.match(h.received[3]!.text, /Model switched by the on-call/);
+  await pump.tick(); await h.pump().tick();
+  assert.equal(h.received.length, 4, "the recovery is sent once");
+  assert.equal(Number((await h.pool.query("SELECT count(*) FROM session_message WHERE project_id=$1", [h.projectId])).rows[0].count), messagesBefore, "the alert writes to no Session");
+  assert.equal(Number((await h.pool.query("SELECT count(*) FROM decision_request WHERE project_id=$1", [h.projectId])).rows[0].count), 0, "and opens no decision request");
+  assert.equal(h.state.errors, 0);
+});
+
+test("a gate closed by anything but a spent quota sends no quota alert: authentication, a native failure", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  // Authentication failure: it pauses the provider too, and the release skips the Session the same way.
+  const auth = await quotaBlockedAfterRelease(h, "authentication_failed");
+  await pump.tick(); await releaseHold(h); await pump.tick();
+  assert.equal((await auth.gate()).phase, "blocked");
+  // A native failure: no pause, the gate closes all the same.
+  const plain = await h.run("running");
+  await h.runtime.recordTurn(h.projectId, plain.runId, `turn-${plain.runId}`, "failed", "Native failure; category=native_failure", { completedAtUtc: new Date().toISOString(), failureCategory: "native_failure" });
+  assert.equal((await h.pool.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [h.projectId, plain.sessionId])).rows[0].phase, "blocked");
+  h.state.offsetMs = 5 * 60_000; await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved"]);
+  assert.equal((await h.alerts()).filter(a => a.kind === "session_quota_block").length, 0);
+});
+
+test("a quota block that the release did take back is no alert: the pause's own two messages are all", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  const blocked = await quotaBlockedAfterRelease(h);
+  await h.pool.query("UPDATE session_execution_profile SET activation_state='active' WHERE project_id=$1 AND session_id=$2", [h.projectId, blocked.sessionId]);
+  await pump.tick();
+  const summary = await releaseHold(h);
+  assert.deepEqual(summary.resumed, [blocked.sessionId]);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved"]);
+});

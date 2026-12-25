@@ -345,11 +345,11 @@ test("a post claimed before recovery cannot write after resolution", async t => 
 });
 
 /** The production wiring: recipients found from configuration and identities, checked again at the write. `recipient` is the Leader's Session. */
-async function withoutRequirementsSession(t: TestContext) {
+async function withoutRequirementsSession(t: TestContext, extra: Record<string, unknown> = {}) {
   const f = await fixture(t);
   type Config = Parameters<typeof requirementsAttentionRecipient>[1];
   const config = { runtime: { enabled: true, materialCli: [] }, leaderResultNotices: { enabled: true, targets: [
-    { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] } } as unknown as Config;
+    { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] }, ...extra } as unknown as Config;
   const identities: AuthConfig = [
     { token: randomUUID(), actorId: "leader", projectIds: [f.projectId], permissions: ["session", "management"], decisions: true, senderClass: "leader" },
     // The requirements identity works from outside the instance: it has no Session that a message could reach.
@@ -481,4 +481,34 @@ test("a stuck Leader is not written to; its stall stays on the owner's page with
   assert.equal((await f.received()).length, 1, "only the message that was already waiting");
   assert.deepEqual(await f.skipped(), ["LEADER_ITSELF_STUCK"]);
   assert.deepEqual((await openOwnerSessionAttention(f.pool, f.projectId)).map(row => row.sessionId), [f.recipient]);
+});
+
+/** The source Session's gate closed by an ordinary message whose Turn failed on a spent quota (the database trigger closes it, as in service). */
+async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSession>>) {
+  const message = randomUUID(), processing = randomUUID();
+  await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'fixture','evening summary','processing',1,now(),now())`, [f.projectId, message, randomUUID(), f.source]);
+  await f.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,receiver_actor_id,operation_id,read_only_policy_fingerprint,state,native_turn_id,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,'fixture',$5,repeat('a',64),'running',$6,1,now(),now())`, [f.projectId, processing, message, f.source, randomUUID(), `turn-${message}`]);
+  await f.pool.query(`UPDATE session_message_processing SET state='failed',failure='Model provider quota or balance exhausted',failure_category='quota_exhausted',version=version+1,updated_at=now()
+    WHERE project_id=$1 AND processing_id=$2`, [f.projectId, processing]);
+  await f.pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [f.projectId, message]);
+  assert.equal((await f.pool.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0].phase, "blocked");
+  return message;
+}
+const minutesOn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+test("a Session that a spent quota blocked is the on-call's when the alert outlet is on: the Leader is not told, so no decision request comes of it", async t => {
+  const f = await withoutRequirementsSession(t, { alerts: { enabled: true, outlet: { kind: "command", argv: ["/bin/true"], timeoutMs: 1000 } } });
+  await quotaFailure(f);
+  await f.round(minutesOn(11)); await f.round(minutesOn(90));
+  assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["QUOTA_ON_CALL"]);
+});
+
+test("without an alert outlet a quota-blocked Session is still told to the Leader, once", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await f.round(minutesOn(11)); await f.round(minutesOn(90));
+  const notices = await f.received();
+  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/); assert.deepEqual(await f.skipped(), []);
 });

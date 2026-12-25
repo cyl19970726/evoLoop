@@ -13,6 +13,9 @@ export interface AlertDetails {
   pausedSessions?: { provider: string; sessions: number }[];
   /** Scheduling stall: the scheduler's state, the start of its last error, its last tick, the silence limit in minutes. */
   schedulingState?: string; lastError?: string | null; lastTickAt?: string | null; thresholdMinutes?: number;
+  /** Quota-blocked Session: which one, what closed its gate, since when, how much waits; a pause released after it began and the code its resume was refused with. */
+  sessionId?: string; role?: string | null; model?: string | null; causeKind?: "message" | "run"; causeId?: string; blockedSince?: string; queuedMessages?: number;
+  releasedHoldId?: string; releasedAt?: string; resumeRefused?: string; gatePhase?: string;
 }
 
 const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
@@ -45,6 +48,14 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {
     text = `【evoLoop 恢复】${providerName(details.provider)} 提供方已放行，共暂停 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。${details.releasedBy ? `放行人 ${details.releasedBy}。` : ""}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+  } else if (kind === "session_quota_block" && event === "opened") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const release = details.releasedAt ? `${providerName(details.provider)} 已在 ${details.releasedAt} 放行，但这个会话没有跟着接回${details.resumeRefused ? `（${details.resumeRefused}）` : ""}。` : "";
+    text = `【evoLoop 告警·运营值守】会话 ${who} 因模型额度用完被挡住：从 ${details.blockedSince ?? openedAt} 起不处理新消息，排着 ${details.queuedMessages ?? 0} 条。${release}错误类别 ${details.category ?? "quota_exhausted"}${reason ? `：${reason}` : ""}${details.model ? `；模型 ${details.model}` : ""}。请值守换模型或补额度后，用 runtime.session.recovery.resume 放行这个会话（挡住它的${details.causeKind === "run" ? " Run" : "消息"} ${details.causeId ?? "?"}）。这是运营的事，不用找负责人，不开决定请求。放行后会再发一条恢复消息。`;
+  } else if (kind === "session_quota_block") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
+    const how = details.gatePhase === "closed" ? "会话已关闭" : `${details.releasedBy ? `放行人 ${details.releasedBy}` : "闸门已不再等这次失败"}`;
+    text = `【evoLoop 恢复】会话 ${who} 不再被额度挡住，共挡住 ${duration(details.blockedSince ?? openedAt, resolvedAt ?? openedAt)}（${details.blockedSince ?? openedAt} 至 ${resolvedAt}）。${how}。${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
     text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;

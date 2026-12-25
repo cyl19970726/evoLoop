@@ -62,7 +62,7 @@ export async function markSessionAttentionBlocked(db: Queryable, projectId: stri
     [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected, RESOLVED_ATTENTION_POST_REJECTED]);
 }
 
-export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "RATE_LIMITED" | "SESSION_ASKING" | "SESSION_WORKING";
+export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "QUOTA_BLOCKED" | "RATE_LIMITED" | "SESSION_ASKING" | "SESSION_WORKING";
 
 /**
  * What already explains a stall, so that telling the Leader would cost a Turn and ask for nothing: its provider is paused (the pause has its
@@ -70,6 +70,9 @@ export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "RAT
  * waiting message is behind work the Session is doing now. Past two hours such work no longer explains it, unless the work is waiting on a
  * question the Session asked the owner: that waits as long as the owner takes, the question is on the owner's list of things to decide,
  * and a Leader told of a "stuck" Session might stop the Turn and lose the question.
+ *
+ * A gate closed by a Turn that failed on a spent quota (`QUOTA_BLOCKED`) is the operations on-call's: when the alert outlet is configured it gets
+ * its own alert there, and the caller then leaves the Leader out.
  *
  * Nothing could move during a pause, so both clocks start again at its release: `stallMinutes` for the Sessions to take up their queues, and
  * the two hours behind running work.
@@ -86,6 +89,12 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
       i.cause='queue_overdue' AND GREATEST(i.started_at,released.at) > $3::timestamptz - interval '2 hours' AND (
         EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
         OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working,
+      -- Whatever the incident's cause (a queue that waits behind the closed gate too), the gate a spent quota closed is what explains it.
+      EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=s.project_id AND g.session_id=s.session_id AND g.phase='blocked'
+        AND (g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
+            AND p.state='failed' AND p.failure_category='quota_exhausted')
+          OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id
+            AND r.state='failed' AND r.failure_category='quota_exhausted'))) AS quota_blocked,
       EXISTS(SELECT 1 FROM session_native_input_request q WHERE q.project_id=s.project_id AND q.session_id=s.session_id AND q.state='pending'
         AND q.supported AND q.method='item/tool/requestUserInput') AS asking
     FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id)
@@ -93,7 +102,7 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
       WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='released' AND h.released_at<=$3) released ON true
     WHERE i.project_id=$1 AND i.attention_id=$2`,
     [projectId, attentionId, now, stallMinutes]);
-  return row?.held ? "PROVIDER_HELD" : row?.just_released ? "PROVIDER_JUST_RELEASED" : row?.rate_limited ? "RATE_LIMITED" : row?.asking ? "SESSION_ASKING" : row?.working ? "SESSION_WORKING" : null;
+  return row?.held ? "PROVIDER_HELD" : row?.just_released ? "PROVIDER_JUST_RELEASED" : row?.quota_blocked ? "QUOTA_BLOCKED" : row?.rate_limited ? "RATE_LIMITED" : row?.asking ? "SESSION_ASKING" : row?.working ? "SESSION_WORKING" : null;
 }
 
 export async function recordSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string, reason: string): Promise<void> {
