@@ -538,3 +538,21 @@ test("without an alert outlet a quota-blocked Session is still told to the Leade
   const notices = await f.received();
   assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/);
 });
+
+test("an alert left open from an earlier span does not silence the Leader for a later one: the pump stopped, the gate was released and closed again", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/bin/true").tick();
+  assert.ok((await quotaAlertRows(f))[0]?.open_delivered_at, "span 1 reached the on-call");
+  // The alert pump stops looking at the project (alerts turned off, or the project left its list): span 1's alert stays open.
+  const gate = (await f.pool.query("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0];
+  const resumed = await f.workflow.execute(f.sender, { type: "runtime.session.recovery.resume", projectId: f.projectId, operationId: randomUUID(), sessionId: f.source,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, evidenceRef: "ops://switched", reason: "Model switched" } as never);
+  assert.equal(resumed.status, "applied", JSON.stringify(resumed));
+  await quotaFailure(f); // span 2, with no pump to tell the on-call
+  assert.deepEqual((await quotaAlertRows(f)).map(row => row.state), ["open"], "only span 1's stale alert exists");
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  const notices = await f.received();
+  assert.equal(notices.length, 1, "the Leader is told of span 2"); assert.match(notices[0].content, /恢复闸门被挡住/);
+});

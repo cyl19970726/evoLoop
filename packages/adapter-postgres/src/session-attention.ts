@@ -73,7 +73,8 @@ export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "QUO
  * and a Leader told of a "stuck" Session might stop the Turn and lose the question.
  *
  * A gate closed by a Turn that failed on a spent quota is the operations on-call's (`QUOTA_ON_CALL`), but only once the on-call really has it: an
- * open `session_quota_block` alert of this Session whose opening message got through the outlet. Until then (no outlet, an outlet that fails,
+ * open `session_quota_block` alert of this Session for the current span (same failed Turn, same closing moment) whose opening message got
+ * through the outlet. Until then (no outlet, an outlet that fails,
  * a project the alert pump does not watch) the Leader is told as before.
  *
  * Nothing could move during a pause, so both clocks start again at its release: `stallMinutes` for the Sessions to take up their queues, and
@@ -92,8 +93,8 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
         EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
         OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working,
       -- Whatever the incident's cause (a queue that waits behind the closed gate too): the gate a quota failure closed, once the on-call has its alert.
-      EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=s.project_id AND g.session_id=s.session_id AND ${quotaClosedGateSql("g")})
-        AND ${quotaAlertDeliveredSql("s.project_id", "s.session_id")} AS quota_on_call,
+      EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=s.project_id AND g.session_id=s.session_id AND ${quotaClosedGateSql("g")}
+        AND ${quotaAlertDeliveredSql("g")}) AS quota_on_call,
       EXISTS(SELECT 1 FROM session_native_input_request q WHERE q.project_id=s.project_id AND q.session_id=s.session_id AND q.state='pending'
         AND q.supported AND q.method='item/tool/requestUserInput') AS asking
     FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id)

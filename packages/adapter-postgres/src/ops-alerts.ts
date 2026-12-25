@@ -144,11 +144,16 @@ export async function endedSessionQuotaAlerts(db: Queryable, projectId: string, 
   });
 }
 
-/** Whether the on-call has this Session's quota block: an open `session_quota_block` alert of it whose opening message got through the outlet. */
-export const quotaAlertDeliveredSql = (project: string, session: string) => {
-  if (!/^[a-z_]+\.[a-z_]+$/.test(project) || !/^[a-z_]+\.[a-z_]+$/.test(session)) throw new Error("arguments must be table.column");
-  return `EXISTS(SELECT 1 FROM ops_alert qa WHERE qa.project_id=${project} AND qa.kind='session_quota_block' AND qa.state='open'
-    AND qa.subject=${session}::text AND qa.open_delivered_at IS NOT NULL)`;
+/**
+ * SQL: the on-call has the quota block that closes the gate `g` now: an open `session_quota_block` alert of that Session for this very span (the same
+ * failed Turn and the same moment the gate closed), whose opening message got through the outlet. An older alert left open (the pump stopped
+ * watching before it could end it) does not count for a later span.
+ */
+export const quotaAlertDeliveredSql = (g: string) => {
+  if (!/^[a-z_]+$/.test(g)) throw new Error("gate alias must be a plain identifier");
+  return `EXISTS(SELECT 1 FROM ops_alert qa WHERE qa.project_id=${g}.project_id AND qa.kind='session_quota_block' AND qa.state='open'
+    AND qa.subject=${g}.session_id::text AND qa.details->>'causeId'=${g}.cause_id::text
+    AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND qa.open_delivered_at IS NOT NULL)`;
 };
 
 /** Counts one delivery attempt of the opening (`open`) or recovery (`resolved`) message, marking it delivered when it got through. */
