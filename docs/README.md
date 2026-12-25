@@ -129,7 +129,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | [Codex 接入](architecture/codex-integration.md) | 一次派发怎样经 Codex App Server 启动、回读和对账，协议版本与历史读取 | 运行时适配责任者 |
 | [消息 Connector](architecture/message-connectors.md) | 外部平台的一条消息怎样进来、路由到哪个 Session、怎样回复和恢复 | 消息集成与运行时责任者 |
 | [群助手 harness](architecture/group-assistant-harness.md) | 群助手出错时哪些事由机器记下、交出去并在下一轮生效：问题卡、补位、做法本、单子提醒、发送闸、每轮账（设计） | 消息集成与运行时责任者 |
-| [会话现场](architecture/session-scene.md) | 一个会话的工作目录（团队席位是手上的工作树）改了什么、有哪些文件、开着什么端口、检查过没过，以及怎样撤销最近一轮 | 客户端与服务端开发者 |
+| [会话现场](architecture/session-scene.md) | 一个会话的工作目录改了什么、有哪些文件、开着什么端口、检查过没过，以及怎样撤销最近一轮 | 客户端与服务端开发者 |
 | [对话里的图片、附件、改动、PR 与页面](architecture/chat-media-diff-preview.md) | Agent 看过的图和上传的文件存在哪，怎样读工作目录文件，每轮改了什么，PR 状态与 Agent 发布的页面怎样安全显示 | 运行时与页面责任者 |
 | [终端和预览隧道](architecture/terminal-and-preview.md) | 所有者自己开的会话里的终端和预览、团队席位主会话的预览，怎样在服务那台机器上跑：谁能连、在哪一步被拒，环境、进程怎样收，隧道只转哪些端口 | 运行时与安全责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
