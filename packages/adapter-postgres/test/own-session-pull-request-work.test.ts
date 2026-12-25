@@ -229,6 +229,18 @@ test("registered, handed in when its checks passed, tried, merged: one step afte
   assert.deepEqual([told, said, await queued(one)], [[], [], []], "nothing went wrong, so nobody was told anything");
 });
 
+test("passed is the same checks of the same commit, seen so twice, all of them; and a draft is not handed in", async () => {
+  // Cancelled counts as failed, whatever the others say.
+  const off = await opened({ checks: [check("unit", "cancelled"), check("lint", "success")] });
+  assert.equal((await look(off, {}, 3)).step, "checks_failed"); assert.equal((await deliveries(off)).length, 0);
+  const pushed = await opened(); await look(pushed); await look(pushed, { headRefOid: sha() });
+  assert.equal((await deliveries(pushed)).length, 0, "the second look saw another commit"); await look(pushed); assert.equal((await deliveries(pushed)).length, 1);
+  const more = await opened(); await look(more); await look(more, { checks: [...green, check("late", "success")] });
+  assert.equal((await deliveries(more)).length, 0, "the second look saw another check"); await look(more); assert.equal((await deliveries(more)).length, 1);
+  const draft = await opened(); await look(draft); await look(draft, { isDraft: true }, 3);
+  assert.equal((await deliveries(draft)).length, 0, "it was made a draft again"); await look(draft, { isDraft: false }, 2); assert.equal((await deliveries(draft)).length, 1);
+});
+
 test("sent back: the same commit is not handed in again, a new one is; the third time it is the Leader's, who starts it anew", async () => {
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed");
   let at = await shown(one);
@@ -257,8 +269,9 @@ test("sent back: the same commit is not handed in again, a new one is; the third
 
 test("tried, then only the main line taken in: not tried again; anything else is", async () => {
   const one = await opened(); await look(one, {}, 3); await answer(one, "used");
-  const first = says.get(one.number)!.headRefOid!, updated = sha(); onlyMain.add(`${first}>${updated}`);
+  const first = says.get(one.number)!.headRefOid!, updated = sha(), again = sha(); onlyMain.add(`${first}>${updated}`); onlyMain.add(`${first}>${again}`);
   assert.equal((await look(one, { headRefOid: updated }, 3)).step, "to_merge"); assert.equal((await deliveries(one)).length, 1);
+  assert.equal((await look(one, { headRefOid: again }, 3)).step, "to_merge"); assert.equal((await deliveries(one)).length, 1, "the main line taken in a second time");
   const at = await look(one, { headRefOid: sha() }, 2);
   assert.equal(at.step, "trying"); assert.equal((await deliveries(one)).length, 2);
 });
@@ -337,6 +350,9 @@ test("a failed check and a conflict are said to the Session, once for each commi
 
 test("closed without being merged: the Task is cancelled before that is written, and reopened with the pull request", async () => {
   const one = await opened(); await look(one);
+  // Nobody can cancel it now: the pull request stays recorded as open, so that it is looked at again.
+  state.leader = null;
+  try { await look(one, { state: "closed" }); assert.deepEqual([(await task(one.taskId)).task!.state, await recordedState(one)], ["in_progress", "open"]); } finally { state.leader = "lead"; }
   let at = await look(one, { state: "closed" });
   assert.deepEqual([at.step, (await task(one.taskId)).task!.state, await recordedState(one)], ["closed", "cancelled", "closed"]);
   at = await look(one, { state: "open" }, 2, 10 * MINUTE);
@@ -373,6 +389,12 @@ test("a Task that handed the same pull request in already is shown and left alon
   await look(one, { state: "closed" }); assert.equal((await task(taskId)).task!.state, "in_progress"); assert.deepEqual(ran, []);
   // Another pull request whose number begins the same, or is in another repository, is not that one.
   const other = await opened({}, one.number * 10); assert.equal((await shown(other)).taskId, null);
+  const same = await opened(), theirs = randomUUID();
+  await apply("lead", { type: "task.create", taskId: theirs, title: "别的仓库的", content: "照着做。", owner: one.roleId, taskSize: "small", completionBoundary: "used", affectsInterface: false, consumer: "tester",
+    method: "method-change-software", acceptanceItems: [{ how: "看", expect: "有" }], noStageReason: "测试" });
+  await apply("lead", { type: "task.start", taskId: theirs, expectedVersion: 1, reason: "开工" });
+  await apply("receiver", { type: "delivery.record", taskId: theirs, expectedVersion: 2, artifactRef: same.address.replace("/o/r/", "/o/other/"), artifactRevision: sha(), contentHash: "b".repeat(64), technicalResult: "passed", technicalEvidence: "跑过", reason: "交" });
+  assert.equal((await look(same)).taskId, same.taskId);
 });
 
 test("a refused step is shown, said to the Leader once, and tried again later and later", async () => {

@@ -83,7 +83,9 @@ test("somebody is: it becomes a Task, and once the checks passed twice the teste
   assert.equal(registered!.step, "checks_running");
   const [task] = await rows("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [projectId, registered!.taskId]);
   assert.equal(task!.state, "in_progress");
-  await until("one for each of the three pull requests that are open", tasks, value => value === before + 3);
+  // The one from before is looked at as soon as the service is up, when the tester's Session is not there yet to be given anything: registered a minute later.
+  for (let tries = 0; await tasks() < before + 3 && tries < 90; tries++) await wait(1000);
+  assert.equal(await tasks(), before + 3, `one for each of the three pull requests that are open\n${serviceLog().slice(-1500)}`);
   let now = registered;
   for (let tries = 0; now?.step !== "trying" && tries < 100; tries++) { await wait(1000); now = await work(green.id); }
   assert.equal(now?.step, "trying", `${JSON.stringify(now)}\n${serviceLog().slice(-1500)}`);

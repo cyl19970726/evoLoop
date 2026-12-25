@@ -24,6 +24,7 @@ test("the same lines are read from a list, a quotation, in bold, with either col
   const written = ["- 怎么试: 打开 A；应该看到: 甲", "2. **怎么试**：打开 B，应该看到：乙", "> **在哪用：** 甲页", "* 改页面：没改", "  碰钱：没有", "退得回去 ：能"].join("\r\n");
   assert.deepEqual(readPullRequestWords(written), { where: "甲页", changesPages: false, missing: [],
     items: [{ how: "打开 A", expect: "甲" }, { how: "打开 B", expect: "乙" }] });
+  assert.deepEqual(readPullRequestWords("怎么试：打开\tA    页；应该看到：甲\u3000 乙").items, [{ how: "打开 A 页", expect: "甲 乙" }]);
 });
 
 test("half an item, an item in a comment and one in a code block are none; what is missing is named", () => {
