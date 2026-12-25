@@ -62,13 +62,13 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", testerAway: false, testerSession: "" };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", testerAway: false, testerSession: "", refusesWords: false };
 const told: Array<{ about: string; words: string }> = [], asks: Array<{ words: string }> = [], said: string[] = [], ran: string[] = [];
 const onlyMain = new Set<string>();
 const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner, speaker: async () => state.speaker,
   execute: (principal, command) => { ran.push(command.type); return workflow.execute(principal, command as unknown as Command); },
   mirrors: async (_, asked) => { assert.equal(asked, "example.invalid/o/r"); return state.mirrors; }, unreachable: async () => state.unreachable,
-  say: async (project, sessionId, words, messageId, operationId) => { const answer = await postAttentionMessage(workflow, principalOf(state.speaker), project, sessionId, words, messageId, operationId);
+  say: async (project, sessionId, words, messageId, operationId) => { if (state.refusesWords) return { ok: false, reason: "FORBIDDEN" }; const answer = await postAttentionMessage(workflow, principalOf(state.speaker), project, sessionId, words, messageId, operationId);
     if (answer.ok) said.push(words); return answer; },
   askAcceptor: async (project, actorId, words, messageId, operationId) => { assert.equal(actorId, "tester"); if (state.testerAway) return { ok: false, reason: "NO_ROUTE" };
     const answer = await postAttentionMessage(workflow, principalOf("notices"), project, state.testerSession, words, messageId, operationId);
@@ -137,6 +137,8 @@ async function opened(over: Partial<PullRequestDetails> = {}, number = ++numbers
     [projectId, made.id, number, address]);
   // Those of the tests before are out of the way.
   await pool.query("UPDATE own_session SET pull_request_state='merged',version=version+1 WHERE project_id=$1 AND pull_request_number IS NOT NULL AND pull_request_number<>$2 AND pull_request_state<>'merged'", [projectId, number]);
+  // Fifty may be open at once.
+  await pool.query("UPDATE own_session SET state='ended',version=version+1 WHERE project_id=$1 AND state='open' AND own_session_id IN (SELECT own_session_id FROM own_session WHERE project_id=$1 AND own_session_id<>$2 ORDER BY created_at DESC OFFSET 30)", [projectId, made.id]);
   if (!says.has(number)) says.set(number, pullRequest(over));
   told.length = said.length = ran.length = asks.length = 0;
   return { id: made.id, sessionId: made.sessionId, roleId: (await liveOwnSessions(pool)).find(value => value.id === made.id)!.roleId, number, address, taskId: pullRequestTaskId(projectId, address) };
@@ -257,6 +259,10 @@ test("passed is the same checks of the same commit, seen so twice, all of them; 
 
 /** What was said to the Session as the service, oldest first; and the Turns that heard it are over. */
 const heard = async (one: Opened) => (await queued(one)).map(row => row.content as string);
+const setState = (value: Opened, to: string) => pool.query("UPDATE own_session SET state=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, value.id, to]);
+/** The step the work list names for it. */
+const nextAction = async (one: Opened) => (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!.nextAction;
+const turnsAre = async (one: Opened, ...steps: string[]) => { for (const to of steps) await pool.query("UPDATE session_message SET state=$3,version=version+1 WHERE project_id=$1 AND session_id=$2 AND state IN ('queued','processing')", [projectId, one.sessionId, to]); };
 const turnsOver = (one: Opened) => pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, one.sessionId]);
 
 test("sent back: the Session is told what did not hold, and what it pushes is tried again by itself", async () => {
@@ -284,11 +290,13 @@ test("told twice and nothing pushed: then it is the Leader's, and still goes on 
   // What it pushed as its Turn ended may not have been read at the very look that sees it over.
   await turnsOver(one); await look(one); assert.equal((await heard(one)).length, 1); await look(one, {}, 2);
   const first = says.get(one.number)!.headRefOid!, updated = sha(); onlyMain.add(`${first}>${updated}`);
-  let said2 = await heard(one); assert.equal(said2.length, 2); assert.match(said2[1]!, /没有新的改动[^]*没看到日期[^]*要是觉得不用改，写明为什么/);
+  let said2 = await heard(one); assert.equal(said2.length, 2); assert.match(said2[1]!, /没有新的改动[^]*没看到日期[^]*要是觉得不用改，把为什么写成 PR 上的一条评论/); assert.match(await nextAction(one), /会话在改/);
   // The main line taken in is no change of its own.
   await look(one, { headRefOid: updated }, 2); assert.deepEqual([(await heard(one)).length, told.length], [2, 0]);
   await turnsOver(one); let at = await look(one, {}, 3);
-  assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, /没看到日期[^]*task\.reopen/);
+  assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, /没看到日期[^]*PR 的评论里[^]*task\.reopen/);
+  // The work list no longer says that the Session is at it.
+  assert.match(await nextAction(one), /接着做不下去，原因已经发给组长/); restart(); await look(one); assert.match(await nextAction(one), /接着做不下去/);
   said2 = await heard(one); assert.equal(said2.length, 2);
   at = await look(one, { headRefOid: sha() }, 2);
   assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 2, 1]);
@@ -301,6 +309,36 @@ test("a Session that is held up does not hold up what was pushed by hand", async
   // With nothing pushed it is not said again to one that has not heard it yet, however long that takes.
   await answer(one, "failed"); await look(one, {}, 5, 20 * MINUTE);
   assert.deepEqual([(await heard(one)).length, told], [2, []]);
+});
+
+test("a Session that is at it for longer than that is waited for: what it pushes on the way is not tried", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one); await turnsAre(one, "processing");
+  await look(one, { headRefOid: sha() }, 4, 20 * MINUTE); await look(one, { headRefOid: sha() }, 4, 20 * MINUTE);
+  assert.deepEqual([(await deliveries(one)).length, told], [1, []]);
+  await turnsAre(one, "completed_without_reply"); await look(one, {}, 2); assert.equal((await deliveries(one)).length, 2);
+  // Whether it was taken up cannot be told: what was pushed goes on after half an hour, and with nothing pushed the Leader hears of it.
+  await answer(one, "failed"); await look(one); await turnsAre(one, "processing", "unknown"); assert.equal((await look(one, {}, 2)).step, "fixing"); assert.equal(told.length, 0);
+  let at = await look(one, {}, 3, 20 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /不知道会话听没听到/);
+  at = await look(one, { headRefOid: sha() }, 3); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 3, 1]);
+});
+
+test("what cannot be said to the Session is the Leader's after a while, and is said once it can be", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); state.refusesWords = true;
+  try {
+    assert.equal((await look(one, {}, 2)).step, "fixing"); assert.equal(told.length, 0);
+    const at = await look(one, {}, 6, 6 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /一直发不出去（FORBIDDEN）/); assert.match(told[0]!.words, /没看到日期/);
+    assert.match(await nextAction(one), /接着做不下去/);
+  } finally { state.refusesWords = false; }
+  assert.equal((await look(one, {}, 2, 60 * MINUTE)).step, "fixing"); assert.equal((await heard(one)).length, 1); assert.match(await nextAction(one), /会话在改/);
+});
+
+test("closed and opened again after it did not hold: the same commit is not tried again, and it does not stop there", async () => {
+  const one = await opened(); await look(one, {}, 3); await answer(one, "failed"); await look(one);
+  await look(one, { state: "closed" }); await look(one, { state: "open" }, 2, 20 * MINUTE);
+  assert.equal((await task(one.taskId)).task!.state, "in_progress"); await turnsOver(one);
+  let at = await look(one, {}, 3); assert.equal(at.step, "fixing"); assert.match(at.why!, /由服务发给它/); assert.equal((await heard(one)).length, 2);
+  await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, told.length, (await deliveries(one)).length], ["leader", 1, 1]);
+  at = await look(one, { headRefOid: sha() }, 2); assert.deepEqual([at.step, at.failures, (await deliveries(one)).length], ["trying", 1, 2]);
 });
 
 test("three times: the Session is not told again, the Leader is told all three, and the new way of doing it goes to the Session", async () => {
@@ -317,6 +355,7 @@ test("three times: the Session is not told again, the Leader is told all three, 
   let words = await heard(one); assert.equal(words.length, 3); assert.match(words[2]!, /换个做法[^]*别拼字符串，用现成的日期函数/);
   await look(one, {}, 2); restart(); await look(one, {}, 2);
   assert.deepEqual([(await heard(one)).length, (await deliveries(one)).length], [3, 3], "handed in before the Session had heard of the new way");
+  at = await shown(one); assert.equal(at.step, "fixing"); assert.match(at.why!, /等会话听完/);
   await turnsOver(one); at = await look(one, { headRefOid: sha() }, 2);
   assert.deepEqual([at.step, at.failures, (await deliveries(one)).length, told.length], ["trying", 0, 4, 1]);
   words = await heard(one); assert.equal(words.length, 3);
@@ -337,6 +376,11 @@ test("another approach and nothing pushed for it: said once more, then the Leade
   assert.equal((await deliveries(one)).length, 1); const words = await heard(one); assert.equal(words.length, 2); assert.match(words[1]!, /还是退回过的那个提交[^]*用现成的函数/);
   await turnsOver(one); const at = await look(one, {}, 3);
   assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 1, 2]); assert.match(at.why!, /新做法说了两次/);
+  // Pushed by somebody else while the Session is held up: it waits for half an hour and not for ever.
+  const held = await opened(); await look(held, {}, 3); await answer(held, "failed");
+  await apply("lead", { type: "task.reopen", taskId: held.taskId, expectedVersion: (await task(held.taskId)).task!.version, reason: "用现成的函数" });
+  await look(held, { headRefOid: sha() }, 2, 10 * MINUTE); assert.equal((await deliveries(held)).length, 1);
+  await look(held, {}, 3, 10 * MINUTE); assert.equal((await deliveries(held)).length, 2);
 });
 
 test("the Session was ended: another one on the same branch goes on, told by the service and not by the owner, and only one", async () => {
@@ -368,19 +412,28 @@ test("the Session was ended: another one on the same branch goes on, told by the
   // Ended with another thing to change: another Session for that. Ended without having changed it: no more for the same thing.
   await answer(one, "failed"); await ended(second); await look(second, {}, 2, 60 * MINUTE);
   const [last] = (await all()).filter(value => ![one.id, second.id].includes(value.id)); assert.deepEqual([(await all()).length, told.length], [3, 0]);
-  await ended(await ready(last!.id, last!.sessionId)); const over = await look(second, {}, 3, 60 * MINUTE);
-  assert.deepEqual([(await all()).length, over.step], [3, "leader"]); assert.match(over.why!, /另开的那个也结束了/);
+  // It is only being ended: waited for. It was never made: that is said, and not that it is over.
+  const third = { ...one, id: last!.id, sessionId: last!.sessionId };
+  await setState(third, "ending"); await look(second, {}, 2, 60 * MINUTE); assert.deepEqual([(await all()).length, told], [3, []]);
+  await setState(third, "failed"); let over = await look(second, {}, 2, 60 * MINUTE); assert.equal(over.step, "leader"); assert.match(over.why!, /没建起来[^]*重试/); assert.equal(told.length, 1);
+  await setState(third, "preparing"); await ended(await ready(last!.id, last!.sessionId)); over = await look(second, {}, 3, 60 * MINUTE);
+  assert.deepEqual([(await all()).length, over.step], [3, "leader"]); assert.match(over.why!, /另开过一个会话，也结束了/);
+  // Each of the three is looked at, and the Leader hears of the one thing once.
+  await look(third, {}, 2, 60 * MINUTE); await look(one, {}, 2, 60 * MINUTE); assert.equal(told.length, 1);
 });
 
 test("the Session was set aside, or none may be opened: the Leader is told once, with what was to be said", async () => {
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed");
   await pool.query("UPDATE own_session SET state='kept',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, one.id]);
   const at = await look(one, {}, 3, 60 * MINUTE);
-  assert.equal(at.step, "leader"); assert.match(at.why!, /它是放着的/); assert.equal(told.length, 1); assert.match(told[0]!.words, /没看到日期/);
+  assert.equal(at.step, "leader"); assert.match(at.why!, /会话是放着的/); assert.equal(told.length, 1); assert.match(told[0]!.words, /没看到日期/);
   assert.equal((await service.list(owner, projectId)).filter(value => value.pullRequest?.number === one.number).length, 1);
   // Taken up again, it is told after all.
   await pool.query("UPDATE own_session SET state='open',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, one.id]);
   assert.equal((await look(one, {}, 2)).step, "fixing"); assert.equal((await heard(one)).length, 1);
+  // Put away again with that still waiting in it: nobody hears it there, and it did hear nothing.
+  const queuedThen = await opened(); await look(queuedThen, {}, 3); await answer(queuedThen, "failed"); await look(queuedThen); await setState(queuedThen, "kept");
+  assert.equal((await look(queuedThen, {}, 2)).step, "leader"); assert.equal(told.length, 1);
 });
 
 test("tried, then only the main line taken in: not tried again; anything else is", async () => {
@@ -411,9 +464,12 @@ test("part of it could not be looked at: the tester is asked once more, and then
   const silent = await opened(); await look(silent, {}, 3); await answer(silent, "unseen"); await look(silent);
   await turnsOver({ ...silent, sessionId: state.testerSession }); at = await look(silent, {}, 3);
   assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /没有新的结论/);
-  // It cannot be reached: not given up, tried again later.
+  const lost = await opened(); await look(lost, {}, 3); await answer(lost, "unseen"); await look(lost); await turnsAre({ ...lost, sessionId: state.testerSession }, "processing", "unknown");
+  at = await look(lost, {}, 3, 20 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /不知道它听没听到/);
+  // It cannot be reached: tried again later, and after a while the Leader hears of it.
   state.testerAway = true;
-  try { const away = await opened(); await look(away, {}, 3); await answer(away, "unseen"); at = await look(away, {}, 2); assert.deepEqual([at.step, asks.length, told], ["trying", 0, []]);
+  try { const gone = await opened(); await look(gone, {}, 3); await answer(gone, "unseen"); at = await look(gone, {}, 6, 6 * MINUTE); assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /发不出去（NO_ROUTE）/);
+    const away = await opened(); await look(away, {}, 3); await answer(away, "unseen"); at = await look(away, {}, 2); assert.deepEqual([at.step, asks.length, told], ["trying", 0, []]);
     state.testerAway = false; await look(away, {}, 2, 6 * MINUTE); assert.equal(asks.length, 1); } finally { state.testerAway = false; }
 });
 

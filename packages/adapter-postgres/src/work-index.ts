@@ -2,7 +2,7 @@ import { pendingPersonalReviewSql } from "./team.js";
 import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
-import { ownSessionIsDoingIt } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -442,10 +442,12 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
 }
-/** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. */
+/** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. Or that the Session is stuck. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
-  if (row.follow_up_task_revision_id !== row.current_revision_id || row.follow_up_action !== ownSessionIsDoingIt) return null;
-  return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : phase === "rework" ? "会话在改，等它再交，不用另外安排返工" : null;
+  if (row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework") return null;
+  if (row.follow_up_action === ownSessionIsStuck) return "会话接着做不下去，原因已经发给组长：等组长定换什么做法，或者取消";
+  if (row.follow_up_action !== ownSessionIsDoingIt) return null;
+  return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {

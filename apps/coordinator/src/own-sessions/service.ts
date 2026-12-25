@@ -370,19 +370,23 @@ export class OwnSessionService {
   /** Another Session of the same owner on the branch of one that was ended, for its pull request (./work.ts `ContinueSession`). */
   private readonly carryOn: ContinueSession = async (record, id, title) => {
     const { projectId } = record, pullRequest = record.pullRequest!, records = await this.read(projectId, store => store.list());
-    if (records.some(value => value.id !== record.id && (value.state === "open" || value.state === "preparing") && value.pullRequest?.url === pullRequest.url)) return { now: "there" };
-    if (records.some(value => value.id === id)) return { now: "over" };
-    if (record.state === "kept") return { why: "它是放着的，没有结束：接着它做，服务就把话说给它。" };
+    const all = records.filter(value => value.pullRequest?.url === pullRequest.url);
+    // One that is only being ended still holds the branch.
+    if (all.some(value => value.id !== record.id && (value.state === "open" || value.state === "preparing" || value.state === "ending"))) return null;
+    if (all.some(value => value.state === "kept")) return "会话是放着的，没有结束：接着做它，服务就把话说给它。";
+    const failed = all.find(value => value.state === "failed");
+    if (failed) return `在这条分支上另开的会话没建起来：${(failed.problem ?? "没写原因").slice(0, 300)}。在它那里重试，或者结束它。`;
+    if (records.some(value => value.id === id)) return "为这件事另开过一个会话，也结束了。";
     const project = await this.tried(projectId), principal = await this.principal(record);
-    if (!project || !principal || !record.repository || !record.branch) return { why: "配置里没有这个项目或者所有者了。" };
+    if (!project || !principal || !record.repository || !record.branch) return "配置里没有这个项目或者所有者了。";
     const models = this.models(project), model = (models.find(value => value.model === record.model) ?? models.find(value => value.default) ?? models[0])?.model;
-    if (!model) return { why: "没有开放的模型。" };
+    if (!model) return "没有开放的模型。";
     // The number says which it is, so the same one is not made twice; its messages come from the service and are not held at the seat.
     const request: OwnSessionCreateRequest = { operationId: stepId("own-carry", projectId, id), id, messageId: stepId("own-carry-first", projectId, id), text: title,
       mode: "branch_existing", repositoryId: record.repository.id, branch: record.branch, model };
     try { await this.begin(principal, project, request, hashOf(["carry", id]), { title: titleOf(title), pullRequest: { ...pullRequest, state: "open" } }); }
-    catch (error) { if (error instanceof DomainError) return { why: error.message }; throw error; }
-    return { now: "there" };
+    catch (error) { if (error instanceof DomainError) return `另开一个开不成：${error.message}`; throw error; }
+    return null;
   };
 
   async retry(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
