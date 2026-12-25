@@ -105,12 +105,19 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
 /**
  * The fixed recipient of a completed, not stopped, ordinary Run records its Delivery in person, because no signed submission
  * of that Run exists (none was saved while it ran). The recipient is the one ordinary.submit would have accepted.
+ * This is a weaker origin than a seal: it proves who records, that the Run completed and that the input did not change, not
+ * that the artifact came out of the Run. So it is allowed once per Run: a Run that already has a Delivery (the recipient's
+ * first record, sent back or not) cannot be recorded again this way; a new attempt goes through a new Run.
  */
 async function recipientRecordsUnsubmittedRun(tx: Transaction, run: RuntimeRunRecord, actorId: string,
   personalSubmitter: string | undefined): Promise<boolean> {
   if (run.state !== "completed" || run.stopRequestedAt || (personalSubmitter !== undefined && personalSubmitter !== actorId)) return false;
   const facts = await tx.getRunDeliveryFacts?.(run.id);
-  return !!facts && !facts.managed && facts.submissionState === null && facts.fixedRecipient === actorId;
+  if (!facts || facts.managed || facts.submissionState !== null || facts.fixedRecipient !== actorId) return false;
+  if (facts.deliveryId)
+    throw new DomainError("DELIVERY_RUN_ALREADY_RECORDED", `Run ${run.id} 已经有交付 ${facts.deliveryId}。原承担者在 Run 之后补记，` +
+      "每个 Run 只能一次；要再交，按返工开新的 Run，在那个 Run 里用 ordinary.submit 签名提交。");
+  return true;
 }
 /** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
 function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
@@ -525,6 +532,7 @@ export async function applyWorkflow({
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
       let recordedByRecipient = false;
+      let sourceRunUpdatedAt: string | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
         if (run.projectId !== c.projectId || run.taskId !== task.id)
@@ -547,6 +555,7 @@ export async function applyWorkflow({
             await recipientRecordsUnsubmittedRun(tx, run, actorId, personalSubmitter)) {
           submittedByActorId = actorId;
           recordedByRecipient = true;
+          sourceRunUpdatedAt = run.updatedAt;
         }
         if (proposal?.acceptanceMode && !submittedByActorId)
           throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter, " +
@@ -571,6 +580,11 @@ export async function applyWorkflow({
             throw new DomainError('ARTIFACT_DOCUMENT_NOT_FOUND','Read the exact Document revision in this project before Delivery');
           if (original.contentHash.toLowerCase() !== c.contentHash.toLowerCase())
             throw new DomainError('ARTIFACT_HASH_MISMATCH','contentHash must equal the saved Document revision SHA-256');
+          // The one cheap tie to the Run's output a later record has: the Document revision existed when the Run was last
+          // changed (its end, or later if it was updated after). A revision written after that is not this Run's result.
+          if (recordedByRecipient && sourceRunUpdatedAt && Date.parse(original.createdAt) > Date.parse(sourceRunUpdatedAt))
+            throw new DomainError('DELIVERY_ARTIFACT_AFTER_RUN', `Document 修订 ${artifact.revisionId} 写于 ${original.createdAt}，` +
+              `晚于 Run ${c.runId} 结束（${sourceRunUpdatedAt}）。Run 之后补记只能交这个 Run 结束前已有的修订；新写的产物要按返工开新的 Run 交。`);
         }
       }
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "in_progress", c.reason);
@@ -580,7 +594,8 @@ export async function applyWorkflow({
         artifactRef: signedIntent ? c.artifactRef : artifact?.artifactRef ?? c.artifactRef,
         artifactRevision: c.artifactRevision,
         contentHash: c.contentHash, technicalResult: c.technicalResult,
-        technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now };
+        technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now,
+        ...(recordedByRecipient && { recordedAfterRun: true }) };
       await tx.insertDelivery(delivery);
       const delivered = result(c.operationId, task.id, delivery.id, revision.version);
       // The same commit delivered again after a 要改 / 不通过 verdict on it: back to the author, as that verdict asked.

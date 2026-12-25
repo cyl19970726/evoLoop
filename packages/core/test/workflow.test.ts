@@ -568,7 +568,7 @@ test("a completed Run with no signed submission is recorded by its fixed recipie
     artifactRef: "repo/result", artifactRevision: "r1", contentHash: "a".repeat(64),
     technicalResult: "passed", technicalEvidence: "Checks of the completed Run", reason: "Record the missing Delivery" });
   const code = (result: Awaited<ReturnType<typeof record>>) => result.status === "rejected" ? result.code : result.status;
-  const facts = { fixedRecipient: "recipient", submissionState: null, managed: false };
+  const facts = { fixedRecipient: "recipient", submissionState: null, managed: false, deliveryId: null };
   // No facts port: nothing is loosened.
   assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED");
   f.uow.runDeliveryFacts = facts;
@@ -581,12 +581,18 @@ test("a completed Run with no signed submission is recorded by its fixed recipie
   f.uow.runtimeRun = { ...run, stopRequestedAt: "2026-12-22T00:00:00.000Z" };
   assert.equal(code(await record(recipient)), "DELIVERY_ORIGIN_UNVERIFIED", "a stopped Run takes no Delivery this way");
   f.uow.runtimeRun = run;
+  f.uow.runDeliveryFacts = { ...facts, deliveryId: "00000000-0000-4000-8000-000000009005" };
+  const again = await record(recipient);
+  assert.equal(code(again), "DELIVERY_RUN_ALREADY_RECORDED", "a Run that already has a Delivery is not recorded again this way");
+  assert.match(again.status === "rejected" ? again.message ?? "" : "", /00000000-0000-4000-8000-000000009005/);
+  f.uow.runDeliveryFacts = facts;
   assert.equal(f.uow.state.deliveries.length, 0);
   const recorded = await record(recipient);
   assert.equal(recorded.status, "applied", JSON.stringify(recorded));
   assert.equal(f.uow.state.deliveries.at(-1)?.submittedByActorId, "recipient");
   assert.equal(f.uow.state.deliveries.at(-1)?.runId, runId);
   assert.equal(f.uow.state.deliveries.at(-1)?.sourceRunVersion, 3);
+  assert.equal(f.uow.state.deliveries.at(-1)?.recordedAfterRun, true, "a reader can tell it from a sealed Delivery");
 });
 
 test("an older signed Document intent still checks project and exact saved hash", async () => {

@@ -76,6 +76,12 @@ test("a completed Run with no Delivery points its recipient to delivery.record i
     return true;
   });
   assert.equal(f.records.size, 0);
+  await assert.rejects(submit(f.store, actor("lead"), command()), (error: Error & { code?: string }) => {
+    assert.equal(error.code, "RUN_COMPLETED_UNDELIVERED");
+    assert.match(error.message, /由原承担者用 delivery\.record 补记/);
+    assert.doesNotMatch(error.message, /worker/, "the recipient is named only to the recipient");
+    return true;
+  });
   f.setAwaits(false);
   await assert.rejects(submit(f.store, actor("worker"), command()), { code: "RUN_NOT_ACTIVE" },
     "once a Delivery exists (or the Task is closed) the old refusal stands");

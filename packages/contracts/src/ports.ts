@@ -97,7 +97,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   /**
    * What decides who may record the Delivery of a terminal Run: its fixed recipient (owned assignment or queue channel; null
    * when none was fixed), the state of its signed ordinary submission or managed worker submission (null: none was saved),
-   * and whether a managed Loop dispatched it.
+   * whether a managed Loop dispatched it, and a Delivery already recorded from it.
    */
   getRunDeliveryFacts?(runId: string): Promise<RunDeliveryFacts>;
   /** Fixed consumer and latest Run of an active Queue claim for this Task. */
@@ -273,6 +273,8 @@ export interface RunDeliveryFacts {
   fixedRecipient: string | null;
   submissionState: string | null;
   managed: boolean;
+  /** A Delivery that already names this Run (any Task revision); null: none. */
+  deliveryId: string | null;
 }
 export class DomainError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) {

@@ -73,7 +73,6 @@ test("a refusal is never called an unconfirmed result, and NOT_ is read before t
   // Refusals or missing preconditions (409, not unconfirmed): each says what is missing and what to do next.
   const refusals: Record<string, RegExp> = {
     DELIVERY_ORIGIN_UNVERIFIED: /已签名的执行提交.*请先核对交付来源/,
-    RUN_COMPLETED_UNDELIVERED: /已完成、还没有交付记录.*原承担者用 delivery\.record 补记/,
     DELIVERY_UNVERIFIED: /已通过的固定交付.*请先完成交付验收/,
     AUTHOR_SESSION_UNVERIFIED: /没有绑定提交它的执行记录.*请先核对交付来源/,
     RUNTIME_OWNER_UNKNOWN: /执行环境不在本服务登记的范围内.*请先检查/,

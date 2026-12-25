@@ -2,7 +2,8 @@
 // the workspace and project-list chunks register it when they load (registerErrorCodes). Before that, a failure is
 // said by its HTTP status. Codes whose every message the service already writes in Chinese are left out (the message
 // is shown as it is): KNOWLEDGE_NOT_CONFIGURED, WORK_INDEX_CHANGED, RUNTIME_UNAVAILABLE, RUNTIME_READ_UNAVAILABLE,
-// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED.
+// MODEL_CATALOG_*, MODEL_NOT_ACTIVE, RESULT_UNCONFIRMED, RUN_COMPLETED_UNDELIVERED, DELIVERY_RUN_ALREADY_RECORDED,
+// DELIVERY_ARTIFACT_AFTER_RUN.
 import type { ErrorCodeTable } from "./errorPresentation";
 
 const known: Record<string, string> = {
@@ -119,7 +120,6 @@ const known: Record<string, string> = {
   NO_CHANGE: "没有需要保存的变化",
   RUN_NOT_IN_FLIGHT: "只有正在进行的一轮才能标为结果未知；这一轮已经不在进行中",
   DELIVERY_ORIGIN_UNVERIFIED: "这份交付不是由已签名的执行提交的，不能据此发起新的验收；请先核对交付来源",
-  RUN_COMPLETED_UNDELIVERED: "这一轮已完成、还没有交付记录；请由原承担者用 delivery.record 补记，不用再开一轮",
   DELIVERY_UNVERIFIED: "还没有已通过的固定交付，不能算作合格交付；请先完成交付验收",
   AUTHOR_SESSION_UNVERIFIED: "当前交付没有绑定提交它的执行记录，无法核实提交者；请先核对交付来源",
   RUNTIME_OWNER_UNKNOWN: "绑定的执行环境不在本服务登记的范围内；请先检查职责的运行绑定",

@@ -179,7 +179,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `runtime_run` 停止标记 | 078、079、136 | `stop_requested_at`、`stop_reason`、`stop_requested_by` 要么全空要么全有，写入后不可改；不新增 Run 状态。同一事务把该 Run 已签未封存的提交（`submitted`、`blocked`）改为 `rejected: RUN_STOPPED`，并标记同一 Session 里同一 Task 的排队消息被取代。停止和消息被取代都记录原请求时刻。提交与消息各自的更新时间取原更新时间和请求时刻中较晚者，避免毫秒级请求覆盖同一毫秒内更晚的微秒级记录。触发器拒绝引用已停止 Run 的新提交和交付，以及 Task 上有未结束的已停止 Run 时不带 Run 的交付；已停止 Run 的失败或中断不关开着的恢复门，也不发 Leader 通知 |
 | `runtime_record_event` | 004 | Run 或 Session 的事件，不可变 |
 | `ordinary_run_submission` | 041 | 受管执行者在 Run 里本人署名的首个提交意图，每个 Run 一条：`submitted`、`blocked`、`sealing`、`unknown`、`sealed`、`rejected`；原命令和 Run 绑定不变，预留未来 Delivery 的操作 ID |
-| `delivery` | 002、015、040 | 交付：TaskRevision、成果地址与修订、内容 hash、技术结果与证据；`run_id` 以同项目同 Task 的外键固定来源 Run（旧行为空）；提交者和来源 Run 版本 |
+| `delivery` | 002、015、040、213 | 交付：TaskRevision、成果地址与修订、内容 hash、技术结果与证据；`run_id` 以同项目同 Task 的外键固定来源 Run（旧行为空）；提交者和来源 Run 版本；`recorded_after_run`：固定接收者在 Run 完成后、没有签名提交时补记的（必须带 `run_id`，旧行为 false） |
 | `consumer_observation` | 002、131、184 | 消费者实际使用的观察：观察者、结果、证据；`condition_review`（jsonb）是对条件的复核；`review_verdict`（184）是流转审核步的具名结论（`pass`／`changes`／`reject`／`owner`），与 `result` 一一对应 |
 | `task_closure` | 002、019、029 | 关闭：依据交付或已定的认知决定，两者互斥；重开的 Task 可以关闭更晚的修订，每条关闭不可变 |
 | `task_acceptance_relay` / `_human_read` / `_observation_link` | 062、070 | 验收接力：同一 Delivery、阶段与范围只有一条现行安排；验收消息开始前、Task 关闭前各有触发器核对；`session_message_processing.role_context` 派发后不可改。关闭规则：有现行正式安排时，只要求每条正式安排的指定收件人对该 Delivery 有已关联的 `used` 观察，候选安排保留历史、不阻塞；没有正式安排时逐条核对现行候选安排，不能用一条观察掩盖另一条未满足的安排。语义见[验收接力与退役](contracts.md#验收声明接力与关闭条件) |
