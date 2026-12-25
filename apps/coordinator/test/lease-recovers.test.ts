@@ -35,7 +35,7 @@ class Connection extends EventEmitter {
   release(destroy: boolean) { assert.equal(destroy, true, "it is never returned alive"); this.end(); }
 }
 async function held(t: TestContext) {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.parse("2026-12-26T04:51:01Z") });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.parse("2026-01-02T03:04:05Z") });
   const db = new Database(), said: string[] = [], told: boolean[] = [], taken: string[] = [];
   const lease = await acquireCoordinatorLease(db.pool, { log: line => said.push(line), taken: why => taken.push(why) }); lease.onChange(can => told.push(can));
   const pass = async (ms: number) => { for (let left = ms; left > 0; left -= 100) { t.mock.timers.tick(Math.min(100, left)); for (let n = 0; n < 6; n++) await new Promise(done => setImmediate(done)); } };
@@ -48,7 +48,7 @@ test("the connection ends: read only at once, writer again within a second, the 
   assert.equal(lease.canWrite(), false); assert.deepEqual(told, [false]);
   await pass(400); assert.equal(lease.canWrite(), false); await pass(200);
   assert.equal(lease.canWrite(), true); assert.deepEqual([db.number, told, taken, db.left.length], [lease.nonce, [false, true], [], 1]);
-  assert.equal(said.length, 2); assert.match(said[0]!, /写资格丢了（2026-12-26T04:51:01.*administrator command.*只能看，不能写/); assert.match(said[1]!, /写资格拿回来了，断了 0\.5 秒/);
+  assert.equal(said.length, 2); assert.match(said[0]!, /写资格丢了（2026-01-02T03:04:05.*administrator command.*只能看，不能写/); assert.match(said[1]!, /写资格拿回来了，断了 0\.5 秒/);
   // What the old connection still has to say is not about the new one.
   first.emit("error", new Error("late")); assert.equal(lease.canWrite(), true); await pass(10_000); assert.deepEqual([db.opened.length, said.length], [2, 2]);
   // And it is watched like the first.
@@ -106,6 +106,10 @@ test("given up while it is being got back: nothing is left of it, and it is not 
   let connects = () => {}; const slow = new Promise<void>(done => { connects = done; }), connect = db.pool.connect.bind(db.pool); db.pool.connect = (async () => { await slow; return connect(); }) as never;
   await pass(600); const over = lease.release(); connects(); await over; await pass(20_000);
   assert.deepEqual([db.left.length, db.holder, lease.canWrite(), db.opened.length, told], [0, null, false, 2, [false]]);
+});
+
+test("given up between two attempts: no connection is opened any more", async t => {
+  const { db, lease, pass } = await held(t); db.last.end(); await lease.release(); await pass(20_000); assert.deepEqual([db.opened.length, db.left.length], [1, 0]);
 });
 
 test("given up while the database does not answer the new connection: that one is ended too, and the stop does not wait for an answer", async t => {

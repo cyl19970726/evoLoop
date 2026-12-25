@@ -336,6 +336,12 @@ test("a connection opened while nothing can be saved is listened to from its fir
   f.lock.back(); await opening; assert.ok(f.invalidated.includes(f.connectionId)); await f.pump(); assert.deepEqual([f.inputTokens, f.record?.currentTurn?.id], [180, "two"]);
 });
 
+test("a connection gone while its opening waits to save marks nothing: the next one is not called stale in its name", async () => {
+  const f = ledgerSetup(); await f.connect(); f.lock.lose(); const first = f.connect(); await settle(); const gone = f.connectionId;
+  f.disconnect(); const next = f.reopen(); f.lock.back(); await Promise.all([first, next]);
+  assert.notEqual(f.connectionId, gone); assert.equal(f.invalidated.includes(gone), false); assert.ok(f.invalidated.includes(f.connectionId));
+});
+
 test("the service stops while nothing can be saved: nobody is kept waiting", async () => {
   const f = ledgerSetup(); await f.connect(); f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100);
   f.lock.lose(); f.disconnect(); const drained = f.bridge.drain().then(() => "drained"); await settle(); assert.equal(f.lock.waiting, 1);

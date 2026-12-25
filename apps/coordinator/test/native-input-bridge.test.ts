@@ -244,7 +244,8 @@ test("the connection that asked goes away: the wait is over, so a new one is not
   await settle(); assert.equal(over, null);
   // Another engine's connection being replaced is no reason to give this one up.
   let drained = false; const draining = f.bridge.drain().then(() => { drained = true; }); await settle(); assert.deepEqual([over, drained], [null, false]);
-  f.goAway(); await f.bridge.drain(); await draining; assert.equal(over, "refused");
+  // At once, and not when the half minute it may wait is over.
+  f.goAway(); void f.bridge.drain(); await settle(); await settle(); assert.deepEqual([over, drained], ["refused", true]); await draining;
 });
 
 test("the database goes away while the question is saved: tried once more, and never put twice", async () => {
@@ -265,4 +266,6 @@ test("a question that ends while nothing can be saved is recorded as ended after
 test("a connection opened while nothing can be saved: questions of older ones are closed once that is possible, and a stop does not wait", async () => {
   const f = setup(); f.loseLease(); const opening = f.bridge.opened(); await settle(); assert.deepEqual(f.invalidated, []); f.lock.back(); await opening; assert.deepEqual(f.invalidated, [f.capture.connectionId]);
   f.loseLease(); const again = f.bridge.opened(); await settle(); f.lock.leave(); await again; assert.equal(f.invalidated.length, 1);
+  // Gone while that was waited for: nothing is closed in its name, the next connection sees to it.
+  const g = setup(); g.loseLease(); const late = g.bridge.opened(); await settle(); g.goAway(); g.lock.back(); await late; assert.deepEqual(g.invalidated, []);
 });

@@ -213,17 +213,17 @@ test('native loss callback persists a diagnostic before replacing the child',asy
   }finally{await runner.stop();}
 });
 
-test('a child lost while the service may not write is recorded once it may, and not at all when it stops first',async()=>{
-  for(const may of [true,false]){
-    let persisted=0,answer=(_can:boolean)=>{},notify:((value:unknown)=>Promise<void>)|null=null;
+test('a child lost while the service may not write is recorded once it may, tried again when the database went away on the way, and never holds up its replacement',async()=>{
+  for(const [may,fails] of [[true,0],[true,1],[true,5],[false,0]] as const){
+    let tries=0,persisted=0,answer=(_can:boolean)=>{},notify:((value:unknown)=>Promise<void>)|null=null;
     const runner=new RuntimeRunner({runtimeFactory:()=>Object.assign(new FakeRuntime(),{onChildDiagnostic:(listener:typeof notify)=>{notify=listener;return()=>{notify=null;}}}) as never,
       workflow:{getProject:async()=>({id:projectId}),listRuntimeSessions:async()=>[],listRuntimeRuns:async()=>[]} as unknown as WorkflowService,
-      trusted:{recoverDispatching:async()=>({sessions:[],runs:[]}),recordNativeChildDiagnostic:async()=>{persisted++;}} as unknown as RuntimeWorkflowService,
+      trusted:{recoverDispatching:async()=>({sessions:[],runs:[]}),recordNativeChildDiagnostic:async()=>{if(++tries<=fails)throw new Error('timeout');persisted++;}} as unknown as RuntimeWorkflowService,
       principals:[{actorId,projectIds:[projectId],permissions:['task','document','session','management'],decisions:true}],
-      canWrite:()=>true,whenWritable:()=>new Promise(done=>{answer=done;}),allowedCwd:async()=>true,hasGrant:()=>true});
+      canWrite:()=>true,whenWritable:()=>tries?Promise.resolve(true):new Promise(done=>{answer=done;}),allowedCwd:async()=>true,hasGrant:()=>true});
     try{
       await runner.start();const recorded=(notify as unknown as (value:unknown)=>Promise<void>)({});await new Promise(done=>setImmediate(done));
-      assert.equal(persisted,0);answer(may);await recorded;assert.equal(persisted,may?1:0);
+      assert.equal(tries,0);answer(may);await recorded;assert.deepEqual([tries,persisted],!may?[0,0]:fails===0?[1,1]:fails===1?[2,1]:[2,0]);
     }finally{await runner.stop();}
   }
 });
@@ -2100,6 +2100,33 @@ test("a child that keeps failing is retried a few times and then left for a pers
     await new Promise(done => setTimeout(done, 150));
     assert.equal(builds, 3, "it does not try again by itself");
   } finally { await runner.stop(); }
+});
+
+test("a service that may no longer write once its first engine is there does not begin", async () => {
+  let writable = true, recoveries = 0;
+  const runner = new RuntimeRunner({ runtimeFactory: () => new FakeRuntime() as unknown as ManagedRuntime, workflow: {} as WorkflowService,
+    trusted: { recoverDispatching: async () => { recoveries++; return { sessions: [], runs: [] }; } } as unknown as RuntimeWorkflowService, principals: [{ actorId, projectIds: [projectId], permissions: ["session"], decisions: true }],
+    nativeObservation: { attach() {}, detach() {}, drain: async () => {}, opened: async () => { writable = false; } } as never, canWrite: () => writable, allowedCwd: async () => true, hasGrant: () => true });
+  try { await assert.rejects(runner.start(), /may not write/); assert.deepEqual([recoveries, runner.status().available], [0, false]); } finally { await runner.stop(); }
+});
+
+test("the new child ends too while the service waits to write: that attempt failed, and the next one is made; nothing is written by a service on its way out", async () => {
+  for (const leaving of [false, true]) {
+    const built: FakeRuntime[] = []; let may = (_can: boolean) => {}, waits = 0, writable = true, recoveries = 0;
+    const runner = new RuntimeRunner({ runtimeFactory: () => { const one = new FakeRuntime(); built.push(one); return one as unknown as ManagedRuntime; },
+      workflow: { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [], listRuntimeRuns: async () => [] } as unknown as WorkflowService,
+      trusted: { recoverDispatching: async () => { recoveries++; return { sessions: [], runs: [] }; } } as unknown as RuntimeWorkflowService, principals: [{ actorId, projectIds: [projectId], permissions: ["session"], decisions: true }],
+      // As the two bridges do: whoever opens a connection waits here until the service may write.
+      nativeObservation: { attach() {}, detach() {}, drain: async () => {}, pump: async () => {}, opened: () => { waits++; return waits === 2 ? new Promise<void>(done => { may = () => done(); }) : Promise.resolve(); } } as never,
+      canWrite: () => writable, allowedCwd: async () => true, hasGrant: () => true, autoRecover: { enabled: true, delaysMs: [20, 20, 20], windowMs: 60_000, exitEvidenceWaitMs: 300 } });
+    try {
+      await runner.start(); assert.equal(recoveries, 1); Object.assign(built[0]!, { listChildDiagnostics: () => [lostChild(true)] }); built[0]!.disconnect("stdout closed");
+      await waitFor("the replacement to wait", () => waits === 2);
+      if (leaving) { writable = false; may(true); await new Promise(done => setTimeout(done, 100)); assert.equal(recoveries, 1); assert.equal(runner.status().available, false); continue; }
+      Object.assign(built[1]!, { listChildDiagnostics: () => [lostChild(true)] }); built[1]!.disconnect("stdout closed"); may(true);
+      await waitFor("the next one", () => runner.status().available); assert.equal(built.length, 3); assert.equal(runner.status().error, null); assert.equal(recoveries, 2);
+    } finally { await runner.stop(); }
+  }
 });
 
 test("a lost Claude runtime, a disabled policy and an explicit recovery in the meantime are never recovered automatically", async () => {

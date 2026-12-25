@@ -59,8 +59,11 @@ export class NativeInputBridge {
   async opened(): Promise<void> {
     const connectionId = this.runtime?.nativeInputConnectionId?.();
     if (!connectionId || !await this.deps.whenWritable()) return;
-    for (const projectId of await this.deps.projects())
+    for (const projectId of await this.deps.projects()) {
+      // Gone while that was waited for: what the next connection brought is not to be ended in the name of this one.
+      if (this.runtime?.nativeInputConnectionId?.() !== connectionId) return;
       await this.deps.service.invalidateConnections(projectId, connectionId);
+    }
   }
   /**
    * Refused on the spot, a question would be lost because of a few seconds in which this service could not write. The reader of the engine's

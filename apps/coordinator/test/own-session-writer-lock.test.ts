@@ -27,9 +27,15 @@ const working = async () => {
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "听开关的", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
   const view = await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "working" && !!value.sessionId);
   await until("its first use is counted", () => used(view.sessionId), n => n === 1000);
-  return { id, sessionId: view.sessionId as string, seatId: view.seatId as string };
+  return { id, sessionId: view.sessionId as string };
 };
 const back = async (since: number, within = 5000) => { while (await health() !== 200) { assert.ok(Date.now() - since < within, `not back after ${within} ms:\n${serviceLog().slice(-1500)}`); await wait(50); } };
+/** Something of the service's is in the middle of a transaction, and stays there: it asks for a table that is kept from it. */
+const halfWay = async (t: TestContext) => {
+  const client = await connect(); client.on("error", () => {}); t.after(() => client.end().catch(() => {}));
+  await client.query("BEGIN"); await client.query("LOCK TABLE runtime_session, session_message IN ACCESS EXCLUSIVE MODE");
+  await until("held up", () => rows("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='relation' AND xact_start IS NOT NULL"), found => found.length > 0);
+};
 /** Asks for the lock like another service: it waits for it in line, and has it the moment it is free. */
 const another = async (t: TestContext) => {
   const client = await connect(); let open = true; client.on("error", () => {}); const end = async () => { if (open) { open = false; await client.end(); } }; t.after(end);
@@ -46,8 +52,8 @@ test("the connection with the lock ends: writer again within five seconds, the s
   assert.deepEqual([said(LOST), said(BACK)], [lost + 1, again + 1]);
 });
 
-test("the whole database is away for two seconds, and the Turn ends meanwhile: seen as ended afterwards, with all it used", async () => {
-  const one = await working(), { pid } = service(), again = said(BACK);
+test("the whole database goes away in the middle of a transaction, for two seconds, and the Turn ends meanwhile: seen as ended afterwards, with all it used", async t => {
+  const one = await working(), { pid } = service(), again = said(BACK); await halfWay(t);
   await databaseAway(2000, async () => { tell("用"); await wait(300); tell("完"); });
   await back(Date.now()); assert.equal(service().pid, pid); assert.equal(said(BACK), again + 1);
   await until("over", () => seen(one.sessionId), view => view.currentTurn?.status === "completed" && view.freshness === "live"); await until("all it used", () => used(one.sessionId), n => n === 3000);
@@ -59,9 +65,11 @@ test("the engine ends in the same seconds: what it used is counted, and the next
   await databaseAway(1500, async () => { await wait(200); tell("断"); }); await back(Date.now());
   await until("all it used", () => used(one.sessionId), n => n === 2000);
   await until("the next one is there", () => ok("/runtime"), view => view.available === true);
-  await ok(`/seats/${one.seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "听开关的", whenBusy: "queue" });
-  await until("it is heard", () => used(one.sessionId), n => n === 3000); tell("完");
-  await until("over", () => seen(one.sessionId), view => view.currentTurn?.status === "completed" && view.freshness === "live"); await until("all it used", () => used(one.sessionId), n => n === 4000); assert.equal(service().pid, pid);
+  // How it ended is on record, and that record did not keep it from being replaced.
+  assert.ok((await rows("SELECT 1 FROM runtime_record_event WHERE kind='native.childDiagnostic' AND detail LIKE '%\"exitObserved\":true%'")).length);
+  const next = await working(); tell("完");
+  await until("over", () => seen(next.sessionId), view => view.currentTurn?.status === "completed" && view.freshness === "live"); await until("all it used", () => used(next.sessionId), n => n === 2000);
+  assert.equal(await used(one.sessionId), 2000); assert.equal(service().pid, pid);
 });
 
 test("somebody else has the lock for three seconds and writes nothing: read only meanwhile, said to whoever is connected, and then as before", async t => {
@@ -80,12 +88,14 @@ test("somebody else has the lock for three seconds and writes nothing: read only
 for (const stuck of [false, true]) test(`somebody else became the writer: the service ends within 20 seconds${stuck ? ", also when something keeps it from stopping" : ""}, and writes nothing more`, async t => {
   await working(); const other = await another(t), ended = once(service(), "exit") as Promise<[number | null]>;
   // A request that never gets to its end keeps the web server from closing.
-  if (stuck) { const { port, hostname } = new URL(origin), half = dial(Number(port), hostname); half.on("error", () => {}); t.after(() => half.destroy()); await once(half, "connect"); half.write("POST /api/commands HTTP/1.1\r\nhost: a\r\ncontent-length: 100\r\n\r\n{"); await wait(100); }
+  if (stuck) { const { port, hostname } = new URL(origin), half = dial(Number(port), hostname); half.on("error", () => {}); t.after(() => half.destroy()); await once(half, "connect"); half.write(`POST /api/commands HTTP/1.1\r\nhost: a\r\nauthorization: Bearer ${tokens.owner}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{`); await wait(100); }
   const since = Date.now(); await cut(); await other.has;
   const [{ xid }] = (await other.client.query<{ xid: string }>("UPDATE coordinator_lease_epoch SET nonce=$1, acquired_at=now() RETURNING pg_current_xact_id()::text AS xid", [randomUUID()])).rows as [{ xid: string }];
   tell("用"); const [code] = await Promise.race([ended, wait(25_000).then(() => { throw new Error(`still there:\n${serviceLog().slice(-1500)}`); })]);
-  assert.notEqual(code, 0); assert.notEqual(code, null); const took = Date.now() - since; assert.ok(stuck ? took > 19_000 && took < 23_000 : took < 15_000, `it took ${took} ms`);
-  assert.match(serviceLog(), /写资格拿不回来：这期间别的服务当过写的人/); assert.equal(/20 秒还没停干净/.test(serviceLog()), stuck);
+  assert.notEqual(code, 0); assert.notEqual(code, null); const took = Date.now() - since; assert.ok(stuck ? took > 19_000 && took < 23_000 : took < 15_000, `it took ${took} ms:\n${serviceLog().slice(-1500)}`);
+  assert.match(serviceLog(), /写资格拿不回来：这期间别的服务当过写的人/); const late = serviceLog().indexOf("20 秒还没停干净"); assert.equal(late > 0, stuck);
+  // Its engine does not wait for what keeps the service: the next one starts its own.
+  if (stuck) assert.ok(serviceLog().slice(serviceLog().lastIndexOf("写资格拿不回来"), late).includes("Codex child ended"), serviceLog().slice(-1500));
   // Whatever was written later than the new writer's number was written by somebody who might not.
   const tables = await rows<{ name: string }>("SELECT format('%I.%I', schemaname, relname) AS name FROM pg_stat_user_tables");
   assert.ok(tables.length > 50);

@@ -222,6 +222,8 @@ const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 /** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
 const methodSource = taskMethodSource(skillSourceRoot);
 pool.on("error", () => { /* Requests receive explicit unavailable responses; credentials are never logged. */ });
+// The pool stops listening to a connection it has lent out. The database going away in the middle of a transaction must fail that transaction, not end the process.
+pool.on("connect", client => { client.on("error", () => { /* Whoever has it gets the error from the query. */ }); });
 /** Another service became the writer while this one could not write. Until there is something to put in order (see `shutdown`), ending is all there is to do. */
 let endTaken = (): void => { process.exit(1); };
 const lease = await acquireCoordinatorLease(pool, { log: line => console.error(line), taken: () => endTaken() });
@@ -1883,8 +1885,9 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
 // Who may frame a page: the workbench's own origins unless EVOLOOP_PAGES_FRAME_ANCESTORS names others (space-separated origins). Never "*".
 // The owner's terminals end with the service: none is left without anyone to stop it (see recoverAfterRestart for a service that was killed).
 const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.env.EVOLOOP_PAGES_FRAME_ANCESTORS ?? `http://127.0.0.1:${port} http://localhost:${port}`) : null;
-let shuttingDown: Promise<void> | null = null, poolEnding: Promise<void> | null = null;
+let shuttingDown: Promise<void> | null = null, poolEnding: Promise<void> | null = null, enginesStopping: Promise<void> | null = null;
 const endPool = () => poolEnding ??= pool.end();
+const stopEngines = () => enginesStopping ??= runner ? runner.stop() : Promise.resolve();
 /** Asked for twice, there is one: whoever ends the process after it must not cut the first one off half way. */
 const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
@@ -1896,7 +1899,7 @@ async function putInOrder() {
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
-    if (runner) await runner.stop();
+    await stopEngines();
     try { await lease.release(); } finally { await endPool(); }
   }
 }
@@ -1914,6 +1917,8 @@ const TAKEN_STOP_MS = 20_000;
 endTaken = () => {
   // Not one word more goes into the database: another service writes there. What is under way there ends, nothing new begins.
   void endPool().catch(() => undefined);
+  // The engines first, not last: a request that never ends would keep them until the time is up, and the next service starts its own.
+  lease.leaving(); void stopEngines().catch(() => undefined);
   setTimeout(() => { console.error(`${TAKEN_STOP_MS / 1000} 秒还没停干净，直接退出。重新起来之前，先看有没有留下引擎进程。`); process.exit(1); }, TAKEN_STOP_MS);
   void shutdown().then(() => process.exit(1), stopFailed);
 };

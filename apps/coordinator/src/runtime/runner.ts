@@ -531,10 +531,26 @@ export class RuntimeRunner {
     this.attachRuntime();
     await this.runtime.open();
     await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+    if (this.stopped || !this.deps.canWrite()) throw new Error("The service stops, or may not write any more");
     for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, this.providers());
     this.available = true;
     await this.pump();
     this.ensureTimer();
+  }
+  /**
+   * Saves how an engine ended as soon as this service may write, once more when the database went away on the way, and then gives it up:
+   * a record that failed would keep that engine from ever being replaced.
+   */
+  private async kept(save: () => Promise<unknown>): Promise<void> {
+    for (let failed = 0; failed < 2;) {
+      if (await this.deps.whenWritable?.() === false) return;
+      try { await save(); return; }
+      catch (error) {
+        // The writer's lock went with the same database: that is waited for, and is not the record's fault.
+        if (!this.deps.whenWritable || this.deps.canWrite()) failed++;
+        if (failed === 2) console.warn(`How an engine ended could not be saved: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
+      }
+    }
   }
   private ensureTimer(): void {
     if (this.timer) return;
@@ -546,10 +562,8 @@ export class RuntimeRunner {
     this.deps.nativeObservation?.attach(this.runtime);
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
-      // An engine that ends in the seconds in which nothing can be written must not leave a failed record behind: it would never be replaced.
-      if(await this.deps.whenWritable?.()===false)return;
       for(const projectId of this.projects())
-        await this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic);
+        await this.kept(async()=>this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic));
     })??null;
     this.workspaceRuntime=runtime;
     this.unsubscribeWorkspaceUpdate=runtime.onWorkspaceUpdate?.(event=>{
@@ -713,6 +727,8 @@ export class RuntimeRunner {
       else { await this.runtime.open(); replaced = this.providers(); }
       // Together: each waits until this service may write, and what the new connection says is listened to from the start.
       await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+      // Meanwhile this service may have begun to stop, and the new connection may be gone too: then this was no recovery, and the next attempt is due.
+      if (this.stopped || !this.deps.canWrite() || !this.runtime.isReady()) throw new Error("The new connection ended, or this service may not write any more");
       for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, replaced);
       this.serviceError = null;
       this.available = true;

@@ -63,8 +63,11 @@ export class NativeObservationBridge {
     // Listened to from here on, also while nothing can be saved: what it says meanwhile is kept like everything else.
     this.connectionId = connectionId;
     if (!await this.deps.whenWritable()) return;
-    for (const projectId of await this.deps.projects())
+    for (const projectId of await this.deps.projects()) {
+      // Gone while that was waited for: what the next connection says is not to be called stale in the name of this one.
+      if (this.connectionId !== connectionId) return;
       await this.deps.service.invalidateConnections(projectId, connectionId);
+    }
   }
   /**
    * Does what cannot be done later, because the connection it is about is gone: waits until this service may write, and tries again when the
