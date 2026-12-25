@@ -1389,9 +1389,25 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await option.waitFor({ timeout: 5_000 });
     assert.equal(await option.getAttribute("aria-pressed"), "true");
     assert.equal((await sent("command.run")).length, 0);
-    // A question that stands in the conversation is mine to answer, though the map has the Task waiting for another; pressed, it goes there.
-    await page.getByRole("tab", { name: "记录" }).click();
+    // A resident agent asks for many things in the one conversation: its question is not said to be this Task's.
     await page.getByRole("button", { name: "铺满" }).click();
+    await beside(page, "轮到谁").waitFor({ timeout: 5_000 });
+    assert.equal(await beside(page, "轮到谁").getByText(/回答问题/).count(), 0);
+  });
+
+  await t.test("a question in the Session the Task has to itself is mine to answer, and pressing goes to it", async t => {
+    const own = uuid(830);
+    const question = { id: uuid(821), sessionId: own, version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
+      questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] };
+    const scene_ = spread(made(), waiting);
+    scene_.resources![`resource:taskAssignment:${taskId}`] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId: own } } });
+    scene_.resources!["resource:decisions"] = read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] });
+    scene_.resources![`resource:inputs:${own}`] = read([question]);
+    const { page } = await open(t, dist, scene_);
+    await toTask(page);
+    // Though the map has the Task waiting for another.
+    await page.getByRole("tab", { name: "记录" }).click();
+    await open_(page).catch(async () => { await page.getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); });
     await beside(page, "轮到谁").getByRole("button", { name: /你.*回答问题/ }).click();
     await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
   });
@@ -1505,9 +1521,54 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await page.getByRole("button", { name: "回到上一个任务" }).click();
     await whole(page).getByRole("heading", { name: "把导出改对" }).waitFor({ timeout: 5_000 });
     assert.equal(await whole(page).locator("> div").first().evaluate((element: HTMLElement) => element.scrollTop), 420);
-    // Left in the two columns, it is the two columns that are come back to.
+    // Esc goes back to the two columns first.
     await page.keyboard.press("Escape");
     await two(page).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a map from before what happened to this Task says nothing of where it stands; one that cannot be read again says as of when", async t => {
+    const { page } = await open(t, dist, linked(1, { map: { asOf: at(2) } }));
+    await toTask(page);
+    await open_(page);
+    const part = beside(page, "前后任务");
+    await part.getByRole("button", { name: /门铃第 2 版/ }).waitFor({ timeout: 5_000 });
+    assert.match((await part.innerText()).replace(/\s+/g, " "), /1 件没读到 把导出改对 后面第 1 件 没开始$/);
+    assert.equal(await part.getByRole("status").count(), 0);
+    await push(page, "resource:goalMap", { ...read(around(waitingMap(), 1)), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
+    await part.getByRole("status").filter({ hasText: "内容截至" }).waitFor({ timeout: 5_000 });
+    assert.match((await part.innerText()).replace(/\s+/g, " "), /把导出改对 等别人/);
+  });
+
+  await t.test("back to a Task whose pictures come late, the reader is where they were", async t => {
+    const png = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,2,0,0,0,123,64,232,221,0,0,0,11,73,68,65,84,120,156,99,104,0,3,0,10,135,3,1,196,198,31,102,0,0,0,0,73,69,78,68,174,66,96,130];
+    const acceptance = Array.from({ length: 40 }, (_, n) => `${n + 1}. 第 ${n + 1} 条`).join("\n");
+    const pictured = { ...revision, acceptance, visualEvidence: { documents: [{ documentId: uuid(701), revisionId: uuid(702) }] } };
+    const next = detail({ task: { ...state, id: after, title: "后面第 1 件" }, revision, proposal, completion: undefined, deliveries: [] });
+    const made_ = linked(1, {}, made({ revision: pictured }));
+    made_.resources![`resource:task:${after}`] = read(next);
+    made_.taskPictures = [{ path: "current/now.png", bytes: png }];
+    const { page } = await open(t, dist, made_);
+    await toTask(page);
+    await open_(page);
+    const words = whole(page).locator("> div").first(), top = () => words.evaluate((element: HTMLElement) => element.scrollTop);
+    const picture = whole(page).getByRole("region", { name: "现在和目标" });
+    await picture.waitFor({ timeout: 5_000 });
+    await words.evaluate((element: HTMLElement) => { element.scrollTop = 520; });
+    await page.waitForTimeout(100);
+    assert.equal(await top(), 520);
+    for (const _ of [1, 2]) {
+      await beside(page, "前后任务").getByRole("button", { name: /后面第 1 件/ }).click();
+      await whole(page).getByRole("heading", { name: "后面第 1 件" }).waitFor({ timeout: 5_000 });
+      await page.getByRole("button", { name: "回到上一个任务" }).click();
+      await picture.waitFor({ timeout: 5_000 });
+      await page.waitForTimeout(200);
+      assert.equal(await top(), 520);
+    }
+    // Once the reader moves, the page does not pull them back.
+    await words.hover();
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(300);
+    assert.ok(await top() < 400, String(await top()));
   });
 
   await t.test("nothing on either side, or a service that does not say: no part", async t => {

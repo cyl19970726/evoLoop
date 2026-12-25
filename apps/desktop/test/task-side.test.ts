@@ -109,4 +109,6 @@ test("before and after a Task: side by side, said to be unread where they are, n
   assert.equal(neighboursOf(map([task("me"), task("c")]), "me"), null);
   assert.equal(neighboursOf(null, "me"), null);
   assert.equal(neighboursOf(map([task("a", []), task("me", ["a"])], true), "me")!.more, true);
+  // Not all read and none found: there may still be some waiting for it, and that is said.
+  assert.equal(neighboursOf(map([task("me", [])], true), "me")!.more, true);
 });
