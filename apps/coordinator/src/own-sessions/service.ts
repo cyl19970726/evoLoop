@@ -787,12 +787,14 @@ export class OwnSessionService {
     this.prAsked.set(key, { at: now, failed: false });
     try {
       let state: OwnSessionPullRequest["state"], details: repo.PullRequestDetails | null = null;
-      const project = await this.tried(record.projectId);
+      let project: OwnSessionsProject | null = null;
       const ask = this.deps.pullRequestState
         ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestState(path, pullRequest.url, undefined, signal));
       const askAll = this.deps.pullRequestDetails
         ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestDetails(path, pullRequest.url, undefined, signal));
       try {
+        // The configuration is read once more here; one that is being written just now is not known, like an answer that did not come.
+        project = await this.tried(record.projectId);
         if (project) ({ state } = details = await askAll(record.repository!.path, recorded, this.halt.signal));
         else ({ state } = await ask(record.repository!.path, recorded, this.halt.signal));
       }

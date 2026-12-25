@@ -96,3 +96,14 @@ test("without a Leader nobody is told; a refusal for good is noted once and not 
   assert.deepEqual([other.state.looked, other.notes.length], [1, 1]);
   assert.match(other.notes[0]!, /FORBIDDEN; refused for good/);
 });
+
+test("it says whether there is anything left to wait for", async () => {
+  const w = world(), tell = w.teller(), once = (tells = tell) => tells("p", "quota", "words");
+  w.state.ready = false; assert.equal(await once(), false, "not ready");
+  w.state.ready = true; w.state.closes = true; assert.equal(await once(), false, "closed just then");
+  w.state.closes = false; w.state.breaks = new Error("connection lost"); assert.equal(await once(), false, "an error");
+  w.state.breaks = null; assert.equal(await once(), true); assert.equal(await once(), true, "told before");
+  const again = w.teller(); assert.equal(await once(again), false, "after a restart the refusal from before is read first"); assert.equal(await once(again), true); assert.equal(w.got("leader"), 1);
+  w.state.leader = null; assert.equal(await once(), true, "nobody to tell");
+  const other = world(); other.state.forbidden = true; assert.equal(await other.teller()("p", "quota", "words"), true, "refused for good");
+});

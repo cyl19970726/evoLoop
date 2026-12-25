@@ -2,6 +2,7 @@ import { pendingPersonalReviewSql } from "./team.js";
 import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
+import { ownSessionIsDoingIt } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -441,10 +442,10 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
 }
-/** Somebody wrote on the Task that a Session has it: it is not given to anybody else meanwhile. */
+/** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
-  const waiting = row.follow_up_task_revision_id === row.current_revision_id ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
-  return phase === "ready" && waiting?.kind === "session" ? "一个会话在做，等它交付；不用再派人" : null;
+  const service = row.follow_up_task_revision_id === row.current_revision_id && row.follow_up_action === ownSessionIsDoingIt;
+  return phase === "ready" && service ? "一个会话在做，等它交付；不用再派人" : null;
 }
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {
