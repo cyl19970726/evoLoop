@@ -12,7 +12,7 @@ import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recove
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
 import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
-import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
+import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, systemPromptOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
 import { endGroup, signalGroup, spawnClaudeProcess } from "./process.js";
 
@@ -95,6 +95,12 @@ export interface ClaudeAgentSdkAdapterOptions {
    * cwd's AGENTS.md (else CLAUDE.md) itself.
    */
   contextMode?: ContextMode;
+  /**
+   * The Session's own instructions, asked before each Turn and given to the model as system prompt with that Turn's request
+   * (never recorded once for the conversation, never put into the prompt). Null or absent: none. A failure stops the Turn
+   * before it is sent.
+   */
+  sessionInstructions?: (binding: RuntimeBinding) => string | null | Promise<string | null>;
   now?: () => Date;
 }
 
@@ -391,7 +397,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       try { instructions = await readInstructions(binding.cwd); }
       catch { throw new RuntimeNotSentError("turn/start", "project instructions could not be read"); }
     }
-    return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions };
+    let sessionInstructions: string | null = null;
+    try { sessionInstructions = (await this.options.sessionInstructions?.(binding))?.trim() || null; }
+    catch { throw new RuntimeNotSentError("turn/start", "Session instructions could not be read"); }
+    return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions, sessionInstructions };
   }
 
   async inspect(binding: RuntimeBinding): Promise<unknown> {
@@ -566,7 +575,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const live: LiveTurn = { binding, projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
       controller: new AbortController(), query: null, child: null, sent: false, blocked: false, onSent: null,
       interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(), blocks: new StreamedBlocks(), lastItem: null,
-      context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null }, observed: false,
+      context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null, sessionInstructions: null }, observed: false,
       release, done: Promise.resolve() };
     // Registered before any await so a concurrent read never mistakes this start for an orphan.
     this.live.set(key, live);
@@ -696,8 +705,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       ...(live.context.plan?.plugins.length ? { plugins: live.context.plan.plugins.map(plugin =>
         ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
       // Not recorded as a snapshot, so each Turn's request carries the instructions recorded for that Turn.
-      ...(live.context.instructions ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const,
-        append: live.context.instructions.text, snapshot: false } } : {}),
+      ...systemPromptOf(live.context),
       settings: { ...CHILD_SETTINGS, ...(live.context.plan ? skillSettingsOf(live.context.plan) : {}) },
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,

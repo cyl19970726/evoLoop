@@ -2,6 +2,9 @@ import type { Pool } from "pg";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import { liveOwnSessions } from "@evoloop/adapter-postgres/own-sessions";
 
+/** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
+export const LOOK_ONLY_INSTRUCTIONS = "这个会话只看代码：不要改任何文件，也不要提交。";
+
 /**
  * The own Sessions that may still run something, as this process last wrote them. The configuration is composed from it
  * (./composition.ts), and the few checks that do not read the configuration again ask it directly.
@@ -26,6 +29,14 @@ export class OwnSessionSnapshot {
   sceneOf(projectId: string, sessionId: string): { worktree: string; base: string } | null {
     const found = this.current.find(value => value.projectId === projectId && value.sessionId === sessionId);
     return found?.repository && found.baseRef ? { worktree: found.cwd, base: found.baseRef } : null;
+  }
+  /**
+   * What the Session itself is told, apart from anything the owner says: the engine gets it as the Session's own instructions with
+   * every Turn, never inside a message. Null for every other Session.
+   */
+  instructionsOf(projectId: string, sessionId: string): string | null {
+    const found = this.current.find(value => value.projectId === projectId && value.sessionId === sessionId);
+    return found?.mode === "look" ? LOOK_ONLY_INSTRUCTIONS : null;
   }
   hasDirectory(projectId: string, cwd: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.cwd === cwd);

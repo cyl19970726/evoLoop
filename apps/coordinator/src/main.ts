@@ -597,6 +597,8 @@ const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runt
       ...(claude.maxConcurrentTurns ? { maxConcurrentTurns: claude.maxConcurrentTurns } : {}),
       contextMode: claude.contextMode,
       ...(claude.skillBundle ? { skillPlan: (binding: RuntimeBinding) => roleSkillPlan(binding, pluginRoot, claude.contextMode) } : {}),
+      // An own Session's rule (look only) goes with every Turn's request as system prompt, never into what the owner said.
+      sessionInstructions: (binding: RuntimeBinding) => ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId),
       verifyBinding: verifyRuntimeBinding,
     });
 };
@@ -627,7 +629,11 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
     if(!current.runtime?.enabled)return undefined;
     const grant=await runtimeThreadConfigForSession(current.runtime.grants,spec,sessionOrigin);
     const skills=await roleCodexSkillConfig(spec,cwd=>adapter.listCapabilities(cwd,{skillsOnly:true}));
-    return grant||skills?{...grant,...skills}:undefined;
+    // An own Session's rule (look only) is the Thread's developer instructions, given on every thread/start and thread/resume, so
+    // every Turn of the Thread runs under it; it is never put into what the owner said.
+    const own=ownSessionSnapshot.instructionsOf(spec.projectId,spec.sessionId);
+    const told=own?{developer_instructions:own}:undefined;
+    return grant||skills||told?{...grant,...skills,...told}:undefined;
   },
   ...(browserRead ? {dynamicTools:(spec:import("@evoloop/contracts/runtime").RuntimeSessionSpec)=>
     spec.authorizationScope.startsWith("connector-receiver:") ? Promise.resolve(undefined) : browserRead.tools(spec),

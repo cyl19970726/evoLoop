@@ -73,7 +73,6 @@ const said = (error: unknown) => (error instanceof Error ? error.message : Strin
 const fail = (code: string, message: string): never => { throw new DomainError(code, message); };
 const store = (reader: { ownSessions?: unknown }): OwnSessionStore =>
   (reader.ownSessions as OwnSessionStore | undefined) ?? fail("CAPABILITY_UNAVAILABLE", "这个实例开不了自己的会话。");
-const LOOK_ONLY = "\n\n（这次只看代码：不要改任何文件，也不要提交。）";
 const titleOf = (text: string) => {
   const first = text.trim().split("\n")[0]!.trim();
   return first.length > 40 ? `${first.slice(0, 39)}…` : first;
@@ -308,10 +307,10 @@ export class OwnSessionService {
         pullRequest: null, attempts: 0, version: 1, createdAt: at, lastAt: at };
       await records.insert(record);
       await records.addOperation({ operationId: request.operationId, ownSessionId: request.id, action: "create", requestHash, createdAt: at });
-      // The first words wait at the seat like any others said before it has a Session, so they go out exactly once.
-      const content = request.mode === "look" ? `${request.text}${LOOK_ONLY}` : request.text;
+      // The first words wait at the seat like any others said before it has a Session, so they go out exactly once. They are what
+      // the owner typed and nothing else: a look-only Session's rule is its own instruction (OwnSessionSnapshot.instructionsOf).
       await tx.seats!.insertMessage({ projectId, seatId: record.seatId, messageId: request.messageId, operationId: request.operationId,
-        senderActorId: principal.actorId, senderOrigin: null, content, context: null, whenBusy: "queue", state: "held", delivery: null,
+        senderActorId: principal.actorId, senderOrigin: null, content: request.text, context: null, whenBusy: "queue", state: "held", delivery: null,
         sessionId: null, sessionMessageId: null, held: null, waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at });
     });
     this.kick(projectId, request.id);
