@@ -34,27 +34,32 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
   }
   return facts;
 }
+/** A shell as its terminal shows it: whether its own group is in front, whether it is asleep, and what else is in its group. */
+export interface ShellState { front: boolean; asleep: boolean; others: Array<{ pid: number; startedAt: string }> }
+/** Like `run`, but any failure (an error, a time limit, output cut short) is a failure: half a list must never read as an idle shell. */
+const strict: Run = (file, args) => new Promise((resolve, reject) =>
+  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TZ: "UTC" } },
+    (error, stdout) => (error ? reject(error) : resolve(stdout))));
 /**
- * Whether a shell is idle on its terminal, as at its prompt: its own process group is the terminal's foreground group, it is asleep (not
- * running a loop of its own), and nothing else is in its process group (`x=$(sleep 3)` runs sleep there; a job it started in the foreground
- * or the background has a group of its own, the foreground one then not the shell's). Not by any process's name: a re-run or a script runs in
- * a shell too, under the same name. null when it cannot be told.
+ * A shell's state on its terminal (pid, group, the terminal's foreground group, state, start time of every process); null when it cannot be
+ * told (ps failed, ran out of time, or the shell is not there). Not by any process's name: a re-run or a script runs in a shell too, under
+ * the same name. What counts as idle is the manager's to say.
  */
-export async function shellIdle(pid: number, since: number, exec: Run = run): Promise<boolean | null> {
-  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,lstart="]).catch(() => "");
+export async function shellState(pid: number, exec: Run = strict): Promise<ShellState | null> {
+  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,lstart="]).catch(() => null);
+  if (out === null) return null;
   const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 9);
   const shell = rows.find(p => Number(p[0]) === pid);
   if (!shell || !(Number(shell[2]) > 0)) return null;
   const group = shell[1];
-  if (shell[2] !== group || !/^[SI]/.test(shell[3]!)) return false;
-  // What else is in its group counts only when it started with the line or after (start times are whole seconds): a program its settings
-  // left there before (bash keeps `(x &)` and `x & disown` of .bashrc in the shell's own group) is not that line's work, and never holds
-  // "done" back for good. Its start unreadable: counted.
-  return !rows.some(p => {
-    if (p[1] !== group || Number(p[0]) === pid) return false;
-    const started = startTimeOf(p[4]!, p[5]!, p[6]!, p[7]!, p[8]!);
-    return started === null || Date.parse(started) >= since - 1000;
-  });
+  const others: ShellState["others"] = [];
+  for (const p of rows) {
+    if (p[1] !== group || Number(p[0]) === pid) continue;
+    const startedAt = startTimeOf(p[4]!, p[5]!, p[6]!, p[7]!, p[8]!);
+    if (!startedAt) return null;
+    others.push({ pid: Number(p[0]), startedAt });
+  }
+  return { front: shell[2] === group, asleep: /^[SI]/.test(shell[3]!), others };
 }
 
 /**

@@ -8,7 +8,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { executableNames, leftByExitedShell, shellIdle, terminalProcesses, type ProcessFact } from "./processes.js";
+import { executableNames, leftByExitedShell, shellState, terminalProcesses, type ProcessFact, type ShellState } from "./processes.js";
 
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
@@ -59,8 +59,8 @@ export interface ManagerDeps {
    * idle again at its prompt, or the terminal ends). Absent when there is no scene to tell.
    */
   activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
-  /** Whether a shell is idle on its terminal, as at its prompt, for a line typed at `since` (see `shellIdle`); null: cannot tell. Default: `ps`. */
-  shellIdle?(shellPid: number, since: number): Promise<boolean | null>;
+  /** A shell's state on its terminal (see `shellState`); null: cannot tell. Default: `ps`. */
+  shellState?(shellPid: number): Promise<ShellState | null>;
   /** How often the owner's shell is looked at while the owner is at work (default 1 second; tests shorten it). */
   calmTickMs?: number;
   /** Programs' names (the executable's file name only). Default: /proc or lsof. */
@@ -89,6 +89,9 @@ interface Live {
   active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
   /** The shell's first prompt has been seen (idle, output quiet); and when output last came. Before that nothing counts as done. */
   prompted: boolean; lastOutputAt: number; lineAt: number;
+  /** Before the first prompt: the other members of the shell's group at the last look, and how many looks in a row they were the same. After
+   * it: those, its settings' own (a program they left in the shell's group), which never count as the owner's work. */
+  members: string | null; same: number; settings: Set<string>;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
 }
@@ -158,7 +161,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now() };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set() };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -189,7 +192,7 @@ export class TerminalManager {
     if (live.command !== null && live.commandExit === null) {
       const code = exitMarker(seen, live.nonce);
       // The re-run is over; the interactive shell that follows loads its settings first: its first prompt is waited for again.
-      if (code !== null) { live.commandExit = code; live.prompted = false; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
+      if (code !== null) { live.commandExit = code; live.prompted = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
     }
     if (live.state === "open") {
       const code = shellEndMarker(seen, live.nonce);
@@ -383,11 +386,25 @@ export class TerminalManager {
     live.checking = true;
     void (async () => {
       if (live.inner === null) await this.look(live).catch(() => {});
-      const idle = live.inner === null ? null : await (this.deps.shellIdle ?? shellIdle)(live.inner, live.lineAt).catch(() => null);
+      const state = live.inner === null ? null : await (this.deps.shellState ?? shellState)(live.inner).catch(() => null);
       if (!live.active || live.state !== "open") return;
-      if (idle !== true) { live.calmSince = null; return; }
-      // The first prompt: idle with the output quiet. From the next look on, idle counts.
-      if (!live.prompted) { if (Date.now() - live.lastOutputAt >= 300) live.prompted = true; return; }
+      // Cannot tell, a command in front, or the shell running a loop of its own: at work.
+      if (!state || !state.front || !state.asleep) { live.calmSince = null; live.members = null; live.same = 0; return; }
+      const key = (p: { pid: number; startedAt: string }) => `${p.pid}@${p.startedAt}`;
+      if (!live.prompted) {
+        // The first prompt: the shell in front and asleep, its output quiet, and what else is in its group the same at two looks in a row.
+        // Those are its settings' own (bash keeps `foo &`, `(foo &)`, `nohup foo & disown`, `exec 2> >(tee …)` of .bashrc in the shell's
+        // group; zsh a `x=$(foo &)` whose foo stays): never the owner's work, or "done" would never come.
+        const members = state.others.map(key).sort().join(" ");
+        if (Date.now() - live.lastOutputAt < 300) { live.members = null; live.same = 0; return; }
+        live.same = live.members === members ? live.same + 1 : 1; live.members = members;
+        if (live.same >= 2) { live.prompted = true; live.settings = new Set(state.others.map(key)); }
+        return;
+      }
+      // What else is in its group is the owner's work (`x=$(sleep 3)`) unless its settings left it there, or it was there before this line
+      // (start times are whole seconds: a second's margin).
+      const work = state.others.filter(p => !live.settings.has(key(p)) && Date.parse(p.startedAt) >= live.lineAt - 1000);
+      if (work.length) { live.calmSince = null; return; }
       live.calmSince ??= Date.now();
       if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
     })().finally(() => { live.checking = false; });

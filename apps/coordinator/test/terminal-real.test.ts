@@ -342,3 +342,20 @@ test("bash whose settings leave a program in the shell's own group: done still c
     assert.deepEqual(told, [true, false]);
   } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
 });
+
+test("bash whose settings leave programs in its group, a line typed before the first prompt: done still comes once it has finished", { skip }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "term-bash-ahead-"));
+  await writeFile(join(home, ".bashrc"), "sleep 620 &\n(sleep 621 &)\nnohup sleep 622 >/dev/null 2>&1 & disown\nexec 2> >(tee /dev/null >&2)\n");
+  await writeFile(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); }, { ...process.env, HOME: home, SHELL: "/bin/bash" });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", home, { operationId: "40000000-0000-4000-8000-000000000802", cols: 100, rows: 30 });
+    const got = collect();
+    const link = m.attach(projectId, t.id, got.a);
+    link.input(Buffer.from("sleep 2; echo ahead-$((40+2))\r"));            // before the settings have run
+    assert.ok(await until(() => got.got.out.includes("ahead-42"), 10000), got.got.out.slice(-200));
+    assert.ok(await until(() => told.length === 2, 10000), `done never came: ${JSON.stringify(told)}`);
+    assert.deepEqual(told, [true, false]);
+  } finally { await m.stopAll(); await rm(home, { recursive: true, force: true }); }
+});
