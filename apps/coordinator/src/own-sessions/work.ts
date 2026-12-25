@@ -61,9 +61,9 @@ export const pullRequestTaskId = (projectId: string, url: string) => fixedId("ow
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 /** An answer to what was asked for is not waited for any longer than this. */
 const ANSWER_MS = 30 * MINUTE;
-/** A refused step is tried again after 5 min, 10, 20 … at most 6 h; what lost against another writer, at the next look. */
 /** Refused this often on end, over a quarter of an hour, it is somebody's to hear of. */
 const REFUSED = 3;
+/** A refused step is tried again after 5 min, 10, 20 … at most 6 h; what lost against another writer, at the next look. */
 const PASSING = new Set(["VERSION_CONFLICT", "TASK_BUSY"]);
 const wait = (count: number) => Math.min(5 * MINUTE * 2 ** (count - 1), 360 * MINUTE);
 /** Sent back this often, it needs another approach and not another try. */
