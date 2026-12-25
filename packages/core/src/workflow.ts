@@ -8,6 +8,7 @@ import type {
   Goal,
   MergeFactReader,
   Principal,
+  RuntimeRunRecord,
   TaskCompletionView,
   Stage,
   StageReview,
@@ -100,6 +101,16 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
   if (!run || run.projectId !== delivery.projectId || run.taskId !== delivery.taskId ||
       run.state !== "completed" || !delivery.sourceRunVersion || run.version !== delivery.sourceRunVersion)
     throw new DomainError("DELIVERY_RUN_CHANGED", "这份交付背后的 Run 已经变了，撑不起“技术检查通过”。要重新交付。");
+}
+/**
+ * The fixed recipient of a completed, not stopped, ordinary Run records its Delivery in person, because no signed submission
+ * of that Run exists (none was saved while it ran). The recipient is the one ordinary.submit would have accepted.
+ */
+async function recipientRecordsUnsubmittedRun(tx: Transaction, run: RuntimeRunRecord, actorId: string,
+  personalSubmitter: string | undefined): Promise<boolean> {
+  if (run.state !== "completed" || run.stopRequestedAt || (personalSubmitter !== undefined && personalSubmitter !== actorId)) return false;
+  const facts = await tx.getRunDeliveryFacts?.(run.id);
+  return !!facts && !facts.managed && facts.submissionState === null && facts.fixedRecipient === actorId;
 }
 /** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
 function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
@@ -513,6 +524,7 @@ export async function applyWorkflow({
       const proposal = await tx.getTaskProposal(task.id);
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
+      let recordedByRecipient = false;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
         if (run.projectId !== c.projectId || run.taskId !== task.id)
@@ -529,13 +541,22 @@ export async function applyWorkflow({
           actorId, c.operationId, c.expectedVersion, {artifactRef:c.artifactRef,artifactRevision:c.artifactRevision,
             contentHash:c.contentHash,technicalResult:c.technicalResult,
             technicalEvidence:c.technicalEvidence,reason:c.reason}) ?? null;
+        // A completed Run whose recipient never saved a signed submission (ordinary.submit closes when the Run ends): only that
+        // fixed recipient, in person, may record it. Anyone else, and any Run with a submission of its own, still needs the seal.
+        if (proposal?.acceptanceMode && !submittedByActorId &&
+            await recipientRecordsUnsubmittedRun(tx, run, actorId, personalSubmitter)) {
+          submittedByActorId = actorId;
+          recordedByRecipient = true;
+        }
         if (proposal?.acceptanceMode && !submittedByActorId)
-          throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter");
+          throw new DomainError("DELIVERY_ORIGIN_UNVERIFIED", "new acceptance requires the signed Run submitter, " +
+            "or, for a completed Run with no signed submission at all, its fixed recipient in person");
         sourceRunVersion = run.version;
       }
       // Keep signed bytes for exact sealing, including older file references.
       // Internal project routes remain verifiable even if signed before this validator.
-      const signedIntent = !!c.runId && !!submittedByActorId;
+      // The recipient's own record has no signed bytes: its artifact is checked like any unsigned Delivery.
+      const signedIntent = !!c.runId && !!submittedByActorId && !recordedByRecipient;
       const internalRef = /^document:/i.test(c.artifactRef) || /#\/p\//i.test(c.artifactRef);
       let artifact: ReturnType<typeof parseArtifactReference> | null = null;
       if (!signedIntent || internalRef) {

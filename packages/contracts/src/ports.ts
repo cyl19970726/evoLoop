@@ -94,6 +94,12 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   getSignedRunSubmitter?(runId: string, taskId: string, taskRevisionId: string,
     actorId: string, deliveryOperationId: string, expectedTaskVersion: number,
     intent: DeliveryIntent): Promise<string | null>;
+  /**
+   * What decides who may record the Delivery of a terminal Run: its fixed recipient (owned assignment or queue channel; null
+   * when none was fixed), the state of its signed ordinary submission or managed worker submission (null: none was saved),
+   * and whether a managed Loop dispatched it.
+   */
+  getRunDeliveryFacts?(runId: string): Promise<RunDeliveryFacts>;
   /** Fixed consumer and latest Run of an active Queue claim for this Task. */
   getClaimedQueueAcceptanceForTask?(taskId: string): Promise<{ consumerId: string; runId: string } | null>;
   /** Current Task dependencies that still lack closure or accepted Queue release on the prerequisite revision. */
@@ -263,6 +269,11 @@ export interface UnitOfWork {
 export interface Clock { now(): string }
 export interface IdFactory { next(): string }
 export interface ContentHasher { hash(value: string): string }
+export interface RunDeliveryFacts {
+  fixedRecipient: string | null;
+  submissionState: string | null;
+  managed: boolean;
+}
 export class DomainError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) {
     super(message); this.name = "DomainError";

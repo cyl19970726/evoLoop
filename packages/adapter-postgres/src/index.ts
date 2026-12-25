@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
+import { PgOrdinaryRunSubmissionStore } from "./ordinary-run-submission.js";
 import { PgSessionRecovery } from "./session-recovery.js";
 import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
 import { PgSeats } from "./seats.js";
@@ -54,7 +55,7 @@ import type {
 } from "@evoloop/contracts";
 import type { ConsumerObservation, Delivery, Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageReview, TaskJudgement, TaskProposal, StageRevision, TaskClosure } from "@evoloop/contracts";
 import type { DeliveryIntent } from "@evoloop/contracts/orchestration";
-import { DomainError, PersistenceRejectedError, type CognitiveClosureFact, type WaitingHandoffFact, type ChildHandoffFact, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import { DomainError, PersistenceRejectedError, type CognitiveClosureFact, type RunDeliveryFacts, type WaitingHandoffFact, type ChildHandoffFact, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { PreTurnReviewDecision } from "@evoloop/contracts/ports";
 
 const { Pool } = pg;
@@ -426,6 +427,18 @@ export class PgReader implements Reader {
         AND expected_task_version=$8 AND s.terminal_run_version=r.version
         AND s.state IN ('sealing','unknown','sealed') LIMIT 1`,args);
     return ordinary.rows[0]?.actor_id??null;
+  }
+  async getRunDeliveryFacts(runId:string):Promise<RunDeliveryFacts> {
+    const store=new PgOrdinaryRunSubmissionStore(this.client,this.projectId);
+    let fixedRecipient:string|null=null;
+    // An unreadable queue handoff has no recipient fact; the caller then names nobody instead of failing differently.
+    try { fixedRecipient=await store.getFixedRecipient(runId); }
+    catch(error){ if(!(error instanceof DomainError))throw error; }
+    const ordinary=await store.get(runId);
+    const worker=ordinary?null:await this.client.query(`SELECT state FROM orchestration_submission
+      WHERE project_id=$1 AND data->>'runId'=$2::text LIMIT 1`,[this.projectId,runId]);
+    return {fixedRecipient,submissionState:ordinary?.state??worker?.rows[0]?.state??null,
+      managed:await store.hasManagedDispatch(runId)};
   }
   async listTaskJudgements(taskId:string):Promise<TaskJudgement[]> {const r=await this.client.query("SELECT j.* FROM task_judgement j JOIN task_revision r ON r.project_id=j.project_id AND r.task_id=j.task_id AND r.revision_id=j.task_revision_id WHERE j.project_id=$1 AND j.task_id=$2 ORDER BY r.version,j.created_at,j.judgement_id LIMIT $3",[this.projectId,taskId,maxDetailRows+1]);return bounded(r.rows.map(rowJudgement),"task judgements");}
   async getDelivery(id:string):Promise<Delivery|null> {const r=await this.client.query("SELECT * FROM delivery WHERE project_id=$1 AND delivery_id=$2",[this.projectId,id]);return r.rows[0]?rowDelivery(r.rows[0]):null;}
