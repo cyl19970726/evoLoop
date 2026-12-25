@@ -60,6 +60,8 @@ export interface OwnSessionReader {
   /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
   openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
+  /** The Task that handed this pull request in last, whoever registered it. */
+  deliveredBy(value: OwnSessionPullRequest): Promise<string | null>;
   roleFor(runtime: RuntimeProvider): Promise<string | null>;
   roleIds(): Promise<string[]>;
   /** What the Session is doing, by the same rule the event stream uses; `starting` while it has not been reserved. */
@@ -79,6 +81,8 @@ export interface OwnSessionStore extends OwnSessionReader {
   insert(value: OwnSessionRecord): Promise<void>;
   /** Writes `value` over the row at `value.version - 1`; false when someone else wrote it first. */
   update(value: OwnSessionRecord): Promise<boolean>;
+  /** Tells the clients to read it again: something they are shown beside the row changed, and the row itself did not. */
+  announce(id: string): Promise<void>;
   addOperation(value: OwnSessionOperation): Promise<void>;
   addRole(runtime: RuntimeProvider, roleId: string, createdAt: string): Promise<void>;
 }

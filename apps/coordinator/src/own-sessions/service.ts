@@ -16,6 +16,7 @@ import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
+import type { PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { problemNow, pullRequestProblem } from "./pull-request-words.js";
@@ -67,6 +68,10 @@ export interface OwnSessionServiceDeps {
   hooks?: OwnSessionHooks;
   /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
   pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
+  /** Has a pull request tried by somebody else, for a project that names who (./work.ts); not there, pull requests are only shown. */
+  work?: Pick<PullRequestWork, "look" | "view">;
+  /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
+  pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
   /** The clock the pull requests are followed by; `Date.now` unless a test gives one. */
   pullRequestClock?(): number;
 }
@@ -218,14 +223,20 @@ export class OwnSessionService {
     const problem = changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem;
     const starting = record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
+    const work = record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
-      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest,
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
+  }
+  /** The project's entry when it names who tries its pull requests. */
+  private async tried(projectId: string): Promise<OwnSessionsProject | null> {
+    const project = this.deps.work ? (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === projectId) : undefined;
+    return project?.acceptorActorId ? project : null;
   }
   async list(principal: Principal, projectId: string, state?: OwnSessionState): Promise<OwnSession[]> {
     await this.allowed(principal, projectId);
@@ -775,10 +786,16 @@ export class OwnSessionService {
     this.prAsking.add(key);
     this.prAsked.set(key, { at: now, failed: false });
     try {
-      let state: OwnSessionPullRequest["state"];
+      let state: OwnSessionPullRequest["state"], details: repo.PullRequestDetails | null = null;
+      const project = await this.tried(record.projectId);
       const ask = this.deps.pullRequestState
         ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestState(path, pullRequest.url, undefined, signal));
-      try { ({ state } = await ask(record.repository!.path, recorded, this.halt.signal)); }
+      const askAll = this.deps.pullRequestDetails
+        ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestDetails(path, pullRequest.url, undefined, signal));
+      try {
+        if (project) ({ state } = details = await askAll(record.repository!.path, recorded, this.halt.signal));
+        else ({ state } = await ask(record.repository!.path, recorded, this.halt.signal));
+      }
       catch (error) {
         // Not known is not closed: the state stays as it was and the owner is shown no problem. Said once until it can be told again.
         this.prAsked.set(key, { at: now, failed: true });
@@ -788,6 +805,14 @@ export class OwnSessionService {
         return;
       }
       this.prUnknown.delete(key);
+      if (this.stopped) return;
+      if (project && details) {
+        let done = false;
+        try { done = await this.deps.work!.look(record, project, details); }
+        catch (error) { console.warn(`Own session pull request #${recorded.number} could not be taken further: ${said(error)}`); }
+        // Merged or closed is written once what follows from it is done: a closed one is hardly looked at afterwards, a merged one never.
+        if (!done && state !== "open") return;
+      }
       if (this.stopped || state === recorded.state) return;
       // Written when no other work on the Session is going on, over what is there now.
       for (let busy = this.running.get(key); busy; busy = this.running.get(key)) await busy;

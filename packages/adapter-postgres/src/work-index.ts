@@ -441,6 +441,11 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
 }
+/** Somebody wrote on the Task that a Session has it: it is not given to anybody else meanwhile. */
+function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
+  const waiting = row.follow_up_task_revision_id === row.current_revision_id ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
+  return phase === "ready" && waiting?.kind === "session" ? "一个会话在做，等它交付；不用再派人" : null;
+}
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {
     case "unknown": return "先按原 Run 与 operation 对账；结果不明时不要重复派发";
@@ -1056,7 +1061,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, noticeAction(phase, notice, taskAction(phase)), observedAt)))))))),
+      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, noticeAction(phase, notice, sessionHasIt(row, phase) ?? taskAction(phase)), observedAt)))))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
