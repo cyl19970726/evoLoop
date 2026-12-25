@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "桌面客户端与服务怎么连（目标，尚未实现）",
+    "title": "桌面客户端与服务怎么连",
     "locale": "zh-CN",
     "output": "docs/assets/arch-desktop-client.html",
     "quality_profile": "showcase",
@@ -11,10 +11,10 @@
   "components": [
     { "id": "ui", "type": "frontend", "label": "界面", "sublabel": "聊天 · 任务 · 今天", "pos": [40, 80], "size": [210, 68] },
     { "id": "store", "type": "database", "label": "本机一份", "sublabel": "读过的内容和事件序号", "pos": [40, 250], "size": [210, 68] },
-    { "id": "side", "type": "frontend", "label": "右边的现场", "sublabel": "浏览器 · 改动 · 终端 · 文件", "pos": [40, 420], "size": [210, 68] },
+    { "id": "side", "type": "frontend", "label": "右边的现场", "sublabel": "预览 · 改动 · 终端 · 文件 · PR", "pos": [40, 420], "size": [210, 68] },
     { "id": "api", "type": "backend", "label": "命令与读接口", "sublabel": "现有，接着用", "pos": [520, 80], "size": [210, 68] },
-    { "id": "push", "type": "backend", "label": "推送口", "sublabel": "新做：整个项目一条事件流", "pos": [520, 250], "size": [210, 68] },
-    { "id": "scene", "type": "backend", "label": "会话现场", "sublabel": "新做：按会话授权", "pos": [520, 420], "size": [210, 68] },
+    { "id": "push", "type": "backend", "label": "推送口", "sublabel": "整个项目一条事件流", "pos": [520, 250], "size": [210, 68] },
+    { "id": "scene", "type": "backend", "label": "会话现场", "sublabel": "按会话授权", "pos": [520, 420], "size": [210, 68] },
     { "id": "pg", "type": "database", "label": "PostgreSQL", "sublabel": "唯一的事实来源", "pos": [860, 130], "size": [190, 68] },
     { "id": "host", "type": "external", "label": "工作树与本机端口", "sublabel": "在服务所在的机器上", "pos": [860, 420], "size": [190, 68] }
   ],
