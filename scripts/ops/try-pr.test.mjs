@@ -1,7 +1,7 @@
 // The command is run for real against a small repository of the test's own: real git, npm and processes; `gh`, the build and the stand are made up.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,8 @@ const [, , action, root] = process.argv, control = readFileSync("control", "utf8
 const run = code => { const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "pipe", "ignore"], cwd: root }); appendFileSync(control + "/pids", child.pid + "\\n"); appendFileSync(root + "/own", child.pid + "\\n"); child.unref(); return child; };
 if (action === "up") {
   mkdirSync(root + "/database", { recursive: true }); writeFileSync(root + "/.evoloop-stand", "");
-  writeFileSync(root + "/tokens.json", JSON.stringify([{ token: "secret-token-of-the-owner" }]), { mode: 0o600 }); console.log("said by mistake: secret-token-of-the-owner");
+  writeFileSync(root + "/tokens.json", JSON.stringify([{ token: "secret-token-of-the-owner", identityKind: "human", projectIds: ["one", "two"] }, { token: "secret-token-of-an-agent", identityKind: "agent", projectIds: ["one"] },
+    { token: "secret-token-elsewhere", identityKind: "human", projectIds: ["two"] }, { token: "secret-token-of-another", identityKind: "human", projectIds: ["one"] }]), { mode: 0o600 }); console.log("said by mistake: secret-token-of-the-owner");
   run("setInterval(() => {}, 1000)");
   if (mode === "database") { console.error("no database"); process.exit(1); }
   const child = run("const s = require('http').createServer((q, r) => { r.statusCode = " + (mode === "silent" ? 500 : 200) + "; r.end('ok'); }).listen(0, '127.0.0.1', () => console.log(s.address().port))");
@@ -106,7 +107,9 @@ test("opened, used and put back: the commit that was asked for, no token anywher
   try { await f.up(); } finally { delete process.env.GH_TOKEN; }
   const record = f.record(); assert.equal(record.state, "open"); assert.ok((await fetch(`${record.origin}/health`)).ok); assert.ok(existsSync(join(record.worktree, "changed"))); assert.match(readFileSync(join(f.config.lock, "谁"), "utf8"), /看 PR 1/);
   const env = JSON.parse(readFileSync(f.at("control/env.json"), "utf8")); assert.equal(env.GH_TOKEN, undefined, "the pull request's code gets no login"); assert.ok(env.HOME.startsWith(record.dir));
-  const said = f.status(); assert.match(said, new RegExp(`提交 ${f.head}`)); assert.ok(said.includes(record.origin) && said.includes(join(record.stand, "tokens.json")));
+  const said = f.status(); assert.match(said, new RegExp(`提交 ${f.head}`)); assert.ok(said.includes(record.origin));
+  for (const [who, name, token] of [["项目所有者", "owner.token", "secret-token-of-the-owner"], ["另一个人", "other.token", "secret-token-of-another"]]) {
+    const file = join(record.dir, name); assert.ok(said.includes(`用${who}登录：--token-file ${file}`)); assert.equal(readFileSync(file, "utf8"), token); assert.equal(statSync(file).mode & 0o777, 0o600); }
   await assert.rejects(f.up(), error => error.later && /已经开着 PR 1/.test(error.message));
   await f.down(); await nothingLeft(f); await f.down(); assert.match(f.said.at(-1), /没有开着的/);
   const kept = readFileSync(f.at("w/try-pr-last.log"), "utf8"); assert.match(kept, /said by mistake/); assert.doesNotMatch([kept, said, JSON.stringify(record), readFileSync(f.at("w/try-pr-last.json"), "utf8"), ...f.said].join("\n"), /secret-token/);
@@ -142,6 +145,18 @@ const [config, head] = process.argv.slice(2); await up({ config: JSON.parse(conf
     f.mode("build", ""); if (next === "up") { await f.up(); assert.match(f.said[0], /上一趟（PR 1）没收完/); assert.equal(f.record().state, "open"); }
     await f.down(); await nothingLeft(f);
   }
+});
+
+test("the place is given back only when it is this one's: by its name, or taken by it and not named yet", async () => {
+  const theirs = fixture(); await theirs.up(); const who = join(theirs.config.lock, "谁"); writeFileSync(who, "别人 在打包\n");
+  await theirs.down(); assert.equal(readFileSync(who, "utf8"), "别人 在打包\n"); assert.match(theirs.said.join("\n"), /重活位不是这一趟占的，没动：别人 在打包/); rmSync(theirs.config.lock, { recursive: true }); await nothingLeft(theirs);
+  const unnamed = fixture(); await unnamed.up(); rmSync(join(unnamed.config.lock, "谁")); await unnamed.down(); await nothingLeft(unnamed);
+  const before = fixture(); await before.up(); rmSync(join(before.config.lock, "谁")); const { place, ...record } = before.record(); assert.equal(place, "taken"); writeFileSync(before.at("w/try-pr.json"), JSON.stringify(record));
+  await before.down(); assert.ok(existsSync(before.config.lock), "cut short before it took the place: an unnamed one is somebody else's"); rmSync(before.config.lock, { recursive: true }); await nothingLeft(before);
+});
+
+test("a worktree git still holds locked, as one whose making was cut short, goes all the same", async () => {
+  const f = fixture(); await f.up(); f.git(f.at("repo"), "worktree", "lock", f.record().worktree); await f.down(); await nothingLeft(f);
 });
 
 test("down ends only what is written down with the moment it started", async () => {
