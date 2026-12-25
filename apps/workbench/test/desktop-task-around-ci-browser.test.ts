@@ -27,7 +27,7 @@ test("the Task page spread over the window: what comes before and after", { skip
   const two = (page: any) => page.getByRole("region", { name: "说明和验收" });
   const open_ = async (page: any) => { await two(page).getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); };
 
-  const asks = (id: string, in_: string, of: string | null | undefined) => ({ id, sessionId: in_, ...of === undefined ? {} : { taskId: of },
+  const asks = (id: string, in_: string, of: string | null | undefined) => ({ id, sessionId: in_, ...of === undefined ? {} : { taskId: of }, title: "会话在等你回答", detail: "导出放在哪", proposedBy: uuid(101), at: at(1),
     version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
     questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] });
   const forMe = (...questions: unknown[]) => read({ items: [], observedAt: at(59), sessionQuestions: questions, recentlyAnswered: [], recentlyExpired: [] });
