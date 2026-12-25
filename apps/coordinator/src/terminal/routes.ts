@@ -25,6 +25,8 @@ export const BACKLOG_LIMIT = 4 * 1024 * 1024;
 export const MAX_TUNNELS = 64;
 const BASE = "/api/projects/:projectId/sessions/:sessionId/terminals";
 const statusOf: Record<TerminalRefused["code"], number> = { TERMINAL_UNAVAILABLE: 503, TERMINAL_LIMIT: 409, NOT_FOUND: 404, OPERATION_CONFLICT: 409, SESSION_UNAVAILABLE: 409 };
+/** For the log: what kind of failure, not its words. An identity file that does not parse is quoted in them, tokens and all. */
+const kindOf = (error: unknown) => (error as { code?: string }).code ?? (error as Error).name;
 
 export interface TerminalRouteDeps {
   gate: GateDeps; manager: TerminalManager; ports: PortDeps; log(event: Record<string, unknown>): void;
@@ -175,19 +177,30 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
         stream.on("error", () => {});
         // Back pressure both ways: a slow side holds the other back instead of filling memory.
         pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
+        let failed = 0, looking = false;
         const recheck = setInterval(() => {
+          // The one before is not back yet: two under way at once would be counted as two in a row.
+          if (looking) return;
+          looking = true;
           void (async () => {
             // Still allowed, and as the same: a seat's Session another took over as main, or that moved to another seat, is let go.
             const still = await stillSigned(deps.gate, request.headers.authorization, allowed.principal.actorId)
               && sameAccess(allowed, await checkUpgradeAccess(deps, projectId, sessionId, allowed.principal.actorId));
+            failed = 0;
             if (!still) { ws.close(4403, "不能再用这个预览了"); target.destroy(); }
-          })().catch(() => {});
+          })().catch(error => {
+            // One look that could not be made is made up for by the next; after two in a row nobody knows whether it is still allowed.
+            failed += 1;
+            if (failed !== 2 || ws.readyState !== ws.OPEN) return;
+            deps.log({ event: "tunnel.recheck.failed", projectId, sessionId, port, actorId: allowed.principal.actorId, error: kindOf(error) });
+            ws.close(1011, "两次没查成还能不能用，先断开"); target.destroy();
+          }).finally(() => { looking = false; });
         }, deps.recheckMs ?? SWEEP_MS);
         recheck.unref();
         const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "tunnel.silent", projectId, sessionId, port, actorId: allowed.principal.actorId }));
         ws.once("close", () => { clearInterval(recheck); stopBeat(); target.destroy(); });
       });
-    })().catch(error => { deps.log({ event: "terminal.upgrade.error", message: (error as Error).message }); refuseUpgrade(socket, 503, "出错了，没连上"); });
+    })().catch(error => { deps.log({ event: "terminal.upgrade.error", error: kindOf(error) }); refuseUpgrade(socket, 503, "出错了，没连上"); });
   };
   server.on("upgrade", onUpgrade);
   return () => { server.off("upgrade", onUpgrade); wss.close(); };
