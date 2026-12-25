@@ -30,7 +30,7 @@
 
 终端、文件、预览谁能动见[会话现场](../../architecture/desktop-client.md#5-会话现场)。
 
-现在做到的有智能体页和今天页（`apps/desktop/src/renderer/pages/`，今天页见下表末两行），开发会话和自己开的会话还没有。
+现在做到的有智能体页、今天页和自己开的会话（`apps/desktop/src/renderer/pages/`，今天页见下表末两行）；智能体为一件活开的会话还没有。
 
 | 做到的 | 写法 |
 | --- | --- |
