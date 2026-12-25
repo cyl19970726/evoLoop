@@ -15,6 +15,9 @@ export interface SceneProps {
   /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. */
   address?: { port: number; path: string } | null;
   went?(): void;
+  /** A changed file pressed in the chat, to be shown in the changes; null path: only the changes are turned to. `sought` once it has been. */
+  file?: { path: string | null } | null;
+  sought?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;

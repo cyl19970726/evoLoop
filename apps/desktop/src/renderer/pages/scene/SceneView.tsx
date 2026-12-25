@@ -19,7 +19,8 @@ function Side(props: SceneProps) {
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
   const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
-  const [focus, setFocus] = useState<string | null>(null);
+  // A file to be brought to the top of the changes; a new one each time it is asked for, so asking again goes there again.
+  const [focus, setFocus] = useState<{ path: string } | null>(null);
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
@@ -34,6 +35,13 @@ function Side(props: SceneProps) {
     preview?.go(address);
     props.went?.();
   }, [props.address]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const asked = props.file;
+    if (!asked) return;
+    to("changes");
+    if (asked.path !== null) setFocus({ path: asked.path });
+    props.sought?.();
+  }, [props.file]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
@@ -77,10 +85,10 @@ function Side(props: SceneProps) {
       <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
         {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
-          {tab === "changes" && <Changes props={props} range={range} choose={setPicked} read={listed} focus={focus} />}
+          {tab === "changes" && <Changes props={props} range={range} bare={bare} choose={setPicked} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
-            showChanges={path => { setFocus(path); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
+            showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
         </>}
       </div>

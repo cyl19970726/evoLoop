@@ -7,6 +7,7 @@ import { LineIcon } from "../shell/icons";
 import { PageHead } from "../shell/PageHead";
 import { Chat, Empty } from "./agent/Chat";
 import { Header } from "./agent/Header";
+import { OpenFile } from "./agent/context";
 import { OpenLocal } from "./agent/Markdown";
 import { Scene } from "./scene/Scene";
 import { useLeft } from "./session/left";
@@ -25,6 +26,8 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const { boxed, away, small, leave } = useSmallBox(member.sessionId ?? "", right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
+  const [file, setFile] = useState<{ path: string | null } | null>(null);
+  const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
   const offline = link.state === "offline" || link.state === "stopped";
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : null;
   const say = async (words: string) => {
@@ -43,17 +46,17 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   return (
     <div className="appear flex min-h-0 flex-1">
       <div className={`flex min-h-0 min-w-0 flex-col ${!open ? "flex-1" : right.wide ? "w-[320px] flex-none" : "w-2/5 min-w-[320px] flex-none"}`}>
-        {member.chat ? <OpenLocal.Provider value={session ? show : null}>
+        {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
             taskHere={taskHere} above={above} {...session && read ? { composer: { attach: { pointed: right.pointed, point, small, leave } } } : {}} />
-        </OpenLocal.Provider>
+        </OpenFile.Provider></OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
       </div>
       {open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}
         <Scene key={session} sessionId={session} own={null} tab={right.tab ?? "changes"} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
           close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} say={say} sayBlocked={blocked} covered={false}
-          address={address} went={() => setAddress(null)} />
+          address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>
   );

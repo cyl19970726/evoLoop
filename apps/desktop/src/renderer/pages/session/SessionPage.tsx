@@ -10,6 +10,7 @@ import { PageHead } from "../../shell/PageHead";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
+import { OpenFile } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
 import { prButton } from "../scene/asked";
@@ -42,6 +43,8 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const { boxed, away, small, leave } = useSmallBox(session.sessionId, right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
+  const [file, setFile] = useState<{ path: string | null } | null>(null);
+  const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
   const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity }), [session.id, session.sessionId, session.activity]);
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
@@ -102,18 +105,18 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
             <p role="status" className={session.state === "failed" ? "text-warning" : "text-text-secondary"}>{session.state === "failed" ? `没建成${session.problem ? `：${session.problem}` : ""}` : "正在准备"}</p>
             {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
           </div>
-        </> : <OpenLocal.Provider value={show}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
+        </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={openFile}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             <p role="status" className="text-text-secondary">{over === "kept" ? "先留着了，接着做以后能继续说。" : over === "ending" ? "正在结束。" : "已经结束。要接着做，开一个新会话。"}</p>
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenLocal.Provider>}
+          composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
           close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} say={say} sayBlocked={blocked} covered={false}
-          address={address} went={() => setAddress(null)} />
+          address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>
   );
