@@ -352,8 +352,9 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
-          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, new Date(now)) ? "chat" : null)}
-        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} onOpenTask={id => onOpenTask(id, true)} />}
+          // A resident agent asks for many things in one conversation: only what is asked in the Task's own Session is known to be this Task's.
+          asks.state === "asked" ? "card" : worker && !members.some(member => member.sessionIds.includes(sessionId!)) && askedInChat(waitingForMe, worker.sessionIds, new Date(now)) ? "chat" : null)}
+        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }

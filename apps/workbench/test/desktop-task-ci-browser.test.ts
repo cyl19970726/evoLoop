@@ -1407,7 +1407,8 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await toTask(page);
     // Though the map has the Task waiting for another.
     await page.getByRole("tab", { name: "记录" }).click();
-    await open_(page).catch(async () => { await page.getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); });
+    await page.getByRole("button", { name: "铺满" }).click();
+    await whole(page).waitFor({ timeout: 5_000 });
     await beside(page, "轮到谁").getByRole("button", { name: /你.*回答问题/ }).click();
     await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
   });

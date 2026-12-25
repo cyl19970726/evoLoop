@@ -85,7 +85,7 @@ export function leadFirst(content: string): boolean {
 
 /** What a Task waits for and what waits for it, as the goal map has them. `unread`: how many it waits for are not in the map; `more`: the map
  *  did not read all, so there may be others waiting for it. */
-export interface Neighbours { here: GoalMapTask; before: GoalMapTask[]; unread: number; after: GoalMapTask[]; more: boolean }
+export interface Neighbours { before: GoalMapTask[]; unread: number; after: GoalMapTask[]; more: boolean }
 
 /** Null: there is nothing on either side to show, or the service does not say (one from before), which is not that there are none. */
 export function neighboursOf(map: GoalMap | null | undefined, taskId: string): Neighbours | null {
@@ -94,5 +94,5 @@ export function neighboursOf(map: GoalMap | null | undefined, taskId: string): N
   const byId = new Map(map.tasks.map(task => [task.id, task]));
   const before = here.dependsOn.flatMap(id => byId.get(id) ?? []), unread = here.dependsOn.length - before.length;
   const after = map.tasks.filter(task => task.dependsOn?.includes(taskId));
-  return before.length || unread || after.length ? { here, before, unread, after, more: map.truncated } : null;
+  return before.length || unread || after.length || map.truncated ? { before, unread, after, more: map.truncated } : null;
 }

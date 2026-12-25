@@ -2,7 +2,7 @@
  * A Task spread over the window (canvas boards 31, 32): what it is and how it is to be judged, read from the top; beside it where it stands,
  * whose turn it is and what came of it. What is done about it stays in the two columns, which this goes back to.
  */
-import { useCallback, useState, type ReactNode, type UIEvent } from "react";
+import { useCallback, useRef, useState, type ReactNode, type UIEvent } from "react";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
@@ -21,20 +21,42 @@ type Pull = { number: number; url: string | null };
 
 /** Where the spread page was read to, Task by Task: gone to another and back, it is there again. In this window only. */
 const readTo = new Map<string, number>();
+/** What stands above the place may come late (pictures), so it is put back there as the page grows, until the reader does something. */
 function useKeptScroll(key: string) {
+  const held = useRef(false);
   return {
-    ref: useCallback((element: HTMLElement | null) => { if (element) element.scrollTop = readTo.get(key) ?? 0; }, [key]),
-    onScroll: (event: UIEvent<HTMLElement>) => { if (event.target === event.currentTarget) readTo.set(key, event.currentTarget.scrollTop); },
+    ref: useCallback((element: HTMLElement | null) => {
+      const to = readTo.get(key) ?? 0;
+      held.current = !!element && to > 0;
+      if (!element) return undefined;
+      element.scrollTop = to;
+      if (!to) return undefined;
+      const grown = new ResizeObserver(() => { if (held.current) element.scrollTop = to; });
+      for (const child of element.children) grown.observe(child);
+      // The browser's own keeping of what is in sight would move the place as things come in above it.
+      element.style.overflowAnchor = "none";
+      const theirs = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+      const release = () => {
+        held.current = false;
+        element.style.overflowAnchor = "";
+        grown.disconnect();
+        for (const name of theirs) window.removeEventListener(name, release, true);
+      };
+      for (const name of theirs) window.addEventListener(name, release, true);
+      return release;
+    }, [key]),
+    onScroll: (event: UIEvent<HTMLElement>) => { if (!held.current && event.target === event.currentTarget) readTo.set(key, event.currentTarget.scrollTop); },
   };
 }
 
-export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, around, onTwo, onOpenTask }: {
+export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, around, mapAge, onTwo, onOpenTask }: {
   detail: TaskDetail; standing: GoalMapTask | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
   turn: Turn | null; people: ReadonlyArray<readonly [string, string]>; handed: Delivery | null;
   /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
   pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
   complaint: ReactNode;
   /** What comes before and after it; null: nothing to show. */ around: Neighbours | null;
+  /** As of when the goal map they are from is, where it could not be read again. */ mapAge: ReactNode;
   /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records" | "chat") => void;
   onOpenTask: (taskId: string) => void;
 }) {
@@ -67,7 +89,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
             </button>
             : <span><b className="font-semibold">{turn.who}</b></span>}
         </Part>}
-        {around && <Around key={detail.task.id} around={around} title={detail.task.title} onOpenTask={onOpenTask} />}
+        {around && <Around key={detail.task.id} around={around} here={standing} title={detail.task.title} age={mapAge} onOpenTask={onOpenTask} />}
         {people.length > 0 && <Part name="谁">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
             {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{who}</dd></div>)}
@@ -98,8 +120,9 @@ function Part({ name, className = "", children }: { name: string; className?: st
 }
 
 /** What it waits for, then itself, then what waits for it. Those on one side stand side by side: nothing runs between them. */
-function Around({ around, title, onOpenTask }: { around: Neighbours; title: string; onOpenTask: (taskId: string) => void }) {
-  const { here, before, unread, after, more } = around;
+function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; /** What the map says of this one; null: from before what happened to it. */ here: GoalMapTask | null;
+  title: string; age: ReactNode; onOpenTask: (taskId: string) => void }) {
+  const { before, unread, after, more } = around;
   const link = <span aria-hidden="true" className="my-1 ml-[3.5px] h-3 w-px bg-line-strong" />;
   return (
     <Part name="前后任务">
@@ -108,6 +131,7 @@ function Around({ around, title, onOpenTask }: { around: Neighbours; title: stri
         <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
         {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? "可能还有没读到的" : null} onOpenTask={onOpenTask} /></>}
       </div>
+      {age}
     </Part>
   );
 }
@@ -127,12 +151,12 @@ function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string 
   );
 }
 
-const Dot = ({ task }: { task: GoalMapTask }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${mark[task.place]}`} />;
+const Dot = ({ task }: { task: GoalMapTask | null }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${task ? mark[task.place] : "border-dashed border-muted-foreground"}`} />;
 
-const Named = ({ task, title, strong = false }: { task: GoalMapTask; title: string; strong?: boolean }) => (
+const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; title: string; strong?: boolean }) => (
   <span className="flex min-w-0 flex-col">
     <span className={`truncate ${strong ? "font-semibold" : ""}`}>{title}</span>
-    <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>
+    {task && <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>}
   </span>
 );
 
