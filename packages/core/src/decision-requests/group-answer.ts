@@ -104,7 +104,8 @@ export function namedRequests(text: string, candidates: readonly Pick<GroupAnswe
   return { named: [...named], rest, unknown };
 }
 
-const EDGE = /^[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】\[\]-]+|[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】\[\]-]+$/gu;
+// Square brackets stay: they belong to WeChat's [表情] tokens, which clearAnswer takes off whole.
+const EDGE = /^[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】-]+|[\s，,。.、:：;；!！?？~～"“”'‘’()（）【】-]+$/gu;
 /** The answer part of a message: without the ids it named, the punctuation around it, and a leading 选 / 选择 / 答. */
 export function answerPart(rest: string): string {
   let part = rest.replace(/\s+/gu, " ").replace(EDGE, "");
