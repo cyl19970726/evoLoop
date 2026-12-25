@@ -110,6 +110,42 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await button.waitFor({ timeout: 5_000 });
   });
 
+  await t.test("a pull request that was not made is asked for again from the line at the top, and the changes tab says the same", async t => {
+    const failed = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, problem: "没建成 PR：推送被拒绝。" });
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const panel = page.getByRole("region", { name: "现场" }), line = page.getByRole("status").filter({ hasText: "推送被拒绝" }).locator("..");
+    await panel.getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "重看" }).count(), 0, "nothing was being ended");
+    await stood(page);
+    await line.getByRole("button", { name: "再试一次" }).click();
+    await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    assert.ok(await line.getByRole("button", { name: "已经让它去做" }).isDisabled());
+    assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    // Not made again, as the Session stands now: it can be asked once more.
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "没建成 PR：又被拒绝了。", version: 2 }]));
+    await page.getByRole("status").filter({ hasText: "又被拒绝了" }).locator("..").getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where the Session is not open, a pull request that was not made is only said", async t => {
+    const failed = session(5, "核对口径", { problem: "没建成 PR：推送被拒绝。" });
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: false, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const again = page.getByRole("button", { name: /再试一次|重看/ });
+    await again.waitFor({ timeout: 5_000 });
+    for (const state of ["kept", "ending", "ended"]) {
+      await push(page, "resource:ownSessions", read([{ ...failed, state }]));
+      await again.waitFor({ state: "detached", timeout: 5_000 });
+      await page.getByRole("status").filter({ hasText: "推送被拒绝" }).waitFor({ timeout: 5_000 });
+      await push(page, "resource:ownSessions", read([failed]));
+      await again.waitFor({ timeout: 5_000 });
+    }
+  });
+
   await t.test("a place pointed at is shown above the box and goes with the next words", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
     await remembered(page, { open: true, wide: false, tab: "files", pointed });
