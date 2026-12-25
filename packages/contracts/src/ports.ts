@@ -20,6 +20,7 @@ import type { SessionObservationReader } from "./session-observation.js";
 import type { NativeInputReader, NativeInputTransaction } from "./native-input.js";
 import type { NativeObservationReader, NativeObservationTransaction } from "./native-observation.js";
 import type { DeliveryIntent } from "./orchestration.js";
+import type { DeliveryPart } from "./task-parts.js";
 import type { UsageReader, UsageTransaction } from "./usage.js";
 export type { UsageReader, UsageTransaction } from "./usage.js";
 
@@ -93,7 +94,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   /** Verify a signed Run submission in authoritative storage before attributing Delivery. */
   getSignedRunSubmitter?(runId: string, taskId: string, taskRevisionId: string,
     actorId: string, deliveryOperationId: string, expectedTaskVersion: number,
-    intent: DeliveryIntent): Promise<string | null>;
+    intent: DeliveryIntent & { parts?: DeliveryPart[] }): Promise<string | null>;
   /**
    * What decides who may record the Delivery of a terminal Run: its fixed recipient (owned assignment or queue channel; null
    * when none was fixed), the state of its signed ordinary submission or managed worker submission (null: none was saved),

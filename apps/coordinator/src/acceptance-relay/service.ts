@@ -19,6 +19,8 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { lateRecordAcceptanceNote, type AcceptanceArrangeInput, type AcceptanceCapacityView, type AcceptanceReleaseInput } from "@evoloop/contracts/acceptance-relay";
 import type { WorkflowService } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
+import { deliveredPieces } from "@evoloop/core/task-parts";
+import { partTitle } from "@evoloop/contracts/task-parts";
 export interface AcceptanceRelayRecord {
   projectId: string; relayId: string; operationId: string; taskId: string; taskRevisionId: string;
   version: number; supersedesRelayId: string | null;
@@ -53,8 +55,9 @@ const required = <T>(value: T | null, label: string): T => {
   if (!value) throw new DomainError("NOT_FOUND", `${label} not found`);
   return value;
 };
-const messageContent = (item: AcceptanceRelayRecord) =>
-  `验收接力 ${item.stage} / ${item.scopeKey}\nTask ${item.taskId}@${item.taskRevisionId}\n当前 Delivery ${item.deliveryId}。范围：${item.scopeDescription}。入口：${item.entrypoint??"按当前交付读取"}。请先读当前 Task、固定 Delivery 和验收安排 ${item.relayId}，按声明范围独立使用；先用 session.message.receipt 记录本人已读，再以 ${item.recipientActorId} 留 observation，回报原 Leader。保存或排队不代表已开始、已使用或通过。`;
+/** `pieces`: what the Delivery brings when it is more than one thing; empty otherwise, and the message is then word for word what it was. */
+const messageContent = (item: AcceptanceRelayRecord, pieces = "") =>
+  `验收接力 ${item.stage} / ${item.scopeKey}\nTask ${item.taskId}@${item.taskRevisionId}\n当前 Delivery ${item.deliveryId}。范围：${item.scopeDescription}。入口：${item.entrypoint??"按当前交付读取"}${pieces}。请先读当前 Task、固定 Delivery 和验收安排 ${item.relayId}，按声明范围独立使用；先用 session.message.receipt 记录本人已读，再以 ${item.recipientActorId} 留 observation，回报原 Leader。保存或排队不代表已开始、已使用或通过。`;
 
 /** A durable handoff to the existing ordinary message queue. The saved message ID is never replaced on an unknown outcome. */
 export class AcceptanceRelayService {
@@ -70,6 +73,25 @@ export class AcceptanceRelayService {
     /** The Task revision's method as a handoff states it; absent: acceptance handoffs say nothing about methods. */
     taskMethodForHandoff?(name: string | null | undefined): Promise<TaskMethodForHandoff | null>;
   }) {}
+
+  /** Every piece of one Delivery, main first, with who looks at each; null when it is a single thing. */
+  private async pieces(projectId: string, taskId: string, deliveryId: string) {
+    const r = (await this.deps.pool.query(`SELECT d.artifact_ref,d.artifact_revision,d.content_hash,d.parts,r.visual_evidence,
+        (SELECT p.parts FROM task_proposal p JOIN task_revision pr ON pr.project_id=p.project_id AND pr.task_id=p.task_id AND pr.revision_id=p.task_revision_id
+          WHERE p.project_id=d.project_id AND p.task_id=d.task_id AND pr.version<=r.version ORDER BY pr.version DESC LIMIT 1) AS wanted
+      FROM delivery d JOIN task_revision r ON r.project_id=d.project_id AND r.task_id=d.task_id AND r.revision_id=d.task_revision_id
+      WHERE d.project_id=$1 AND d.task_id=$2 AND d.delivery_id=$3`, [projectId, taskId, deliveryId])).rows[0];
+    return r ? deliveredPieces(r.wanted ? { parts: r.wanted } : null, r.visual_evidence ?? undefined, { projectId,
+      artifactRef: r.artifact_ref, artifactRevision: r.artifact_revision, contentHash: r.content_hash, ...(r.parts && { parts: r.parts }) }) : null;
+  }
+  private async piecesInWords(projectId: string, taskId: string, deliveryId: string): Promise<string> {
+    const pieces = await this.pieces(projectId, taskId, deliveryId);
+    if (!pieces) return "";
+    const names = pieces.map(piece => piece.kind ? partTitle({ kind: piece.kind, name: piece.name }) : piece.name);
+    const listed = pieces.map((piece, index) => `${names[index]} ${piece.artifactRef}（${piece.artifactRevision}）`).join("，");
+    // A message has a length; very long addresses are read where the Delivery is.
+    return `；这次交的 ${pieces.length} 样：${listed.length > 3000 ? `${names.join("，")}，地址看当前 Delivery` : listed}`;
+  }
 
   /** What the acceptor is told about the Task's method: the same fixed skill the executor was given, read through the acceptor's own Role. */
   private async methodGuidance(projectId: string, taskId: string, taskRevisionId: string, roleId: string | null): Promise<{ name: string; guidance: string } | null> {
@@ -312,6 +334,7 @@ export class AcceptanceRelayService {
       othersObserved = true; last = mine ? "notUsed" : null;
     }
     const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
+    const parts = await this.pieces(projectId, task.taskId, delivery.deliveryId);
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
     const step = task.flowSteps?.find(item => item.actorId === principal.actorId && item.state !== "passed");
     const observation = directTarget && principal.identityKind !== "human" && task.taskState === "in_progress" && readiness === "ready"
@@ -323,6 +346,7 @@ export class AcceptanceRelayService {
         resignRequired: true,
         nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
       } : {}), ...(observation ? { observation } : {}),
+      ...(parts ? { parts } : {}),
       ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) };
   }
 
@@ -687,7 +711,7 @@ export class AcceptanceRelayService {
     const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
       messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
       context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
-      content:messageContent(item)+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+
+      content:messageContent(item,await this.piecesInWords(item.projectId,item.taskId,item.deliveryId))+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+
         await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.roleId)
         .then(value=>value?`\n这一类事的方法：${value.guidance}`:"",()=>"")};
     let operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);

@@ -573,7 +573,7 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上有本地没有的改动。");
+    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
   }
   let found: Array<{ number: number; url: string; state: string }>;
   try {

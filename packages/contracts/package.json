@@ -27,6 +27,7 @@
     "./flow": "./dist/flow.js",
     "./live-use": "./dist/live-use.js",
     "./capabilities": "./dist/capabilities.js",
+    "./task-parts": "./dist/task-parts.js",
     "./capability-requests": "./dist/capability-requests.js",
     "./capability-names": "./dist/capability-names.js",
     "./manifests": "./dist/manifests.js",

@@ -41,7 +41,7 @@ function matchesDelivery(s: OrdinaryRunSubmissionRecord, d: Delivery | null): bo
     d.artifactRef === intent.artifactRef &&
     d.artifactRevision === intent.artifactRevision && d.contentHash === intent.contentHash &&
     d.technicalResult === intent.technicalResult && d.technicalEvidence === intent.technicalEvidence &&
-    d.reason === intent.reason;
+    d.reason === intent.reason && canonicalJson(d.parts ?? null) === canonicalJson(intent.parts ?? null);
 }
 
 export function createOrdinaryRunSealer(deps: OrdinaryRunSealerDependencies) {

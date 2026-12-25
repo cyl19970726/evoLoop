@@ -147,6 +147,23 @@ test("lost ordinary submission reply reconciles only the original signed intent"
   assert.equal(posts, 1);
 });
 
+test("a signed result with several pieces is read back with those very pieces, and not without them", async t => {
+  const documentId = randomUUID(), revisionId = randomUUID(), plain = ordinaryIntent().body as { deliveryIntent: Record<string, unknown> };
+  const intent = prepareRequest("ordinary.submit", projectId, { ...plain, deliveryIntent: { ...plain.deliveryIntent, parts: [{ kind: "document", name: "装法",
+    artifactRef: `document:${documentId}@${revisionId}`, artifactRevision: revisionId, contentHash: "c".repeat(64) }] } });
+  const actor = verifiedActor("ordinary-worker"), body = intent.body as Record<string, unknown> & { deliveryIntent: Record<string, unknown> };
+  const recorded = (deliveryIntent: unknown) => ({ ...body, id: body.submissionId, deliveryIntent, submittedBy: actor.actorId, state: "submitted",
+    commandHash: createHash("sha256").update(canonicalJson({ actorId: actor.actorId, command: body })).digest("hex") });
+  const { parts: _, ...without } = body.deliveryIntent;
+  for (const [deliveryIntent, confirmed] of [[body.deliveryIntent, true], [without, false]] as const) {
+    const store = await temporaryStore(t);
+    await store.prepare(apiUrl, token, intent, actor);
+    const transport = client(async () => response({ status: "recorded", operationId: intent.operationId, submission: recorded(deliveryIntent) }));
+    if (confirmed) assert.equal((await reconcileReceipt(transport, store, apiUrl, token, intent.id, actor)).state, "confirmed");
+    else await assert.rejects(() => reconcileReceipt(transport, store, apiUrl, token, intent.id, actor), pendingError);
+  }
+});
+
 test("ordinary readback with another signer remains unknown", async t => {
   const store = await temporaryStore(t), intent = ordinaryIntent(), actor = verifiedActor("ordinary-worker");
   await store.prepare(apiUrl, token, intent, actor);

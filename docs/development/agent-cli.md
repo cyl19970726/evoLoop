@@ -344,6 +344,8 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 **被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。那条观察只是没核到时同样拒绝，但写明产物还在等验收、没有被退回，由验收者对同一份交付重新登记。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
 
+**要交几样的任务（`DELIVERY_PARTS_MISSING`）。** 任务的约定里有 `parts` 时，任务输入里会写“要交的几样”。一样当主件，有 PR 的，PR 当主件；别的写进 `ordinary.submit` 的 `deliveryIntent.parts` 或 `delivery.record` 的 `parts`，`name` 照抄任务上的名字。少一样交不上，拒绝里写着缺哪一样和要填的那一行。受管 worker 的 `worker.submit` 带不了 `parts`，要交两样以上的任务用普通 Run。每一种怎么算交了，见[一件任务交几样](../architecture/contracts.md#一件任务交几样)。
+
 **签了 `used` 却关不掉时怎样走下去。** `task.close` 只认当前任务修订上最新的、技术结果为 `passed`、约定验收者最新结论为 `used` 的交付。两种拒绝各有走法，错误信息里也写着：
 
 - `STALE_DELIVERY`：`used` 签在旧修订的交付上（例如退回后返工没有产出新交付）。作者用 `delivery.record` 在当前修订重新登记，可以不开新 Run；验收者在新交付上登记 `used`，再关闭。同一产物因曾被退回而报 `RESUBMIT_REJECTED_ARTIFACT` 时，作者改产物，或需求把验收条件写清，形成新修订后再交。
@@ -532,7 +534,7 @@ npm run --silent cli -- receipts retry "$RECEIPT_ID"
 6. **派发并核启动。** 要按 Run 做，用 `line.append` 把任务排进会话队伍：系统先请对方确认，再开 Run。直接 `task.assignment.set` 会通知对方在那一轮里自己做，不开 Run；那时再 `runtime.run.reserve` 多半得到 `SESSION_BUSY`。手动预留前的顺序仍是 `task.start` → `task.assignment.set`（接收者写该 Session 实际签署交付的业务 CLI 身份，不是 `target-owner` 这类预约者身份）→ 接手确认；`task.start` 会使既有分派过期，须在其后重新分派。要求独立验收的 Task 缺分派、分派过期或接收者未固定时，`runtime.run.reserve` 当场拒绝并指出缺项，不新建 Run。这条检查的前置与边界：①新建的业务 Task 默认由独立智能体验收（`task.create` 不写 `acceptanceTarget`，或写 `human` 以外的对象），所以都受这条规则；只有没有记录验收方式的旧数据不受；做验收样本时先设验收方式，再分派，再接手。②先过授权再过接收者检查：没有该职责与范围的运行授权（或不是复核身份）的调用者先得到 `FORBIDDEN`（403），到不了这条检查，所以 403 不能证明接收者规则被走过。③检查在 HTTP 命令入口（`/api/commands`）；队列和 Session 队伍的自动派发走内部命令，不经这条检查（队伍先分派并等接手确认，见 [Session 运行时](../architecture/session-runtime.md)）。④动态（brokered）Session 的业务 CLI 身份到 Run 启动时才确定，预留时没有配置值可比，只要求分派已固定接收者；接收者与身份是否一致由启动预检把关。按 `command schema runtime.run.reserve` 提供当前 **Task** 版本（`expectedVersion` 不是 Session 版本）、ready Session 与固定工作输入，回读预留与启动状态；执行者须在 Run 仍有效时先完成第 7 步的本人提交，负责人随后核终态。Task 须 in_progress 且 owner 与 Session Role 一致，Task 和 Session 均无在途或 unknown Run；普通后续 Turn 可复用空闲 ready Session。结果不明时按[原操作恢复](#未知结果与本地回执)核对。
 7. **核产物与交付。** 当前普通 Run 的固定收件人在 Run 有效时按[本人提交](#普通-run-本人提交与终态封存)以业务 CLI 身份签 `ordinary.submit`，固定真实产物引用、修订/hash 与检查证据；终态封存器核原 Run 后生成 Delivery。负责人亲验 submission、Run 终态、Delivery 与固定输入一致性；约定了验收时先由指定消费者对当前交付真实签 `used` 观察，再由有权者按原 Task 判据关闭。历史 direct Run 缺固定收件事实时，本人提交明确拒绝，有权者核旧产物后才按旧合同以 `delivery.record` 和 `runId` 登记。
 
-普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人消费仍按既有 reviewer attestation 合同记录。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[职责与 Session](../architecture/contracts.md#职责与-session)。
+普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人的使用由他本人签，只有没有验收方式的旧任务才由有 Task 决定权限的人代记。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[职责与 Session](../architecture/contracts.md#职责与-session)。
 
 ## Lead 分派、返工与再次承接
 

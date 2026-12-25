@@ -8,6 +8,7 @@ import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
 import { submitOrdinaryRun } from "@evoloop/core/ordinary-run-submission";
 import { assertReportNextTimeLine } from "@evoloop/core/required-lines";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "@evoloop/core/resubmission-guard";
+import { assertDeliveryParts } from "@evoloop/core/task-parts";
 import { PgOrdinaryRunSubmissionStore } from "@evoloop/adapter-postgres/ordinary-run-submission";
 
 export class OrdinaryRunSubmissionService {
@@ -42,10 +43,12 @@ export class OrdinaryRunSubmissionService {
       // Reads committed data on its own connection (no project lock taken), so it cannot wait on this transaction.
       next => this.uow.read(next.projectId, async reader => {
         await assertTaskPullRequest(reader, next.taskId, next.deliveryIntent);
-        await assertNotRejectedResubmission(reader, next.taskId,
-          { artifactRevision: next.deliveryIntent.artifactRevision, contentHash: next.deliveryIntent.contentHash });
+        const task = await reader.getTask(next.taskId);
+        if (task) await assertDeliveryParts(reader, task, next.deliveryIntent);
+        await assertNotRejectedResubmission(reader, next.taskId, next.deliveryIntent);
         // Task 3797cbdd: a report original must carry “下次同类工作先要知道的事”.
-        await assertReportNextTimeLine(reader, next.deliveryIntent.contentHash);
+        for (const hash of [next.deliveryIntent.contentHash, ...(next.deliveryIntent.parts ?? []).map(part => part.contentHash)])
+          if (hash) await assertReportNextTimeLine(reader, hash);
       })));
   }
 

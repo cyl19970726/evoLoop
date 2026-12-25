@@ -56,6 +56,7 @@ import type {
 } from "@evoloop/contracts";
 import type { ConsumerObservation, Delivery, Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageReview, TaskJudgement, TaskProposal, StageRevision, TaskClosure } from "@evoloop/contracts";
 import type { DeliveryIntent } from "@evoloop/contracts/orchestration";
+import type { DeliveryPart } from "@evoloop/contracts/task-parts";
 import { DomainError, PersistenceRejectedError, type CognitiveClosureFact, type RunDeliveryFacts, type WaitingHandoffFact, type ChildHandoffFact, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { PreTurnReviewDecision } from "@evoloop/contracts/ports";
 
@@ -149,9 +150,9 @@ const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r
   ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
   ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}),
   ...(r.acceptance_items ? {acceptanceItems:r.acceptance_items} : {}), ...(r.not_pass ? {notPass:r.not_pass} : {}),
-  ...(r.task_size ? {taskSize:r.task_size} : {}), ...(r.needs ? {needs:r.needs} : {}) });
+  ...(r.task_size ? {taskSize:r.task_size} : {}), ...(r.needs ? {needs:r.needs} : {}), ...(r.parts ? {parts:r.parts} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
-const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,...(r.recorded_after_run?{recordedAfterRun:true}:{}),artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
+const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,...(r.recorded_after_run?{recordedAfterRun:true}:{}),artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,...(r.parts?{parts:r.parts}:{}),technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
   observer:r.observer,observerKind:r.observer_kind,result:r.result,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at),
   ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict, verdict: r.review_verdict } : {}) });
@@ -407,7 +408,7 @@ export class PgReader implements Reader {
       AND target.revision_id=COALESCE($3::uuid,(SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2))
     WHERE p.project_id=$1 AND p.task_id=$2 AND r.version<=target.version ORDER BY r.version DESC LIMIT 1`,[this.projectId,taskId,taskRevisionId??null]);return r.rows[0]?rowProposal(r.rows[0]):null; }
   async getSignedRunSubmitter(runId:string,taskId:string,taskRevisionId:string,actorId:string,
-    deliveryOperationId:string,expectedTaskVersion:number,intent:DeliveryIntent):Promise<string|null> {
+    deliveryOperationId:string,expectedTaskVersion:number,intent:DeliveryIntent&{parts?:DeliveryPart[]}):Promise<string|null> {
     const args=[this.projectId,runId,taskId,taskRevisionId,actorId,deliveryOperationId,JSON.stringify(intent),expectedTaskVersion];
     const worker=await this.client.query(`SELECT s.data->>'submittedBy' AS actor_id FROM orchestration_submission s
       JOIN runtime_run r ON r.project_id=s.project_id AND r.run_id=$2::uuid
@@ -930,7 +931,7 @@ class PgTransaction extends PgReader implements Transaction {
       values.push(p.acceptancePurpose);
     }
     for (const [column, value] of [["acceptance_items", p.acceptanceItems && JSON.stringify(p.acceptanceItems)], ["not_pass", p.notPass],
-      ["task_size", p.taskSize], ["needs", p.needs && JSON.stringify(p.needs)]] as const) {
+      ["task_size", p.taskSize], ["needs", p.needs && JSON.stringify(p.needs)], ["parts", p.parts && JSON.stringify(p.parts)]] as const) {
       if (!value) continue;
       columns.push(column);
       values.push(value);
@@ -956,7 +957,7 @@ class PgTransaction extends PgReader implements Transaction {
   async insertPreconditionMark(m:{projectId:string;markId:string;taskId:string;deliveryId:string;actorId:string;evidence:string;satisfiedAt:string;generation:number;createdAt:string}):Promise<void> {this.assertScope(m.projectId);await this.client.query("INSERT INTO task_acceptance_precondition_mark(project_id,mark_id,task_id,delivery_id,actor_id,evidence,satisfied_at,generation,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[m.projectId,m.markId,m.taskId,m.deliveryId,m.actorId,m.evidence,m.satisfiedAt,m.generation,m.createdAt]);}
   async insertPreconditionVoid(v:{projectId:string;markId:string;taskId:string;deliveryId:string;actorId:string;reason:string;createdAt:string}):Promise<void> {this.assertScope(v.projectId);await this.client.query("INSERT INTO task_acceptance_precondition_mark_void(project_id,mark_id,task_id,delivery_id,actor_id,reason,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[v.projectId,v.markId,v.taskId,v.deliveryId,v.actorId,v.reason,v.createdAt]);}
   async insertTaskJudgement(j:TaskJudgement):Promise<void> {this.assertScope(j.projectId);await this.client.query("INSERT INTO task_judgement(project_id,judgement_id,task_id,task_revision_id,decision,reason,evidence,relook_condition,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[j.projectId,j.id,j.taskId,j.taskRevisionId,j.decision,j.reason,j.evidence,j.relookCondition,j.actorId,j.createdAt]);}
-  async insertDelivery(d:Delivery):Promise<void> {this.assertScope(d.projectId);await this.client.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,source_run_version,submitted_by_actor_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at${d.recordedAfterRun?",recorded_after_run":""}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${d.recordedAfterRun?",true":""})`,[d.projectId,d.id,d.taskId,d.taskRevisionId,d.runId??null,d.sourceRunVersion??null,d.submittedByActorId??null,d.artifactRef,d.artifactRevision,d.contentHash,d.technicalResult,d.technicalEvidence,d.reason,d.actorId,d.createdAt]);}
+  async insertDelivery(d:Delivery):Promise<void> {this.assertScope(d.projectId);await this.client.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,source_run_version,submitted_by_actor_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at${d.recordedAfterRun?",recorded_after_run":""}${d.parts?",parts":""}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${d.recordedAfterRun?",true":""}${d.parts?",$16":""})`,[d.projectId,d.id,d.taskId,d.taskRevisionId,d.runId??null,d.sourceRunVersion??null,d.submittedByActorId??null,d.artifactRef,d.artifactRevision,d.contentHash,d.technicalResult,d.technicalEvidence,d.reason,d.actorId,d.createdAt,...(d.parts?[JSON.stringify(d.parts)]:[])]);}
   async insertObservation(o:ConsumerObservation):Promise<void> {
     this.assertScope(o.projectId);
     await this.client.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at,condition_review${o.reviewVerdict ? ",review_verdict" : ""})
