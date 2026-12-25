@@ -1241,6 +1241,8 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     return made_;
   };
   const waiting = { place: "waiting_other", waitingOn: "独立体验" };
+  /** With a seat that has it, so that there is a conversation to go to. */
+  const seated = (made_: Scene) => { made_.resources![`resource:taskAssignment:${taskId}`] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } }); return made_; };
   const whole = (page: any) => page.getByRole("region", { name: "铺开" });
   const beside = (page: any, name: string) => page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name });
   const two = (page: any) => page.getByRole("region", { name: "说明和验收" });
@@ -1275,7 +1277,7 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
   });
 
   await t.test("聊这件 and 全部记录 and what was handed in go back to the two columns at that side", async t => {
-    const { page } = await open(t, dist, spread(made(), waiting));
+    const { page } = await open(t, dist, seated(spread(made(), waiting)));
     await toTask(page);
     for (const [press, side] of [[() => page.getByRole("button", { name: "聊这件" }), "对话"], [() => beside(page, "更多").getByRole("button", { name: "全部记录" }), "记录"],
       [() => beside(page, "成果").getByRole("button", { name: /docs\/export\.md/ }), "交来的"]] as const) {
@@ -1284,6 +1286,22 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
       await page.getByRole("tab", { name: side, selected: true }).waitFor({ timeout: 5_000 });
       await two(page).waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("a web preview open in the chat is put out of the way, and comes back", async t => {
+    const scene_ = seated(spread(made(), waiting, { sceneReads: { processes: { commands: [], services: [{ pid: 1, name: "开发服务", port: 5173, since: at(1), by: "session" }], unavailable: null, asOf: at(2), check: null } } }));
+    scene_.resources!.preview = { port: null, path: "/", title: "", state: "ready", message: null, external: null };
+    const { page, sent } = await open(t, dist, scene_);
+    await toTask(page);
+    await page.getByRole("tab", { name: "对话" }).click();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await page.getByRole("region", { name: "现场" }).getByRole("tab", { name: "预览" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'preview.show')", undefined, { timeout: 5_000 });
+    await page.getByRole("button", { name: "铺满" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'preview.hide')", undefined, { timeout: 5_000 });
+    const shown = (await sent("preview.show")).length;
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(`window.sent.filter(item => item[0] === 'preview.show').length > ${shown}`, undefined, { timeout: 5_000 });
   });
 
   await t.test("half done on the two columns is all there after spreading and coming back", async t => {

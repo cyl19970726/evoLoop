@@ -2,7 +2,7 @@
  * One Task (canvas boards TaskStates to TaskFields). Where the work has got to is at the head; on the left is what that step asks for, on the
  * right what it is, what was said about it and what happened. Something that is not there takes no room.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
@@ -24,6 +24,7 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full } from "./task/Full";
 import { knownName, peopleOf, whoseTurn } from "./task/side";
+import { coverPreview } from "./scene/cover";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
@@ -48,7 +49,15 @@ export function TaskPage({ taskId, back, onOpenAgent, onOpenTask }: { taskId: st
   const read = useResource("task", taskId);
   // Spread over the window: of this Task only, and not remembered.
   const [spread, setSpread] = useState<string | null>(null), full = spread === taskId;
-  useEsc(full ? () => setSpread(null) : back.go);
+  // The same function from one drawing to the next: what else listens for Esc keeps its turn before this.
+  const close = useCallback(() => setSpread(null), []);
+  useEsc(full ? close : back.go);
+  // A web preview is a native view that lies over what the page draws: it is put away while the Task is spread.
+  useEffect(() => {
+    if (!full) return;
+    const holding = coverPreview();
+    return () => { void holding.then(release => release()); };
+  }, [full]);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
       {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={on => setSpread(on ? taskId : null)} />
