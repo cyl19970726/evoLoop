@@ -965,4 +965,54 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await stood(page);
     assert.equal(await replaced(page).count(), 0);
   });
+
+  const used = (n: number, result: string, seen: string, hour: number, of = delivery.id) => ({ id: uuid(n), deliveryId: of, result, seen, where: "下一次对账", actorId: "owner", createdAt: at(hour), usedAt: at(hour) });
+  const bad = used(700, "bad", "第三列还是英文", 7), again = { ...delivery, id: uuid(303), createdAt: at(8) };
+  /** The work being done again, as it is after 让它接着改. */
+  const rework = (deliveries: unknown[], records: unknown[]) => {
+    const made = scene(detail({ task: state, deliveries, completion: toUse(records, null) }));
+    made.resources!["resource:goalMap"] = map("rework", false);
+    return made;
+  };
+  const card = (page: any, region: string) => page.getByRole("region", { name: region }).getByRole("group", { name: "不好用" });
+  const records = async (page: any) => {
+    await page.getByRole("tab", { name: "记录" }).click();
+    return page.getByRole("list", { name: "记录" }).getByRole("group");
+  };
+
+  await t.test("said not to serve: the words stay on top of what the Task is, and are among the records", async t => {
+    const { page } = await open(t, dist, rework([delivery], [bad]));
+    await toTask(page);
+    const shown = card(page, "说明和验收");
+    await shown.getByText("第三列还是英文", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await shown.getByText("上一版的").count(), 0);
+    const listed = await records(page);
+    assert.deepEqual(await listed.evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["不好用"]);
+  });
+
+  await t.test("delivered again since: still there, and said to be of the one before", async t => {
+    const made = scene(detail({ task: state, deliveries: [delivery, again], completion: toUse([bad], null) }));
+    const { page } = await open(t, dist, made);
+    await toTask(page);
+    // It is up for acceptance: what the Task is stands beside that, with the card on top.
+    await page.getByRole("region", { name: "请你看" }).waitFor({ timeout: 5_000 });
+    const shown = page.getByRole("tabpanel", { name: "说明" }).getByRole("group", { name: "不好用" });
+    await shown.getByText("第三列还是英文", { exact: true }).waitFor({ timeout: 5_000 });
+    await shown.getByText("上一版的", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("said to serve since: the card goes, and both are among the records, the later one first", async t => {
+    const { page } = await open(t, dist, rework([delivery, again], [bad, used(701, "good", "对得上了", 9, again.id)]));
+    await toTask(page);
+    assert.equal(await card(page, "说明和验收").count(), 0);
+    const listed = await records(page);
+    assert.deepEqual(await listed.evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["好用", "不好用"]);
+  });
+
+  await t.test("nothing recorded of its use: no card anywhere", async t => {
+    const { page } = await open(t, dist, rework([delivery], []));
+    await toTask(page);
+    assert.equal(await card(page, "说明和验收").count(), 0);
+    assert.equal(await (await records(page)).count(), 0);
+  });
 });
