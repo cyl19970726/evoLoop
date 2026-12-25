@@ -18,6 +18,8 @@ export const SCENES = {
   "停服务": "停掉这个工作树里开过的服务和长命令",
   "跑长命令": "一条不会自己结束的命令，每秒往工作树里写一行。中途按停住：这一轮结束了，命令还在跑",
   "跑脚本": "照试场里 command.sh 写的跑一段 shell。中途按停住：这一轮结束了，整条命令还在跑",
+  "留个命令": "照试场里 command.sh 写的在后台开一段 shell，这一轮照常结束",
+  "停不下": "一个一个写六个文件，一秒一个；这一轮里引擎对中断回错误",
   "慢慢改": "一个一个改二十个文件，两秒一个，好让你中途停住、断网、停服务",
   "改坏了": "改出一处语法错误，测试不过，这一轮以出错结束",
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
@@ -29,7 +31,7 @@ export const SCENES = {
 /** The keyword the message has, or null. */
 export const sceneOf = text => text.includes(ownSessionPullRequestText) || /创建\s*(一个\s*)?PR/i.test(text) ? "创建 PR" : Object.keys(SCENES).find(word => word !== "创建 PR" && text.includes(word)) ?? (text.includes("有哪些场面") ? "help" : null);
 
-export async function playScene(name, { root, thread, turnId, item, say, note, pause, stopped }) {
+export async function playScene(name, { root, thread, turnId, item, say, note, pause, stopped, refuseStop }) {
   if (name === "help") { say(`试场认得这些话：\n\n${Object.entries(SCENES).map(([word, what]) => `- **${word}**：${what}`).join("\n")}`); return {}; }
   const home = realpathSync(root);
   const inside = path => path === home || path.startsWith(home + sep);
@@ -166,6 +168,21 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     for (let n = 1; n <= 20 && !stopped(); n += 1) { await change([{ path: `慢/第 ${n} 个.txt`, content: `第 ${n} 个，${Date.now()}\n` }]); await pause(2000); }
     return done(stopped() ? "停在半路了，改过的文件留着。" : "二十个都改完了。");
   }
+  /** A command left behind: the Turn ends and it goes on. */
+  const leave = async () => {
+    const value = { type: "commandExecution", id: `run-${randomUUID()}`, command: "npm run watch &", cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", value);
+    const child = spawn("/bin/bash", ["-c", readFileSync(join(root, "command.sh"), "utf8")], { cwd: thread.cwd, detached: true, stdio: "ignore", env: { PATH: process.env.PATH } });
+    child.unref(); writeDown(root, child.pid, "长命令");
+    await pause(500);
+    item("item/completed", { ...value, status: "completed", aggregatedOutput: "", exitCode: 0, durationMs: 500 });
+  };
+  if (name === "留个命令") { await leave(); return done("命令在后台开着。"); }
+  if (name === "停不下") {
+    refuseStop();
+    for (let n = 1; n <= 6; n += 1) { await change([{ path: `停不下/第 ${n} 个.txt`, content: `第 ${n} 个\n` }]); await pause(1000); }
+    return done("六个都写完了。");
+  }
   if (name === "改坏了") {
     await change([{ path: "src/money.js", content: `${read("src/money.js")}export function broken( {\n` }]);
     await test();
@@ -202,5 +219,7 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
   const listed = await command(`gh pr list --head ${branch} --json url`, join(root, "bin", "gh"), ["pr", "list", "--head", branch, "--json", "url"]);
   if (!listed.exitCode && listed.output.trim() !== "[]") return done(`推上去了，这条分支的 PR 已经开着：${JSON.parse(listed.output)[0].url}`);
   const created = await command("gh pr create --fill", join(root, "bin", "gh"), ["pr", "create", "--head", branch, "--title", "结算页的改动"]);
+  // `stand.ts set <directory> leave=on` has this Turn leave a command running.
+  if (existsSync(join(root, "switch", "leave"))) await leave();
   return done(created.exitCode ? "推上去了，但 PR 没创建成。" : `PR 创建好了：${created.output.trim()}`);
 }

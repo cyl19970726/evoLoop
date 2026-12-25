@@ -319,6 +319,9 @@ export class SeatService {
         const own = (await tx.ownSessions?.list())?.find(value => value.seatId === seatId);
         if (own && (own.state === "ended" || own.state === "ending" && own.pullRequestMessageId !== request.messageId))
           throw new DomainError("INVALID_STATE", own.state === "ended" ? "这个会话已经结束了。" : "这个会话正在结束，发不进去了。");
+        // New words to a Session put aside take it up again, in the transaction that saves them; a repeat does not get here.
+        if (own?.state === "kept" && !await tx.ownSessions!.update({ ...own, state: "open", problem: null, version: own.version + 1, lastAt: this.deps.now() }))
+          throw new DomainError("VERSION_CONFLICT", "这个会话刚刚变过，再发一次。");
       }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
       if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("这个任务版本");

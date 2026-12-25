@@ -1,5 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionTurn, OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
@@ -120,6 +120,14 @@ export class PgOwnSessions implements OwnSessionStore {
           WHERE m.project_id=$1 AND m.session_id=$3 AND m.target_kind='owned' AND m.state IN ('queued','manual_pending')
       ) waiting ORDER BY at,message_id`, [this.projectId, seatId, sessionId]);
     return r.rows.map(row => ({ messageId: row.message_id, text: row.content, sessionMessageId: row.session_message_id, version: row.version }));
+  }
+
+  async unfinishedTurns(sessionId: string): Promise<OwnSessionTurn[]> {
+    const r = await this.client.query(`SELECT message_id::text AS message_id,state FROM session_message_processing
+        WHERE project_id=$1 AND session_id=$2 AND state IN ('dispatching','running','unknown')
+      UNION ALL SELECT NULL,state FROM runtime_run
+        WHERE project_id=$1 AND session_id=$2 AND state IN ('requested','dispatching','running','unknown')`, [this.projectId, sessionId]);
+    return r.rows.map(row => ({ messageId: row.message_id, state: row.state }));
   }
 
   async unreadable(sessionId: string) {

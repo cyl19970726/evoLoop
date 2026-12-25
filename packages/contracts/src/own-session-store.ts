@@ -31,6 +31,16 @@ export interface OwnSessionRecord {
 export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request";
 export interface OwnSessionOperation { operationId: string; ownSessionId: string; action: OwnSessionAction; requestHash: string; createdAt: string }
 
+/** Put aside or ending, an own Session takes up no words that wait; before its pull request they still go to the agent. */
+export const ownSessionSetAside = (value: Pick<OwnSessionRecord, "state" | "pullRequestMessageId">) =>
+  value.state === "kept" || value.state === "ending" && !value.pullRequestMessageId;
+/** A Turn of the Session that is not known to be over. */
+export interface OwnSessionTurn {
+  /** The Session message it is the Turn of; null for a Run. */
+  messageId: string | null;
+  state: "requested" | "dispatching" | "running" | "unknown";
+}
+
 /** Words said in an own Session that no Turn has taken: still at the seat, or waiting in the Session's queue. */
 export interface OwnSessionWord {
   /** The seat message's ID where there is one: it is what the timeline shows. */
@@ -56,6 +66,8 @@ export interface OwnSessionReader {
 }
 export interface OwnSessionStore extends OwnSessionReader {
   unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]>;
+  /** By the Turns' own records. The Session's activity says `blocked` before it says `working`, and cannot answer this. */
+  unfinishedTurns(sessionId: string): Promise<OwnSessionTurn[]>;
   /** Whether words wait because the Session's native conversation cannot be read, and whether it ever had a Turn. */
   unreadable(sessionId: string): Promise<{ stuck: boolean; hadTurn: boolean }>;
   /** The seat (kind `own`) and its record together. */

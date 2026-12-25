@@ -396,38 +396,52 @@ export class OwnSessionService {
     this.requireWrite();
     const before = await this.own(principal, projectId, id);
     const repeat = await this.read(projectId, records => records.operation(request.operationId));
-    if (!repeat) {
-      // Refused before anything is stopped: a request that could not be done anyway must not interrupt the work.
-      this.mayEnd(before, request);
-      // Whichever way it ends, pressing it stops the agent first; only then is the content compared with what was shown.
-      const stopped = await this.stopWork(before, principal, request.how === "discard" || request.how === "plain");
-      if (request.how !== "keep") {
-        const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
-        if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", await this.moved(before, request.expectedTree, state, stopped));
-        if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
-        // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
-        if (request.how !== "pull_request") {
-          const waiting = await this.unsent(before);
-          if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
-            fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+    // Refused before anything is stopped: a request that could not be done anyway must not interrupt the work.
+    if (!repeat) this.mayEnd(before, request);
+    const messageId = stepId("own-pull-request", projectId, id, request.operationId);
+    let stopped = false;
+    // Words that were on their way may begin a Turn while the commands are stopped or the content is read. It is stopped too, and
+    // the ending is written only with nothing at work, in the transaction that from then on lets no further one begin.
+    for (let round = 0; ; round++) {
+      if (!repeat) {
+        // Whichever way it ends, pressing it stops the agent first; only then is the content compared with what was shown.
+        stopped = await this.stopWork(before, principal, request.how === "discard" || request.how === "plain") || stopped;
+        if (request.how !== "keep") {
+          const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
+          if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", await this.moved(before, request.expectedTree, state, stopped));
+          if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
+          // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
+          if (request.how !== "pull_request") {
+            const waiting = await this.unsent(before);
+            if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
+              fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+          }
         }
       }
+      let busy = false;
+      await this.apply(projectId, id, request.operationId, "end", request, async (record, tx) => {
+        this.mayEnd(record, request);
+        // Before a pull request, a Turn of words that were waiting is what was to happen.
+        if (request.how !== "pull_request" && await this.atWork(record, tx)) { busy = true; fail("STILL_RUNNING", "它又开始干活了，这次什么都没办；过一会儿再点。"); }
+        if (request.how === "keep") {
+          return { ...record, state: "kept", endHow: null, endTree: null, problem: null, pullRequestMessageId: null };
+        }
+        return { ...record, state: "ending", endHow: request.how, endTree: request.expectedTree, problem: null,
+          pullRequestMessageId: request.how === "pull_request" ? messageId : null };
+      }).catch(error => { if (!busy || round >= 2) throw error; });
+      if (!busy || round >= 2) break;
     }
-    const messageId = stepId("own-pull-request", projectId, id, request.operationId);
-    await this.apply(projectId, id, request.operationId, "end", request, async record => {
-      this.mayEnd(record, request);
-      if (request.how === "keep") {
-        return { ...record, state: "kept", endHow: null, endTree: null, problem: null, pullRequestMessageId: null };
-      }
-      return { ...record, state: "ending", endHow: request.how, endTree: request.expectedTree, problem: null,
-        pullRequestMessageId: request.how === "pull_request" ? messageId : null };
-    });
     if (request.how === "keep") await this.deps.hooks?.closeTerminals?.(projectId, before.sessionId, "kept");
     else if (request.how === "pull_request") await this.ask(principal, before, messageId);
     this.kick(projectId, id);
     return this.get(principal, projectId, id);
   }
 
+  /** A Turn not known to be over, as `interrupt` counts them. */
+  private async atWork(record: OwnSessionRecord, tx: Transaction): Promise<boolean> {
+    const session = await tx.getRuntimeSession(record.sessionId);
+    return !!session && session.state !== "closed" && !!(await store(tx).unfinishedTurns(record.sessionId)).length;
+  }
   private mayEnd(record: OwnSessionRecord, request: OwnSessionEndRequest): void {
     if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
     if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
@@ -461,24 +475,31 @@ export class OwnSessionService {
     let stopped = false;
     // Every press is its own try: a refusal recorded for an earlier one is not played back to this one.
     const press = this.deps.newId();
-    for (const until = Date.now() + TURN_STOP_MS; await this.interrupt(record, principal, press);) {
+    for (const until = Date.now() + TURN_STOP_MS; ;) {
+      const turn = await this.interrupt(record, principal, press);
+      if (turn === "none") break;
+      if (turn === "unknown") fail("STILL_RUNNING", "不知道它停没停，这次什么都没办；会话和输入框都还在，过一会儿再点。");
       stopped = true;
       if (Date.now() > until || this.halt.signal.aborted)
         fail("STILL_RUNNING", "它还没停下来，这次什么都没办；会话和输入框都还在，过一会儿再点。");
       this.deps.nudge();
       await delay(200);
     }
+    const commands = await this.stopLeft(record, everything);
+    if (commands.still) fail("STILL_RUNNING", `${commands.still}。会话没有结束，改动都还在；过一会儿再点。`);
+    return stopped || commands.stopped;
+  }
+  /** Stops the commands the agent left. Says whether any was stopped and, when they do not come to rest, what is the matter. */
+  private async stopLeft(record: OwnSessionRecord, everything: boolean): Promise<{ stopped: boolean; still: string | null }> {
     const look = this.deps.hooks?.leftRunning;
-    if (!look) return stopped;
-    const since = Date.now();
-    for (;;) {
+    let stopped = false;
+    if (!look) return { stopped, still: null };
+    for (const since = Date.now(); ;) {
       const left = await look(record.projectId, record.sessionId)
         .then(all => all.filter(one => everything || one.port === null), () => null);
-      if (left && !left.length) return stopped;
+      if (left && !left.length) return { stopped, still: null };
       if (Date.now() - since > COMMAND_STOP_MS || this.halt.signal.aborted)
-        fail("STILL_RUNNING", left
-          ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}。会话没有结束，改动都还在。`
-          : "没看清它开的命令停没停，会话没有结束，改动都还在；过一会儿再点。");
+        return { stopped, still: left ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}` : "没看清它开的命令停没停" };
       if (left) {
         stopped = true;
         // What could not be told halfway is looked at again.
@@ -487,15 +508,17 @@ export class OwnSessionService {
       await delay(200);
     }
   }
-  /** Asks for the running Turn to be interrupted; whether the Session is still at work. */
-  private async interrupt(record: OwnSessionRecord, principal: Principal, press = ""): Promise<boolean> {
+  /** Asks for the running Turn to be interrupted; says whether one is not over yet, or may not be. */
+  private async interrupt(record: OwnSessionRecord, principal: Principal, press = ""): Promise<"none" | "running" | "unknown"> {
     const facts = await this.read(record.projectId, async (records, reader) => ({
-      session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
-      turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
-    if (!facts.session || facts.activity !== "working") return false;
-    for (const message of facts.turns) {
-      const processing = await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessageProcessing(message.id));
-      if (processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
+      session: await reader.getRuntimeSession(record.sessionId), turns: await records.unfinishedTurns(record.sessionId) }));
+    if (!facts.session || facts.session.state === "closed" || !facts.turns.length) return "none";
+    if (facts.turns.some(turn => turn.state === "unknown")) return "unknown";
+    for (const { messageId } of facts.turns) {
+      if (!messageId) continue;
+      const { message, processing } = await this.read(record.projectId, async (_, reader) => ({
+        message: await reader.sessionMessages!.getSessionMessage(messageId), processing: await reader.sessionMessages!.getSessionMessageProcessing(messageId) }));
+      if (!message || processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
       await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
         // One already asked for is skipped above, so a fresh ID cannot ask twice.
         operationId: stepId("own-stop", record.projectId, processing.id, String(message.version), String(processing.version), press),
@@ -503,7 +526,7 @@ export class OwnSessionService {
         processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
         expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
     }
-    return true;
+    return "running";
   }
 
   /** Commit and open a pull request without ending. */
@@ -702,10 +725,14 @@ export class OwnSessionService {
     if (!principal) return;
     await this.deps.hooks?.closeTerminals?.(record.projectId, record.sessionId, "session_ended");
     await this.takeBack(record, principal);
-    if (await this.interrupt(record, principal)) return;
+    if (await this.interrupt(record, principal) !== "none") return;
     const facts = await this.read(record.projectId, async (_, reader) => ({ session: await reader.getRuntimeSession(record.sessionId) }));
     const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
     if (session && session.state !== "ready") { this.deps.nudge(); return; }
+    // Whatever was begun since the press, by the Turn of its pull request for one: nothing is looked at or taken away while it
+    // runs, a service on a port included. Every round of an ending comes by here, also after a restart.
+    const { still } = await this.stopLeft(record, true);
+    if (still) { await this.trouble(record, `${still}。工作树没删，改动都还在，会再试。`); return; }
     const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
     if (state && record.endTree !== null && state.mark !== record.endTree) { await this.reopen(record, !!session); return; }
     if (session) { await this.close(record, principal, session.version); return; }

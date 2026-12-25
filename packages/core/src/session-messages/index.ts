@@ -1,6 +1,7 @@
 import { holdsProvider, providerHeldMessage, RATE_LIMIT_RETRY_DELAYS_MS, retriesAfterWait } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
+import { isOwnSessionScope, ownSessionSetAside } from '@evoloop/contracts/own-session-store';
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -273,6 +274,10 @@ export class SessionMessageService {
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
+    // Read with the transaction that begins the Turn: none begins in an own Session once it is put aside or ending.
+    const scope=session.authorizationScope;
+    const own=isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope.slice('own-session:'.length)) : null;
+    if(own&&ownSessionSetAside(own))throw new DomainError('SESSION_SET_ASIDE','这个会话先放着了，这句话等它接着做以后按顺序送达。');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));

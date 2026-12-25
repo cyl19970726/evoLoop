@@ -148,7 +148,7 @@ async function run(thread, turnId, input, clientId) {
   const scene = sceneOf(text), root = dirname(state);
   // Only a stand made for this has the switches and the programs the scenes use.
   const made = scene && existsSync(join(root, "switch"))
-    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
+    ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, refuseStop: () => { active.refuses = true; }, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
       say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
       // A scene that goes wrong ends its Turn saying why, and the program stays.
       .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
@@ -203,7 +203,12 @@ const methods = {
     active.say(input, clientUserMessageId);
     return { turnId: active.id };
   },
-  "turn/interrupt": ({ threadId }) => { const { active } = threads.get(threadId); if (active) active.stop = true; return {}; },
+  "turn/interrupt": ({ threadId }) => {
+    const { active } = threads.get(threadId);
+    if (active?.refuses) throw { code: -32603, message: "the Turn cannot be interrupted" };
+    if (active) active.stop = true;
+    return {};
+  },
   "model/list": () => ({ data: [{ id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT", description: "", hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium" }], nextCursor: null }),
   "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
 };
