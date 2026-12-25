@@ -77,3 +77,9 @@ test("a question put to me is still mine while the acceptance is not due", () =>
     { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } });
   assert.deepEqual([read(item, consumer).place, read(item, consumer).waitingOn], ["waiting_you", `名字 ${consumer}`]);
 });
+
+test("what a Task waits for is named, met or not, and none is an empty list", () => {
+  const item = facts({ dependencies: [{ taskId: "a", acceptanceSatisfied: true }, { taskId: "b", acceptanceSatisfied: false }] as never });
+  assert.deepEqual(read(item, consumer).dependsOn, ["a", "b"]);
+  assert.deepEqual(read(facts(), consumer).dependsOn, []);
+});
