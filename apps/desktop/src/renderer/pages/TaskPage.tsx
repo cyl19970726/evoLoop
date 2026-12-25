@@ -104,8 +104,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const taskRead = useResource("task", taskId), meRead = useResource("me");
   const current = useCurrent(taskRead, assigned, map), pulls = useResource("taskPullRequests", taskId).data;
   // What holds the page still goes by less: the Task is the service's, and what decides its time has been asked for, whether or not it was had.
-  const asked = (read: { freshness: string }) => read.freshness === "current" || read.freshness === "failed";
-  const asRead = taskRead.freshness === "current" && asked(map) && asked(meRead);
+  const heard = (read: { freshness: string }) => read.freshness === "current" || read.freshness === "failed";
+  const asRead = taskRead.freshness === "current" && heard(map) && heard(meRead);
 
   /** Who an identity or a role is, as the sidebar calls it. */
   const name = (id: string): string => id === me ? "你" : members.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
