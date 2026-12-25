@@ -120,14 +120,77 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
   await page.keyboard.press("Enter");
   await box(page).waitFor({ state: "detached" });
   assert.equal((await calls(page, "say")).at(-1)![0], "32 的依据是什么？");
-  // Esc lets the pick go; the words half typed are still there at the next pick.
+  // Words not sent stay as something else is picked.
   await number(page, "src/login/LoginPage.tsx", "noValidate").click();
   await page.keyboard.type("半句");
-  await page.keyboard.press("Escape");
-  await box(page).waitFor({ state: "detached" });
-  assert.equal((await calls(page, "point")).at(-1)![0], null);
   await number(page, "src/login/LoginPage.tsx", "Brand").click();
   assert.equal(await box(page).getByRole("textbox").inputValue(), "半句");
+});
+
+test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx]) }));
+  const pick = (words: string) => number(page, "src/login/LoginPage.tsx", words).click();
+  const written = () => box(page).getByRole("textbox").inputValue();
+  for (const leave of [() => box(page).getByRole("button", { name: "取消" }).click(), () => page.keyboard.press("Escape")]) {
+    await pick("noValidate");
+    await page.keyboard.type("半句");
+    await leave();
+    await box(page).waitFor({ state: "detached" });
+    assert.equal((await calls(page, "point")).at(-1)![0], null);
+    await pick("Brand");
+    assert.equal(await written(), "");
+    await box(page).getByRole("button", { name: "取消" }).click();
+  }
+  // What is on its way is not taken back with the box: it comes back if it does not get through.
+  await pick("noValidate");
+  await page.evaluate(() => { Object.assign((window as any).h, { holdSay: true, refuse: "现在发不出去" }); });
+  await page.keyboard.type("发出去的话");
+  await page.keyboard.press("Enter");
+  await box(page).getByRole("button", { name: "取消" }).click();
+  await box(page).waitFor({ state: "detached" });
+  await page.evaluate(() => { const h = (window as any).h; h.answerSay(); h.holdSay = false; });
+  await pick("Brand");
+  assert.equal(await written(), "发出去的话");
+});
+
+test("preview: Esc from outside the say box takes its words only while the box is open", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const picking = page.getByRole("button", { name: "选取元素" }), still = page.getByRole("img", { name: "定住的画面" });
+  const written = () => box(page).getByRole("textbox").inputValue();
+  /** Picks the element and leaves the keys outside the box, by a press on the picture. */
+  const pick = async () => {
+    await picking.click();
+    await still.waitFor();
+    const at = await still.boundingBox();
+    await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+    await page.getByText("button.primary 342 × 44").waitFor();
+    await page.mouse.down(); await page.mouse.up();
+    await box(page).waitFor();
+  };
+  const outside = async () => { const at = await still.boundingBox(); await page.mouse.click(at.x + 20, at.y + 20); };
+  await pick();
+  await page.keyboard.type("半句");
+  await outside();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "");
+  // Nothing picked yet, the words belong to an earlier place and were not taken back: Esc only ends the picking.
+  await page.keyboard.type("另外半句");
+  await picking.click();
+  await still.waitFor({ state: "detached" });
+  await picking.click();
+  await still.waitFor();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "另外半句");
+  // The Esc that drops the input method's candidates is its own: the box and the words stay.
+  await box(page).getByRole("textbox").evaluate((element: Element) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await box(page).count(), 1);
+  assert.equal(await written(), "另外半句");
 });
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {

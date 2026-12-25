@@ -74,7 +74,13 @@ function App() {
   const props: SceneProps = {
     sessionId: "s1", own: given.own, tab, onTab: next => { note("tab", next); setTab(next); }, wide, onWide: setWide, close: () => note("close"),
     pointed, point: next => { note("point", next); point(next); },
-    say: async words => { note("say", words, pointed); const failure = (window as any).h.refuse ?? null; if (failure === null) point(null); return failure; },
+    say: async words => {
+      note("say", words, pointed);
+      const h = (window as any).h;
+      // One the test holds is answered when it says so.
+      if (h.holdSay) await new Promise<void>(done => { h.answerSay = done; });
+      const failure = h.refuse ?? null; if (failure === null) point(null); return failure;
+    },
     sayBlocked: null, covered: false, ...more,
   };
   return <SceneIOProvider value={io}><div style={{ height: "100%", display: "flex" }}><div style={{ flex: "none", width: 420 }} aria-label="左半边" /><div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--line)" }}><SceneView {...props} /></div></div></SceneIOProvider>;

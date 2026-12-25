@@ -810,3 +810,123 @@ test("the Task page: what only the person can do is said there, only on what is 
     assert.equal((await commands(sent)).length, 1);
   });
 });
+
+test("the Task page: what the person pressed there changes it without a word, what somebody else did is offered", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, resource, scene, toTask } = taskKit();
+  const map = (place: string, forYou: boolean, more: Record<string, unknown> = {}) => { const of = waitingMap(); return read({ ...of, tasks: [{ ...of.tasks[0]!, place, forYou, ...more }] }); };
+  const state = { id: taskId, title: "把导出改对", state: "in_progress", owner: uuid(100), content: "导出对不上", currentRevisionId: "rev", version: 4 };
+  const plan = { by: "owner", dueAt: at(50), where: "下一次对账" }, handed = { handedOverAt: at(5) };
+  const toUse = (records: unknown[] = [], handedOver: unknown = handed) => ({ boundary: "used", met: false, handedOver, liveUse: { plan, records } });
+  const saw = (result: string, observer = "owner", more: Record<string, unknown> = {}) => ({ id: uuid(observer === "owner" ? 501 : 502), deliveryId: delivery.id, observer, result, reason: "看到了", evidence: "看到了",
+    createdAt: at(6), actorId: observer, observerKind: "human", ...more });
+  const noNotice = async (page: any) => assert.equal(await page.getByRole("button", { name: "看现在的" }).count(), 0);
+  const gone = (page: any, name: string) => page.getByRole("region", { name }).waitFor({ state: "detached", timeout: 5_000 });
+  /** On the acceptance, everything seen and handed in; the pointer is still where it pressed. */
+  const accept = async (page: any) => {
+    await page.getByRole("button", { name: "看到了", exact: true }).click();
+    await stood(page);
+    await page.getByRole("button", { name: "看完了，没问题" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+  };
+  const review = detail({ task: state, deliveries: [delivery], completion: toUse([], null) });
+
+  await t.test("accepted here: the page goes on with each step that follows, and then offers what somebody else did", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await accept(page);
+    // The service has the acceptance first, and registers the hand-over a moment later.
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("used")], completion: toUse([], null) })));
+    await gone(page, "请你看");
+    await noNotice(page);
+    await page.getByRole("region", { name: "说明和验收" }).hover();
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("used")], completion: toUse() })));
+    await push(page, "resource:goalMap", map("handed_over", true));
+    await page.getByRole("region", { name: "真用下来" }).waitFor({ timeout: 5_000 });
+    await noNotice(page);
+    // Somebody else finds it did not serve: that is offered, and what is being read stays.
+    await page.getByRole("region", { name: "真用下来" }).hover();
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("used"), saw("failed", "someone", { createdAt: at(9) })], completion: toUse() })));
+    await push(page, "resource:goalMap", map("rework", false));
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "真用下来" }).count(), 1);
+  });
+
+  await t.test("sent back here: straight to the work being done again", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await page.getByRole("button", { name: "不对", exact: true }).click();
+    await page.getByRole("textbox", { name: "第 1 处哪里不对" }).fill("少了一笔");
+    await page.getByRole("button", { name: "这处不对" }).click();
+    await stood(page);
+    await page.getByRole("button", { name: "退回，让它改" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("failed")], completion: toUse([], null) })));
+    await push(page, "resource:goalMap", map("rework", false));
+    await gone(page, "请你看");
+    await noNotice(page);
+  });
+
+  await t.test("did not serve, said here: straight to the work being done again", async t => {
+    const used = detail({ task: state, deliveries: [delivery], observations: [saw("used")], completion: toUse() });
+    const without = scene(used);
+    without.resources!["resource:goalMap"] = map("handed_over", true);
+    const { page } = await open(t, dist, without);
+    await toTask(page);
+    await page.getByRole("button", { name: "不好用" }).click();
+    await page.getByRole("textbox", { name: "哪里不对" }).fill("第三列还是英文");
+    await stood(page);
+    await page.getByRole("button", { name: "让它接着改" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("used")],
+      completion: toUse([{ id: uuid(700), deliveryId: delivery.id, result: "bad", seen: "第三列还是英文", where: "下一次对账", actorId: "owner", createdAt: at(7), usedAt: at(7) }]) })));
+    await push(page, "resource:goalMap", map("rework", false));
+    await gone(page, "真用下来");
+    await noNotice(page);
+  });
+
+  await t.test("closed here: the page is at done, with no word of it having moved on", async t => {
+    const accepted = detail({ task: state, deliveries: [delivery], observations: [saw("used")], completion: undefined,
+      proposal: { consumer: "owner", acceptanceMode: "human_required", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] } });
+    const { page } = await open(t, dist, scene(accepted));
+    await toTask(page);
+    const box = page.getByRole("region", { name: "等你收尾" });
+    await stood(page);
+    // From reading what was written straight to the button: the page still holds what is under the hand for a moment.
+    await page.getByRole("region", { name: "说明和验收" }).hover();
+    await box.getByRole("button", { name: "关掉这件任务" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    await push(page, resource, read({ ...accepted, task: { ...state, state: "done", currentRevisionId: "rev2", version: 5 }, revision: { ...accepted.revision, id: "rev2", actorId: "owner", createdAt: at(8) },
+      closures: [{ id: uuid(800), deliveryId: delivery.id, actorId: "owner", createdAt: at(8), acceptanceEvidence: "看到了" }] }));
+    await push(page, "resource:goalMap", map("handed_over", false, { closed: true }));
+    await box.waitFor({ state: "detached", timeout: 5_000 });
+    await noNotice(page);
+  });
+
+  const turnDown = (page: any) => page.evaluate(() => { (window as any).refuse = { code: "VERSION_CONFLICT", message: "版本变了" }; });
+
+  await t.test("pressed while somebody else's change was on offer, and turned down: what was read stays, and why is said", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await page.getByRole("button", { name: "看到了", exact: true }).click();
+    await stood(page);
+    await push(page, resource, read(detail({ task: state, deliveries: [delivery], observations: [saw("failed", "someone")], completion: toUse([], null) })));
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+    await turnDown(page);
+    await page.getByRole("button", { name: "看完了，没问题" }).click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
+    await page.getByRole("region", { name: "请你看" }).getByText("版本变了").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "看现在的" }).count(), 1);
+  });
+
+  await t.test("turned down here: what changes after that is offered again", async t => {
+    const { page } = await open(t, dist, scene(review));
+    await toTask(page);
+    await turnDown(page);
+    await accept(page);
+    await page.getByRole("region", { name: "请你看" }).getByText("版本变了").waitFor({ timeout: 5_000 });
+    await page.getByRole("region", { name: "请你看" }).hover();
+    await push(page, "resource:goalMap", map("rework", false));
+    await page.getByRole("button", { name: "看现在的" }).waitFor({ timeout: 5_000 });
+  });
+});

@@ -122,13 +122,20 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     await away();
   };
   const saying = !!picked && samePointed(picked.pointed, props.pointed);
+  const takeBack = useRef<() => void>(null);
   // Sent, or let go: the live page comes back.
   useEffect(() => { if (picked && !saying) leave(); }, [picked, saying, leave]);
   // The page loaded again by itself: the picture is of what is no longer there.
   useEffect(() => { if (state?.state === "loading" && now.current.picking) leave(); }, [state?.state, leave]);
   useEffect(() => {
     if (!picking) return;
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) { props.point(null); leave(); } };
+    // With the box open this is its 取消; with nothing picked yet it only ends the picking, and what was written stays.
+    const escape = (event: KeyboardEvent) => {
+      // 229 and `isComposing`: the Esc is the input method's, dropping its candidates.
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      takeBack.current?.();
+      props.point(null); leave();
+    };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [picking, leave, props]);
@@ -257,14 +264,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           <div ref={aside} className="relative flex-1" style={{ minWidth: width === null ? 0 : `min(260px, max(0px, 100% - ${width + 2}px))` }}>
             {saying && picked && beside && (
               <div className="absolute left-3 right-0 z-10" style={{ top: Math.min(Math.max(0, picked.element.rect.y * scale - 20), Math.max(0, (aside.current?.clientHeight ?? 0) - 130)) }}>
-                <SayBox props={props} focus style={{ width: "min(292px, 100%)" }} />
+                <SayBox props={props} focus takeBack={takeBack} style={{ width: "min(292px, 100%)" }} />
               </div>
             )}
           </div>
         </>)}
         {saying && picked && !beside && (
           <div className="absolute z-10" style={{ right: 16, top: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? 16 : undefined, bottom: picked.element.rect.y * scale > (pane.current?.clientHeight ?? 0) / 2 ? undefined : 16 }}>
-            <SayBox props={props} focus />
+            <SayBox props={props} focus takeBack={takeBack} />
           </div>
         )}
       </div>
