@@ -36,7 +36,7 @@ export interface ReserveRecipientFacts {
  */
 export function requireReservableRecipient(facts: ReserveRecipientFacts): void {
   if (!facts.acceptanceMode) return;
-  const order = "要按 Run 做，用 line.append 把任务排进会话队伍：系统会请对方确认，再开 Run。直接 task.assignment.set 会通知对方在那一轮里自己做，不开 Run。";
+  const order = "要按 Run 做，用 line.append 把任务排进会话队伍：系统会请对方确认，再开 Run。手动预留仍按 task.start → task.assignment.set（接收者写 Session 实际使用的业务 CLI 身份）→ 对方确认 → runtime.run.reserve；只直接 task.assignment.set 时，对方收到通知后在那一轮里自己做，不开 Run。";
   const { assignment } = facts;
   if (!assignment || assignment.state === "released")
     throw new DomainError("ASSIGNMENT_MISSING", `该 Task 要求独立验收，但当前没有有效的具体分派；未创建 Run。${order}`);
