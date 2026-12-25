@@ -342,9 +342,7 @@ test("the architecture review says whether a check is loosened: without that lin
 test("how the checks run needs an architecture review, and so does a whole test taken away", () => {
   for (const file of ["package.json", ".oxlintrc.json", "scripts/check-material-cli-capability.mjs", "scripts/test-integration.mjs", "scripts/lib/script-tests.mjs", "scripts/docs/cli.js", "apps/workbench/bundle-budget.json"])
     assert.deepEqual(riskReasons([file]), ["检查怎么跑"], file);
-  for (const file of ["scripts/lib/browser-tests.mjs", "scripts/lib/browser-test-times.mjs", "scripts/lib/x/browser-test-times.json"]) assert.deepEqual(riskReasons([file]), ["检查怎么跑"], file);
-  // How long each file took only says which group it runs in; every one runs all the same.
-  for (const file of ["scripts/lib/browser-test-times.json", "apps/workbench/package.json.md", "scripts/checklist.mjs", "scripts/frontend/screenshots.mjs"]) assert.deepEqual(riskReasons([file]), [], file);
+  for (const file of ["apps/workbench/package.json.md", "scripts/checklist.mjs", "scripts/frontend/screenshots.mjs"]) assert.deepEqual(riskReasons([file]), [], file);
   for (const file of ["packages/core/test/a.test.ts", "tests/integration/a.test.ts", "apps/x/src/a.spec.tsx", "apps/x/test/helper.ts"]) {
     assert.deepEqual(riskReasons([file], [file]), ["检查怎么跑"], file); assert.deepEqual(riskReasons([file]), [], `${file} changed`);
   }

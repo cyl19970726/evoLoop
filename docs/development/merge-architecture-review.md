@@ -14,7 +14,7 @@
 | 跨模块合同 | `packages/contracts/src/`、各包的 `src/index.ts`、`package.json`、协调器的 main、server 和 merge-review，以及 routes、ports、*-ports、contracts 接口文件 |
 | 连接器 | `packages/connector-*/src/`、协调器的 `message-connectors/` 和 `apps/coordinator/src/hub/connector.ts`、PostgreSQL 的 `src/connector-*` 和 `src/message-connectors.ts` |
 | 授权与恢复 | 协调器或 Hub 的 auth、identity、configuration、project-configuration、协调器 hub 下的 identity、credentials、roots，runtime 下的 recovery-authority、runner、recipient-preflight、session-usability，session-messages、session-line、ordinary-run-submission、direct-input、acceptance-relay 和 scheduling/direct-authorization，以及 `scripts/prepare-unlimited-message-grants.mjs` |
-| 检查怎么跑 | 根目录的 `package.json`、`.oxlintrc.json`，`scripts/` 下的 `check-*`、`test-*`、`lib/`、`docs/`，`apps/workbench/bundle-budget.json`；整份删掉的测试文件也算。`scripts/lib/browser-test-times.json` 不算，它只管浏览器测试怎么分组 |
+| 检查怎么跑 | 根目录的 `package.json`、`.oxlintrc.json`，`scripts/` 下的 `check-*`、`test-*`、`lib/`、`docs/`，`apps/workbench/bundle-budget.json`；整份删掉的测试文件也算 |
 
 文档、Markdown、CSS/SCSS、独立测试目录及 `*.test.*`、`*.spec.*` 测试文件免于路径触发（整份删掉除外）。仅改页面文案或上述范围外的模块内部实现按原验收流程合入。路径代表生产代码边界，受保护文件内部的修改也会触发审核。在其他路径新增跨模块接口、或涉及表中未能识别的行为时，由统筹或需求点名。
 
