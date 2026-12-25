@@ -32,6 +32,12 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.deepEqual(turn(facts(), on({ place: "waiting_other", forYou: false, waitingTaskId: "t2", waitingOn: "开发" })), { who: "门铃第 2 版", what: null, mine: false, taskId: "t2" });
   assert.deepEqual(turn(facts(), on({ place: "waiting_other", forYou: false, waitingOn: "独立体验" })), { who: "独立体验", what: null, mine: false, taskId: null });
   assert.equal(turn(facts(), on({ place: "doing", forYou: false })), null);
+  // A question of the Task is mine to answer wherever the map has the Task: sent back, the map says it is another's turn.
+  assert.deepEqual(turn(facts(), on({ place: "rework", forYou: false, waitingOn: "开发" }), true), { who: "你", what: "回答问题", mine: true, taskId: null });
+  assert.equal(turn(facts({ state: "done" }), on({ place: "handed_over", forYou: false }), true), null);
+  // An opinion is what is asked only where the thing to do is to look at it.
+  const opinion = facts({ proposal: { acceptancePurpose: "opinion", consumer: "role-tester" }, completion: { liveUse: { plan: { by: "me", where: "订单页" } } } });
+  assert.equal(turn(opinion, on({ place: "handed_over" }))!.what, "去用一次");
   // Never an identifier; and a use of mine that is not due yet names nobody.
   assert.equal(turn(facts(), on({ place: "waiting_other", forYou: false, waitingOn: id })), null);
   assert.equal(turn(facts({ completion: { liveUse: { plan: { by: "me" } } } }), on({ place: "handed_over", forYou: false, waitingOn: "我自己" })), null);

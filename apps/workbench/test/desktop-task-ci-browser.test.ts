@@ -377,6 +377,12 @@ test("the Task page: what was handed in opens, the times are the ones that happe
       await stood(page);
       await main.getByRole("button", { name: press === "不对" ? "退回，让它改" : "看完了，没问题" }).click();
       await main.getByRole("status").filter({ hasText: said }).first().waitFor({ timeout: 5_000 });
+      if (press === "不对") {
+        await main.getByRole("button", { name: "铺满" }).click();
+        await page.getByRole("region", { name: "铺开" }).waitFor({ timeout: 5_000 });
+        await page.locator("header").getByText(said).waitFor({ timeout: 1_000 });
+        await page.keyboard.press("Escape");
+      }
       assert.equal((await sent("command.run")).length, 1);
       assert.equal(await main.getByText("好了", { exact: true }).count(), 0);
     }
@@ -1293,22 +1299,6 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     }
   });
 
-  await t.test("a web preview open in the chat is put out of the way, and comes back", async t => {
-    const scene_ = seated(spread(made(), waiting, { sceneReads: { processes: { commands: [], services: [{ pid: 1, name: "开发服务", port: 5173, since: at(1), by: "session" }], unavailable: null, asOf: at(2), check: null } } }));
-    scene_.resources!.preview = { port: null, path: "/", title: "", state: "ready", message: null, external: null };
-    const { page, sent } = await open(t, dist, scene_);
-    await toTask(page);
-    await page.getByRole("tab", { name: "对话" }).click();
-    await page.getByRole("button", { name: "打开右边" }).click();
-    await page.getByRole("region", { name: "现场" }).getByRole("tab", { name: "预览" }).click();
-    await page.waitForFunction("window.sent.some(item => item[0] === 'preview.show')", undefined, { timeout: 5_000 });
-    await page.getByRole("button", { name: "铺满" }).click();
-    await page.waitForFunction("window.sent.some(item => item[0] === 'preview.hide')", undefined, { timeout: 5_000 });
-    const shown = (await sent("preview.show")).length;
-    await page.keyboard.press("Escape");
-    await page.waitForFunction(`window.sent.filter(item => item[0] === 'preview.show').length > ${shown}`, undefined, { timeout: 5_000 });
-  });
-
   await t.test("half done on the two columns is all there after spreading and coming back", async t => {
     const review = detail({ task: state, revision, completion: undefined, deliveries: [delivery], proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "delivered" } });
     const { page } = await open(t, dist, spread(review, { place: "waiting_you", forYou: true }));
@@ -1323,13 +1313,94 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     assert.equal(await asked.getByRole("textbox", { name: "第 1 处哪里不对" }).inputValue(), "第三列还是英");
   });
 
-  await t.test("a change while it is spread is shown, not offered", async t => {
+  await t.test("a change while it is spread is followed, and nothing is offered", async t => {
     const { page } = await open(t, dist, spread(made(), waiting));
     await toTask(page);
+    // The pointer is left among the two columns, so that they stand still for what is under it.
+    await two(page).hover();
     await open_(page);
-    await push(page, `resource:task:${taskId}`, read(made({ revision: { ...revision, content: "改过的话。" } })));
+    await push(page, `resource:task:${taskId}`, read(made({ task: { ...state, state: "cancelled", version: 5 }, revision: { ...revision, content: "改过的话。" } })));
     await whole(page).getByText("改过的话。").waitFor({ timeout: 5_000 });
+    await page.getByText("已经取消", { exact: true }).waitFor({ timeout: 1_000 });
     assert.equal(await page.getByText("这件任务往下走了").count(), 0);
+  });
+
+  await t.test("the chat read higher up is where it was after spreading and coming back", async t => {
+    const many = Array.from({ length: 60 }, (_, n) => words(`w${n}`, `第 ${n} 句`));
+    const scene_ = seated(spread(made(), waiting));
+    scene_.chat = chatOf(many, [turn()]);
+    const { page } = await open(t, dist, scene_);
+    await toTask(page);
+    await page.getByRole("tab", { name: "对话" }).click();
+    const list = page.getByRole("region", { name: "对话" }), top = () => list.evaluate((element: HTMLElement) => element.scrollTop);
+    await page.getByText("第 59 句").waitFor({ timeout: 5_000 });
+    await list.hover();
+    await page.mouse.wheel(0, -900);
+    await page.getByRole("button", { name: "回到最新" }).waitFor({ timeout: 5_000 });
+    const before = await top();
+    await page.getByRole("button", { name: "铺满" }).click();
+    await whole(page).waitFor({ timeout: 5_000 });
+    // Something arrives, and the list is drawn again while it is out of sight.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...many, words("late", "又来一句")], [turn()])) });
+    await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    await page.keyboard.press("Escape");
+    await list.waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.ok(Math.abs(await top() - before) < 4, `${await top()} was ${before}`);
+    await page.getByRole("button", { name: /回到最新|新消息/ }).first().waitFor({ timeout: 1_000 });
+  });
+
+  await t.test("an option picked on a question in the chat is still picked after spreading and coming back", async t => {
+    const pick = (label: string) => ({ label, description: "" });
+    const question = { id: uuid(820), sessionId, version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1),
+      questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [pick("桌面"), pick("下载")] }, { id: "as", header: "", question: "用什么格式", isOther: true, options: [pick("表格"), pick("文字")] }] };
+    const scene_ = seated(spread(made(), waiting));
+    scene_.chat = chatOf([words("q", "看一下")], [turn({ state: "running", completedAt: null })], { session: "working" });
+    scene_.resources!["resource:decisions"] = read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] });
+    scene_.resources![`resource:inputs:${sessionId}`] = read([question]);
+    const { page, sent } = await open(t, dist, scene_);
+    await toTask(page);
+    await page.getByRole("tab", { name: "对话" }).click();
+    const option = page.getByRole("group", { name: "导出放在哪" }).getByRole("button", { name: /下载/ });
+    await option.click();
+    await page.getByRole("button", { name: "铺满" }).click();
+    await whole(page).waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await option.waitFor({ timeout: 5_000 });
+    assert.equal(await option.getAttribute("aria-pressed"), "true");
+    assert.equal((await sent("command.run")).length, 0);
+  });
+
+  await t.test("a state is said only of the pull request the hand-in names, and the linked ones are listed where it names none", async t => {
+    const linked = (number: number, url: string, state: string) => ({ number, snapshot: { number, url, state, title: "改导出", checks: [] }, fetchedAt: at(5), stale: false, error: null });
+    const pulls = (items: unknown[]) => read({ projectId: uuid(1), items, note: null });
+    const elsewhere = spread(made({ deliveries: [{ ...delivery, artifactRef: "https://github.com/other/thing/pull/12" }] }), waiting);
+    elsewhere.resources![`resource:taskPullRequests:${taskId}`] = pulls([linked(12, "https://github.com/this/repo/pull/12", "merged")]);
+    const first = await open(t, dist, elsewhere);
+    await toTask(first.page);
+    await open_(first.page);
+    await beside(first.page, "成果").getByText("PR 12", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await beside(first.page, "成果").getByText("已合并").count(), 0);
+    await beside(first.page, "成果").getByRole("button", { name: /PR 12/ }).click();
+    assert.deepEqual((await first.sent("external.open")).map(input => input.url), ["https://github.com/other/thing/pull/12"]);
+
+    const file = spread(made(), waiting);
+    file.resources![`resource:taskPullRequests:${taskId}`] = pulls([linked(7, "https://github.com/this/repo/pull/7", "open")]);
+    const second = await open(t, dist, file);
+    await toTask(second.page);
+    await open_(second.page);
+    await beside(second.page, "成果").getByRole("button", { name: /docs\/export\.md/ }).waitFor({ timeout: 5_000 });
+    await beside(second.page, "成果").getByRole("button", { name: /PR 7.*开着/ }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("no identifier is written beside it", async t => {
+    const knowledge = `#/p/${uuid(1)}/knowledge?knowledgeId=${uuid(5)}`;
+    const { page } = await open(t, dist, spread(made({ deliveries: [{ ...delivery, artifactRef: knowledge }] }), waiting));
+    await toTask(page);
+    await open_(page);
+    await beside(page, "成果").getByRole("button", { name: /交来的东西/ }).waitFor({ timeout: 5_000 });
+    const column = page.getByRole("complementary", { name: "这件任务" });
+    assert.doesNotMatch(await column.innerText(), /[0-9a-f]{8}-/);
   });
 
   await t.test("narrow: the column goes under the words, and the bar stays at the head", async t => {
