@@ -109,6 +109,22 @@ test("another line while the last one's done is still being saved: the second li
   assert.deepEqual((await undoOf(w, marks)).kept.map(k => k.path), ["a.txt", "b.txt"], "both lines' files are the owner's, the agent's alone go back");
 });
 
+test("done, at work, done again while the first is still saving: the first does not use up the second's mark", async t => {
+  const w = sceneWorld(t, { "a.txt": lines(10), "c.txt": lines(10), "d.txt": lines(10) }), marks = w.marks();
+  await turn(marks, async () => {
+    await marks.terminal("t", true, 20_000);
+    w.put("a.txt", swapLine(w.read("a.txt"), 3, "owner"));
+    const first = marks.terminal("t", false);                      // its copy is being saved
+    await marks.terminal("t", true, 20_000);                       // another line
+    const second = marks.terminal("t", false);                     // and its prompt back too, while the first is still saving
+    await first;
+    w.put("c.txt", swapLine(w.read("c.txt"), 3, "owner"));         // still before the second one is saved: the owner's
+    await second;
+    w.put("d.txt", swapLine(w.read("d.txt"), 3, "agent"));
+  });
+  assert.deepEqual((await undoOf(w, marks)).kept.map(k => k.path), ["a.txt", "c.txt"]);
+});
+
 test("a file that cannot be written: everything is as it was; a file changed since the look: nothing is done", async t => {
   const w = sceneWorld(t, { "a.txt": lines(5), "b.txt": lines(5), "c.txt": lines(5) }), marks = w.marks();
   await turn(marks, () => { for (const name of ["a.txt", "b.txt", "c.txt"]) w.put(name, "agent\n"); });

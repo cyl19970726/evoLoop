@@ -92,6 +92,8 @@ interface Live {
   /** Before the first prompt: the other members of the shell's group at the last look, and how many looks in a row they were the same. After
    * it: those, its settings' own (a program they left in the shell's group), which never count as the owner's work. */
   members: string | null; same: number; settings: Set<string>;
+  /** A line was typed before the first prompt was seen (then only what started before it can be the settings' own). */
+  typed: boolean;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
 }
@@ -161,7 +163,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set() };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now(), lineAt: Date.now(), members: null, same: 0, settings: new Set(), typed: false };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -177,7 +179,9 @@ export class TerminalManager {
     const fact = (await this.deps.listProcesses().catch(() => [])).find(p => p.pid === live.pty!.pid);
     live.shell = { pid: live.pty.pid, startedAt: fact?.startedAt ?? this.deps.now() };
     await this.deps.store.started(projectId, id, { pid: live.shell.pid, startedAt: live.shell.startedAt, tty: live.tty });
-    // A re-run is at work from the start.
+    // Watched from the start, so that its first prompt (and what its settings leave in its group) is known before the first line is typed:
+    // otherwise what that line starts would be taken for the settings' own. A re-run is at work from the start.
+    if (this.deps.activity) this.startWatch(live);
     if (command !== null) void this.atWork(live).catch(() => {});
     return this.view(live);
   }
@@ -192,7 +196,7 @@ export class TerminalManager {
     if (live.command !== null && live.commandExit === null) {
       const code = exitMarker(seen, live.nonce);
       // The re-run is over; the interactive shell that follows loads its settings first: its first prompt is waited for again.
-      if (code !== null) { live.commandExit = code; live.prompted = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
+      if (code !== null) { live.commandExit = code; live.prompted = false; live.typed = false; live.members = null; live.same = 0; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
     }
     if (live.state === "open") {
       const code = shellEndMarker(seen, live.nonce);
@@ -368,14 +372,19 @@ export class TerminalManager {
   private async atWork(live: Live): Promise<void> {
     if (!this.deps.activity || live.state !== "open") return;
     live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
+    if (!live.prompted) live.typed = true;
     // Already at work: the line that started it is still running (an Enter typed while it runs moves nothing). Its start stays where it was,
     // or what that line started would no longer count as its work.
     if (live.active) return;
     live.lineAt = Date.now();
     live.active = true;
-    live.calmTimer ??= setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
-    live.calmTimer.unref();
+    this.startWatch(live);
     await this.deps.activity(live.projectId, live.sessionId, live.id, true);
+  }
+  private startWatch(live: Live): void {
+    if (live.calmTimer) return;
+    live.calmTimer = setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
+    live.calmTimer.unref();
   }
   /**
    * The owner's shell idle again, as at its prompt, at two looks in a row (a second apart): the owner is done here. Never before the shell's
@@ -383,25 +392,32 @@ export class TerminalManager {
    * exit marker. What cannot be told is taken as still at work: later, never early.
    */
   private watchCalm(live: Live): void {
-    if (!live.active || live.state !== "open" || !live.pty) { this.calm(live); return; }
+    if (live.state !== "open" || !live.pty) { this.calm(live); return; }
+    // Its first prompt known and nobody at work: nothing to watch until the next line.
+    if (!live.active && live.prompted) { this.calm(live); return; }
     if (live.command !== null && live.commandExit === null) { live.calmSince = null; return; }
     if (live.checking) return;
     live.checking = true;
     void (async () => {
       if (live.inner === null) await this.look(live).catch(() => {});
       const state = live.inner === null ? null : await (this.deps.shellState ?? shellState)(live.inner).catch(() => null);
-      if (!live.active || live.state !== "open") return;
+      if (live.state !== "open" || (!live.active && live.prompted)) return;
       // Cannot tell, a command in front, or the shell running a loop of its own: at work.
       if (!state || !state.front || !state.asleep) { live.calmSince = null; live.members = null; live.same = 0; return; }
       const key = (p: { id: string }) => p.id;
       if (!live.prompted) {
         // The first prompt: the shell in front and asleep, its output quiet, and what else is in its group the same at two looks in a row.
-        // Those are its settings' own (bash keeps `foo &`, `(foo &)`, `nohup foo & disown`, `exec 2> >(tee …)` of .bashrc in the shell's
-        // group; zsh a `x=$(foo &)` whose foo stays): never the owner's work, or "done" would never come.
+        // What is there then is its settings' own (bash keeps `foo &`, `(foo &)`, `nohup foo & disown`, `exec 2> >(tee …)` of .bashrc in the
+        // shell's group; zsh a `x=$(foo &)` whose foo stays): never the owner's work, or "done" would never come. But if a line was typed
+        // before it, only what started before that line: the rest may be that line's (it cannot be told apart, so it is later, not early).
         const members = state.others.map(key).sort().join(" ");
         if (Date.now() - live.lastOutputAt < 300) { live.members = null; live.same = 0; return; }
         live.same = live.members === members ? live.same + 1 : 1; live.members = members;
-        if (live.same >= 2) { live.prompted = true; live.settings = new Set(state.others.map(key)); }
+        if (live.same >= 2) {
+          live.prompted = true;
+          live.settings = new Set((live.typed ? state.others.filter(p => Date.parse(p.startedAt) < live.lineAt - p.slack) : state.others).map(key));
+          if (!live.active) this.calm(live);
+        }
         return;
       }
       // What else is in its group is the owner's work (`x=$(sleep 3)`) unless its settings left it there, or it was there before this line
