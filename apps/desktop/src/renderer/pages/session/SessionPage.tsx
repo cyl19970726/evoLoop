@@ -12,11 +12,13 @@ import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
+import { prButton } from "../scene/asked";
 import { Scene } from "../scene/Scene";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
 import { justMade, notSent } from "./made";
+import { PrAgain } from "./PrAgain";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onNew: () => void }
 
@@ -76,7 +78,9 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
     {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
-      {mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
+      {/* A pull request that was not made is asked for again; anything else was said while ending it, which is looked at again. */}
+      {prButton(session, false, undefined).again ? session.state === "open" && <PrAgain session={session} />
+        : mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
     </div>}
     {left && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">上一次已经建成了，这就是它。新改的字还没发，{left === "box" ? "在下面的框里" : "还在新会话页的框里"}。</p>
