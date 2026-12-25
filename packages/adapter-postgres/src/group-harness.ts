@@ -9,6 +9,8 @@ const iso = (value: unknown): string | null => value instanceof Date ? value.toI
 /** A settled Turn of a group assistant that has no observation yet. */
 export interface UnobservedGroupTurn {
   groupId: string; sessionId: string; turnId: string; messageId: string; startedAt: string; settledAt: string;
+  /** The group's own conversation (message_group.conversation_id): only a read of it is this group's read. */
+  conversationId?: string | null;
 }
 
 /** One platform rejection as the observer recognised it in a Turn's command output. */
@@ -79,7 +81,7 @@ export class PgGroupHarness {
    * Only Turns opened by an ordinary message are here; that is how the doorbell wakes a group assistant. `notBefore`: none settled earlier.
    */
   async unobservedTurns(lookbackHours: number, limit = 20, notBefore: string | null = null): Promise<UnobservedGroupTurn[]> {
-    const r = await this.pool.query(`SELECT g.group_id, p.session_id, p.native_turn_id, p.message_id, p.started_at, p.updated_at
+    const r = await this.pool.query(`SELECT g.group_id, g.conversation_id, p.session_id, p.native_turn_id, p.message_id, p.started_at, p.updated_at
       FROM session_message_processing p
       JOIN message_group g ON g.project_id=p.project_id AND g.session_id=p.session_id AND g.state IN ('trial','active')
       WHERE p.project_id=$1 AND p.state IN ('completed','failed') AND p.native_turn_id IS NOT NULL
@@ -87,7 +89,7 @@ export class PgGroupHarness {
         AND NOT EXISTS (SELECT 1 FROM group_turn_observation o WHERE o.project_id=p.project_id AND o.session_id=p.session_id AND o.turn_id=p.native_turn_id)
       ORDER BY p.updated_at, p.native_turn_id LIMIT $3`, [this.projectId, lookbackHours, limit, notBefore]);
     return r.rows.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.native_turn_id, messageId: x.message_id,
-      startedAt: iso(x.started_at)!, settledAt: iso(x.updated_at)! }));
+      startedAt: iso(x.started_at)!, settledAt: iso(x.updated_at)!, conversationId: x.conversation_id ?? null }));
   }
 
   /** When the harness first observed a Turn of this project (its start), or null when it never has. */

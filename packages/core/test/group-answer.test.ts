@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerPart, asksBack, clarificationQuestion, matchGroupAnswer, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
+import { answerPart, asksBack, clarificationQuestion, matchGroupAnswer, mentionsMoney, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
 
 const release: GroupAnswerCandidate = { id: "a1b2c3d4-0000-4000-8000-000000000001", subject: "是否发布这一版", options: ["同意发布", "先不发"], createdAt: "2026-12-21T08:36:00.000Z" };
 const review: GroupAnswerCandidate = { id: "e5f60718-0000-4000-8000-000000000002", subject: "核定新的一版", options: ["同意", "退回"], createdAt: "2026-12-21T08:53:00.000Z" };
@@ -35,9 +35,13 @@ test("a question is never an answer", () => {
   assert.equal(code(one(free, "可以吗？")), "NOT_AN_ANSWER");
   assert.equal(code(one(release, "A?")), "NOT_AN_ANSWER");
   assert.equal(code(one(free, `${free.id.slice(0, 8)} 这个要怎么办么`)), "NOT_AN_ANSWER");
-  for (const asked of ["可以吗。", "可以吗～", "可以吗[疑问]", "行不行", "能不能下周再说", "要不要先问下财务", "是不是还没到账", "有没有别的办法", "那B呢", "好不好呀？"])
+  for (const asked of ["可以吗。", "可以吗～", "可以吗[疑问]", "行不行", "能不能下周再说", "要不要先问下财务", "是不是还没到账", "有没有别的办法", "那B呢", "好不好呀？",
+    "可以吗😂", "可以吗）", "啥意思", "什么时候发", "怎么", "为什么", "哪", "我想想", "等等", "再说"])
     assert.equal(code(one(free, asked)), "NOT_AN_ANSWER", asked);
-  for (const answered of ["那就A吧", "可以", "好的[OK]", "不需要了。"]) assert.equal(asksBack(answered), false, answered);
+  for (const answered of ["那就A吧", "可以", "好的[OK]", "不需要了。", "好的呢", "可以的呢", "不不不，先别发", "没有没有，不用", "要不要都行", "同意 不 用改", "没什么"]) {
+    assert.equal(asksBack(answered), false, answered);
+    assert.equal(code(one(free, answered)), "answer", answered);
+  }
   assert.equal(code(one(free, "那就这样吧")), "answer");
 });
 
@@ -103,4 +107,9 @@ test("digits that name another request of the project are never plain text; othe
 test("short ids are 8 hex digits, longer only where two requests share them", () => {
   const ids = ["a1b2c3d4-1111-4000-8000-000000000001", "a1b2c3d4-2222-4000-8000-000000000002", "1de80b4f-0000-4000-8000-000000000003"];
   assert.deepEqual([...shortIds(ids).values()], ["a1b2c3d41", "a1b2c3d42", "1de80b4f"]);
+});
+
+test("an amount of money is a currency next to a number; order numbers, cursors, counts and dates are not", () => {
+  for (const money of ["自动扣款 PHP16,250", "另给PHP1400服务费", "USD 280 归属待核", "退 150元", "约 200 美元", "¥50", "补 CNY200"]) assert.equal(mentionsMoney(money), true, money);
+  for (const plain of ["群 2780–2797 的邀请受阻", "原单 7b0870e0", "共 2 Premium", "12-16 当天", "游标 4101", "#3143 报告", "第 36 版"]) assert.equal(mentionsMoney(plain), false, plain);
 });

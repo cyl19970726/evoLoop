@@ -4,7 +4,7 @@ import type { DecisionGroupAnswer } from "@evoloop/contracts/decision-requests";
 import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
 import { groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
 import { decisionMessageText } from "../src/decision-delivery/pump.ts";
-import { isPlainReadCommand, isSinglePage, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
+import { isPlainReadCommand, isSinglePage, readConversation, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
@@ -38,7 +38,7 @@ test("waiting answers of a group are settled after its messages are stored, and 
   const unnoticed = [claim({})];
   const store = { waiting: async () => ["c-1", "c-2"], settle: async (id: string, ctx: { speakers: unknown[] }, options?: { later?: boolean }) => {
     settled.push(`${id}:${options?.later}:${ctx.speakers.length}`); return { claim: claim({}), changed: true }; },
-  unnoticed: async () => unnoticed.splice(0), markNotice: async (id: string, result: unknown) => { marked.push([id, result]); },
+  unnoticed: async () => unnoticed.splice(0), markNotice: async (id: string, attempt: number, result: unknown) => { marked.push([id, attempt, result]); },
   waitingAll: async () => [], returnedToCaller: async () => false,
   submit: async () => { throw new Error("unused"); }, claim: async () => null, list: async () => [] };
   const told = await settleGroupAnswers({ store: () => store as never, speakers: async () => [{ senderId: "wx-a", actorId: "owner", label: "负责人" }], subjectsFor: () => [],
@@ -49,7 +49,7 @@ test("waiting answers of a group are settled after its messages are stored, and 
   const ids = groupAnswerNoticeIds("80000000-0000-5000-8000-000000000001", 1);
   assert.notEqual(groupAnswerNoticeIds("80000000-0000-5000-8000-000000000001", 2).messageId, ids.messageId, "a second attempt is told in a new message");
   assert.deepEqual(posts, [["s-1", ids.messageId]]);
-  assert.deepEqual(marked, [["80000000-0000-5000-8000-000000000001", { messageId: ids.messageId, at: "2026-12-22T02:02:00.000Z" }]]);
+  assert.deepEqual(marked, [["80000000-0000-5000-8000-000000000001", 1, { messageId: ids.messageId, at: "2026-12-22T02:02:00.000Z" }]], "marked for its own attempt");
 });
 
 test("the answer delivered to the raising Session says it was given in a group and recorded by someone else", () => {
@@ -64,8 +64,8 @@ test("the answer delivered to the raising Session says it was given in a group a
 
 test("every read the broad default sees is a read and stores its messages; only a plain read whose whole output is one page is verified", () => {
   const page = JSON.stringify({ events: [{ cursor: 7, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
-  const facts = (command: string, output = page) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: output, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
-    projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming;
+  const facts = (command: string, output = page, conversation: string | null = "g") => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: output, exitCode: 0 }], [],
+    groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat, conversation).incoming;
   const plain = facts("/bin/zsh -lc 'python3 ~/tools/wx/wechat.py read --id g --after 6'");
   assert.deepEqual(plain.map(e => [e.cursor, e.verified, e.sentAt]), [["7", true, "2025-12-22T02:00:00.000Z"]], "the message's own time is kept");
   assert.deepEqual(facts("cd ~/work && python3 wechat.py read --id g").map(e => [e.cursor, e.verified]), [["7", false]], "a read after cd is still a read, not verified");
@@ -75,7 +75,8 @@ test("every read the broad default sees is a read and stores its messages; only 
   assert.deepEqual(facts("python3 wechat.py read --id g; cat fake.json").map(e => e.verified), [false], "a second command after the read");
   assert.deepEqual(facts("python3 wechat.py read --id g | tee out.json").map(e => e.verified), [false], "a pipe");
   assert.deepEqual(facts("python3 wechat.py read --id g > out.json && cat out.json").map(e => e.verified), [false], "a redirection and a list");
-  assert.deepEqual(facts("python3 wechat.py read --id $(cat id)").map(e => e.verified), [false], "a substitution");
+  assert.deepEqual(facts("python3 wechat.py read --id g --after $(cat c)").map(e => e.verified), [false], "a substitution");
+  assert.deepEqual(facts("/bin/zsh -lc 'python3 ~/tools/wx/wechat.py read --id g --after 6'", page, null).map(e => e.verified), [false], "without the group's conversation nothing is verified");
   assert.deepEqual(facts("python3 wechat.py read --id g", `warning: slow\n${page}`).map(e => e.verified), [false], "output that is more than one page");
   assert.ok(isPlainReadCommand("python3 wechat.py read --id g") && !isPlainReadCommand("python3 wechat.py read --id `x`"));
   assert.ok(isSinglePage(page) && !isSinglePage(`${page}\n${page}`));
@@ -97,15 +98,16 @@ test("one submission that fails to settle does not stop the others; each round s
 
 test("the real read form Codex records is verified: python3 -B, stderr to /dev/null, shlex-quoted Chinese group names", () => {
   const page = JSON.stringify({ events: [{ cursor: 8, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
-  const verified = (command: string) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
-    projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming.map(e => e.verified);
+  const verified = (command: string, conversation = "1234567890@chatroom") => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [],
+    groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat, conversation).incoming.map(e => e.verified);
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50'"), [true]);
   assert.deepEqual(verified("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50 2>/dev/null'"), [true]);
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 4100'`), [true], "shlex's '\"'\"' escape");
-  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '\\''内部 群'\\'' --after 4100'`), [true], "the '\\'' escape");
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id g 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '"'"'内部 群@chatroom'"'"' --after 4100'`, "内部 群@chatroom"), [true], "shlex's '\"'\"' escape");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --id '\\''内部 群@chatroom'\\'' --after 4100'`, "内部 群@chatroom"), [true], "the '\\'' escape");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 4100'`), [false], "a read that names no conversation id is not verified");
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
   assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat "$(cat name)"'`), [false], "a substitution inside double quotes");
-  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id g; echo done'"), [false]);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id 1234567890@chatroom; echo done'"), [false]);
   assert.equal(unwrapShell(`/bin/zsh -lc 'python3 wechat.py read --chat '"'"'内部 群'"'"''`), "python3 wechat.py read --chat '内部 群'");
 });
 
@@ -144,4 +146,19 @@ test("route: a repeat by the one who reported it drops the notice still owed; so
   assert.equal(byAssistant.statusCode, 200, byAssistant.body);
   assert.deepEqual(dropped, [settledLater.claimId]);
   assert.equal(byAssistant.json().claim.notice.refusal, "RETURNED_TO_CALLER");
+});
+
+test("a read of another conversation in this group's Turn is not this group's: nothing stored, nothing verified, no row upgraded", () => {
+  const event = (cursor: number, text: string) => ({ cursor, direction: "incoming", kind: "message", message: { sender: "wx-owner", text, create_time: 1766368800 } });
+  const run = (command: string, events: unknown[]) => ({ type: "commandExecution", command, aggregatedOutput: JSON.stringify({ events }), exitCode: 0 });
+  const wechat = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat;
+  // (a) A plain read of a private chat during this group's Turn: the owner's "可以" there is never stored as this group's message.
+  assert.deepEqual(recognizeTurn([run("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id wx-private-1 --after 70'", [event(80, "可以")])], [], wechat, "group-1@chatroom").incoming, []);
+  // (b) Cursors count per conversation: another conversation's cursor 80, read plainly, does not verify or replace this group's unverified 80.
+  const facts = recognizeTurn([
+    run("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id group-1@chatroom --after 70 > page.json; cat page.json'", [event(80, "A")]),
+    run("/bin/zsh -lc 'python3 -B tools/wx/wechat.py read --id group-2@chatroom --after 70'", [event(80, "B")]),
+  ], [], wechat, "group-1@chatroom").incoming;
+  assert.deepEqual(facts.map(e => [e.cursor, e.text, e.verified]), [["80", "A", false]]);
+  assert.equal(readConversation("/bin/zsh -lc 'python3 -B w/wechat.py read --id=group-1@chatroom'"), "group-1@chatroom");
 });

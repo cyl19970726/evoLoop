@@ -12,18 +12,39 @@ export interface PendingClarification { claimId: string; candidateIds: readonly 
 export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH" | "INVALID_REQUEST_REF" | "NO_ANSWER_TEXT"
   | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS" | "PENDING_ANSWERS_DIFFER" | "MESSAGE_TIME_UNKNOWN";
 
-/** Trailing punctuation, tildes, spaces and WeChat's [表情] tokens: what a line ends with once they are gone is what it says. */
-const TRAILING = /(?:\s|[。.，,、!！~～…·]|\[[^\[\]\s]{1,8}\])+$/u;
+/** Trailing punctuation, tildes, closing brackets, spaces, emoji (and their variation selector) and WeChat's [表情] tokens. */
+const TRAILING = /(?:\s|[。.，,、!！~～…·)）\]】」』》]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D}|\[[^[\]\s]{1,8}\])+$/u;
+/** X不X with X a real character (not 不 itself, 没, a space or punctuation), not followed by 都 (“要不要都行” answers). */
+const A_NOT_A = /([^\s不没\p{P}\p{S}])不\1(?!都)/u;
+/** 有没有, not inside 没有没有 (a firm no). */
+const HAS_OR_NOT = /(?<!没)有没有/u;
+/** Question words that ask without a question mark; 什么 not after 没 (“没什么” answers). */
+const QUESTION_WORD = /啥|(?<!没)什么|怎么|为什么|哪/u;
+/** Putting it off is not an answer either. */
+const STALLING = /想想|等等|等一下|等会|再说|考虑一下/u;
 /**
- * Whether a message asks back instead of answering, judged strictly (stricter than the send gate's question rule, which is about our own
- * messages): a question mark anywhere; a line ending in 吗, 么 or 呢 once trailing punctuation and [表情] are gone (“可以吗。”“可以吗～”
- * “可以吗[疑问]”“那B呢”); an A-not-A form (行不行, 能不能, 要不要, 是不是); 有没有. 吧 is an answer (“那就A吧”). A question never closes a request.
+ * Whether a message asks back (or puts it off) instead of answering, judged strictly (stricter than the send gate's question rule, which is
+ * about our own messages and stays as it is): a question mark anywhere; a line ending in 吗 or 么, or in 呢 not after 的 or 好 (“好的呢” answers),
+ * once trailing punctuation, brackets, emoji and [表情] are gone (“可以吗。”“可以吗～”“可以吗[疑问]”“可以吗😂”“那B呢”); an A-not-A form
+ * (行不行, 能不能, 要不要, 是不是, but not “不不不” or “要不要都行”); 有没有 (not “没有没有”); a question word (啥, 什么, 怎么, 为什么, 哪; not
+ * “没什么”); stalling (想想, 等等, 再说). 吧 is an answer (“那就A吧”). Refusing is the safe side: a question never closes a request.
  */
 export function asksBack(text: string): boolean {
   if (/[?？]/u.test(text)) return true;
-  if (/(.)不\1|有没有/u.test(text)) return true;
-  return text.split(/\r?\n/u).some(line => /(吗|么|呢)$/u.test(line.replace(TRAILING, "")));
+  if (A_NOT_A.test(text) || HAS_OR_NOT.test(text) || QUESTION_WORD.test(text) || STALLING.test(text)) return true;
+  return text.split(/\r?\n/u).some(line => {
+    const bare = line.replace(TRAILING, "");
+    return (/(吗|么)$/u.test(bare) && !/没什么$/u.test(bare)) || (/呢$/u.test(bare) && !/(的|好)呢$/u.test(bare));
+  });
 }
+/**
+ * An amount of money written in the text: a currency next to a number (PHP1400, USD 280, ¥50, 150元, 200 美元). A bare number is not money:
+ * on the ops instance 146 of 166 request texts with digits carried only cursors, order ids, counts and dates, and the 20 with a currency next
+ * to a number were all real amounts.
+ */
+const MONEY = /(?:(?<![A-Za-z])(?:PHP|USD|RMB|CNY|HKD|SGD|EUR|US\$)|[$¥￥₱])\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:元|块钱|美元|美金|比索|(?:PHP|USD|RMB|CNY|HKD|SGD|EUR)(?![A-Za-z]))/iu;
+export const mentionsMoney = (text: string): boolean => MONEY.test(text);
+
 export type GroupAnswerMatch =
   | { kind: "answer"; requestId: string; answer: string; resolves: PendingClarification | null }
   | { kind: "clarify"; candidateIds: string[]; answerText: string; question: string }

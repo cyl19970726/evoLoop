@@ -75,6 +75,7 @@ test("only settled Turns of rostered groups are waiting, and each is observed on
   const done = await settledTurn(0), running = await settledTurn(0, "running");
   const waiting = await store.unobservedTurns(72, 100);
   assert.ok(waiting.some(t => t.turnId === done && t.groupId === groups[0]));
+  assert.equal(waiting.find(t => t.turnId === done)!.conversationId, "group-0@chatroom", "the group's own conversation comes with its Turn");
   assert.ok(!waiting.some(t => t.turnId === running), "a Turn still running is not observed");
   const turn = await turnOf(done);
   assert.equal(await observe(turn, []), true);

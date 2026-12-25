@@ -168,6 +168,38 @@ export function unwrapShell(command: string): string {
   const inner = oneShellWord(command.trim().slice(wrapper[0].length));
   return (inner ?? command).trim();
 }
+/** The words of a command as the shell splits and unquotes them; null when its quotes do not close. */
+export function shellWords(text: string): string[] | null {
+  const words: string[] = [];
+  let rest = text.trim();
+  while (rest) {
+    // The end of the next word: the first whitespace outside quotes.
+    let i = 0, quote: string | null = null;
+    for (; i < rest.length; i++) {
+      const c = rest[i]!;
+      if (quote) { if (c === quote) quote = null; else if (quote === '"' && c === "\\") i++; continue; }
+      if (c === "\\") { i++; continue; }
+      if (c === "'" || c === '"') { quote = c; continue; }
+      if (/\s/u.test(c)) break;
+    }
+    if (quote) return null;
+    const word = oneShellWord(rest.slice(0, i));
+    if (word === null) return null;
+    words.push(word);
+    rest = rest.slice(i).trim();
+  }
+  return words;
+}
+/** The conversation a read names with `--id ID` (or `--id=ID`): the group's own stable id. Null when it names none. */
+export function readConversation(command: string): string | null {
+  const words = shellWords(unwrapShell(command));
+  if (!words) return null;
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === "--id") return words[i + 1] ?? null;
+    if (words[i]!.startsWith("--id=")) return words[i]!.slice(5) || null;
+  }
+  return null;
+}
 /** One `wechat.py read`, run by python with its own flags (`python3 -B …`) or directly. */
 const PLAIN_READ = /^(?:\S*\/)?(?:python3?(?:\.\d+)?(?:\s+-[A-Za-z]+)*\s+)?\S*wechat\.py\s+read(?:\s|$)/u;
 /** Discarding stderr is the one redirection allowed: the read's output is then its stdout alone. */
@@ -212,7 +244,12 @@ export function isSinglePage(output: string): boolean {
 }
 
 /** Everything the observer needs from one Turn's items. */
-export function recognizeTurn(items: readonly unknown[], recognizers: readonly PlatformRecognizer[], wechat?: WechatCommands): TurnFacts {
+/**
+ * `conversationId` is the group's own conversation (message_group.conversation_id): a read that names another conversation with `--id` is not
+ * this group's, so its messages are left out (wx-cli cursors count per conversation, so its cursor 80 is not this group's 80); a message is
+ * verified only when read by a plain read of exactly this conversation. Without it nothing is verified.
+ */
+export function recognizeTurn(items: readonly unknown[], recognizers: readonly PlatformRecognizer[], wechat?: WechatCommands, conversationId?: string | null): TurnFacts {
   const commands = items.map(commandOf).filter((record): record is CommandRecord => record !== null);
   const platform: PlatformResult[] = [];
   const incoming = new Map<string, IncomingEvent>();
@@ -223,8 +260,9 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
     // The first read that showed a message is when it was read.
     // Any read the configured pattern sees counts as a read; only a plain one whose whole output is one page is verified.
-    if (read && (read.test(record.command) || read.test(unwrapShell(record.command)))) {
-      const verified = isPlainReadCommand(record.command) && isSinglePage(record.output);
+    const named = read && (read.test(record.command) || read.test(unwrapShell(record.command))) ? readConversation(record.command) : undefined;
+    if (named !== undefined && !(conversationId && named !== null && named !== conversationId)) {
+      const verified = !!conversationId && named === conversationId && isPlainReadCommand(record.command) && isSinglePage(record.output);
       for (const event of incomingEvents(record.output)) {
         const seen = incoming.get(event.cursor);
         if (!seen) incoming.set(event.cursor, { ...event, readAt: record.startedAt ?? null, verified });

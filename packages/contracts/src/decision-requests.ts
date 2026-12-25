@@ -19,7 +19,11 @@ export type DecisionReaderBrief = z.infer<typeof decisionReaderBriefSchema>;
  * A structured request for a named identity to decide something (待我决定). A Task writer creates it. The bound recipient answers with current Task decision authority.
  * The requester or a Task decision authority may withdraw it. It is what 待我处理 lists, not a conversation message.
  */
-export const decisionCategories = ["spend", "outbound", "irreversible"] as const;
+/**
+ * spend: money moves; outbound: words go out in the user's name; irreversible: cannot be undone; routine (普通事项): none of these, an ordinary
+ * choice. Only a routine request can be answered in a group (群里作答); a request with no category is not taken as routine.
+ */
+export const decisionCategories = ["spend", "outbound", "irreversible", "routine"] as const;
 export type DecisionCategory = (typeof decisionCategories)[number];
 
 export const decisionRequestCommands = [
@@ -199,7 +203,9 @@ export interface DecisionGroupAnswer {
   candidates: string[]; answerText: string | null; question: string | null; askedIn: string | null; resolvedBy: string | null;
   refusal: { code: string; message: string } | null; settledAt: string | null;
   notice: { needed: boolean; messageId: string | null; at: string | null; refusal: string | null };
-  /** 1, and one more each time the same message is pointed at again after MESSAGE_NOT_VERIFIED (it starts over as waiting). */
+  /** 1, and one more each time the same message is pointed at again after a refusal for MESSAGE_NOT_VERIFIED (it starts over as waiting), at most 5. */
   attempt: number;
+  /** While waiting: `message` (not in the group's records yet) or `plain_read` (there, but not yet read by a plain read of this group). */
+  waitingFor: "message" | "plain_read" | null;
   version: number;
 }

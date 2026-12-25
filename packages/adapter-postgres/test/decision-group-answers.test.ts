@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = Array.from({ length: 15 }, () => randomUUID());
+const groups = Array.from({ length: 17 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -55,13 +55,13 @@ after(async () => {
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 /** An open request for `from`, addressed to its subject, raised `age` minutes ago. */
-/** By default marked `outbound`, the one category a group answer settles. */
+/** By default marked `routine`, the one category a group answer settles. */
 async function request(from: string, options: string[], age = 60, more: { id?: string; category?: string | null; state?: string } = {}): Promise<string> {
   const id = more.id ?? randomUUID(), state = more.state ?? "open";
   await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,subject,question,options,state,version,created_at,updated_at,recipient_subjects,category,
       answer,answered_by,answered_at)
     VALUES($1,$2,'group-assistant',$3,$4,'要不要发？',$5::jsonb,$8,1,$6,$6,$7,$9,$10,$11,$12)`, [p, id, from, `请求 ${id.slice(0, 8)}`, JSON.stringify(options), minutesAgo(age),
-    [`local:${from}`], state, more.category === undefined ? "outbound" : more.category, state === "answered" ? "x" : null, state === "answered" ? from : null, state === "answered" ? minutesAgo(age) : null]);
+    [`local:${from}`], state, more.category === undefined ? "routine" : more.category, state === "answered" ? "x" : null, state === "answered" ? from : null, state === "answered" ? minutesAgo(age) : null]);
   return id;
 }
 const row = async (id: string) => (await pool.query("SELECT state,answer,answered_by,answer_relay FROM decision_request WHERE project_id=$1 AND request_id=$2", [p, id])).rows[0];
@@ -200,7 +200,10 @@ test("only a verified read counts; money, what cannot be undone and a group's ad
   const free = await request("owner7", [], 60);
   await notified(g, free);
   await said(g, "40", sender("owner7"), "可以", { verified: false });
-  assert.equal((await settled(g, "40", "owner7")).refusal?.code, "MESSAGE_NOT_VERIFIED");
+  // Not read by a plain read yet: it waits for one, and only a whole day of waiting refuses it.
+  const waiting = await settled(g, "40", "owner7");
+  assert.deepEqual([waiting.state, waiting.waitingFor], ["waiting", "plain_read"]);
+  assert.equal((await answers.settle(waiting.claimId, ctx("owner7", new Date(Date.now() + 25 * 3_600_000).toISOString()))).claim.refusal?.code, "MESSAGE_NOT_VERIFIED");
   await pool.query("UPDATE decision_request SET state='withdrawn', withdrawn_reason='test', version=version+1 WHERE project_id=$1 AND request_id=$2", [p, free]);
   for (const [i, category] of ["spend", "irreversible"].entries()) {
     const id = await request("owner7", [], 60, { category });
@@ -243,8 +246,9 @@ test("a message not yet stored waits, settles when it is, is told once, and the 
   assert.equal((await row(id)).answer, "不需要人工跟进");
   assert.ok((await answers.unnoticed()).some(c => c.claimId === claim.claimId));
   // The recorder points at it again and gets the result: the notice is not sent as well.
-  assert.equal(await answers.returnedToCaller(claim.claimId), true);
-  assert.equal(await answers.returnedToCaller(claim.claimId), false, "once");
+  assert.equal(await answers.returnedToCaller(claim.claimId, 2), false, "another attempt's repeat changes nothing");
+  assert.equal(await answers.returnedToCaller(claim.claimId, later.claim.attempt), true);
+  assert.equal(await answers.returnedToCaller(claim.claimId, later.claim.attempt), false, "once");
   assert.ok(!(await answers.unnoticed()).some(c => c.claimId === claim.claimId));
   const lost = await answers.submit({ groupId: g, evidence: { kind: "incoming", cursor: "39" }, requestRef: null, submittedBy: "group-assistant", at: minutesAgo(25 * 60) });
   assert.equal((await answers.settle(lost.claim.claimId, ctx("owner9"))).claim.refusal?.code, "MESSAGE_NOT_OBSERVED");
@@ -267,27 +271,54 @@ test("the Leader answers in the group only by its own message through the send g
   assert.ok(GROUP_QUESTION_HOURS > 0);
 });
 
-test("a message first read by a pipe is verified by a later plain read, and the same message reported again then closes the request", async () => {
+test("re-read and re-reported in the same Turn: the report waits for the plain read and closes once the Turn's messages are stored", async () => {
   const g = groups[12]!;
   const id = await request("owner12", [], 60);
   await notified(g, id);
-  // Read through a pipe first: stored, not verified; reported, it is refused with the next step for the assistant.
+  // First read through a pipe: stored, not verified. Reported, it waits for a plain read instead of being refused.
   await said(g, "80", sender("owner12"), "可以", { verified: false, sentAt: minutesAgo(3) });
   const first = await settled(g, "80", "owner12");
-  assert.equal(first.refusal?.code, "MESSAGE_NOT_VERIFIED");
-  assert.match(first.refusal!.message, /单独一条 wechat\.py read/);
-  assert.equal((await row(id)).state, "open");
-  // Read again by a plain read: the stored row becomes verified, keeping when it was first seen and read.
+  assert.deepEqual([first.state, first.waitingFor, first.refusal], ["waiting", "plain_read", null]);
+  // In the same Turn the assistant reads the group plainly and reports the same cursor again: still waiting, no new attempt.
+  const again = await submit(g, "80");
+  assert.deepEqual([again.created, again.retried, again.claim.state, again.claim.attempt], [false, undefined, "waiting", 1]);
+  assert.equal((await answers.settle(again.claim.claimId, ctx("owner12"))).claim.state, "waiting");
+  // The Turn ends: the plain read is stored and verifies the row (first seen and read times kept); the harness settles the report.
   const before = (await pool.query("SELECT seen_at,read_at FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor='80'", [p, g])).rows[0];
   await said(g, "80", sender("owner12"), "可以", { verified: true, sentAt: minutesAgo(3), readAt: minutesAgo(0) });
   const after = (await pool.query("SELECT seen_at,read_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor='80'", [p, g])).rows[0];
   assert.deepEqual([after.verified, after.seen_at, after.read_at], [true, before.seen_at, before.read_at]);
-  // The same message pointed at again: not blocked by the earlier refusal; it starts over and closes the request.
-  const again = await submit(g, "80");
-  assert.deepEqual([again.created, again.retried, again.claim.state, again.claim.attempt], [false, true, "waiting", 2]);
-  const done = await answers.settle(again.claim.claimId, ctx("owner12"));
+  const done = await answers.settle(again.claim.claimId, ctx("owner12"), { later: true });
   assert.equal(done.claim.state, "answered");
   assert.equal((await row(id)).answer, "可以");
+  assert.ok((await answers.unnoticed()).some(c => c.claimId === done.claim.claimId), "the recorder is told");
+});
+
+test("after a day without a plain read the report is refused; it may be reported again, at most five times, and a stale attempt's notice result never marks a newer one", async () => {
+  const g = groups[15]!;
+  const id = await request("owner15", [], 60);
+  await notified(g, id);
+  await said(g, "110", sender("owner15"), "可以", { verified: false });
+  const day = new Date(Date.now() + 25 * 3_600_000).toISOString();
+  const refused = (await answers.settle((await submit(g, "110")).claim.claimId, ctx("owner15", day), { later: true })).claim;
+  assert.equal(refused.refusal?.code, "MESSAGE_NOT_VERIFIED");
+  assert.match(refused.refusal!.message, /单独一条 wechat\.py read/);
+  const retried = await submit(g, "110");
+  assert.deepEqual([retried.retried, retried.claim.state, retried.claim.attempt], [true, "waiting", 2]);
+  // A notice result written for attempt 1 is ignored on attempt 2.
+  await said(g, "110", sender("owner15"), "可以", { verified: true });
+  const done = (await answers.settle(retried.claim.claimId, ctx("owner15"), { later: true })).claim;
+  assert.equal(done.state, "answered");
+  await answers.markNotice(done.claimId, 1, { messageId: randomUUID(), at: new Date().toISOString() });
+  assert.ok((await answers.unnoticed()).some(c => c.claimId === done.claimId), "the stale attempt did not silence it");
+  await answers.markNotice(done.claimId, 2, { messageId: randomUUID(), at: new Date().toISOString() });
+  assert.ok(!(await answers.unnoticed()).some(c => c.claimId === done.claimId));
+  // At most five attempts: the sixth report of a refused message is not reopened.
+  await said(g, "111", sender("owner15"), "可以", { verified: false });
+  const capped = (await submit(g, "111")).claim;
+  await pool.query("UPDATE decision_group_answer SET state='refused', refusal_code='MESSAGE_NOT_VERIFIED', refusal_message='x', settled_at=now(), attempts=5 WHERE project_id=$1 AND claim_id=$2", [p, capped.claimId]);
+  const sixth = await submit(g, "111");
+  assert.deepEqual([sixth.retried, sixth.claim.state, sixth.claim.attempt], [undefined, "refused", 5]);
 });
 
 test("a verified message never changes: a later read with other words, plain or not, leaves it as it was", async () => {
@@ -307,7 +338,7 @@ test("a verified message never changes: a later read with other words, plain or 
   assert.deepEqual([again.retried, again.claim.state], [undefined, "refused"]);
 });
 
-test("category decides: a request with no category is never answered in the group, spend neither; an outbound one is", async () => {
+test("category decides: only a routine request is answered in the group; none, spend and outbound are not", async () => {
   const g = groups[14]!;
   const unmarked = await request("owner14", [], 60, { category: null });
   await said(g, "100", sender("owner14"), `${unmarked.slice(0, 8)} 可以`);
@@ -318,7 +349,10 @@ test("category decides: a request with no category is never answered in the grou
   await said(g, "101", sender("owner14"), `${spend.slice(0, 8)} 可以`);
   assert.equal((await settled(g, "101", "owner14")).refusal?.code, "NOT_ANSWERABLE_IN_GROUP");
   const outbound = await request("owner14", [], 60, { category: "outbound" });
-  await said(g, "102", sender("owner14"), `${outbound.slice(0, 8)} 可以`);
+  await said(g, "103", sender("owner14"), `${outbound.slice(0, 8)} 可以`);
+  assert.equal((await settled(g, "103", "owner14")).refusal?.code, "NOT_ANSWERABLE_IN_GROUP", "words in the user's name stay with the user");
+  const routine = await request("owner14", [], 60, { category: "routine" });
+  await said(g, "102", sender("owner14"), `${routine.slice(0, 8)} 可以`);
   assert.equal((await settled(g, "102", "owner14")).state, "answered");
-  assert.deepEqual([(await row(unmarked)).state, (await row(spend)).state, (await row(outbound)).state], ["open", "open", "answered"]);
+  assert.deepEqual([(await row(unmarked)).state, (await row(spend)).state, (await row(outbound)).state, (await row(routine)).state], ["open", "open", "open", "answered"]);
 });

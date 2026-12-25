@@ -91,11 +91,11 @@ export async function settleGroupAnswers(deps: GroupAnswerDeps & {
   for (const claim of await store.unnoticed()) {
     try {
       const sessionId = await deps.session(projectId, claim.groupId);
-      if (!sessionId) { await store.markNotice(claim.claimId, { refusal: "GROUP_HAS_NO_SESSION", at: deps.now() }); continue; }
+      if (!sessionId) { await store.markNotice(claim.claimId, claim.attempt, { refusal: "GROUP_HAS_NO_SESSION", at: deps.now() }); continue; }
       const ids = groupAnswerNoticeIds(claim.claimId, claim.attempt);
       const posted = await deps.post(sessionId, groupAnswerNotice(projectId, claim), ids.messageId, ids.operationId);
-      if (posted.ok) { await store.markNotice(claim.claimId, { messageId: ids.messageId, at: deps.now() }); told++; }
-      else if (posted.definitelyRejected) await store.markNotice(claim.claimId, { refusal: posted.reason ?? "REJECTED", at: deps.now() });
+      if (posted.ok) { await store.markNotice(claim.claimId, claim.attempt, { messageId: ids.messageId, at: deps.now() }); told++; }
+      else if (posted.definitelyRejected) await store.markNotice(claim.claimId, claim.attempt, { refusal: posted.reason ?? "REJECTED", at: deps.now() });
     } catch (error) { report(error, `group answer notice ${claim.claimId}`); }
   }
   return told;
@@ -131,7 +131,7 @@ export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick
       // Settled by the harness since: when the one who reported it asks again, this answer is the result, so the notice still owed to it is
       // dropped (told once, not twice). Someone else asking does not cancel the reporter's notice.
       const dropped = who.actorId === submitted.claim.submittedBy && submitted.claim.notice.needed && !submitted.claim.notice.at && !submitted.claim.notice.refusal
-        && await s.returnedToCaller(submitted.claim.claimId);
+        && await s.returnedToCaller(submitted.claim.claimId, submitted.claim.attempt);
       return view(p.projectId, dropped ? { ...submitted.claim, notice: { ...submitted.claim.notice, refusal: "RETURNED_TO_CALLER" } } : submitted.claim, submitted.created);
     }
     let ctx: GroupAnswerSettleContext;

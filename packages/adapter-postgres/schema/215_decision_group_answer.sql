@@ -25,6 +25,11 @@ BEGIN
 END $$;
 CREATE TRIGGER group_incoming_message_guard BEFORE UPDATE ON group_incoming_message FOR EACH ROW EXECUTE FUNCTION guard_group_incoming_message();
 
+-- A fourth category, routine (普通事项: no money, nothing said outside in the user's name, nothing irreversible): the only one a group answer
+-- settles. Requests marked before keep their category; an unmarked one stays unmarked (and is not answerable in a group).
+ALTER TABLE decision_request DROP CONSTRAINT decision_request_category_check,
+  ADD CONSTRAINT decision_request_category_check CHECK (category IN ('spend','outbound','irreversible','routine'));
+
 -- On the request: who answered where and who recorded it. Only an answered request carries it.
 ALTER TABLE decision_request
   ADD COLUMN answer_relay jsonb CHECK (answer_relay IS NULL OR jsonb_typeof(answer_relay) = 'object'),
@@ -55,7 +60,9 @@ CREATE TABLE decision_group_answer (
   asked_in uuid,
   resolved_by uuid,
   -- Pointed at again after MESSAGE_NOT_VERIFIED (re-read by a plain read since): the same row starts over as waiting, one more attempt.
-  attempts integer NOT NULL DEFAULT 1 CHECK (attempts > 0),
+  attempts integer NOT NULL DEFAULT 1 CHECK (attempts BETWEEN 1 AND 5),
+  -- While waiting: what for. message: not in the group's records yet; plain_read: there, but not yet read by a plain read of this group.
+  waiting_for text CHECK (waiting_for IS NULL OR waiting_for IN ('message','plain_read')),
   refusal_code text CHECK (refusal_code IS NULL OR refusal_code ~ '^[A-Z][A-Z_]{1,63}$'),
   refusal_message text CHECK (refusal_message IS NULL OR length(refusal_message) <= 500),
   settled_at timestamptz,

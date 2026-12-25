@@ -16,6 +16,8 @@ export interface GroupAnswerSettleContext {
 }
 /** A submission not settled within this long is refused: the message never reached the group's records. */
 export const GROUP_ANSWER_WAIT_HOURS = 24;
+/** How many times one message may be pointed at again after MESSAGE_NOT_VERIFIED: the day it waits is not renewed for ever. */
+export const GROUP_ANSWER_MAX_ATTEMPTS = 5;
 /** A 是指哪一条 question not answered within this long lapses; the next unclear answer asks again. */
 export const GROUP_QUESTION_HOURS = 24;
 
@@ -30,7 +32,7 @@ const claimOf = (r: QueryResultRow): DecisionGroupAnswer => ({
   speaker: r.speaker_actor_id, speakerLabel: r.speaker_label, messageAt: iso(r.message_at), requestId: r.request_id, answer: r.answer,
   candidates: r.candidates ?? [], answerText: r.answer_text, question: r.question, askedIn: r.asked_in, resolvedBy: r.resolved_by,
   refusal: r.refusal_code ? { code: r.refusal_code, message: r.refusal_message ?? "" } : null, settledAt: iso(r.settled_at),
-  notice: { needed: r.notice_needed, messageId: r.notice_message_id, at: iso(r.noticed_at), refusal: r.notice_refusal }, attempt: Number(r.attempts ?? 1), version: Number(r.version),
+  notice: { needed: r.notice_needed, messageId: r.notice_message_id, at: iso(r.noticed_at), refusal: r.notice_refusal }, attempt: Number(r.attempts ?? 1), waitingFor: r.state === 'waiting' ? r.waiting_for ?? 'message' : null, version: Number(r.version),
 });
 
 async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -45,16 +47,17 @@ async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promis
 }
 
 /** The words, the sender and the time of the message, from the group's records; null while it is not there yet. */
-type Message = { text: string; speaker: string; label: string | null; at: string | null } | { refuse: string; message: string } | null;
+type Message = { text: string; speaker: string; label: string | null; at: string | null } | { refuse: string; message: string } | { unverified: true } | null;
 /** How far back a message sent to the group counts as the group having been shown a request's short id. */
 export const GROUP_SHOWN_DAYS = 14;
 /**
- * The only request category a group answer settles. The group's records come from the group assistant's own read commands, not from a source
- * independent of it, so money (`spend`), what cannot be undone (`irreversible`) and a request marked with no category at all (it may be either)
+ * The only request category a group answer settles: `routine` (普通事项). The group's records come from the group assistant's own read commands,
+ * not from a source independent of it, so money (`spend`), words in the user's name (`outbound`), what cannot be undone (`irreversible`) and a
+ * request marked with no category at all (it may be any of them)
  * stay with the answerer's own answer in evoLoop (workbench or CLI); an unmarked request is never taken as allowed. The plan to add a group
  * (its approval request) likewise.
  */
-export const GROUP_ANSWERABLE_CATEGORIES = ["outbound"] as const;
+export const GROUP_ANSWERABLE_CATEGORIES = ["routine"] as const;
 
 export class PgDecisionGroupAnswers {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
@@ -73,8 +76,9 @@ export class PgDecisionGroupAnswers {
     if ((inserted.rowCount ?? 0) > 0) return { claim: (await this.claim(claimId))!, created: true };
     const retried = await this.pool.query(`UPDATE decision_group_answer SET state='waiting', attempts=attempts+1, request_ref=$3, submitted_by=$4, submitted_at=$5,
         speaker_actor_id=NULL, speaker_label=NULL, message_at=NULL, refusal_code=NULL, refusal_message=NULL, settled_at=NULL,
-        notice_needed=false, notice_message_id=NULL, noticed_at=NULL, notice_refusal=NULL, version=version+1
-      WHERE project_id=$1 AND claim_id=$2 AND state='refused' AND refusal_code='MESSAGE_NOT_VERIFIED'`, [this.projectId, claimId, input.requestRef, input.submittedBy, input.at]);
+        notice_needed=false, notice_message_id=NULL, noticed_at=NULL, notice_refusal=NULL, waiting_for=NULL, version=version+1
+      WHERE project_id=$1 AND claim_id=$2 AND state='refused' AND refusal_code='MESSAGE_NOT_VERIFIED' AND attempts<$6`,
+    [this.projectId, claimId, input.requestRef, input.submittedBy, input.at, GROUP_ANSWER_MAX_ATTEMPTS]);
     return { claim: (await this.claim(claimId))!, created: false, ...((retried.rowCount ?? 0) > 0 ? { retried: true } : {}) };
   }
   async claim(claimId: string): Promise<DecisionGroupAnswer | null> {
@@ -101,9 +105,9 @@ export class PgDecisionGroupAnswers {
    * The recorder pointed at the message again and got the result directly: the notice still owed for it is dropped, so it is not told twice.
    * True when this call dropped it; false when it had already been posted, dropped, or was never owed.
    */
-  async returnedToCaller(claimId: string): Promise<boolean> {
+  async returnedToCaller(claimId: string, attempt: number): Promise<boolean> {
     const r = await this.pool.query(`UPDATE decision_group_answer SET notice_refusal='RETURNED_TO_CALLER', version=version+1
-      WHERE project_id=$1 AND claim_id=$2 AND notice_needed AND noticed_at IS NULL AND notice_refusal IS NULL`, [this.projectId, claimId]);
+      WHERE project_id=$1 AND claim_id=$2 AND attempts=$3 AND notice_needed AND noticed_at IS NULL AND notice_refusal IS NULL`, [this.projectId, claimId, attempt]);
     return (r.rowCount ?? 0) > 0;
   }
   /** Settled after the submission returned, and the recorder not told yet. */
@@ -112,13 +116,14 @@ export class PgDecisionGroupAnswers {
       ORDER BY settled_at, claim_id LIMIT $2`, [this.projectId, limit]);
     return r.rows.map(claimOf);
   }
-  async markNotice(claimId: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void> {
+  /** The notice of one attempt was posted or refused for good; a stale attempt's result never marks a newer attempt. */
+  async markNotice(claimId: string, attempt: number, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void> {
     if ("messageId" in result)
-      await this.pool.query(`UPDATE decision_group_answer SET notice_message_id=$3, noticed_at=$4, version=version+1 WHERE project_id=$1 AND claim_id=$2 AND noticed_at IS NULL`,
-        [this.projectId, claimId, result.messageId, result.at]);
+      await this.pool.query(`UPDATE decision_group_answer SET notice_message_id=$4, noticed_at=$5, version=version+1 WHERE project_id=$1 AND claim_id=$2 AND attempts=$3 AND noticed_at IS NULL`,
+        [this.projectId, claimId, attempt, result.messageId, result.at]);
     else
-      await this.pool.query(`UPDATE decision_group_answer SET notice_refusal=$3, version=version+1 WHERE project_id=$1 AND claim_id=$2 AND noticed_at IS NULL AND notice_refusal IS NULL`,
-        [this.projectId, claimId, result.refusal.slice(0, 500)]);
+      await this.pool.query(`UPDATE decision_group_answer SET notice_refusal=$4, version=version+1 WHERE project_id=$1 AND claim_id=$2 AND attempts=$3 AND noticed_at IS NULL AND notice_refusal IS NULL`,
+        [this.projectId, claimId, attempt, result.refusal.slice(0, 500)]);
   }
 
   /**
@@ -141,12 +146,21 @@ export class PgDecisionGroupAnswers {
       };
       const refuse = (code: string, message: string, more: Record<string, unknown> = {}) => finish({ state: "refused", refusal_code: code, refusal_message: message.slice(0, 500), ...more });
       const message = await this.message(client, row, context);
-      if (message === null) {
-        if (Date.parse(row.submitted_at instanceof Date ? row.submitted_at.toISOString() : row.submitted_at) > Date.parse(context.now) - GROUP_ANSWER_WAIT_HOURS * 3_600_000)
-          return { claim: claimOf(row), changed: false };
-        return refuse("MESSAGE_NOT_OBSERVED", `${GROUP_ANSWER_WAIT_HOURS} 小时里群记录中没有出现这条消息：只认群助手读群时读到并存下的消息。`);
+      // Not there yet, or there but not yet read by a plain read of this group: it waits (a plain read in this same Turn is stored when the
+      // Turn ends, and the harness settles it then); only a whole day of waiting refuses it.
+      if (message === null || "unverified" in message) {
+        const waitingFor = message === null ? "message" : "plain_read";
+        if (Date.parse(row.submitted_at instanceof Date ? row.submitted_at.toISOString() : row.submitted_at) > Date.parse(context.now) - GROUP_ANSWER_WAIT_HOURS * 3_600_000) {
+          if (row.waiting_for === waitingFor) return { claim: claimOf(row), changed: false };
+          const r = await client.query(`UPDATE decision_group_answer SET waiting_for=$3, version=version+1 WHERE project_id=$1 AND claim_id=$2 RETURNING *`, [this.projectId, claimId, waitingFor]);
+          return { claim: claimOf(r.rows[0]), changed: false };
+        }
+        return message === null
+          ? refuse("MESSAGE_NOT_OBSERVED", `${GROUP_ANSWER_WAIT_HOURS} 小时里群记录中没有出现这条消息：只认群助手读群时读到并存下的消息。`)
+          : refuse("MESSAGE_NOT_VERIFIED", `${GROUP_ANSWER_WAIT_HOURS} 小时里这条消息一直只从存文件、接管道、连着别的命令或读别的会话的读群命令里读到过，不能当答复。下一步：用单独一条 wechat.py read 读这个群（例如 python3 -B …/wechat.py read --id <本群会话号> --after <这条之前的游标> --limit 50，可以加 2>/dev/null），这一轮结束后再用 evoloop group answer 报同一条，不用请对方再回；重读也找不到它，才请本人在 evoLoop 答复。`);
       }
       if ("refuse" in message) return refuse(message.refuse, message.message);
+      await client.query("UPDATE decision_group_answer SET waiting_for=NULL WHERE project_id=$1 AND claim_id=$2", [this.projectId, claimId]);
       const who = { speaker_actor_id: message.speaker, speaker_label: message.label, message_at: message.at };
       const subjects = context.subjectsFor(message.speaker);
       // Requests raised after the message was written are not what it answers; without the message's own time none is left out, and the
@@ -179,8 +193,8 @@ export class PgDecisionGroupAnswers {
         return refuse("NOT_ANSWERABLE_IN_GROUP", target.group_add
           ? "这条是加群的批准请求，只认本人在 evoLoop（工作台或命令行）的答复。"
           : target.category === null
-            ? "这条请求没有标类别，群里的答复不收：请本人在 evoLoop（工作台或命令行）答复。"
-            : "这条请求涉及付款或做了收不回的事；群里的记录来自群助手自己的读群命令，不能替本人答这类请求，请本人在 evoLoop（工作台或命令行）答复。", who);
+            ? "这条请求没有标类别，群里的答复不收：请本人在 evoLoop（工作台或命令行）答复。只有标了 routine（普通事项）的请求能在群里答。"
+            : "这条请求涉及付款、以本人名义对外说话或做了收不回的事；群里的记录来自群助手自己的读群命令，不能替本人答这类请求，请本人在 evoLoop（工作台或命令行）答复。", who);
       const request = target;
       const group = (await client.query("SELECT label FROM message_group WHERE project_id=$1 AND group_id=$2", [this.projectId, row.group_id])).rows[0];
       const own = row.evidence_kind === "incoming" ? { kind: "incoming" as const, cursor: row.evidence_ref, senderLabel: message.label } : { kind: "outbound" as const, outboundId: row.evidence_ref };
@@ -204,7 +218,7 @@ export class PgDecisionGroupAnswers {
       const m = (await client.query("SELECT sender,text,sent_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor=$3",
         [this.projectId, row.group_id, row.evidence_ref])).rows[0];
       if (!m) return null;
-      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息只从存文件、接管道或几条命令连在一起的读群命令里读到过，还不能当答复。下一步：用单独一条 wechat.py read 再读一次群（例如 python3 -B …/wechat.py read --id … --after <这条之前的游标> --limit 50，可以加 2>/dev/null；不接管道、不存文件、不连别的命令），读到它以后再用 evoloop group answer 报同一条，不用请对方再回。重读也找不到它，才请本人在工作台答复。" };
+      if (!m.verified) return { unverified: true };
       if (!m.sender) return { refuse: "SPEAKER_UNKNOWN", message: "群记录里这条消息没有发言人标识。" };
       const bound = context.speakers.filter(s => s.senderId === m.sender);
       const actors = new Set(bound.map(s => s.actorId));
