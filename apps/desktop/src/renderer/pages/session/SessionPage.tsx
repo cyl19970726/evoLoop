@@ -4,6 +4,7 @@ import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
+import { firstTab } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { LineIcon } from "../../shell/icons";
@@ -68,7 +69,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
     <PageHead title={session.title} back={back} long actions={<>
       {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
       {!right.open && <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>}
-    </>} />
+    </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
     {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
@@ -101,7 +102,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
           composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point } } : {} }} />}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
-        <Scene sessionId={session.sessionId} own={session} tab={right.tab} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
+        <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
           close={() => change({ open: false })} pointed={right.pointed} point={point} say={say} sayBlocked={blocked} covered={false} />
       </div>}
     </div>

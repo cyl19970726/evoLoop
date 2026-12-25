@@ -2,9 +2,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, FileDiff } from "lucide-react";
-import type { SceneTree, SceneTreeEntry } from "@evoloop/contracts/scene";
+import type { SceneChanges, SceneTree, SceneTreeEntry } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type Placed } from "./diff";
+import { foldersOf, openFirst } from "./entry";
+import type { Read } from "./io";
 import { highlight, type Span } from "./highlight";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
@@ -26,8 +28,10 @@ function Directory({ path, got }: { path: string; got(path: string, value: Scene
 }
 
 function Tree({ chosen, choose, changed, untold }: { chosen: string | null; choose(path: string): void; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
-  const [only, setOnly] = useState(true);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [only, setOnly] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(chosen ? foldersOf(chosen) : []));
+  // Down to the one that is open; a folder shut by hand stays shut until another file is.
+  useEffect(() => { if (chosen) setOpen(now => new Set([...now, ...foldersOf(chosen)])); }, [chosen]);
   const [read, setRead] = useState<Record<string, SceneTree | string | null>>({});
   const got = useCallback((path: string, value: SceneTree | string | null) => setRead(now => now[path] === value ? now : { ...now, [path]: value }), []);
 
@@ -137,12 +141,14 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
 }
 
 const changeOf = { add: "added", delete: "deleted", update: "modified", rename: "modified" } as const;
-export function Files({ props, chosen, choose, showChanges }: { props: SceneProps; chosen: string | null; choose(path: string): void; showChanges(path: string): void }) {
-  const { data: uncommitted, error } = useSteadyRead("scene.changes", { range: "uncommitted" });
-  const changed = useMemo(() => uncommitted && !uncommitted.unavailable ? uncommitted.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [uncommitted]);
+export function Files({ props, read: { data: listed, error }, chosen, choose, showChanges }: { props: SceneProps; read: Read<SceneChanges>; chosen: string | null; choose(path: string): void; showChanges(path: string): void }) {
+  const changed = useMemo(() => listed && !listed.unavailable ? listed.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [listed]);
   // Why the list cannot say what changed, when it cannot.
-  const untold = uncommitted ? uncommitted.unavailable : error ?? "正在读…";
-  const patch = uncommitted?.files.find(file => file.path === chosen) ?? null;
+  const untold = listed ? listed.unavailable : error ?? "正在读…";
+  const patch = listed?.files.find(file => file.path === chosen) ?? null;
+  // Not left empty: the first changed one is open when the list is first read.
+  const first = openFirst(changed);
+  useEffect(() => { if (chosen === null && first !== null) choose(first); }, [chosen, first, choose]);
   return (
     <div className="flex min-h-0 flex-1">
       <Tree chosen={chosen} choose={choose} changed={changed} untold={untold} />

@@ -103,13 +103,13 @@ async function drag(page: any, from: any, to: any) {
 const number = (page: any, path: string, words: string) => page.locator(`[data-group="${path}"]`, { hasText: words }).locator("[data-gutter]");
 
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
-  const page = await open(t, scene());
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
   for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
   for (const note of ["二进制文件，不显示内容", "只改了名字", "这个文件的改动太大，没带内容"]) await page.getByText(note).waitFor();
   await drag(page, number(page, "src/login/login.css", "min-height: 100dvh"), number(page, "src/login/login.css", "padding: 24px 24px 32px"));
   await box(page).waitFor();
   const [[pointed]] = (await calls(page, "point")).slice(-1) as any;
-  assert.deepEqual(pointed, { kind: "changes", label: "login.css，第 20–21 行", where: ["src/login/login.css", "改后第 20–21 行", "改前第 21 行", "看的是：本轮改动"], quote: "+  min-height: 100dvh;\n-  padding: 24px;\n+  padding: 24px 24px 32px;" });
+  assert.deepEqual(pointed, { kind: "changes", label: "login.css，第 20–21 行", where: ["src/login/login.css", "改后第 20–21 行", "改前第 21 行", "看的是：还没提交的"], quote: "+  min-height: 100dvh;\n-  padding: 24px;\n+  padding: 24px 24px 32px;" });
   // Typed where the box is, sent by Enter; a refusal leaves the words and says why.
   await page.evaluate(() => { (window as any).h.refuse = "现在发不出去"; });
   await page.keyboard.type("32 的依据是什么？");
@@ -131,7 +131,7 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
 });
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
-  const page = await open(t, scene({}, { "changes:turn": changes(many(0), { truncated: true }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes(many(0), { truncated: true }) }));
   await page.getByText("改动太多，这里只列了一部分。").waitFor();
   const list = page.getByRole("region", { name: "改了哪些行" });
   assert.ok(await list.locator("[data-line]").count() < 120, "too many rows in the page");
@@ -140,7 +140,7 @@ test("changes: 200 files and 10000 lines come at once, draw few rows, and the pl
   await until(async () => /part \d\d/.test(await first()), "not scrolled");
   const before = await first();
   const started = Date.now();
-  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes(many(30), { truncated: true, tree: "tree-2" }));
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes(many(30), { truncated: true, tree: "tree-2" }));
   await until(async () => (await list.evaluate((element: HTMLElement) => element.scrollTop)) > 40 + 24 * 3000, "the place did not move with the rows");
   assert.equal((await first()).replace(/^\d+/, ""), before.replace(/^\d+/, ""));
   assert.ok(Date.now() - started < 2000);
@@ -150,7 +150,7 @@ test("changes: what is being written about does not move; the newer ones come wh
   const page = await open(t, scene());
   await number(page, "src/login/login.css", "min-height: 100dvh").click();
   await box(page).waitFor();
-  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([file("src/login/login.css", patchOf(1, ["+rewritten"]))], { tree: "tree-2" }));
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([file("src/login/login.css", patchOf(1, ["+rewritten"]))], { tree: "tree-2" }));
   const newer = page.getByRole("button", { name: "有新改动" });
   await newer.waitFor();
   await page.getByText("min-height: 100dvh;").waitFor();
@@ -161,12 +161,12 @@ test("changes: what is being written about does not move; the newer ones come wh
 
 const offered = { available: true, turnId: "turn-1", files: 2, paths: ["src/login/login.css", "src/login/LoginPage.tsx"], kept: [] as Array<{ path: string; why: string }>, running: [] as unknown[] };
 const putBack = { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u9", at: "2026-01-01T00:00:00Z", files: 2 } };
-const changed = (page: any, undo: unknown, more: Record<string, unknown> = {}) => page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([css], { undo, ...more }));
+const changed = (page: any, undo: unknown, more: Record<string, unknown> = {}) => page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([css], { undo, ...more }));
 const asking = (page: any) => page.getByRole("group", { name: "撤销本轮前" });
 const listed = (page: any) => asking(page).getByRole("list", { name: "会退回的文件" }).getByRole("listitem").allTextContents();
 
 test("changes: 撤销本轮 names what goes back before it does, also when nothing stays; 恢复 sends the files as they are read now", { skip, timeout: 60_000 }, async t => {
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: offered }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   await asking(page).getByText("会退回这些文件").waitFor();
   await asking(page).getByText("包括你自己在这段时间改的").waitFor();
@@ -187,7 +187,7 @@ test("changes: 撤销本轮 names what goes back before it does, also when nothi
 
 test("changes: a file that would go back can be left, both names of a move together; a service that cannot leave one says so", { skip, timeout: 60_000 }, async t => {
   const paths = ["src/a.ts", "src/b.ts", "src/old.ts", "src/new.ts"];
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 4, paths, moved: [{ from: "src/old.ts", to: "src/new.ts" }], kept: [{ path: "m.ts", why: "mixed" }] } }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, files: 4, paths, moved: [{ from: "src/old.ts", to: "src/new.ts" }], kept: [{ path: "m.ts", why: "mixed" }] } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const rows = asking(page).getByRole("list", { name: "会退回的文件" });
   assert.deepEqual(await rows.getByRole("listitem").allTextContents(), ["src/a.ts", "src/b.ts", "src/old.ts → src/new.ts"]);
@@ -252,7 +252,7 @@ test("changes: a check that did not pass is not ticked, nor one that is out of d
 
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {
   const kept = [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }, { path: "big.bin", why: "unsaved" }];
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, kept, running: [{ pid: 9, name: "node", since: "2026-01-01T00:00:00Z", port: 5173 }] } }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, kept, running: [{ pid: 9, name: "node", since: "2026-01-01T00:00:00Z", port: 5173 }] } }) }));
   await page.getByText("检查通过").waitFor();
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
@@ -277,7 +277,7 @@ test("changes: what stays is listed with why and what cannot be told apart can b
 
 test("changes: where it cannot be undone the button stays, greyed, with why, asked again while shown; files not read are named", { skip, timeout: 60_000 }, async t => {
   const why = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { available: false, reason: why, restore: null }, unread: ["secret/key.pem"] }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { available: false, reason: why, restore: null }, unread: ["secret/key.pem"] }) }));
   await page.getByText("没读到：secret/key.pem").waitFor();
   await page.getByRole("status").filter({ hasText: why }).waitFor();
   assert.equal(await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), true);
@@ -319,8 +319,8 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
 test("files: the changed ones and the whole tree, a file in colour with its changed lines marked, lines to point at, and its changes", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "files" }));
   await page.getByRole("button", { name: "改过的 4" }).waitFor();
-  await page.getByRole("button", { name: "全部" }).click();
-  for (const name of ["src", "login", "LoginPage.tsx"]) await page.getByRole("treeitem", { name: new RegExp(`^${name}`) }).click();
+  // The tree is already open down to the file it began on.
+  await page.getByRole("treeitem", { name: /^LoginPage\.tsx/ }).click();
   const view = page.getByRole("region", { name: "src/login/LoginPage.tsx" });
   await view.locator(".hljs-keyword").first().waitFor();
   assert.equal(await view.locator(".hljs-keyword").first().evaluate((element: Element) => getComputedStyle(element).color), "rgb(169, 184, 232)");
@@ -505,7 +505,7 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
 test("changes: when new and changed files cannot be told apart the box says so and where, and counts only what goes back", { skip, timeout: 60_000 }, async t => {
   const unlisted = "开轮前目录里的文件超过 5 万个，最多的在 data/cache，记不全，分不清哪些是新建的，新加和改过的文件都留着。不处理的话每一轮都会这样";
   const kept = [{ path: "src/new.ts", why: "unsaved" }, { path: "src/changed.ts", why: "unsaved" }];
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
   await asked.getByRole("alert").filter({ hasText: unlisted }).waitFor();
@@ -521,7 +521,7 @@ test("changes: when new and changed files cannot be told apart the box says so a
 });
 
 test("changes: a list exchanged after a refusal keeps what was unticked, marks what is new, and waits to be looked at", { skip, timeout: 60_000 }, async t => {
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 3, paths: [...offered.paths, "src/gone.ts"] } }) }));
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, files: 3, paths: [...offered.paths, "src/gone.ts"] } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page), box = (name: string) => asked.getByRole("checkbox", { name }), confirm = asked.getByRole("button", { name: /撤销这 \d+ 个/ });
   await box("src/login/login.css").uncheck();
@@ -601,19 +601,22 @@ test("files: not read yet and not to be had are not called unchanged", { skip, t
   const none = scene({ tab: "files" });
   delete (none.reads as Record<string, unknown>)["changes:uncommitted"];
   const unread = await open(t, none);
+  await unread.getByRole("button", { name: "改过的" }).click();
   await unread.getByRole("navigation", { name: "文件" }).getByText("读不到。").waitFor();
   assert.equal(await unread.getByText("还没改过文件").count(), 0);
   const gone = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([], { unavailable: "这个会话的工作目录不在了。" }) }));
+  await gone.getByRole("button", { name: "改过的" }).click();
   await gone.getByText("这个会话的工作目录不在了。").waitFor();
   assert.equal(await gone.getByText("还没改过文件").count(), 0);
-  const clean = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([]) }));
+  const clean = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([]), "changes:branch": changes([]) }));
+  await clean.getByRole("button", { name: "改过的 0" }).click();
   await clean.getByText("还没改过文件。").waitFor();
 });
 
 test("a very long line is cut short until the whole of it is asked for", { skip, timeout: 60_000 }, async t => {
   const long = `${"x".repeat(20_000)}TAIL`;
   const page = await open(t, scene({ tab: "files", outputs: { n1: { output: `${long}\n`, cut: false } } }, {
-    "changes:turn": changes([file("src/min.js", patchOf(1, [`+${long}`]))]), "changes:uncommitted": changes([file("src/min.js", patchOf(1, [`+${long}`]))]),
+    "changes:uncommitted": changes([file("src/min.js", patchOf(1, [`+${long}`]))]), "changes:uncommitted": changes([file("src/min.js", patchOf(1, [`+${long}`]))]),
     "file:src/min.js": { kind: "text", path: "src/min.js", byteSize: long.length, text: `${long}\n`, truncated: false },
   }));
   const cut = async (name: string) => {
@@ -627,6 +630,7 @@ test("a very long line is cut short until the whole of it is asked for", { skip,
     await more.click();
     await until(async () => (await region.textContent()).includes("TAIL"), `${name}: the rest did not come`);
   };
+  await page.getByRole("navigation", { name: "文件" }).getByRole("button", { name: /^改过的/ }).click();
   await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /min\.js/ }).click();
   await cut("文件内容");
   await page.getByRole("tab", { name: "改动" }).click();
@@ -750,7 +754,7 @@ test("an ended session says so in every tab, and the live page is put away", { s
 test("changes: 这一轮还在跑 is left alone while the session works, and asked about again once it has stopped", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene());
   await page.clock.install();
-  const asked = async () => (await calls(page, "again")).filter((call: any) => call[0] === "changes:turn").length;
+  const asked = async () => (await calls(page, "again")).filter((call: any) => call[0] === "changes:uncommitted").length;
   const become = async (activity: string) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity }); await new Promise(done => setTimeout(done, 200)); };
   await become("working");
   await changed(page, { available: false, reason: "这一轮还在跑，停下来以后才能撤销", restore: null });
@@ -793,9 +797,9 @@ test("what could not be read is tried again every ten seconds while seen, and at
   await page.getByText("检查通过").waitFor();
   // The clock is in place before the failure, so the waiting is wound by the test.
   await page.clock.install();
-  await page.evaluate(() => (window as any).h.set("changes:turn", undefined));
+  await page.evaluate(() => (window as any).h.set("changes:uncommitted", undefined));
   await page.getByRole("alert").filter({ hasText: "读不到。" }).waitFor();
-  const asked = async (key = "changes:turn") => (await calls(page, "again")).filter((call: any) => call[0] === key).length;
+  const asked = async (key = "changes:uncommitted") => (await calls(page, "again")).filter((call: any) => call[0] === key).length;
   const become = async (next: object) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, ...next }); await new Promise(done => setTimeout(done, 200)); };
   let before = await asked();
   await page.clock.runFor(10_500);
@@ -811,7 +815,7 @@ test("what could not be read is tried again every ten seconds while seen, and at
     await until(async () => await asked() > before, `not read again after ${JSON.stringify(next)}`);
   }
   // A sentence that it cannot be given is a failure too.
-  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([], { unavailable: "这个目录现在读不了。" }));
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([], { unavailable: "这个目录现在读不了。" }));
   await page.getByText("这个目录现在读不了。").waitFor();
   before = await asked();
   await page.clock.runFor(10_500);
@@ -933,7 +937,7 @@ test("in the application: the scene is read through the bridge, and the writes g
   await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
   await page.getByText("检查通过").waitFor();
   const wanted = (await sent("scene.read")).map(input => input.read);
-  assert.deepEqual([wanted.some(read => read.name === "changes" && read.range === "turn"), wanted.some(read => read.name === "processes")], [true, true]);
+  assert.deepEqual([wanted.some(read => read.name === "changes" && read.range === "uncommitted"), wanted.some(read => read.name === "processes")], [true, true]);
   await page.getByRole("button", { name: "撤销本轮" }).click();
   await page.getByRole("group", { name: "撤销本轮前" }).getByRole("button", { name: /^撤销这 \d+ 个$/ }).click();
   // Read again after the write, without waiting to be told.
@@ -945,4 +949,51 @@ test("in the application: the scene is read through the bridge, and the writes g
   assert.deepEqual(shape(undo), { spaceId: undefined, sessionId: uuid(801), operationId: true, turnId: "turn-1", expectedTree: "a".repeat(40), include: [] });
   assert.deepEqual(shape(restore), { spaceId: undefined, sessionId: uuid(801), undoId: "u1", operationId: true, expectedTree: "after" });
   assert.deepEqual(shape(pr), { spaceId: undefined, id: uuid(601), operationId: true });
+});
+
+test("changes: the tab counts what is listed; what is not committed, and once there is none, all of the branch", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor();
+  await page.getByRole("tab", { name: /改动\s*4$/ }).waitFor();
+  await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([]));
+  await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
+  await page.getByRole("tab", { name: /改动\s*1$/ }).waitFor();
+  assert.equal(await page.getByText("这一段没有改动。").count(), 0);
+  // What the person chooses is what the number is of.
+  await page.getByRole("button", { name: "看哪些改动：这条分支的" }).click();
+  await page.getByRole("menuitem", { name: "本轮改动" }).click();
+  await page.getByRole("tab", { name: /改动\s*6$/ }).waitFor();
+});
+
+test("files: opens on the first changed file that is still there, with the tree open down to it", { skip, timeout: 60_000 }, async t => {
+  const gone = file("src/gone.ts", patchOf(1, ["-gone"]), { change: "delete" });
+  const page = await open(t, scene({ tab: "files" }, { "changes:uncommitted": changes([gone, tsx]) }));
+  await page.getByRole("region", { name: "src/login/LoginPage.tsx" }).locator('[data-line="1"]').waitFor();
+  await page.getByRole("treeitem", { name: /^LoginPage\.tsx/, selected: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "全部" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByText("点一个文件来看。").count(), 0);
+});
+
+test("preview: in a narrow half the picture moves left of centre, and the box lies beside it, not over it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  // The half the application gives it in a window of 1440: the made-up left half is 420.
+  await page.setViewportSize({ width: 1135, height: 900 });
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  await page.getByRole("button", { name: "选取元素" }).click();
+  const still = page.getByRole("img", { name: "定住的画面" });
+  await still.waitFor();
+  const at = await still.boundingBox();
+  await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+  await page.getByText("button.primary 342 × 44").waitFor();
+  await page.mouse.down(); await page.mouse.up();
+  await box(page).waitFor();
+  const small = await box(page).boundingBox();
+  assert.ok(small.x >= at.x + at.width, `the box at ${small.x} lies over the picture, which ends at ${at.x + at.width}`);
+  assert.ok(small.x + small.width <= 1135, "the box runs off the window");
+  // Where the live page is put is where the frame is.
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  const frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
+  assert.equal(Math.round(((await calls(page, "show")).at(-1) as any)[0].rect.x), Math.round(frame.x) + 1);
 });
