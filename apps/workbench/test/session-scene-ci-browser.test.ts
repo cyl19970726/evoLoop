@@ -153,6 +153,41 @@ test("the say box: 取消, and Esc, take what was written with them", { skip, ti
   assert.equal(await written(), "发出去的话");
 });
 
+test("preview: Esc from outside the say box takes its words only while the box is open", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const picking = page.getByRole("button", { name: "选取元素" }), still = page.getByRole("img", { name: "定住的画面" });
+  const written = () => box(page).getByRole("textbox").inputValue();
+  /** Picks the element and leaves the keys outside the box, by a press on the picture. */
+  const pick = async () => {
+    await picking.click();
+    await still.waitFor();
+    const at = await still.boundingBox();
+    await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+    await page.getByText("button.primary 342 × 44").waitFor();
+    await page.mouse.down(); await page.mouse.up();
+    await box(page).waitFor();
+  };
+  const outside = async () => { const at = await still.boundingBox(); await page.mouse.click(at.x + 20, at.y + 20); };
+  await pick();
+  await page.keyboard.type("半句");
+  await outside();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "");
+  // Nothing picked yet, the words belong to an earlier place and were not taken back: Esc only ends the picking.
+  await page.keyboard.type("另外半句");
+  await picking.click();
+  await still.waitFor({ state: "detached" });
+  await picking.click();
+  await still.waitFor();
+  await page.keyboard.press("Escape");
+  await still.waitFor({ state: "detached" });
+  await pick();
+  assert.equal(await written(), "另外半句");
+});
+
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes(many(0), { truncated: true }) }));
   await page.getByText("改动太多，这里只列了一部分。").waitFor();
