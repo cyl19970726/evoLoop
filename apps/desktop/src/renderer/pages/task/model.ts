@@ -228,3 +228,14 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   if (at && standing?.place === "waiting_you" && at.tone !== "yours" && !waiting) Object.assign(at, { note: "等你", tone: "yours" });
   return steps;
 }
+
+/**
+ * The Session whose conversation the page shows: the one the Task is assigned to. Ending a Task releases an assignment nobody
+ * confirmed, and the conversation it had is still the one to show, so for an ended Task the state does not matter.
+ */
+export function conversationSessionOf(assignment: { state: string; target: { kind: string; sessionId?: string } } | null | undefined,
+  taskState: string): string | null {
+  if (!assignment || assignment.target.kind !== "owned" || !assignment.target.sessionId) return null;
+  const ended = taskState === "done" || taskState === "cancelled";
+  return ended || assignment.state !== "released" ? assignment.target.sessionId : null;
+}
