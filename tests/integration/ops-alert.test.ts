@@ -396,6 +396,27 @@ test("Task 70da6d67: one provider paused, another provider's Session has ready w
   await pump.tick(); assert.equal(h.received.length, 2, "the same stall is not repeated");
 });
 
+test("while a provider is paused, a delivery only its paused consumer can accept is explained by the pause; the consumer was agreed on before the Task started", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const failing = await h.run("running");
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  const execute = async (command: Record<string, unknown>) => { const result = await h.workflow.execute(h.reviewer, { projectId: h.projectId, operationId: randomUUID(), ...command } as never); assert.equal(result.status, "applied", JSON.stringify(result)); };
+  // One consumer's only Session is on the paused provider, the other's is not.
+  for (const [consumer, provider] of [["paused-checker", "codex"], ["ready-checker", "claude"]] as const) {
+    await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
+      VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','ready',1,$4,$4,$5,$6,now(),now(),$7)`, [h.projectId, randomUUID(), h.role, randomUUID(), randomUUID(), consumer, provider]);
+    const taskId = randomUUID();
+    const task = { taskId, title: `For ${consumer}`, content: "# Work", acceptance: "Used", owner: h.role };
+    await execute({ type: "task.create", ...task, consumer: "earlier-checker" });
+    await execute({ type: "task.update", ...task, consumer, expectedVersion: 1, reason: "Another consumer" });
+    await execute({ type: "task.start", taskId, expectedVersion: 2, reason: "Start" });
+    await execute({ type: "delivery.record", taskId, expectedVersion: 3, artifactRef: "fixture:report", artifactRevision: "r1", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "Checked", reason: "Delivered" });
+  }
+  h.state.offsetMs = 2 * 3600_000; await h.pump().tick();
+  const stall = h.received.find(message => message.kind === "stall");
+  assert.deepEqual(stall?.facts.pending, { ready: 0, queued: 0, awaitingAcceptance: 1 });
+});
+
 test("Task 70da6d67: a scheduling stall (state=error, or a stale last tick) is announced once with the project, state, the start of lastError and lastTickAt; a healthy scheduler with nothing due is not a stall; recovery is announced once", async t => {
   const h = await harness(t);
   h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };

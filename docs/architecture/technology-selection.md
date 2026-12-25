@@ -11,7 +11,7 @@
 | 技术 | 用在哪 | 版本从哪里读 | 为什么选它 | 明确不用 | 决定 |
 | --- | --- | --- | --- | --- | --- |
 | **TypeScript**（strict，ES modules） | 全部包和应用 | 根 `package.json`；编译选项在 `tsconfig.base.json`（`strict`、`NodeNext`） | 多个包共享任务、运行和合同的类型与状态分支，一处改动处处检查（[第 2 节](#2-为什么主语言选-typescript)） | Python、Go 做核心语言 | DEC-028 |
-| **Node.js 24.x** | 协调服务、Hub、CLI、构建、文档站、CI | 根 `package.json` 的 `engines`（`>=24 <25`）；CI 的 `node-version: 24` | 适合进程、事件和 HTTP 协调；采用受支持的 LTS 主版本，应用、文档构建和 CI 同一主版本 | 同时支持多个 Node 主版本 | DEC-028 |
+| **Node.js 24.x** | 协调服务、Hub、CLI、构建、文档站、CI | 根 `package.json` 的 `engines`（`>=24.2 <25`，脚本用的 `import.meta.main` 从 24.2 起才有）；CI 的 `node-version: 24` | 适合进程、事件和 HTTP 协调；采用受支持的 LTS 主版本，应用、文档构建和 CI 同一主版本 | 同时支持多个 Node 主版本 | DEC-028 |
 | **npm workspaces + `tsc -b`** | 仓库组织：`packages/*`、`apps/*` | 根 `package.json` 的 `workspaces`、`build:packages` | 沿用 npm 锁文件和现有工具习惯；包边界靠目录和项目引用表达 | 另加 monorepo 调度平台 | DEC-028 |
 | **Fastify 5**、`@fastify/static` | 协调服务的 Query/Command API 和同源工作台静态资源；Hub 的 API | `apps/coordinator`、`apps/hub` 的 `package.json` | 统一工作台、CLI 的身份、授权、输入和状态检查；支持 TS | — | DEC-028 |
 | **Zod 4** | 边界合同（`packages/contracts`）、core 的输入校验、微信 Connector；CLI 用它导出请求的 JSON Schema | `packages/contracts`、`packages/core`、`packages/connector-wechat` 的 `package.json` | 同一份 schema 既给 TS 类型又给外部合同（[第 3 节](#合同zod-与-json-schema)） | 另外手写一套协议定义 | DEC-028 |
