@@ -3,7 +3,8 @@
 //   POST   /api/projects/:projectId/sessions/:sessionId/terminals          { operationId, cols, rows, command? } once per operation
 //   DELETE /api/projects/:projectId/sessions/:sessionId/terminals/:id
 //   WS     /api/projects/:projectId/sessions/:sessionId/terminals/:id/io   binary frames are the bytes; text frames are control (contract.ts)
-//   WS     /api/projects/:projectId/sessions/:sessionId/scene/ports/:port/tunnel   a TCP stream of that port, both ways
+//   WS     /api/projects/:projectId/sessions/:sessionId/scene/ports/:port/tunnel   a TCP stream of that port, both ways; also for a team
+//          seat's current main Session (its terminals are not)
 // Every refusal of a WebSocket is made before it is upgraded: an HTTP status and one sentence (gate.ts).
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
@@ -13,7 +14,7 @@ import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
 import { terminalClientFrame, terminalOpenRequest, type TerminalList, type TerminalRunning } from "@evoloop/contracts/terminal";
-import { checkAccess, checkUpgrade, stillSigned, type GateDeps } from "./gate.js";
+import { checkAccess, checkUpgrade, sameAccess, stillSigned, type GateDeps } from "./gate.js";
 import { SWEEP_MS, TerminalRefused, type TerminalManager } from "./manager.js";
 import { checkPort, openPort, type PortDeps } from "./tunnel.js";
 
@@ -29,6 +30,8 @@ export interface TerminalRouteDeps {
   gate: GateDeps; manager: TerminalManager; ports: PortDeps; log(event: Record<string, unknown>): void;
   /** How often the service pings, and how long a connection may stay silent before it is let go (tests shorten them). */
   heartbeat?: { everyMs: number; silentMs: number };
+  /** How often a preview connection's access is asked again (tests shorten it); SWEEP_MS otherwise. */
+  recheckMs?: number;
 }
 export const HEARTBEAT_MS = 15_000, SILENT_MS = 45_000;
 
@@ -174,11 +177,12 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
         pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
         const recheck = setInterval(() => {
           void (async () => {
+            // Still allowed, and as the same: a seat's Session another took over as main, or that moved to another seat, is let go.
             const still = await stillSigned(deps.gate, request.headers.authorization, allowed.principal.actorId)
-              && !("status" in await checkUpgradeAccess(deps, projectId, sessionId, allowed.principal.actorId));
+              && sameAccess(allowed, await checkUpgradeAccess(deps, projectId, sessionId, allowed.principal.actorId));
             if (!still) { ws.close(4403, "不能再用这个预览了"); target.destroy(); }
           })().catch(() => {});
-        }, SWEEP_MS);
+        }, deps.recheckMs ?? SWEEP_MS);
         recheck.unref();
         const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "tunnel.silent", projectId, sessionId, port, actorId: allowed.principal.actorId }));
         ws.once("close", () => { clearInterval(recheck); stopBeat(); target.destroy(); });
