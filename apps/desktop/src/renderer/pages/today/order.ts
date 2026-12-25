@@ -32,11 +32,14 @@ export function tasksUnread(read: { data: GoalMap | null; freshness: string; err
 export type Asked = "验收" | "关闭" | "接手" | "核对" | "去用一次";
 
 /**
- * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for; of one
- * handed over that is for them now it says it is real use. Null: the record does not show it, and then no word is put there.
+ * What a Task that waits for the person waits for them to do. Where the goal map says (`forYouTo`: to accept it, to use it) that is what is
+ * said. Otherwise, and with a service from before, it is read from the Task's own record; of one handed over that is for them now it is real
+ * use. Null: nothing shows it, and then no word is put there.
  */
 export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff" | "completion">, me: string,
-  standing: Pick<GoalMapTask, "place" | "forYou"> | null = null): Asked | null {
+  standing: Pick<GoalMapTask, "place" | "forYou" | "forYouTo"> | null = null): Asked | null {
+  const told = standing?.forYou ? standing.forYouTo : null;
+  if (told) return told === "use" ? "去用一次" : "验收";
   const plan = detail.completion?.liveUse?.plan;
   // Where to use it is not said here: a small row has no room, and the place would push the Task's name out of it. Its page says it.
   if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? "去用一次" : null;

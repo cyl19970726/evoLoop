@@ -100,6 +100,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     sessionId: !open ? null : task.sessionLine?.sessionId ??
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
+    dependsOn: task.dependencies.map(dependency => dependency.taskId),
   };
 }
 

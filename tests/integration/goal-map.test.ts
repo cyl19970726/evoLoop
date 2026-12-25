@@ -342,6 +342,13 @@ test("who is waited for, since when, and the stages of each goal", async () => {
   assert.ok(map.stages.filter(stage => stage.status === "overdue_awaiting_review").every(stage => stage.reviewForYou));
 });
 
+test("what each Task waits for comes with it, in the same reading", async () => {
+  const map = await read("person");
+  for (const task of map.tasks) assert.equal(task.dependsOn!.length, expected.get(task.id)!.kind === "blocked" ? 1 : 0, expected.get(task.id)!.kind);
+  const waitedFor = map.tasks.find(task => task.dependsOn!.length)!.dependsOn![0]!;
+  assert.equal(expected.get(waitedFor)!.kind, "not_started");
+});
+
 test("one reading: how long it takes and how many statements it sends", async () => {
   const sent: string[] = [];
   const times: number[] = [];

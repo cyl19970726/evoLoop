@@ -10,21 +10,33 @@ import { checkPullRequest, differentPackages, down, LIMITS, loadConfig, startedA
 const GB = 1024 ** 3, plenty = () => 100 * GB, wait = ms => new Promise(done => setTimeout(done, ms));
 // Not in tmpdir(): on macOS that path alone is too long for the socket of a database under it, which loadConfig refuses.
 const base = realpathSync(mkdtempSync("/tmp/tp-")), path = process.env.PATH, made = [];
-after(async () => { process.env.PATH = path; for (const f of made) for (const pid of f.pids()) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } rmSync(base, { recursive: true, force: true }); });
+/**
+ * Most of what is written down is gone by the time it is cleared, and its id may be somebody else's by then: a busy machine goes round all of
+ * them within half a minute. So each is written down with when it started, and only what still is that process is ended.
+ */
+const still = one => !!one.started && startedAt(one.pid) === one.started;
+const endOurs = list => { for (const one of list) if (still(one)) try { process.kill(one.pid, "SIGKILL"); } catch { /* it ended meanwhile */ } };
+const written = file => existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+after(async () => { process.env.PATH = path; for (const f of made) endOurs(f.processes()); rmSync(base, { recursive: true, force: true }); });
 const until = async (what, look) => { for (let tries = 0; tries < 200; tries += 1) { if (await look()) return; await wait(50); } assert.fail(`waited too long: ${what}`); };
 
+// In the build and the stand below: writes a process down, in the given files, with when it started.
+const NOTE = `import { startedAt } from ${JSON.stringify(new URL("./try-pr.mjs", import.meta.url).href)};
+const note = (pid, ...files) => { const line = JSON.stringify({ pid, started: startedAt(pid) }) + "\\n"; for (const file of files) appendFileSync(file, line); };`;
 const BUILD = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+${NOTE}
 const control = readFileSync("control", "utf8"), mode = existsSync(control + "/build") ? readFileSync(control + "/build", "utf8") : "";
-appendFileSync(control + "/pids", process.pid + "\\n"); writeFileSync(control + "/env.json", JSON.stringify(process.env));
+note(process.pid, control + "/processes"); writeFileSync(control + "/env.json", JSON.stringify(process.env));
 mkdirSync("dist", { recursive: true }); writeFileSync("dist/made", "x");
 if (mode === "fail") { console.error("build broke"); process.exit(1); }
 if (mode === "hang") setInterval(() => {}, 1000);
 if (mode === "slow helper") { const { spawn } = await import("node:child_process"), helper = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => setTimeout(() => process.exit(), 1500)); console.log(1); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
-  await new Promise(done => helper.stdout.once("data", done)); appendFileSync(control + "/pids", helper.pid + "\\n"); setInterval(() => {}, 1000); }`;
+  await new Promise(done => helper.stdout.once("data", done)); note(helper.pid, control + "/processes"); setInterval(() => {}, 1000); }`;
 const STAND = `import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+${NOTE}
 const [, , action, root] = process.argv, control = readFileSync("control", "utf8"), mode = existsSync(control + "/stand") ? readFileSync(control + "/stand", "utf8") : "";
-const run = code => { const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "pipe", "ignore"], cwd: root }); appendFileSync(control + "/pids", child.pid + "\\n"); appendFileSync(root + "/own", child.pid + "\\n"); child.unref(); return child; };
+const run = code => { const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "pipe", "ignore"], cwd: root }); note(child.pid, control + "/processes", root + "/own"); child.unref(); return child; };
 if (action === "up") {
   mkdirSync(root + "/database", { recursive: true }); writeFileSync(root + "/.evoloop-stand", "");
   writeFileSync(root + "/tokens.json", JSON.stringify([{ token: "secret-token-of-the-owner", identityKind: "human", projectIds: ["one", "two"] }, { token: "secret-token-of-an-agent", identityKind: "agent", projectIds: ["one"] },
@@ -38,7 +50,7 @@ if (action === "up") {
 }
 if (mode === "slow") { appendFileSync(control + "/downs", process.pid + "\\n"); while (readFileSync(control + "/stand", "utf8") === "slow") await new Promise(done => setTimeout(done, 50)); }
 if (mode === "stays") { console.error("数据库没停下（进程 1）"); process.exit(1); }
-for (const pid of readFileSync(root + "/own", "utf8").split("\\n").filter(Boolean)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+for (const { pid, started } of readFileSync(root + "/own", "utf8").split("\\n").filter(Boolean).map(line => JSON.parse(line))) if (started && startedAt(pid) === started) try { process.kill(pid, "SIGKILL"); } catch {}
 rmSync(root, { recursive: true, force: true });`;
 
 /** Stands in for Electron: it says where it listens, as Chromium does, and answers with its window. */
@@ -69,10 +81,10 @@ function fixture() {
   writeFileSync(at("bin/gh"), `#!/bin/sh\ncat '${at("answer.json")}'\n`, { mode: 0o755 });
   const answer = (over = {}) => writeFileSync(at("answer.json"), JSON.stringify({ number: 1, state: "OPEN", headRefOid: f.head, baseRefOid: start, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" }, ...over }));
   const f = { head, at, git, src, write, commit, lock, install, answer, said: [], config: { github: "us/tried", repo: at("repo"), seed: at("seed"), workspace: at("w"), lock: at("heavy.lock"), pgBinDir: at("bin") },
-    mode: (what, value) => writeFileSync(at(`control/${what}`), value), pids: () => existsSync(at("control/pids")) ? readFileSync(at("control/pids"), "utf8").split("\n").filter(Boolean).map(Number) : [],
+    mode: (what, value) => writeFileSync(at(`control/${what}`), value), processes: () => written(at("control/processes")),
     up: over => up({ config: f.config, number: 1, head: f.head, free: plenty, say: line => f.said.push(line), watcher: () => f.idle(), ...over }), down: () => down({ config: f.config, say: line => f.said.push(line) }),
     // In the place of the one that looks at the disk and the clock: it only lives.
-    idle: () => { const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", cwd: base }); child.unref(); writeFileSync(at("control/pids"), `${child.pid}\n`, { flag: "a" }); return { pid: child.pid, started: startedAt(child.pid), why: WATCHING }; },
+    idle: () => { const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", cwd: base }); child.unref(); const one = { pid: child.pid, started: startedAt(child.pid) }; writeFileSync(at("control/processes"), `${JSON.stringify(one)}\n`, { flag: "a" }); return { ...one, why: WATCHING }; },
     status: () => { const lines = []; status({ config: f.config, say: line => lines.push(line), free: plenty }); return lines.join("\n"); },
     record: () => JSON.parse(readFileSync(at("w/try-pr.json"), "utf8")) };
   answer(); process.env.PATH = `${at("bin")}${delimiter}${path}`; made.push(f);
@@ -84,8 +96,18 @@ async function nothingLeft(f, but = []) {
   assert.deepEqual(readdirSync(f.at("w")).filter(name => !/^try-pr-last\./.test(name) && !but.includes(name)), []);
   assert.equal(f.git(f.at("repo"), "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
   assert.equal(existsSync(f.config.lock), false, "the place is free");
-  await until("every process it started is gone", () => f.pids().every(pid => !alive(pid)));
+  await until("every process it started is gone", () => !f.processes().some(still));
 }
+
+test("an id that was given to somebody else meanwhile is left alone, by the clearing up here and by the made-up stand", async () => {
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }), before = { pid: other.pid, started: "Thu Jan  1 00:00:00 1970" };
+  try {
+    const f = fixture(); await f.up(); for (const file of [f.at("control/processes"), join(f.record().stand, "own")]) writeFileSync(file, `${JSON.stringify(before)}\n`, { flag: "a" });
+    await f.down(); await wait(200); assert.equal(other.signalCode, null, "the stand");
+    endOurs(f.processes()); await wait(200); assert.equal(other.signalCode, null, "the clearing up"); await nothingLeft(f);
+    endOurs([{ pid: other.pid, started: startedAt(other.pid) }]); await until("the very one that was written down is ended", () => other.signalCode === "SIGKILL");
+  } finally { other.kill("SIGKILL"); }
+});
 
 test("which pull requests may be opened: only the configured repository's own, at the commit that was asked for, and not closed unmerged", () => {
   const head = "a".repeat(40), asked = { github: "Us/Tried", head, number: 7 }, good = { number: 7, state: "OPEN", headRefOid: head, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" } };
@@ -221,8 +243,8 @@ test("killed half way, the next down or up knows what it left for its own and cl
 const [config, head] = process.argv.slice(2); await up({ config: JSON.parse(config), number: 1, head, free: () => 100 * 1024 ** 3, watcher: () => null });`);
   for (const next of ["down", "up"]) {
     const f = fixture(); f.mode("build", "hang"); const child = spawn(process.execPath, [driver, JSON.stringify(f.config), f.head], { stdio: "ignore", env: process.env });
-    await until("it builds", () => f.pids().length === 1); assert.match(f.status(), /开到“打包”。正在开/); await assert.rejects(f.down(), error => error.later && /正在忙/.test(error.message));
-    child.kill("SIGKILL"); await until("it is gone", () => !alive(child.pid)); assert.match(f.status(), /已经不在了/); assert.ok(alive(f.pids()[0]), "what it had started goes on");
+    await until("it builds", () => f.processes().length === 1); assert.match(f.status(), /开到“打包”。正在开/); await assert.rejects(f.down(), error => error.later && /正在忙/.test(error.message));
+    child.kill("SIGKILL"); await until("it is gone", () => !alive(child.pid)); assert.match(f.status(), /已经不在了/); assert.ok(still(f.processes()[0]), "what it had started goes on");
     f.mode("build", ""); if (next === "up") { await f.up(); assert.match(f.said[0], /上一趟（PR 1）没收完/); assert.equal(f.record().state, "open"); }
     await f.down(); await nothingLeft(f);
   }
@@ -242,7 +264,7 @@ test("cut short while it clears, it says so, and the one that watches, the next 
 
 test("open with nobody watching any more: it says so, and the next one takes its place", async () => {
   const f = fixture(); await f.up(); const old = f.record(); assert.doesNotMatch(f.status(), /没人盯/);
-  for (const one of old.processes) process.kill(one.pid, "SIGKILL"); await until("it is gone", () => old.processes.every(one => !alive(one.pid)));
+  endOurs(old.processes); await until("it is gone", () => !old.processes.some(still));
   assert.match(f.status(), /没人盯着磁盘和时间了，看完马上 down/); await f.up(); assert.notEqual(f.record().id, old.id); await f.down(); await nothingLeft(f);
 });
 
@@ -279,10 +301,10 @@ test("down ends only what is written down with the moment it started", async () 
 
 test("too little disk while it is being opened or stays open, or two hours, and it is cleared without being asked", async () => {
   const opening = fixture(); opening.mode("build", "hang"); let building = false; const limits = { ...LIMITS, lookEveryMs: 20 };
-  void until("it builds", () => opening.pids().length === 1).then(() => { building = true; });
+  void until("it builds", () => opening.processes().length === 1).then(() => { building = true; });
   await assert.rejects(opening.up({ limits, free: () => building ? 6 * GB : 100 * GB }), /磁盘不够（剩 6\.0 GB），停在“打包”/); await nothingLeft(opening);
   // The first process of the build ends at once, its helper a while later: that one is waited for, not taken for a stranger.
-  const helped = fixture(); helped.mode("build", "slow helper"); let both = false; void until("both run", () => helped.pids().length === 2).then(() => { both = true; });
+  const helped = fixture(); helped.mode("build", "slow helper"); let both = false; void until("both run", () => helped.processes().length === 2).then(() => { both = true; });
   await assert.rejects(helped.up({ limits, free: () => both ? 6 * GB : 100 * GB }), /磁盘不够/); await nothingLeft(helped);
   for (const [over, words] of [[{ free: () => 6 * GB }, /没看成：磁盘不够/], [{ free: plenty, now: () => Date.now() + LIMITS.openForMs }, /开了两小时/]]) {
     const f = fixture(); await f.up(); const { id } = f.record(); let quiet = true;
@@ -331,7 +353,7 @@ test("the one that watches is handed the way to its tools and nothing else of th
 });
 
 test("asked to stop while it opens, it clears up like after any other failure", async () => {
-  const f = fixture(); f.mode("build", "hang"); const run = {}; const opening = f.up({ run }); void until("it builds", () => f.pids().length === 1).then(() => { run.stopped = "没看成：开到一半被叫停"; });
+  const f = fixture(); f.mode("build", "hang"); const run = {}; const opening = f.up({ run }); void until("it builds", () => f.processes().length === 1).then(() => { run.stopped = "没看成：开到一半被叫停"; });
   await assert.rejects(opening, /被叫停/); await nothingLeft(f);
 });
 
