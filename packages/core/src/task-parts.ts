@@ -75,8 +75,18 @@ export async function assertPartDocuments(parts: DeliveryPart[], projectId: stri
   }
 }
 
-/** Any address of a pull request, its checks tab and its diff too. Wider than `pullRequestUrl`, which says which pull request a merge is looked up for. */
-const ofPullRequest = (ref: string): boolean => !!pullRequestUrl(ref) || /\/pulls?\/+[1-9]\d*(?![\w-])/i.test(ref.split(/[?#]/, 1)[0]!);
+/**
+ * Any address of a pull request, its checks tab and its diff too: /owner/repo/pull/7 and what stands under it, or the same behind an API's or
+ * a download's prefix. Read as a browser reads it, so that another way of writing it is no way round. Wider than `pullRequestUrl`, which says
+ * which pull request a merge is looked up for.
+ */
+const ofPullRequest = (ref: string): boolean => {
+  if (pullRequestUrl(ref)) return true;
+  if (!URL.canParse(ref.trim())) return false;
+  let path = new URL(ref.trim()).pathname;
+  try { path = decodeURIComponent(path); } catch { /* read as it stands */ }
+  return /^(?:\/raw|(?:\/api\/v\d+)?\/repos)?\/[^/]+\/[^/]+\/pulls?\/[1-9]\d*(?![\w-])/i.test(path.replace(/\/{2,}/g, "/"));
+};
 const fits = (kind: PartKind, piece: Piece, projectId: string): boolean => {
   if (kind === "pull_request") return !!pullRequestUrl(piece.artifactRef) && /^[a-f0-9]{40}$/i.test(piece.artifactRevision);
   let ref: string;
