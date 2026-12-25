@@ -50,12 +50,12 @@ function fixture() {
   write("package.json", JSON.stringify({ name: "tried", private: true, scripts: { build: "node build.mjs" } })); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
   write("apps/desktop/scripts/stand/stand.ts", STAND);
   const commit = message => { git(src, "add", "-A"); git(src, "commit", "-q", "-m", message); return git(src, "rev-parse", "HEAD"); };
-  const base = commit("main");
+  const start = commit("main");
   git(src, "checkout", "-q", "-b", "pr"); write("changed", "by the pull request"); const head = commit("change");
   git(src, "update-ref", "refs/pull/1/head", head); git(src, "checkout", "-q", "main");
   git(root, "clone", "-q", src, at("repo"));
   writeFileSync(at("bin/gh"), `#!/bin/sh\ncat '${at("answer.json")}'\n`, { mode: 0o755 });
-  const answer = (over = {}) => writeFileSync(at("answer.json"), JSON.stringify({ number: 1, state: "OPEN", headRefOid: f.head, baseRefOid: base, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" }, ...over }));
+  const answer = (over = {}) => writeFileSync(at("answer.json"), JSON.stringify({ number: 1, state: "OPEN", headRefOid: f.head, baseRefOid: start, isCrossRepository: false, headRepository: { name: "tried" }, headRepositoryOwner: { login: "us" }, ...over }));
   const f = { head, at, git, src, write, commit, lock, install, answer, said: [], config: { github: "us/tried", repo: at("repo"), seed: at("seed"), workspace: at("w"), lock: at("heavy.lock"), pgBinDir: at("bin") },
     mode: (what, value) => writeFileSync(at(`control/${what}`), value), pids: () => existsSync(at("control/pids")) ? readFileSync(at("control/pids"), "utf8").split("\n").filter(Boolean).map(Number) : [],
     up: over => up({ config: f.config, number: 1, head: f.head, free: plenty, say: line => f.said.push(line), watcher: () => null, ...over }), down: () => down({ config: f.config, say: line => f.said.push(line) }),
