@@ -222,6 +222,16 @@ test("sent back: which of the two documents is called the main one changes nothi
   await apply(await record(taskId, back, [{ kind: "document", name: "装法", ...await write("装法") }]), worker);
 });
 
+test("sent back: a link given a fingerprint, or made the main piece, is still the link that was sent back", async () => {
+  const taskId = await create({ parts: [{ kind: "document", name: "装法" }, { kind: "link", name: "帖子" }] });
+  const install = await write("装法"), post = { artifactRef: "https://example.test/post", artifactRevision: "2026-12-26" }, contentHash = "c".repeat(64);
+  await apply(await record(taskId, install, [{ kind: "link", name: "帖子", ...post }]), worker);
+  await apply(observe(taskId, (await lastDelivery(taskId)).id, "failed"), checker);
+  await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, install, [{ kind: "link", name: "帖子", ...post, contentHash }]), worker);
+  await refused("RESUBMIT_REJECTED_ARTIFACT", await record(taskId, { ...post, contentHash }, [{ kind: "document", name: "装法", ...install }]), worker);
+  await apply(await record(taskId, install, [{ kind: "link", name: "帖子", ...post, artifactRevision: "2026-12-27" }]), worker);
+});
+
 test("a pull request nobody asked for is still one that has to be merged, and what comes next says so", async () => {
   const taskId = await create({ parts: [{ kind: "document" }] });
   await apply(await record(taskId, pr(), [{ kind: "document", name: "文档", ...await write("装法") }]), worker);

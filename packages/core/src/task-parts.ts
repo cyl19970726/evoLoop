@@ -48,7 +48,10 @@ function parsed(part: DeliveryPart, projectId: string) {
 /** Where a piece is and in which version, to tell two apart; one that cannot be read is compared as written. */
 function address(piece: Piece, projectId: string): string {
   let ref = piece.artifactRef;
-  try { ref = parseArtifactReference(ref, piece.artifactRevision, projectId).artifactRef; } catch { /* as written */ }
+  try {
+    const read = parseArtifactReference(ref, piece.artifactRevision, projectId);
+    ref = read.kind === "document" ? read.artifactRef.toLowerCase() : read.artifactRef;
+  } catch { /* as written */ }
   return `${ref}\n${piece.artifactRevision.toLowerCase()}`;
 }
 const sameAddress = (a: Piece, b: Piece, projectId: string): boolean => address(a, projectId) === address(b, projectId);
@@ -133,11 +136,15 @@ export async function assertDeliveryParts(reader: Reader, task: Task, delivery: 
 type Fingerprint = Piece & { contentHash: string; parts?: DeliveryPart[] | undefined };
 /** Whether two Deliveries bring the same pieces, in whatever order, under whatever name, and whichever of them is the main one. */
 export function samePieces(a: Fingerprint, b: Fingerprint, projectId: string): boolean {
-  const keys = (pieces: Array<Piece & { contentHash?: string | undefined }>) => JSON.stringify(pieces
-    .map(piece => [address(piece, projectId), piece.contentHash?.toLowerCase() ?? ""].join("\n")).sort());
+  type Known = Piece & { contentHash?: string | undefined };
+  // A link beside the main piece may leave its fingerprint out, so it only tells two apart that both say one.
+  const same = (one: Known, other: Known) => sameAddress(one, other, projectId) &&
+    (!one.contentHash || !other.contentHash || one.contentHash.toLowerCase() === other.contentHash.toLowerCase());
+  // No two pieces of one Delivery have the same address (assertDeliveryParts), so each finds at most its own.
+  const all = (these: Known[], those: Known[]) => these.length === those.length && these.every(piece => those.some(other => same(piece, other)));
   // The main piece is known by its fingerprint: the same commit under another address of the pull request is the same commit.
   const sameMain = a.artifactRevision.toLowerCase() === b.artifactRevision.toLowerCase() && a.contentHash.toLowerCase() === b.contentHash.toLowerCase();
-  return sameMain && keys(a.parts ?? []) === keys(b.parts ?? []) || keys([a, ...a.parts ?? []]) === keys([b, ...b.parts ?? []]);
+  return sameMain && all(a.parts ?? [], b.parts ?? []) || all([a, ...a.parts ?? []], [b, ...b.parts ?? []]);
 }
 
 /** Every piece of one Delivery, the main one first, with who looks at each. Null when it is a single thing and nobody asked for more. */
