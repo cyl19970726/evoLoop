@@ -115,6 +115,8 @@ const checksOf = (pr: PullRequestDetails): Checks => pr.checks.some(check => che
   : !pr.checks.length || pr.checks.some(check => check.status === "pending") ? "running" : "passed";
 const backs = (task: Pick<TaskNow, "round">) => task.round.filter(item => item.answer === "back").length;
 const AGAIN = "改好再推上来。检查会自己再跑，过了会自动再试，不用另外说。";
+/** Said the second time: the Leader reads the pull request, not the Session. */
+const OR_SAY_WHY = "要是觉得不用改，把为什么写成 PR 上的一条评论，组长照着定。";
 /** What did not hold or was not seen, as whoever tried it wrote it: words to be read, long ones cut. */
 const foundIn = (observation: ConsumerObservation, items: readonly AcceptanceItem[] | undefined): string => {
   const cut = (value: string, most = 600) => { const line = value.replace(/\s+/g, " ").trim(); return line.length > most ? `${line.slice(0, most)}…` : line; };
@@ -377,7 +379,7 @@ export class PullRequestWork {
     const { record, pr, url } = look, number = record.pullRequest!.number, short = last.head.slice(0, 8);
     const heard = await this.heard(look, `back:${last.id}`, `PR #${number}（${url}）有人照着试了，没过（提交 ${short}，第 ${backs(task)} 次）。下面抄自验收记录：\n\n${last.found}\n\n${AGAIN}`);
     if (!same) return heard !== "no";
-    if (heard !== "over" || await this.heard(look, `back-again:${last.id}`, `PR #${number} 上还是试过的那个提交 ${short}，没有新的改动，所以没有再试。没过的是：\n\n${last.found}\n\n${AGAIN}要是觉得不用改，把为什么写成 PR 上的一条评论，组长照着定。`) !== "over") return false;
+    if (heard !== "over" || await this.heard(look, `back-again:${last.id}`, `PR #${number} 上还是试过的那个提交 ${short}，没有新的改动，所以没有再试。没过的是：\n\n${last.found}\n\n${AGAIN}${OR_SAY_WHY}`) !== "over") return false;
     return this.silent(look, task, `own-pr-silent:${last.id}`, "没过的原因", last.found);
   }
   /** The Leader wrote another way of doing it: the Session is told before anything is handed in again, and once more when it pushed nothing. */
@@ -387,7 +389,7 @@ export class PullRequestWork {
     if (heard === "no") { look.trouble ??= { step: "fixing", why: "组长定了新做法，等会话听完再接着。" }; return false; }
     // Not known before it was handed in again and refused, so the first look after that Turn goes on.
     if (seen.refusedHead !== pr.headRefOid) return true;
-    if (heard !== "over" || await this.heard(look, `approach-again:${approach.id}`, `PR #${number} 上还是退回过的那个提交，没有新的改动。组长定的做法是：\n\n${approach.words}\n\n${AGAIN}`) !== "over") return false;
+    if (heard !== "over" || await this.heard(look, `approach-again:${approach.id}`, `PR #${number} 上还是退回过的那个提交，没有新的改动。组长定的做法是：\n\n${approach.words}\n\n${AGAIN}${OR_SAY_WHY}`) !== "over") return false;
     return this.silent(look, task, `own-pr-silent:${approach.id}`, "新做法", approach.words);
   }
   private async silent(look: Look, task: TaskNow, about: string, what: string, words: string): Promise<false> {

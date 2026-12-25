@@ -373,7 +373,7 @@ test("another approach and nothing pushed for it: said once more, then the Leade
   const one = await opened(); await look(one, {}, 3); await answer(one, "failed");
   await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "用现成的函数" });
   await look(one); await turnsOver(one); await look(one, {}, 4);
-  assert.equal((await deliveries(one)).length, 1); const words = await heard(one); assert.equal(words.length, 2); assert.match(words[1]!, /还是退回过的那个提交[^]*用现成的函数/);
+  assert.equal((await deliveries(one)).length, 1); const words = await heard(one); assert.equal(words.length, 2); assert.match(words[1]!, /还是退回过的那个提交[^]*用现成的函数[^]*把为什么写成 PR 上的一条评论/);
   await turnsOver(one); const at = await look(one, {}, 3);
   assert.deepEqual([at.step, told.length, (await heard(one)).length], ["leader", 1, 2]); assert.match(at.why!, /新做法说了两次/);
   // Pushed by somebody else while the Session is held up: it waits for half an hour and not for ever.
