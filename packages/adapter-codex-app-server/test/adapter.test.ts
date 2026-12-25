@@ -608,9 +608,8 @@ for(const expectedVersion of modernVersions){
   });
 }
 
-// 2026-12-22, TokenToEarn ops: under load 39–223 the message pump's own steps between admission and
-// start took over five seconds, and the age check failed four group-assistant messages that were never
-// sent and blocked their Sessions' gates. The readback under the start lock is the fresh check.
+// On a loaded host the message pump's own steps between admission and start can take over five seconds. An age check there failed
+// messages that were never sent and blocked their Sessions' gates. The readback under the start lock is the fresh check.
 test('an admission older than five seconds still starts the ordinary Turn after an exact readback',async t=>{
   const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],
     expectedVersion:modernVersions.at(-1)!});
