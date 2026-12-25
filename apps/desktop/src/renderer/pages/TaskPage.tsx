@@ -25,6 +25,8 @@ import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full } from "./task/Full";
 import { neighboursOf, addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
+import { piecesOf } from "./task/pieces";
+import { PiecesHanded } from "./task/Pieces";
 import { observationOf, type Said } from "./task/judge";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { resultsOf } from "./task/results";
@@ -123,6 +125,8 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const handedPull = number === null ? null : { number, url: written && pullRequestNumberOf(written) === number ? written : linked.find(item => item.number === number)?.url ?? null };
   // With nothing handed in of the Task as it stands there is only the Task's own, and the head opens that.
   const headPull = handedPull ?? (delivery ? null : linked.at(-1) ?? null);
+  // Of the hand-in being looked at, not the newest: what the page holds still, the list holds still with it.
+  const pieces = handed ? piecesOf(handed, proposal?.parts, pulls?.items ?? [], handedPull) : null;
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
@@ -250,7 +254,12 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const tabs = useRef<HTMLDivElement>(null);
   const [reveal, setReveal] = useState(0);
   useEffect(() => { if (reveal) tabs.current?.scrollIntoView({ block: "nearest" }); }, [reveal]);
-  const toRecords = () => { setChosen("records"); setReveal(count => count + 1); };
+  // The piece asked for in 交来的; let go on turning to any side, so that coming back later moves nothing.
+  const [to, setTo] = useState<{ key: string; times: number } | null>(null);
+  const toRecords = () => { setTo(null); setChosen("records"); setReveal(count => count + 1); };
+  const choose = (side: string) => { setTo(null); setChosen(side); };
+  const showPiece = (key: string) => { setChosen("handed"); setTo(was => ({ key, times: (was?.times ?? 0) + 1 })); };
+  const handedList = pieces && <PiecesHanded pieces={pieces} onShow={showPiece} />;
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
   const [leftTab, setLeftTab] = useState("story");
 
@@ -271,7 +280,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const spread = <button type="button" aria-label="铺满" title="铺满" onClick={() => onFull(true)} className="window-still ml-auto flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground">
     <ArrowUpRight size={16} aria-hidden="true" /></button>;
   /** Back to the two columns, with the right one at what was asked for. */
-  const two = (side?: string) => { onFull(false); if (side === "records") toRecords(); else if (side) setChosen(side); };
+  const two = (side?: string, piece?: string) => { onFull(false); if (piece) showPiece(piece); else if (side === "records") toRecords(); else if (side) choose(side); };
   return (
     <TaskImages taskId={taskId} detail={detail}>
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
@@ -301,16 +310,16 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
-              {opinion ? <Opinion key={delivery!.id} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
+              {opinion ? <Opinion key={delivery!.id} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
                   deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } })} />
                 : <Review key={delivery!.id} situation={situation} marksOf={{ taskId, deliveryId: delivery!.id, revisionId: detail.revision.id }} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
-                    back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
+                    back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => choose("spec")} handed={handedList} />}
               {opinion && yours}
             </div>
           ) : lead === "use" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
-              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
+              <Use key={delivery?.id ?? ""} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} latest={latest} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} plan={detail.completion?.liveUse?.plan ?? {}} due={!!standing?.forYou} zone={zone} human={signedIn?.identityKind === "human"} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
@@ -333,7 +342,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
           )}
         </section>
         {/* What is asked stands first: stacked, the column it is in goes above the other. */}
-        <Tabs ref={tabs} value={right} onValueChange={setChosen} className={`flex min-w-0 flex-1 flex-col @max-[860px]:min-h-[520px] @max-[860px]:flex-none ${asks.shown ? "@max-[860px]:order-first @max-[860px]:border-b" : ""}`}>
+        <Tabs ref={tabs} value={right} onValueChange={choose} className={`flex min-w-0 flex-1 flex-col @max-[860px]:min-h-[520px] @max-[860px]:flex-none ${asks.shown ? "@max-[860px]:order-first @max-[860px]:border-b" : ""}`}>
           <div className={asks.shown ? "max-h-[65%] flex-none overflow-y-auto border-b border-border px-5 py-4 @max-[860px]:max-h-none" : "hidden"}>
             <Asks asks={asks} memberOf={sessionId => members.find(member => member.sessionIds.includes(sessionId))}
               onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} />
@@ -345,7 +354,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
-          <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} />}</TabsContent>
+          <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
@@ -353,7 +362,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
-        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
+        people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }

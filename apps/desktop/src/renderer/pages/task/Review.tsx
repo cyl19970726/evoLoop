@@ -3,7 +3,7 @@
  * hands it in, once. The hand-in is there when every place was looked at; something not right may go back before that.
  */
 import { Check, ChevronRight, FileText, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import type { TaskCheck } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { handInOf, type Said } from "./judge";
@@ -15,7 +15,8 @@ import { placeKey, useOnScreen } from "./Typed";
 
 const atEnd = (input: HTMLInputElement | null) => input?.setSelectionRange(input.value.length, input.value.length);
 
-export function Review({ situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+export function Review({ handed, situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+  /** The list of what was handed in, where it is of several. */ handed: ReactNode;
   check: TaskCheck;
   /** What the marks are of. */
   marksOf: { taskId: string; deliveryId: string; revisionId: string };
@@ -68,6 +69,7 @@ export function Review({ situation, marksOf, check, places, others, online, curr
     <div className="flex min-h-full flex-col gap-3.5">
       <h2 className="flex items-baseline gap-2.5 text-heading">{waitingFor ? "要看" : "请你看"} {places.length || 1} 处
         {said.length > 0 && <span role="status" className="text-label font-normal text-text-secondary">看过 {done} / {looked.length}，还没交</span>}</h2>
+      {handed}
       {waitingFor && <p role="status" className="text-warning">等{waitingFor}做完才能看</p>}
       {/* The whole of it settles: what has just appeared or moved under the pointer takes no press. */}
       <div ref={settles} className="flex flex-col gap-3.5">

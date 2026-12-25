@@ -1,6 +1,6 @@
 /** 做完了: did real use go well. Whoever was agreed to use it says what they saw here. */
 import { Check, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -36,7 +36,8 @@ export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecor
   );
 }
 
-export function Use({ situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+export function Use({ handed, situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+  /** The list of what was handed in, where it is of several. */ handed: ReactNode;
   situation: Situation;
   taskId: string;
   deliveryId: string;
@@ -115,6 +116,7 @@ export function Use({ situation, taskId, deliveryId, latest, records, mine, aske
         </ul>
       )}
       {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
+      {handed}
       {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
           <h2 className="text-heading [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>

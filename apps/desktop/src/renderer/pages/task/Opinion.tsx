@@ -1,5 +1,5 @@
 /** A Task that asks for an opinion has one question and no checklist. */
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -11,7 +11,7 @@ import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { useOnScreen } from "./Typed";
 
-export function Opinion({ situation, taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { situation: Situation; taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
+export function Opinion({ handed, situation, taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { /** The list of what was handed in, where it is of several. */ handed: ReactNode; situation: Situation; taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
   /** What the person has on record of this delivery. */
   mine: readonly string[]; current: Current;
   /** What has to happen before an opinion is taken, or null. */
@@ -58,6 +58,7 @@ export function Opinion({ situation, taskId, deliveryId, question, mine, online,
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-heading">请你给意见</h2>
+      {handed}
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>
       {taken ? <><p role="status" className="text-text-secondary">{readingBack}</p><p className="select-text whitespace-pre-wrap">{taken.said[0]}</p></>
