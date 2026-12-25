@@ -74,6 +74,12 @@ test("the text of the Task marks every line of the description as copied, and is
 test("the files a user would see the change of are told from tests, stories and the rest", () => {
   assert.deepEqual(pageFiles(["apps/desktop/src/App.tsx", "packages/ui/src/theme.css", "a/index.html", "a/b.ts", "docs/x.md", "apps/desktop/test/App.test.tsx", "tests/e2e/page.tsx", "src/Card.stories.tsx", "src/Card.spec.tsx"]),
     ["apps/desktop/src/App.tsx", "packages/ui/src/theme.css", "a/index.html"]);
+  // The words of a page are often in a plain file beside it; the manual of one is not a page.
+  assert.deepEqual(pageFiles(["apps/desktop/src/renderer/pages/agent/words.ts", "apps/web/logo.svg", "src/components/README.md", "src/pages/a.test.ts", "apps/desktop/src/main/index.ts", "packages/pagesize/a.ts"]),
+    ["apps/desktop/src/renderer/pages/agent/words.ts", "apps/web/logo.svg"]);
+  // However its lines end, none of them stands outside the quotation.
+  assert.equal(readPullRequestWords("改页面：不改\r怎么试：打开；应该看到：有\r在哪用：甲页").changesPages, false);
+  assert.ok(taskContent("https://example.invalid/o/r/pull/1", "一\r二\r\n三", null).endsWith("> 一\n> 二\n> 三"));
 });
 
 test("the format told to the agent, filled in, is what is read here", () => {
