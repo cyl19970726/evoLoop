@@ -158,7 +158,7 @@
 
 **发给 Session 的文字。** 执行确认请求和 Run 指令由 `apps/coordinator/src/session-line/dispatch-text.ts` 生成，Claude 与 Codex 共用。两段文字都不写 Task 修订号：开 Run 时派发会生成一个新修订，Run 绑定的是它；确认请求让执行者读当前修订（`revision.id`）填 `expectedRevisionId`，Run 指令写“以本 Run 交接信息里的 `taskRevisionId` 为准”。**返工项**（`source=rework`）的两段文字都写明“返工”、针对的交付编号、观察编号、观察者与结果，并引用观察的 `evidence` 与 `reason` 原文；放不下时截断（Run 指令总长不超过 `runtime.run.reserve` 的 4000 字上限），并给出读全文的命令（`evoloop task TASK --project PROJECT`，在 `observations` 里找编号）；观察读不到时仍写“返工”和读法。普通项不出现返工字样。
 
-**直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，只免“分派版本是不是通知那一版”这一条（对方确认会让版本加一），别的照查。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
+**直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，对方已经确认的，免“分派版本是不是通知那一版”这一条（确认会让版本加一），别的照查；没确认、版本又变了，说明中间重派过，由新的那条去问，旧的不送。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
 
 **确认的等待。** 等待确认时：
 

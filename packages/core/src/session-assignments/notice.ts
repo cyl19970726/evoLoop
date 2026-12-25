@@ -4,6 +4,7 @@ import type { SessionAssignmentCommand, TaskSessionAssignment } from "@evoloop/c
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { CommunicationCheck } from "../communication.js";
 import { assertOwnedMessageRecipient } from "../session-messages/recipient.js";
+import { TASK_ENDED_RELEASE } from "../workflow.js";
 
 /** The pump refuses to send a notice with this code and cancels it (see `isStaleAssignmentNotice`). */
 export const ASSIGNMENT_NOTICE_STALE = "ASSIGNMENT_NOTICE_STALE";
@@ -29,8 +30,9 @@ export async function isAssignmentNotice(reader: Reader, message: Pick<SessionMe
 /**
  * A notice that would ask for what can no longer be done: the Task ended; there is no assignment or it was released; it moved to
  * another Session; it points at an old Task revision; the Task waits in a Session line (whose request asks instead); or it is no
- * longer the version the notice names. A notice the provider refused once (retryAt) is spared only the last check: the Session
- * may already have confirmed, which moves the version by one, and then the resent notice is what wakes it to go on.
+ * longer the version the notice names. A notice the provider refused once (retryAt) is spared the last check when the Session has
+ * confirmed: that moved the version by one, and the resent notice is what wakes it to go on. Not confirmed and another version:
+ * it was assigned again meanwhile, and the newer notice asks.
  */
 export async function isStaleAssignmentNotice(reader: Reader, item: SessionMessageRecord): Promise<boolean> {
   if (item.target.kind !== "owned" || !item.context) return false;
@@ -43,7 +45,24 @@ export async function isStaleAssignmentNotice(reader: Reader, item: SessionMessa
   if (assignment.target.kind !== "owned" || assignment.target.sessionId !== item.target.sessionId) return true;
   if (assignment.taskRevisionId !== task.currentRevisionId) return true;
   if (await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id)) return true;
-  return !item.retryAt && assignment.version !== notice.version;
+  return !(item.retryAt && assignment.state === "accepted") && assignment.version !== notice.version;
+}
+
+/**
+ * The assignment as everybody reads it. A Task that ended releases an assignment nobody confirmed; rows from before that was so
+ * still say assigned. They stay as they are and are read as released.
+ */
+export function assignmentAsRead(assignment: TaskSessionAssignment | null, task: Pick<Task, "state"> | null): TaskSessionAssignment | null {
+  return assignment?.state === "assigned" && (task?.state === "done" || task?.state === "cancelled")
+    ? { ...assignment, state: "released", reason: TASK_ENDED_RELEASE } : assignment;
+}
+/** The same, with whether the Session was told of it. */
+export async function readTaskAssignment(reader: Reader, task: Pick<Task, "id" | "state">): Promise<TaskSessionAssignment | null> {
+  const store = reader.sessionAssignments;
+  const assignment = assignmentAsRead(await store?.getTaskSessionAssignment(task.id) ?? null, task);
+  if (!assignment || assignment.state === "released") return assignment;
+  const notice = (await store?.readAssignmentNotices?.([task.id]))?.get(task.id);
+  return notice ? { ...assignment, notice } : assignment;
 }
 
 function noticeText(task: Task, assignment: TaskSessionAssignment, sender: string): string {

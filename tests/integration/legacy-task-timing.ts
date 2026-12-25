@@ -13,12 +13,12 @@ export function withoutTaskTimingBeforeMigration(uow: PostgresUnitOfWork, isLega
     });
 }
 
-/** Only the test seeding historical rows has no team tables. Current schemas must always enforce the policy. */
+/** Only the test seeding historical rows has no team or assignment tables. Current schemas must always enforce the policy. */
 export function withoutTeamReadsBeforeMigration(uow: PostgresUnitOfWork, isLegacy: () => boolean): void {
   const read = uow.read.bind(uow);
   uow.read = <T>(projectId: string, action: (reader: Reader) => Promise<T>) =>
     read(projectId, reader => {
-      if (isLegacy()) Object.defineProperty(reader, "team", { value: undefined });
+      if (isLegacy()) Object.defineProperties(reader, { team: { value: undefined }, sessionAssignments: { value: undefined } });
       return action(reader);
     });
 }
