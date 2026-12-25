@@ -70,7 +70,9 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, above, composer, opening, footer }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> | undefined;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+  /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
+  onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
   /** What the box of this page has beyond words. */
   composer?: ComposerExtras;
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
@@ -171,8 +173,10 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
     // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return who.roleId === roleId ? who : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
+    agentId: who.id,
+    openTask: taskId => onOpenTask && taskId !== taskHere ? () => onOpenTask(taskId) : null,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, redraw, team, onOpenAgent, stoppedIds]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, stoppedIds]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {

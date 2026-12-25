@@ -5,8 +5,10 @@ import { Check, Circle } from "lucide-react";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
 import { stateNow } from "../../shell/state";
+import { placeDot } from "../agent/TaskCard";
+import { placeOf } from "../goals/look";
+import type { GoalMapTask } from "../../../shared/goal-map";
 import { taskFacts, type TaskStep } from "../task";
-import { toneDot } from "../agent/TaskCard";
 import { since } from "./order";
 
 /** `count`: only when it is the total. `note`: what about them needs saying. */
@@ -31,20 +33,20 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, others, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
+export function Doing({ tasks, details, standingOfTask, others, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean;
-  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work on no Task listed here. */ others: TeamMember[];
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; standingOfTask: (taskId: string) => GoalMapTask | null; /** Agents at work on no Task listed here. */ others: TeamMember[];
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
       {tasks.map(task => {
         const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
-        const facts = detail ? taskFacts(detail) : null;
+        const facts = detail ? taskFacts(detail, standingOfTask(task.id)) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
-        // Its own record says it is being done; nobody is doing it while its agent is stopped.
-        const status = stoppedRole(task.owner) ? { words: "停住了", dot: "bg-destructive" } : facts ? { words: facts.status.words, dot: toneDot[facts.status.tone] } : null;
+        // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
+        const status = stoppedRole(task.owner) ? { words: "停住了", dot: "bg-destructive" } : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) } : null;
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
             <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
@@ -78,15 +80,15 @@ export function Doing({ tasks, details, others, offline, now, memberOfRole, stop
   );
 }
 
-/** `used` null: the Task's record is not read yet, so neither word is said. */
-export function Done({ items, onSeen }: { items: Array<{ id: string; title: string; used: boolean | null }>; onSeen: (taskId: string) => void }) {
+/** `standing` null: the goal map has not said where it stands. Only what was really used gets the tick. */
+export function Done({ items }: { items: Array<{ id: string; title: string; standing: GoalMapTask | null }> }) {
   return (
     <ul className={`${box} grid min-[1100px]:grid-cols-2 px-2 py-1.5`}>
       {items.map(item => (
-        <li key={item.id} ref={item.used === null ? whenSeen(() => onSeen(item.id)) : undefined} className="flex min-h-[34px] items-center gap-2.5 px-2">
-          {item.used ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
+        <li key={item.id} className="flex min-h-[34px] items-center gap-2.5 px-2">
+          {item.standing?.place === "used" ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
           <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          {item.used !== null && <span className="flex-none text-label text-text-secondary">{item.used ? "用过了" : "完成"}</span>}
+          <span className="flex-none text-label text-text-secondary">{item.standing ? placeOf(item.standing) : "还没读到"}</span>
         </li>
       ))}
     </ul>

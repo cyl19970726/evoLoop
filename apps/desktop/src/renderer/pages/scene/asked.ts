@@ -1,13 +1,28 @@
 /** 提交并创建 PR, asked of the agent: remembered while the window lives, so that another tab does not offer it again. What counts is what the
- * service says, a PR or a Turn under way: with neither, a little after the press or after the last Turn seen, it can be asked again. */
+ * service says, a PR, a Turn under way, or that no PR was made: with none of them, a little after the press or after the last Turn seen, it can
+ * be asked again. */
 import { useEffect, useRef, useState } from "react";
+import type { OwnSession } from "@evoloop/contracts/own-sessions";
 
 /** When it was pressed, or a Turn that may be the one doing it was last seen. */
 const asked = new Map<string, number>();
+/** What the Session was at when it was pressed: a failure read at that version is from before the press. */
+const pressedAt = new Map<string, number>();
 /** For the Turn to show as running. */
 const grace = 30_000;
 
-export function useAskedForPr(sessionId: string, working: boolean): [boolean, () => void] {
+/**
+ * What the button says. A pull request that was not made is told only by the service's words for it (own-sessions, `没建成 PR：…`); then it
+ * can be pressed again at once, though the files are all committed and the last press is still remembered.
+ */
+export function prButton(own: Pick<OwnSession, "problem" | "pullRequest" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
+  const again = !own.pullRequest && !!own.problem?.startsWith("没建成 PR") && !(sent && own.version === pressed);
+  return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
+}
+
+export const pressedPr = (sessionId: string): number | undefined => pressedAt.get(sessionId);
+
+export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void] {
   const [, draw] = useState(0);
   const was = useRef(working);
   if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
@@ -19,5 +34,5 @@ export function useAskedForPr(sessionId: string, working: boolean): [boolean, ()
     const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
     return () => clearTimeout(timer);
   }, [at, working]);
-  return [at !== undefined, () => { asked.set(sessionId, Date.now()); draw(count => count + 1); }];
+  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); draw(count => count + 1); }];
 }

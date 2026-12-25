@@ -78,7 +78,7 @@ export interface SpaceDeps {
   againMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
-  /** How long until a request is asked about again that was over by this computer's clock and still came from the service. */
+  /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
   overAgainMs?: number;
   /** How much of one conversation stays in memory. */
   inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
@@ -123,6 +123,8 @@ export class Space {
   private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
+  private day: ReturnType<typeof setTimeout> | null = null;
+  private asked: { due: number; at: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
   private listed: readonly string[] | undefined;
@@ -186,6 +188,7 @@ export class Space {
     this.closed = true;
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
+    if (this.day) clearTimeout(this.day);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -391,7 +394,7 @@ export class Space {
 
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
 
-  private held<T>(name: "decisions" | "team"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
+  private held<T>(name: "decisions" | "team" | "goalMap"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
   /** The team, with those working whose Turn just began. The same object while nothing changed. */
   private team(): TeamView | null {
     const body = this.held<TeamView>("team"), key = [...this.running.keys()].join();
@@ -410,11 +413,17 @@ export class Space {
     if (!own) return null;
     return this.running.has(sessionId) && (own.activity === "idle" || own.activity === "starting") ? "working" : own.activity;
   }
-  /** A request with a time limit is over at that time, whatever the connection does. */
+  /**
+   * A request with a time limit is over at that time, whatever the connection does; and the day agreed for real use comes with nothing said of
+   * it, so the map, which says whom it then waits for, is asked for again.
+   */
   private count(): void {
     const decisions = this.held<DecisionsForMe>("decisions");
     if (this.expiry) clearTimeout(this.expiry);
     this.expiry = null;
+    if (this.day) clearTimeout(this.day);
+    this.day = null;
+    this.comes();
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
       if (left.items.length < decisions.items.length) {
@@ -438,6 +447,17 @@ export class Space {
       if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
     }
     this.tell();
+  }
+  private comes(): void {
+    const map = this.held<GoalMap>("goalMap");
+    // Those the map could not have counted yet: its own time was before their day.
+    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
+    if (!Number.isFinite(due)) return;
+    // At the day; and where the service's clock is behind this one and its map still from before it, once more in a while, not without end.
+    const at = this.asked?.due === due ? this.asked.at + (this.deps.overAgainMs ?? 15_000) : due + 50, wait = at - Date.now();
+    if (wait > 0) { this.day = setTimeout(() => this.count(), Math.min(wait, 2 ** 31 - 1)); return; }
+    this.asked = { due, at: Date.now() };
+    this.touched(mapRef);
   }
   /** Counted once for all that changed together, after it has. */
   private tell(): void {

@@ -8,18 +8,18 @@ import type { ResourceTypes } from "./resources";
 import { waitingCount } from "./team";
 
 /** What of a Task the counting needs. */
-export type Counted = Pick<GoalMapTask, "id" | "place" | "since">;
+export type Counted = Pick<GoalMapTask, "id" | "place" | "since" | "forYou">;
 interface Reading<T> { data: T | null; freshness: Freshness }
 type Missing = { code: string } | null | undefined;
 
 /**
- * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them, without the ones a decision or
- * a question about them is listed for. A question a Turn stopped to ask names no Task, so it takes none off the list.
+ * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them or are for them now (real use
+ * agreed with them, its day come), without the ones a decision or a question about them is listed for. A question a Turn stopped to ask names no Task, so it takes none off the list.
  */
 export function waitingTasks<T extends Counted>(map: { tasks: T[] } | null | undefined, decisions: DecisionsForMe | null | undefined): T[] {
   const listed = new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
   // The longest wait first; one the service gives no time for comes last.
-  return (map?.tasks ?? []).filter(task => task.place === "waiting_you" && !listed.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
+  return (map?.tasks ?? []).filter(task => (task.place === "waiting_you" || task.forYou) && !listed.has(task.id)).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"));
 }
 
 /**

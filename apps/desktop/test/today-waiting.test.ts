@@ -8,6 +8,8 @@ import { goalMap } from "./fixture/goal-map";
 
 const map = goalMap(300);
 const mine = map.tasks.filter(task => task.place === "waiting_you");
+/** Handed over, and the day agreed for real use has come: they wait for the person as well. */
+const due = map.tasks.filter(task => task.forYou && task.place !== "waiting_you");
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 15, 4, minute)).toISOString();
 const request = (id: string, taskId: string | null) => ({ kind: "decision_request", id, title: id, detail: "", at: at(0), options: [], taskId });
 const decided = (items: object[], more: object = {}) => ({ observedAt: at(0), items, ...more }) as unknown as DecisionsForMe;
@@ -18,9 +20,15 @@ test("a Task with a decision or a question listed is not listed a second time; a
   const decisions = decided([request("d", a!.id), { kind: "task_question", id: "q", title: "问", detail: "", at: at(0), taskId: b!.id }],
     { sessionQuestions: [{ id: "turn", sessionId: c!.sessionId ?? "s", at: at(0), questions: [{ id: "q", question: "哪里" }] }] });
   const listed = waitingTasks(map, decisions).map(task => task.id);
-  assert.equal(listed.length, mine.length - 2);
+  assert.equal(listed.length, mine.length + due.length - 2);
   assert.ok(!listed.includes(a!.id) && !listed.includes(b!.id) && listed.includes(c!.id));
-  assert.ok(waitingTasks(map, decisions).every(task => task.place === "waiting_you"), "the service's places, none judged here");
+  assert.ok(waitingTasks(map, decisions).every(task => task.place === "waiting_you" || task.forYou), "the service's word, none judged here");
+});
+
+test("a Task I agreed to use waits for me once the service says its day has come, and not before", () => {
+  const handed = map.tasks.find(task => task.place === "handed_over")!;
+  const due = { ...handed, id: "due", forYou: true }, early = { ...handed, id: "early", forYou: false };
+  assert.deepEqual(waitingTasks({ tasks: [due, early] }, null).map(task => task.id), ["due"]);
 });
 
 test("the longest wait comes first, and one with no time last", () => {
@@ -33,12 +41,12 @@ test("the number beside 今天 is 目标与任务's 等你, plus only the decisi
   const loose = [request("loose", null), { kind: "stage_proposal", id: "stage", title: "s", detail: "", at: at(0) }];
   const decisions = decided([...onTasks, ...loose], { sessionQuestions: [{ id: "turn", sessionId: "s", at: at(0), questions: [{ id: "q", question: "哪里" }] }] });
   const goals = numbersOf(map.tasks).at.waiting_you, stops = 2;
-  assert.ok(goals > 2);
-  assert.equal(todayCount(decisions, waitingTasks(map, decisions), { data: map }, fresh, stops)! - goals, loose.length + 1 + stops);
+  assert.ok(goals > 2 && due.length > 0);
+  assert.equal(todayCount(decisions, waitingTasks(map, decisions), { data: map }, fresh, stops)! - goals - due.length, loose.length + 1 + stops);
 });
 
 const reading = <T>(data: T | null, freshness: "current" | "checking" | "saved" | "failed") => ({ data, freshness });
-const stands = (place: GoalMap["tasks"][number]["place"]): GoalMap => ({ ...map, tasks: map.tasks.map(task => task.id === mine[0]!.id ? { ...task, place } : task) });
+const stands = (place: GoalMap["tasks"][number]["place"]): GoalMap => ({ ...map, tasks: map.tasks.map(task => task.id === mine[0]!.id ? { ...task, place, forYou: place === "waiting_you" } : task) });
 const has = (tasks: ReturnType<typeof settledTasks>) => tasks!.some(task => task.id === mine[0]!.id);
 
 test("a question answered does not bring its Task back before a map from after the answer is in", () => {
@@ -104,4 +112,11 @@ test("what is asked for is read from the Task's own record, and nothing is said 
   assert.equal(askedOf(record(handoff("assigned", "me", "boss")), "me"), "接手");
   assert.equal(askedOf(record(handoff("submitted", "worker", "me")), "me"), "核对");
   assert.equal(askedOf(record({}), "me"), null);
+});
+
+test("a Task whose day of real use has come says where to use it, not that it is to be closed", () => {
+  const due = record({ task: { state: "in_progress" }, deliveries: [{ ...delivery(), actorId: "worker" }], observations: [seen("used", 2)],
+    completion: { boundary: "used", handedOver: { handedOverAt: at(3) }, liveUse: { plan: { by: "me", dueAt: at(4), where: "订单页" }, records: [] } } });
+  assert.equal(askedOf(due, "me", { place: "handed_over", forYou: true }), "到订单页用一次");
+  assert.equal(askedOf(due, "me", { place: "waiting_you", forYou: false }), "关闭");
 });

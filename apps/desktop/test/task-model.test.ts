@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observationOf } from "../src/renderer/pages/task/judge";
-import { phaseOf, placesOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
+import { ownWords, phaseOf, placesOf, saidOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const items = [{ how: "打开一张单子", expect: "说明在步骤上面" }, { how: "看默认说明", expect: "一看就懂" }, { how: "换一张单子", expect: "说明跟着换" }];
@@ -58,8 +58,18 @@ test("the five steps say only what is stored, and drop the ones this work does n
   assert.deepEqual(short(facts({ observations: [seen(["failed", "notChecked", "notChecked"], { result: "failed" })] })), ["写清/done/", "做/now/开发返工", "试/ahead/你"]);
   assert.deepEqual(short(facts({ completion: { boundary: "used", pullRequest: 12, fact: { state: "not_merged" } } })),
     ["写清/done/", "做/done/PR 12", "试/now/等你看", "上线/ahead/", "真用过/ahead/"]);
-  assert.deepEqual(short(facts({ completion: { boundary: "used", pullRequest: 12, fact: { state: "merged" }, handedOver: { handedOverAt: at(5) }, liveUse: { plan: { by: "me" }, records: [] } } })),
-    ["写清/done/", "做/done/PR 12", "试/done/你", "上线/done/", "真用过/now/等你用"]);
+  assert.deepEqual(short(facts({ completion: { boundary: "used", pullRequest: 12, fact: { state: "merged" }, handedOver: { handedOverAt: at(5) }, liveUse: { plan: { by: "me", dueAt: "2026-03-09T08:00:00.000Z", where: "订单页" }, records: [] } } })),
+    ["写清/done/", "做/done/PR 12", "试/done/你", "上线/done/", "真用过/now/约了 03-09 去订单页用一次"]);
+});
+
+test("real use whose day has not come says when and where, not that it waits for the person", () => {
+  const detail = facts({ completion: { boundary: "used", handedOver: { handedOverAt: at(5) }, liveUse: { plan: { by: "me", dueAt: "2026-03-09T08:00:00.000Z", where: "订单页" }, records: [] } } });
+  const note = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never).at(-1)!.note;
+  assert.equal(note(false), "约了 03-09 去订单页用一次");
+  assert.equal(note(true), "到订单页用一次");
+  // Not the person's turn yet: no colour of 等你, and nothing has been waiting.
+  const step = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never).at(-1)!;
+  assert.deepEqual([step(false).tone, step(false).since, step(true).tone, step(true).since], ["working", null, "yours", at(5)]);
 });
 
 test("one hand-in makes one record: all seen accepts, something wrong sends back with the words, anything less makes none", () => {
@@ -105,4 +115,12 @@ test("when writing ended is when the work first got under way, not when the word
   assert.equal(stepsOf(detail, "me", name, null, null, revisions)[0]!.since, at(2));
   assert.equal(stepsOf(detail, "me", name)[0]!.since, null, "not read yet");
   assert.equal(stepsOf(detail, "me", name, null, null, [{ state: "todo", createdAt: at(1) }])[0]!.since, null);
+});
+
+test("a press with nothing written records that it was pressed, and nothing about what was seen", () => {
+  assert.equal(saidOf("good", "  "), "没写字，按了‘好用’");
+  assert.equal(saidOf("bad", ""), "没写字，按了‘不好用’");
+  assert.equal(saidOf("bad", " 点了没反应 \n"), "点了没反应");
+  // Words that did not get through go back into the box; those the press stood in for do not.
+  assert.deepEqual([ownWords(saidOf("good", "")), ownWords(saidOf("bad", "")), ownWords("点了没反应")], ["", "", "点了没反应"]);
 });

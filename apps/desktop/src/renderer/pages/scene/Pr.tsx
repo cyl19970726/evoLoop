@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
-import { useAskedForPr } from "./asked";
+import { prButton, pressedPr, useAskedForPr } from "./asked";
 import { refused, useIO } from "./io";
 import { useSteadyRead } from "./steady";
 
@@ -16,13 +16,13 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   // Not read is said as such: it is not "no files".
   const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
-  const pr = own.pullRequest;
+  const pr = own.pullRequest, button = prButton(own, sent, pressedPr(sessionId));
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const ask = async () => {
     setBusy(true); setTrouble(null);
     const result = await io.pullRequest();
     setBusy(false);
-    if (refused(result)) setTrouble(result.message); else asked();
+    if (refused(result)) setTrouble(result.message); else asked(own.version);
   };
   return (
     <section aria-label="PR" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
@@ -36,7 +36,7 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
         <div>
           <p className="text-small">这条分支还没有 PR。</p>
           <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}</p>
-          <div className="pt-3"><Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void ask()}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button></div>
+          <div className="pt-3"><Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button></div>
           {trouble && <p role="alert" className="pt-2 text-small text-warning">{trouble}</p>}
         </div>
       )}
