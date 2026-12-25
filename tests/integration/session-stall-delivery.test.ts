@@ -508,7 +508,9 @@ test("a Session that a spent quota blocked is the on-call's when the alert outle
 test("without an alert outlet a quota-blocked Session is still told to the Leader, once", async t => {
   const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
-  await f.round(minutesOn(11)); await f.round(minutesOn(90));
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  await f.round(minutesOn(90));
   const notices = await f.received();
-  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/); assert.deepEqual(await f.skipped(), []);
+  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/);
 });
