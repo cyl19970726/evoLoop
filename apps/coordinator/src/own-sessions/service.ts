@@ -503,7 +503,7 @@ export class OwnSessionService {
       if (left) {
         stopped = true;
         // What could not be told halfway is looked at again.
-        await stopCommands(left, COMMAND_STOP_MS / 2).catch(() => {});
+        await stopCommands(left).catch(() => {});
       }
       await delay(200);
     }
