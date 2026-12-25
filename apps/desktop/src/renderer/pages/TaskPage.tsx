@@ -88,7 +88,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const { task, proposal } = detail, taskId = task.id;
-  const team = useResource("team").data, members = team?.members ?? [];
+  const members = useResource("team").data?.members ?? [];
   const stages = useResource("stages").data, goals = useResource("goals").data;
   const map = useResource("goalMap"), standing = standingOf(map.data, detail);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
@@ -352,8 +352,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
-          // A resident agent asks for many things in one conversation: only what is asked in the Task's own Session is known to be this Task's.
-          asks.state === "asked" ? "card" : worker && team && !members.some(member => member.sessionIds.includes(sessionId!)) && askedInChat(waitingForMe, worker.sessionIds, new Date(now)) ? "chat" : null)}
+          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
         people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );

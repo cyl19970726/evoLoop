@@ -13,12 +13,14 @@ export interface Turn { who: string; /** What the person is to do, when it is th
 /** Where a question that waits for me stands: a card of this page, or one in the conversation of the seat that has the Task. */
 export type Asked = "card" | "chat" | null;
 
-/** Whether that conversation draws a question that is this Task's: a Turn's question names no Task at all. */
-export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, now: Date): boolean {
+/**
+ * Whether that conversation draws a question that is this Task's. Only one that says so: a conversation may be about many things, and what was
+ * asked without naming a Task is shown in today's list and in that conversation, not here.
+ */
+export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, taskId: string, now: Date): boolean {
   if (!decisions) return false;
-  const open = stillWaiting(decisions, now), mine = new Set(sessions);
-  return (open.sessionQuestions ?? []).some(question => mine.has(question.sessionId) && question.questions.length > 0)
-    || open.items.some(item => item.kind === "decision_request" && !item.taskId && !!item.sessionId && mine.has(item.sessionId));
+  const mine = new Set(sessions);
+  return (stillWaiting(decisions, now).sessionQuestions ?? []).some(question => question.taskId === taskId && mine.has(question.sessionId) && question.questions.length > 0);
 }
 
 /** The pull request address in a hand-in, cut after the number: whatever stands behind it, it is that one, of that repository. */
