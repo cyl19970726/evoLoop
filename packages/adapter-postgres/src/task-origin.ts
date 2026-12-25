@@ -141,7 +141,9 @@ export class PgTaskOrigins {
         FROM task_origin_seen s
         JOIN task t ON t.project_id=s.project_id AND t.task_id=s.task_id
         JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
-        LEFT JOIN task_proposal tp ON tp.project_id=t.project_id AND tp.task_id=t.task_id AND tp.task_revision_id=t.current_revision_id
+        -- What was agreed is on the last revision that wrote it: starting, a Run and a Delivery each write a revision without it (as getTaskProposal reads it).
+        LEFT JOIN LATERAL (SELECT a.completion_boundary, a.flow_name FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
+          WHERE a.project_id=t.project_id AND a.task_id=t.task_id ORDER BY ar.version DESC LIMIT 1) tp ON true
         LEFT JOIN task_work_plan p ON p.project_id=t.project_id AND p.task_id=t.task_id
         JOIN LATERAL (SELECT * FROM task_origin x WHERE x.project_id=s.project_id AND x.task_id=s.task_id ORDER BY x.revision DESC LIMIT 1) o ON true
         LEFT JOIN message_group g ON g.project_id=o.project_id AND g.group_id=o.group_id
