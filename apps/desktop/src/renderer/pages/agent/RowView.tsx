@@ -1,7 +1,7 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
-import { useEffect, useState, type ReactNode, useMemo } from "react";
+import { useContext, useEffect, useState, type ReactNode, useMemo } from "react";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -11,8 +11,8 @@ import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
-import { useChatActions } from "./context";
-import { Markdown } from "./Markdown";
+import { OpenFile, useChatActions } from "./context";
+import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
@@ -182,38 +182,62 @@ function mark(step: Step) {
 
 function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const { toggle, readDetail } = useChatActions();
-  const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning";
+  const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning", openFile = useContext(OpenFile);
   const files = step.kind === "tool" ? step.files : undefined;
   const openable = thought || !!files?.length || step.kind === "tool" && step.detailAvailable;
   const onToggle = () => {
     if (!row.open && step.kind === "tool" && !files?.length && !row.detail) readDetail(row.sessionKey, step);
     toggle(row.id);
   };
-  const line = (
+  const trail = (
     <>
-      <span aria-hidden="true" className="flex w-4 flex-none justify-center">{state.node}</span>
-      <span className="sr-only">{state.word}：</span>
-      <span className="flex-none text-muted-foreground">{stepVerbs[kind]}</span>
-      <span className={`min-w-0 flex-1 truncate ${thought ? "text-text-secondary" : "font-mono text-foreground"}`}>{stepTarget(step)}</span>
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
       {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
       {openable ? <ChevronRight size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-3 flex-none" />}
     </>
   );
+  const line = (
+    <>
+      <span aria-hidden="true" className="flex w-4 flex-none justify-center">{state.node}</span>
+      <span className="sr-only">{state.word}：</span>
+      <span className="flex-none text-muted-foreground">{stepVerbs[kind]}</span>
+      <span className={`min-w-0 flex-1 truncate ${thought ? "text-text-secondary" : "font-mono text-foreground"}`}>{stepTarget(step)}</span>
+      {trail}
+    </>
+  );
+  // A step of one file, where it can be opened: its name is pressed for itself, and anywhere else on the line unfolds the step.
+  const only = openFile && files?.length === 1 && files[0]!.path ? files[0]! : null, path = only && (only.movedTo ?? only.path!);
   return (
     <div className={`ml-[7px] border-l border-border pl-3 ${row.last ? "mb-1.5" : ""}`}>
-      {openable
-        ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
-        : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
+      {path
+        // Side by side, never a button in a button: the one that unfolds lies under the line, and only the name is above it.
+        ? <div className="relative flex h-8 items-center gap-2.5 rounded-md px-2 text-label hover:bg-selected">
+          <button type="button" aria-expanded={row.open} aria-label={`${state.word}：${stepVerbs[kind]} 1 个文件`} onClick={onToggle} className="absolute inset-0 rounded-md" />
+          <span aria-hidden="true" className="pointer-events-none relative flex w-4 flex-none justify-center">{state.node}</span>
+          <span aria-hidden="true" className="pointer-events-none relative flex-none text-muted-foreground">{stepVerbs[kind]}</span>
+          <span className="pointer-events-none relative min-w-0 flex-1 truncate">
+            <FileButton onClick={() => openFile!(path)} className="pointer-events-auto font-mono">{path.slice(path.lastIndexOf("/") + 1)}</FileButton>
+          </span>
+          <span className="pointer-events-none relative flex flex-none items-center gap-2.5">{trail}</span>
+        </div>
+        : openable
+          ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
+          : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
       {row.open && <div className="appear pb-2 pl-[30px] pr-2">
         {thought ? <div className="text-label leading-[1.7] text-text-secondary"><Markdown source={step.body} /></div>
           : files?.length ? <ul className="overflow-hidden rounded-lg border border-border">
-            {files.map((file, index) => <li key={index} className="flex items-center gap-2 border-t border-border px-3 py-1.5 text-label first:border-t-0">
-              <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate font-mono">{file.path ?? "项目外的文件"}</span>
-              <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
-            </li>)}
+            {files.map((file, index) => {
+              const said = <>
+                <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate font-mono group-hover/file:underline">{file.path ?? "项目外的文件"}</span>
+                <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
+              </>;
+              const line = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-label";
+              return <li key={index} className="border-t border-border first:border-t-0">
+                {openFile ? <button type="button" onClick={() => openFile(file.movedTo ?? file.path)} className={`group/file underline-offset-4 hover:bg-selected ${line}`}>{said}</button> : <div className={line}>{said}</div>}
+              </li>;
+            })}
           </ul>
           : <Detail row={row} />}
       </div>}

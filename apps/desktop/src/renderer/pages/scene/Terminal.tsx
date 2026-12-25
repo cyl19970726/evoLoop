@@ -15,7 +15,7 @@ import { lineLimit, Rest, useWhole } from "./long";
 import { plain } from "./plain";
 import { pointedFromTerminal, samePointed } from "./pointed";
 import { Rows } from "./Rows";
-import { SayBox } from "./SayBox";
+import { SayBox, useBoxed } from "./SayBox";
 import { pasteable } from "./paste";
 import { useEvery, useMoved, useSteadyRead } from "./steady";
 
@@ -33,6 +33,8 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
   const [got, setGot] = useState<{ of: string; lines: Line[]; cut: boolean; trouble: string | null } | null>(null);
   const [pick, setPick] = useState<{ range: Range; lines: Line[]; pointed: ReturnType<typeof pointedFromTerminal>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === command.entryId && samePointed(pick.pointed, props.pointed);
+  const box = saying && !props.away;
+  useBoxed(props, box);
   const { turnId, nativeItemId, entryId, state, endedAt } = command;
   const latest = useRef(io.command);
   latest.current = io.command;
@@ -69,7 +71,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
     </div>
   ), [chosen, command.entryId, whole]); // eslint-disable-line react-hooks/exhaustive-deps
   const width = useMemo(() => lines.reduce((widest, line) => Math.max(widest, whole.has(line.at) ? line.text.length : Math.min(line.text.length, lineLimit)), 0), [lines, whole]);
-  const say = saying ? <div className="sticky left-0 flex justify-end pr-4"><SayBox props={props} focus={pick.focus} /></div> : null;
+  const say = box && pick ? <div className="sticky left-0 flex justify-end pr-4"><SayBox props={props} focus={pick.focus} /></div> : null;
 
   return (
     <section aria-label="命令的输出" className="flex min-h-0 flex-1 flex-col">
@@ -231,6 +233,8 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
   const [shown, setShown] = useState<{ command: string | null; terminal: string | null }>({ command: null, terminal: null });
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
+  const shellBox = !!said && samePointed(said, props.pointed) && !props.away;
+  useBoxed(props, shellBox);
 
   // Why none can be opened here. Not yet known until the list has been answered once, and nothing is offered before that.
   const [off, setOff] = useState<string | null | undefined>(undefined);
@@ -323,7 +327,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
         ) : !command && <p className="px-4 py-3 text-small text-text-secondary">还没有可看的输出。</p>}
-        {samePointed(said, props.pointed) && said && <div className="absolute bottom-3 right-3 z-10"><SayBox props={props} focus={false} /></div>}
+        {shellBox && <div className="absolute bottom-3 right-3 z-10"><SayBox props={props} focus={false} /></div>}
       </div>
     </div>
   );

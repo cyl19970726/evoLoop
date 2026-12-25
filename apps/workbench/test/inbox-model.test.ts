@@ -166,6 +166,16 @@ test("a work index that does not end is reported as not read through", async () 
   });
 });
 
+test("a delivery only an agent may sign for is not listed for the person it names; one a person is to sign for is", async () => {
+  const listed = async (acceptanceMode: "independent_agent" | "human_required", canRespond: boolean) => {
+    let ids: string[] = [];
+    await withFetch(() => indexPage([task({ acceptanceMode })], null), async () => { ids = (await readDeliveriesForMe("p", me, undefined, canRespond)).items.map(item => item.taskId); });
+    return ids.length;
+  };
+  assert.deepEqual([await listed("independent_agent", true), await listed("human_required", true)], [0, 1]);
+  assert.deepEqual([await listed("independent_agent", false), await listed("human_required", false)], [1, 0], "read by an agent");
+});
+
 test("someone else observed last: my own observation decides, read from the task", async () => {
   const detail = (observations: ConsumerObservation[]) => ({ task: { projectId: "p", id: "task-1" }, observations,
     deliveries: [{ id: "delivery-1", createdAt: "2026-11-09T00:30:00.000Z" }] });

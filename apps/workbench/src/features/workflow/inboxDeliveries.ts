@@ -50,7 +50,7 @@ export async function readDeliveriesForMe(projectId: string, actorId: string, si
   const { items: tasks, complete } = await readOpenTasks(projectId, signal);
   const rows = await Promise.all(tasks.map(async (task): Promise<DeliveryForMe | null> => {
     if (!canRespond && task.acceptanceConvention?.acceptanceTarget === "human") return null;
-    const judgement = judgeMyDelivery(task, actorId);
+    const judgement = judgeMyDelivery(task, actorId, canRespond);
     if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") return null;
     const delivery = task.delivery!;
     const row: DeliveryForMe = { taskId: task.taskId, title: task.title, deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId,

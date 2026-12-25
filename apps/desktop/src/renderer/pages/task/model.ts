@@ -26,13 +26,22 @@ export interface Step {
 
 export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion"> & { basis?: TaskDetail["basis"] };
 
-const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
+export const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
 /** The delivery of the Task as it is written now; an older one says nothing about it. */
 export function currentDelivery(detail: Pick<Facts, "revision" | "deliveries">): Delivery | null {
   const last = newest(detail.deliveries);
   return last && last.taskRevisionId === detail.revision.id ? last : null;
+}
+
+/**
+ * The delivery whose work there is to show. Closing a Task writes its wording anew, so of a closed one `currentDelivery` has nothing: there it is
+ * the delivery the last close was made on.
+ */
+export function deliveryOf(detail: Pick<Facts, "task" | "revision" | "deliveries" | "closures">): Delivery | null {
+  const closedOn = detail.task.state === "done" ? newest(detail.closures)?.deliveryId : undefined;
+  return detail.deliveries?.find(item => item.id === closedOn) ?? currentDelivery(detail);
 }
 
 const onDelivery = (detail: Pick<Facts, "observations">, delivery: Delivery | null): ConsumerObservation[] =>
@@ -46,6 +55,16 @@ const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null 
   const last = seen.filter(item => item.result === "used" || returns(item, flowName)).at(-1);
   return !!last && last.result !== "used";
 };
+
+/**
+ * Somebody has answered of this delivery that it goes back: in trying it, or in using it. The map's rework is wider than that, taking in a run
+ * that broke off and a check that failed, which nobody answered.
+ */
+export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal" | "completion">): boolean {
+  const delivery = currentDelivery(detail);
+  const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === delivery?.id));
+  return use?.result === "bad" || sentBack(onDelivery(detail, delivery), detail.proposal?.flowName);
+}
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -99,12 +118,17 @@ function factPhase(detail: Facts, me: string): Phase {
   return task.state === "todo" && !detail.deliveries?.length ? "draft" : "doing";
 }
 
-/** What there is to try, with what I have already said of each on the delivery that waits. */
-export function placesOf(detail: Facts, me: string): Place[] {
+/** What there is to try, one entry for each written condition: whatever counts them, counts these. */
+export function itemsOf(detail: Pick<Facts, "revision" | "proposal">): Array<{ how: string; expect: string | null }> {
   const conditions = acceptanceConditions(detail.revision.acceptance), written = detail.proposal?.acceptanceItems;
-  const items = written && (!conditions.length || written.length === conditions.length)
+  return written && (!conditions.length || written.length === conditions.length)
     ? written.map(item => ({ how: item.how ?? "", expect: item.expect ?? null }))
     : conditions.map(condition => ({ how: condition, expect: null }));
+}
+
+/** What there is to try, with what I have already said of each on the delivery that waits. */
+export function placesOf(detail: Facts, me: string): Place[] {
+  const items = itemsOf(detail);
   const mine = onDelivery(detail, currentDelivery(detail)).filter(item => item.observer === me);
   return items.map((item, index) => {
     // The last time it was looked at counts; a record that left it unchecked says nothing of it.
@@ -120,6 +144,24 @@ export const unwritten = (detail: Facts): Array<{ number: number; missing: "how"
     ...item.how ? [] : [{ number: index + 1, missing: "how" as const }],
     ...item.expect ? [] : [{ number: index + 1, missing: "expect" as const }],
   ]);
+
+/** A few reasons of a wording are written by the service, for agents and logs. */
+const serviceReasons: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Initial task$/, "写下任务"],
+  [/^Runtime dispatch reserved$/, "派出去做一轮"],
+  [/^Managed dispatch [0-9a-f-]{36}$/i, "自动派出去做"],
+  [/^schedule [0-9a-f-]{36} at \S+$/i, "按日程生成的"],
+  [/^Task timing series [0-9a-f-]{36} at \S+$/i, "按每天重复生成的"],
+  [/^Task content updated for future occurrences$/, "以后各次也照这样改"],
+  [/^Session line: started after the Session's execution confirmation \(entry \S+\)$/, "开工"],
+  [/^division-transfer:\S+$/, "换了负责的职责"],
+];
+/** Such a reason in Chinese, with no identifier. Null: a person wrote it, and it is shown as written. */
+export const toldByService = (reason: string): string | null => serviceReasons.find(([written]) => written.test(reason))?.[1] ?? null;
+
+const servicePrefix = /^(?:External reference [\w-]+|Scheduled Task cancelled when taken out of the line): /;
+/** The words a person gave, without the English the service puts before them. */
+export const personsWords = (reason: string): string => reason.replace(servicePrefix, "");
 
 /** A page with one box fills the other field of the record with its own sentence: the service's for an opinion, the web page's for an acceptance. */
 const filled = new Set([taskOpinionReason, taskAcceptanceReason]);

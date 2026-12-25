@@ -517,8 +517,11 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (!nonempty(input) || !nonempty(operationId) || !binding.resumeProfile || !fullProfile(binding.resumeProfile))
       throw new RuntimeProtocolError("full Session profile, input and durable operation ID required");
     const key = this.key(binding);
+    // The admission's age is not a reason to refuse: the readback below, under this Session's start lock, is the fresh
+    // check and must match the fingerprint the caller approved. On a loaded host the caller's own steps between admission
+    // and start can outlast any fixed window, and refusing there failed a message that was never sent.
     const prior = this.conversationQualifications.get(key);
-    if (!prior || Date.now() - prior.observedAt > 5_000) throw new RuntimeProtocolError("ordinary Turn requires fresh owned full-profile admission");
+    if (!prior) throw new RuntimeProtocolError("ordinary Turn requires owned full-profile admission");
     if (this.conversationInFlight.has(key)) throw new RuntimeProtocolError("ordinary Turn start is already in flight on this Session");
     this.conversationInFlight.add(key);
     try {

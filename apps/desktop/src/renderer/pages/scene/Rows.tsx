@@ -14,8 +14,8 @@ export interface RowsProps<T> {
   label: string;
   /** In columns of the fixed-width font, so the scroll bar does not jump as rows come into sight. */
   width?: number;
-  /** A row to bring to the top, once for each new value. */
-  to?: string | null;
+  /** A row to bring to the top, once for each new object. */
+  to?: { key: string } | null;
   /** Lies under the named row and scrolls with it. */
   under?: { key: string; node: ReactNode } | null;
   className?: string;
@@ -41,10 +41,10 @@ export function Rows<T>({ items, keyOf, heightOf, placeOf, render, label, width,
     setView(now => ({ ...now, top: element.scrollTop }));
   }, [items, tops]);
 
-  const sought = useRef<string | null>(null);
+  const sought = useRef<{ key: string } | null>(null);
   useLayoutEffect(() => {
     if (!to || sought.current === to || !scroller.current) return;
-    const at = items.findIndex(item => keyOf(item) === to);
+    const at = items.findIndex(item => keyOf(item) === to.key);
     if (at < 0) return;
     sought.current = to;
     scroller.current.scrollTop = tops[at]!;

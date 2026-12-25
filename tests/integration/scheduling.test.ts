@@ -8,6 +8,8 @@ import { SchedulingService } from "../../packages/core/src/scheduling/index.js";
 import { WorkflowService } from "../../packages/core/src/index.js";
 import { PgSchedulingStore, ScheduleStoreConflict } from "../../packages/adapter-postgres/src/scheduling.js";
 import { migrate, PostgresUnitOfWork } from "../../packages/adapter-postgres/src/index.js";
+import { readLeaderWorkTask } from "../../packages/adapter-postgres/src/work-index.js";
+import { judgeMyDelivery } from "../../packages/contracts/src/delivery-for-me.js";
 import type { Principal } from "../../packages/contracts/src/index.js";
 import type { ScheduleDefinition } from "../../packages/contracts/src/scheduling.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -86,4 +88,39 @@ test("concurrent ticks reserve the same UTC occurrence once", async t => {
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM schedule_occurrence WHERE project_id=$1", [projectId])).rows[0]?.n, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM task WHERE project_id=$1", [projectId])).rows[0]?.n, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM outbox_event WHERE project_id=$1", [projectId])).rows[0]?.n, 1);
+});
+
+test("a Task a schedule makes for a person to accept waits for that person once it is delivered", async t => {
+  await migrate(url);
+  const pool = new pg.Pool({ connectionString: url, max: 4 }); t.after(() => pool.end());
+  const projectId = randomUUID(), ownerRoleId = fixtureRoleId("person-schedule-owner");
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'person acceptance fixture',now())", [projectId]);
+  await seedFixtureRole(pool, projectId, ownerRoleId);
+  const principal: Principal = { actorId: "owner", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
+  const service = new SchedulingService(new PgSchedulingStore(pool));
+  const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+    hasher: { hash: value => createHash("sha256").update(value).digest("hex") } });
+  const made = async (template: Partial<ScheduleDefinition["revision"]["template"]>) => {
+    const scheduleId = randomUUID(), revisionId = randomUUID();
+    await service.create(principal, { projectId, id: scheduleId, version: 1, currentRevisionId: revisionId, state: "active", watermarkUtc: "2026-10-20T09:00:00.000Z", revision: {
+      projectId, scheduleId, id: revisionId, version: 1, timezone: "UTC", rule: { kind: "once", atUtc: "2026-10-20T10:00:00.000Z" }, misfire: { kind: "latest" }, overlap: "skip",
+      template: { title: "Daily look", content: "# Look at it", acceptance: "It opens", owner: ownerRoleId, ...template }, authorization: { scopeId: "scope", roleId: "role", authorizedBy: "owner", expiresAtUtc: null },
+      reason: "person", actorId: "owner", createdAtUtc: "2026-10-20T09:00:00.000Z" } });
+    const [occurrence] = await service.tick(principal, projectId, "2026-10-20T10:00:00.000Z", ["scope"]);
+    const taskId = occurrence!.taskId!;
+    const apply = async (command: Record<string, unknown>) => { const result = await workflow.execute(principal, { projectId, operationId: randomUUID(), taskId, ...command } as never);
+      assert.equal(result.status, "applied", JSON.stringify(result)); };
+    await apply({ type: "task.start", expectedVersion: 1, reason: "Start" });
+    await apply({ type: "delivery.record", expectedVersion: 2, artifactRef: "fixture:look", artifactRevision: "r1", contentHash: "a".repeat(64),
+      technicalResult: "passed", technicalEvidence: "Fixture passed", reason: "Ready" });
+    return (await readLeaderWorkTask(pool, projectId, taskId))!;
+  };
+  const person = await made({ consumer: "real-user", acceptanceMode: "human_required" });
+  assert.equal(person.phase, "awaiting_acceptance");
+  assert.deepEqual(person.reader, { kind: "acceptance", consumer: "real-user" });
+  assert.deepEqual(judgeMyDelivery(person, "real-user"), { kind: "waiting", last: null });
+  // An agent's acceptance has no purpose to say, and none is written.
+  const agent = await made({ consumer: "dev-check" });
+  assert.equal(agent.reader, null);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM task_proposal WHERE project_id=$1 AND acceptance_purpose IS NOT NULL", [projectId])).rows[0]?.n, 1);
 });

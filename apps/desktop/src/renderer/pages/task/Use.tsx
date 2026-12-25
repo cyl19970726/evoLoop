@@ -17,10 +17,31 @@ import { useOnScreen } from "./Typed";
 import { ownWords, recordOf, tryWords } from "./model";
 import { unservedKey } from "../../../shared/draft-keys";
 
-export function Use({ situation, taskId, deliveryId, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
+/** One thing somebody said of how it served, red or green: the same card wherever it is shown. */
+export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecord; name: (id: string) => string; day: (at: string) => string;
+  /** Said of a delivery there has been another one since. */
+  earlier?: boolean }) {
+  const good = record.result === "good", said = good ? "好用" : "不好用";
+  return (
+    <div role="group" aria-label={said} className={`flex flex-col gap-1.5 rounded-lg border bg-card p-3.5 ${good ? "border-(--role-green)" : "border-destructive"}`}>
+      <span className="flex items-center gap-2 font-semibold">
+        {good ? <Check size={16} aria-hidden="true" className="text-(--role-green)" /> : <X size={16} aria-hidden="true" className="text-destructive" />}
+        {said}
+        <span className="text-label font-normal text-muted-foreground">{name(record.actorId)}，{day(record.usedAt)}</span>
+        {earlier && <span className="ml-auto text-label font-normal">上一版的</span>}
+      </span>
+      <p className="select-text whitespace-pre-wrap">{record.seen}</p>
+      <p className="select-text text-label text-text-secondary">{record.where}</p>
+    </div>
+  );
+}
+
+export function Use({ situation, taskId, deliveryId, latest, records, mine, asked, plan, due, zone, human, online, current, name, day, onUse }: {
   situation: Situation;
   taskId: string;
   deliveryId: string;
+  /** The last delivery there has been: what was said of one before it is marked so. */
+  latest: string | undefined;
   records: readonly LiveUseRecord[];
   /** Those of them that the person wrote of this delivery. */
   mine: readonly string[]; current: Current;
@@ -90,17 +111,7 @@ export function Use({ situation, taskId, deliveryId, records, mine, asked, plan,
     <div className="flex flex-col gap-3.5">
       {records.length > 0 && (
         <ul aria-label="用过的记录" className="flex flex-col gap-2.5">
-          {records.map(record => (
-            <li key={record.id} className={`flex flex-col gap-1.5 rounded-lg border bg-card p-3.5 ${record.result === "good" ? "border-(--role-green)" : "border-destructive"}`}>
-              <span className="flex items-center gap-2 font-semibold">
-                {record.result === "good" ? <Check size={16} aria-hidden="true" className="text-(--role-green)" /> : <X size={16} aria-hidden="true" className="text-destructive" />}
-                {record.result === "good" ? "好用" : "不好用"}
-                <span className="text-label font-normal text-muted-foreground">{name(record.actorId)}，{day(record.usedAt)}</span>
-              </span>
-              <p className="select-text">{record.seen}</p>
-              <p className="select-text text-label text-text-secondary">{record.where}</p>
-            </li>
-          ))}
+          {records.map(record => <li key={record.id}><UseRecord record={record} name={name} day={day} earlier={record.deliveryId !== latest} /></li>)}
         </ul>
       )}
       {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}

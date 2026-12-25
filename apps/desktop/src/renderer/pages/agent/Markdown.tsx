@@ -4,9 +4,11 @@
  */
 import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileText } from "lucide-react";
 import { ask } from "../../data/hooks";
 import { localAddress } from "../scene/address";
+import { Changed, OpenFile } from "./context";
+import { linkedFile, namedFile } from "./files";
 
 // Line breaks are kept: agents write one thought a line.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
@@ -46,16 +48,36 @@ const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
 /** Where the page has a right half with a preview, an address of this machine is shown there. Elsewhere it is a link like any other. */
 export const OpenLocal = createContext<((address: { port: number; path: string }) => void) | null>(null);
 
+/** Words that open a file on the right: seen for what they are before the pointer is on them. The mark is not read out, nor copied. */
+export function FileButton({ onClick, className = "", children }: { onClick: () => void; className?: string; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline ${className}`}>
+      <FileText size={12} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
+    </button>
+  );
+}
+
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
-  const here = useContext(OpenLocal), address = here && localAddress(href);
-  if (!openable(href)) return <span>{children}</span>;
+  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
+  if (!openable(href)) {
+    const path = openFile && linkedFile(href, changed);
+    return path ? <FileButton onClick={() => openFile(path)}>{children}</FileButton> : <span>{children}</span>;
+  }
   const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
     <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
     {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
   </>;
 }
+
+/** Words in backticks. Those that name a file changed here open it, where there is somewhere to open it. */
+function Code({ words }: { words: string }) {
+  const openFile = useContext(OpenFile), changed = useContext(Changed), path = openFile && namedFile(words, changed);
+  const code = <code className={codeClass}>{words}</code>;
+  return path ? <FileButton onClick={() => openFile(path)}>{code}</FileButton> : code;
+}
+const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
   const [copied, setCopied] = useState(false);
@@ -98,7 +120,7 @@ function inline(tokens: Token[]): ReactNode[] {
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
-    } else if (token.type === "code_inline") put(<code key={index} className="rounded-sm bg-selected px-[5px] py-px font-mono text-label">{token.content}</code>);
+    } else if (token.type === "code_inline") put(stack.some(open => open.tag === "a") ? <code key={index} className={codeClass}>{token.content}</code> : <Code key={index} words={token.content} />);
     else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
     else if (token.type === "image") put(<Image key={index} src={String(token.attrGet("src") ?? "")} alt={token.content} />);
     else put(token.content);

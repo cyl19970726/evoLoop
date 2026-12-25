@@ -26,7 +26,7 @@ import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
-import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
+import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, parseAuthConfig, personsWhereReadable } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
@@ -259,6 +259,7 @@ const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolea
   ownSessionSnapshot.hasDirectory(projectId, cwd) && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
 const currentIdentity = async () => parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
+const personsOf = personsWhereReadable(currentIdentity, error => console.warn(`identity file not read, no member is known for a person until it is: ${error instanceof Error ? error.name : "unknown error"}`));
 const currentProjectWriter = async (projectId:string,actorId:string) =>
   isProjectWriter(await currentIdentity(),projectId,actorId);
 /**
@@ -346,6 +347,7 @@ const service = new WorkflowService({
   taskMethods: { describe: name => methodSource.describe(name),
     resultReviewer: projectId => integrations.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
   mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
+  isHumanActor: async (projectId, actorId) => isProjectPerson(await currentIdentity(), projectId, actorId),
   taskTimingAuthority: async (projectId, actorId, roleId, scopeId) => {
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).scheduling;
     return hasTaskTimingGrant(current, projectId, actorId, roleId, scopeId) &&
@@ -1638,10 +1640,10 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   groupHarnessSendGate: groupHarnessWiring.sendGate,
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,
-  goalMapPool: pool,
+  goalMapPool: pool, personsOf,
   capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
-  workIndex: createLeaderWorkIndexReader(pool),
+  workIndex: createLeaderWorkIndexReader(pool, personsOf),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
   projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity,
     openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
