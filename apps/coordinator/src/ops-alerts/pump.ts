@@ -143,17 +143,18 @@ export class OpsAlertPump {
    */
   private async reconcileQuotaBlocks(projectId: string): Promise<void> {
     const { pool } = this.deps;
+    // Ended spans first: a Session whose old span is over and whose gate closed again can then have its new alert in the same round.
+    for (const ended of await endedSessionQuotaAlerts(pool, projectId, this.now().toISOString())) {
+      const details = { ...ended.details, ...(ended.gatePhase ? { gatePhase: ended.gatePhase } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
+      await resolveSessionQuotaAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: ended.endedAt, details });
+    }
     for (const blocked of await listQuotaBlockedSessions(pool, projectId)) {
       const details: AlertDetails = { sessionId: blocked.sessionId, role: blocked.role, provider: blocked.provider, model: blocked.model, category: blocked.failureCategory,
         ...(blocked.failure ? { reason: blocked.failure } : {}), causeKind: blocked.causeKind, causeId: blocked.causeId, blockedSince: blocked.blockedSince,
         queuedMessages: blocked.queuedMessages, ...(blocked.release ? { releasedHoldId: blocked.release.holdId, releasedAt: blocked.release.releasedAt,
           ...(blocked.release.skippedCode ? { resumeRefused: blocked.release.skippedCode } : {}) } : {}) };
-      await openSessionQuotaAlert(pool, { projectId, sessionId: blocked.sessionId, causeId: blocked.causeId, openedAt: this.now().toISOString(), details });
-    }
-    for (const ended of await endedSessionQuotaAlerts(pool, projectId)) {
-      const details = { ...ended.details, ...(ended.gatePhase ? { gatePhase: ended.gatePhase } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
-        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
-      await resolveSessionQuotaAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: ended.endedAt, details });
+      await openSessionQuotaAlert(pool, { projectId, sessionId: blocked.sessionId, causeId: blocked.causeId, blockedSince: blocked.blockedSince, openedAt: this.now().toISOString(), details });
     }
   }
 
@@ -228,7 +229,10 @@ export class OpsAlertPump {
   private async deliver(projectId: string, settings: AlertSettings): Promise<void> {
     const { pool } = this.deps;
     const send = this.deps.send ?? ((outlet, message) => sendAlert(outlet, message));
-    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL OR (state='resolved' AND resolved_delivered_at IS NULL)) ORDER BY opened_at,alert_key LIMIT 20`, [projectId])).rows;
+    // A message given up on (all its tries used) is not picked again, so it never keeps newer alerts out of the batch.
+    const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL AND open_attempts<$2
+        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2) ORDER BY opened_at,alert_key LIMIT 20`,
+      [projectId, MAX_DELIVERY_ATTEMPTS])).rows;
     for (const row of rows) {
       if (!this.deps.canWrite()) return;
       for (const event of ["opened", "resolved"] as const) {

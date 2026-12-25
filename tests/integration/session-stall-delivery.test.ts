@@ -12,6 +12,7 @@ import { WorkflowService } from "@evoloop/core";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "../../apps/coordinator/src/session-attention/recipient.js";
+import { OpsAlertPump } from "../../apps/coordinator/src/ops-alerts/pump.js";
 import { SessionAttentionPump, attentionText, listSessionAttention, openOwnerSessionAttention, pgSessionAttentionStore, postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -345,11 +346,11 @@ test("a post claimed before recovery cannot write after resolution", async t => 
 });
 
 /** The production wiring: recipients found from configuration and identities, checked again at the write. `recipient` is the Leader's Session. */
-async function withoutRequirementsSession(t: TestContext, extra: Record<string, unknown> = {}) {
+async function withoutRequirementsSession(t: TestContext) {
   const f = await fixture(t);
   type Config = Parameters<typeof requirementsAttentionRecipient>[1];
   const config = { runtime: { enabled: true, materialCli: [] }, leaderResultNotices: { enabled: true, targets: [
-    { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] }, ...extra } as unknown as Config;
+    { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] } } as unknown as Config;
   const identities: AuthConfig = [
     { token: randomUUID(), actorId: "leader", projectIds: [f.projectId], permissions: ["session", "management"], decisions: true, senderClass: "leader" },
     // The requirements identity works from outside the instance: it has no Session that a message could reach.
@@ -498,11 +499,33 @@ async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSess
 }
 const minutesOn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
-test("a Session that a spent quota blocked is the on-call's when the alert outlet is on: the Leader is not told, so no decision request comes of it", async t => {
-  const f = await withoutRequirementsSession(t, { alerts: { enabled: true, outlet: { kind: "command", argv: ["/bin/true"], timeoutMs: 1000 } } });
+/** The real alert pump on the fixture's database with a local command as its outlet: `/bin/true` gets every message through, `/bin/false` none. */
+const alertPump = (f: Awaited<ReturnType<typeof withoutRequirementsSession>>, command: string) => new OpsAlertPump({ pool: f.pool, projects: async () => [f.projectId], canWrite: () => true,
+  settings: async () => ({ enabled: true, pollIntervalMs: 15000, stallMinutes: 30, outlet: { kind: "command", argv: [command], timeoutMs: 5000 } }), onError: error => { throw error; } });
+const quotaAlertRows = async (f: Awaited<ReturnType<typeof withoutRequirementsSession>>) => (await f.pool.query(
+  "SELECT state,open_attempts,open_delivered_at FROM ops_alert WHERE project_id=$1 AND kind='session_quota_block'", [f.projectId])).rows;
+
+test("a Session that a spent quota blocked is the on-call's once its alert got through: the Leader is not told, so no decision request comes of it", async t => {
+  const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
+  await alertPump(f, "/bin/true").tick();
+  const [alert] = await quotaAlertRows(f);
+  assert.ok(alert?.open_delivered_at, "the on-call has the alert");
   await f.round(minutesOn(11)); await f.round(minutesOn(90));
   assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["QUOTA_ON_CALL"]);
+});
+
+test("when the alert outlet fails, the Leader is still told of a quota-blocked Session, once", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/bin/false").tick();
+  const [alert] = await quotaAlertRows(f);
+  assert.deepEqual([alert?.state, alert?.open_attempts, alert?.open_delivered_at], ["open", 1, null], "the alert is open but did not get through");
+  await f.round(minutesOn(11));
+  assert.deepEqual(await f.skipped(), []);
+  await f.round(minutesOn(90));
+  const notices = await f.received();
+  assert.equal(notices.length, 1); assert.match(notices[0].content, /恢复闸门被挡住/);
 });
 
 test("without an alert outlet a quota-blocked Session is still told to the Leader, once", async t => {

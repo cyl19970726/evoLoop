@@ -653,7 +653,7 @@ test("a Session that a spent quota keeps blocked after the pause is released: on
   await pump.tick();
   assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved", "session_quota_block:opened"]);
   const alert = h.received[2]!;
-  assert.equal(alert.key, `quota-block:${blocked.sessionId}:${blocked.runId}`);
+  assert.match(alert.key, new RegExp(`^quota-block:${blocked.sessionId}:${blocked.runId}:\\d+$`), "the key names the Session, the failed Turn and when the gate closed");
   assert.match(alert.text, /运营值守/); assert.match(alert.text, /因模型额度用完被挡住/); assert.match(alert.text, /没有跟着接回（PROFILE_NOT_ACTIVE）/);
   assert.match(alert.text, /quota_exhausted/); assert.match(alert.text, /不用找负责人，不开决定请求/); assert.ok(alert.text.includes(blocked.runId));
   assert.deepEqual([alert.facts.sessionId, alert.facts.causeKind, alert.facts.causeId, alert.facts.category, alert.facts.resumeRefused],
@@ -705,4 +705,135 @@ test("a quota block that the release did take back is no alert: the pause's own 
   assert.deepEqual(summary.resumed, [blocked.sessionId]);
   await pump.tick(); await pump.tick();
   assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved"]);
+});
+
+/** A ready codex Session of the given Role (the harness's own by default), with no Run. */
+async function bareSession(h: Awaited<ReturnType<typeof harness>>, role = h.role) {
+  const sessionId = randomUUID();
+  await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','ready',1,$4,$4,$5,'worker',now(),now())`, [h.projectId, sessionId, role, randomUUID(), randomUUID()]);
+  return sessionId;
+}
+/** An ordinary message on the Session whose Turn fails as the runtime records it, with the given category; the gate trigger closes the gate. */
+async function failedMessage(h: Awaited<ReturnType<typeof harness>>, sessionId: string, category = "quota_exhausted") {
+  const messageId = randomUUID(), processingId = randomUUID();
+  await h.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'needs-agent','Evening summary','processing',1,now(),now())`, [h.projectId, messageId, randomUUID(), sessionId]);
+  await h.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`, [h.projectId, processingId, messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+  await h.pool.query(`UPDATE session_message_processing SET state='failed',failure=$3,failure_category=$4,version=version+1,updated_at=now() WHERE project_id=$1 AND processing_id=$2`,
+    [h.projectId, processingId, category === "quota_exhausted" ? "Model provider quota or balance exhausted" : "Native turn failed", category]);
+  await h.pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [h.projectId, messageId]);
+  return messageId;
+}
+const gateOf = async (h: Awaited<ReturnType<typeof harness>>, sessionId: string) =>
+  (await h.pool.query("SELECT phase,version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [h.projectId, sessionId])).rows[0];
+const resume = async (h: Awaited<ReturnType<typeof harness>>, sessionId: string, reason = "Model switched by the on-call") => {
+  const gate = await gateOf(h, sessionId);
+  const result = await h.workflow.execute(h.reviewer, { type: "runtime.session.recovery.resume", projectId: h.projectId, operationId: randomUUID(), sessionId,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, evidenceRef: "ops://model-switched", reason } as never);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+};
+const quotaAlerts = async (h: Awaited<ReturnType<typeof harness>>) => (await h.pool.query(
+  "SELECT alert_key,state,opened_at,resolved_at,details FROM ops_alert WHERE project_id=$1 AND kind='session_quota_block' ORDER BY opened_at,alert_key", [h.projectId])).rows;
+
+test("the real case: an ordinary message fails on a spent quota, the pause's release skips the Session, the on-call gets one alert naming the message", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  const sessionId = await bareSession(h);
+  const messageId = await failedMessage(h, sessionId);
+  const closed = await gateOf(h, sessionId);
+  assert.deepEqual([closed.phase, closed.cause_id], ["blocked", messageId]);
+  // The pause the failure opened, as the runtime opens it.
+  await h.pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,cause_message_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted',$3,$4,'Model provider quota or balance exhausted',1,now())`, [h.projectId, randomUUID(), sessionId, messageId]);
+  await h.pool.query("UPDATE session_execution_profile SET activation_state='pending' WHERE project_id=$1 AND session_id=$2", [h.projectId, sessionId]);
+  await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened"]);
+  const summary = await releaseHold(h);
+  assert.deepEqual(summary.skipped, [{ code: "PROFILE_NOT_ACTIVE", sessionId }]);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["provider_hold:opened", "provider_hold:resolved", "session_quota_block:opened"]);
+  const alert = h.received[2]!;
+  assert.deepEqual([alert.facts.causeKind, alert.facts.causeId, alert.facts.reason, alert.facts.resumeRefused], ["message", messageId, "Model provider quota or balance exhausted", "PROFILE_NOT_ACTIVE"]);
+  assert.match(alert.text, /挡住它的消息/); assert.ok(alert.text.includes(messageId));
+  await h.pool.query("UPDATE session_execution_profile SET activation_state='active' WHERE project_id=$1 AND session_id=$2", [h.projectId, sessionId]);
+  await resume(h, sessionId);
+  await pump.tick();
+  assert.deepEqual(h.received.slice(3).map(m => `${m.kind}:${m.event}`), ["session_quota_block:resolved"]);
+});
+
+test("with no pause at all a quota block alerts directly; after it is resumed, a second quota failure of the same Session is a new span with a new alert", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  const sessionId = await bareSession(h);
+  const first = await failedMessage(h, sessionId);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["session_quota_block:opened"], "no pause: the block itself is told");
+  await resume(h, sessionId);
+  await pump.tick();
+  const second = await failedMessage(h, sessionId);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["session_quota_block:opened", "session_quota_block:resolved", "session_quota_block:opened"]);
+  assert.deepEqual([h.received[0]!.facts.causeId, h.received[2]!.facts.causeId], [first, second]);
+  assert.notEqual(h.received[0]!.key, h.received[2]!.key);
+  for (const row of await quotaAlerts(h)) if (row.resolved_at) assert.ok(new Date(row.resolved_at) >= new Date(row.opened_at));
+});
+
+test("a quota block ends when the Session is closed or when another cause holds its gate; a gate closed again for review with the same cause is no quota block", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  // 1. The Session is closed while blocked.
+  const closing = await bareSession(h);
+  await failedMessage(h, closing);
+  await pump.tick();
+  h.state.offsetMs = 20 * 60_000;
+  await h.pool.query("UPDATE runtime_session SET state='closed',version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2", [h.projectId, closing]);
+  await pump.tick();
+  let rows = await quotaAlerts(h);
+  assert.deepEqual(rows.map(r => [r.state, r.details.gatePhase]), [["resolved", "closed"]]);
+  assert.ok(new Date(rows[0].resolved_at) >= new Date(rows[0].opened_at), "the recovery is never dated before the alert");
+  assert.match(h.received.at(-1)!.text, /不再被额度挡住/); assert.match(h.received.at(-1)!.text, /会话已关闭/);
+  // 2. Another cause takes over the closed gate: the Session stays blocked, not by the quota.
+  const other = await bareSession(h);
+  const quota = await failedMessage(h, other);
+  await pump.tick();
+  const plain = await failedMessage(h, await bareSession(h), "native_failure"); // a failed Turn that is not about quota, to point the gate at
+  await h.pool.query("UPDATE session_recovery_gate SET cause_id=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2", [h.projectId, other, plain]);
+  await pump.tick(); await pump.tick();
+  rows = await quotaAlerts(h);
+  assert.deepEqual(rows.slice(1).map(r => [r.details.causeId, r.state]), [[quota, "resolved"]], "ended, and not opened again for the other cause");
+  // 3. The same quota cause, but the gate closed again by a bounded claim release that needs a review: not a quota block.
+  const reviewed = await bareSession(h);
+  await failedMessage(h, reviewed);
+  await pump.tick();
+  await h.pool.query("UPDATE session_recovery_gate SET reason='Bounded original claim release requires explicit recovery review',version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2", [h.projectId, reviewed]);
+  await pump.tick(); await pump.tick();
+  rows = await quotaAlerts(h);
+  assert.deepEqual(rows.slice(2).map(r => r.state), ["resolved"], "a review close with the old cause is not read as a quota block, and opens nothing new");
+  assert.equal(rows.length, 3);
+  assert.equal(h.state.errors, 0);
+});
+
+test("the owner's own Session is not reported; alerts given up on never keep a newer one from being sent", async t => {
+  const h = await harness(t);
+  const ownRole = fixtureRoleId("ops-alert-own-role");
+  await seedFixtureRole(h.pool, h.projectId, ownRole);
+  await h.pool.query("INSERT INTO own_session_role(project_id,runtime_provider,role_id,created_at) VALUES($1,'codex',$2,now())", [h.projectId, ownRole]);
+  const own = await bareSession(h, ownRole);
+  await failedMessage(h, own);
+  // Twenty-one old alerts whose opening was given up on (all tries used): before, they filled every delivery batch.
+  for (let i = 0; i < 21; i++) await h.pool.query(`INSERT INTO ops_alert(project_id,alert_key,kind,state,opened_at,resolved_at,open_attempts,last_attempt_at,last_error)
+    VALUES($1,$2,'stall','resolved',now()-interval '2 days',now()-interval '2 days',12,now()-interval '1 day','HTTP 500')`, [h.projectId, `stall:old-${i}`]);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const pump = h.pump();
+  await pump.tick(); await pump.tick();
+  assert.equal((await quotaAlerts(h)).length, 0, "the owner's own Session is the owner's to see, in the Session itself");
+  const team = await bareSession(h);
+  await failedMessage(h, team);
+  await pump.tick();
+  assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["session_quota_block:opened"], "the new alert goes out past the given-up ones");
 });
