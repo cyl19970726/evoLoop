@@ -18,7 +18,9 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
   const kit = taskKit();
   const delivery = { ...kit.delivery, artifactRef: pull, artifactRevision: "c".repeat(40), parts };
   const proposal = { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: [{ how: "导出一份", expect: "对得上" }], parts: wanted };
-  const detail = (more: Record<string, unknown> = {}) => kit.detail({ proposal, deliveries: [delivery], ...more });
+  // As real data has it: the records say who wrote each wording, and why.
+  const revision = { ...kit.detail().revision, actorId: "owner", reason: "照着改" };
+  const detail = (more: Record<string, unknown> = {}) => kit.detail({ proposal, revision, deliveries: [delivery], ...more });
   const scene = (task: unknown, handed: Scene["handed"] = { words: "第一步：先停掉定时任务。", pictures: [] }): Scene => {
     const made = kit.scene(task, { handed });
     Object.assign(made.resources!, {
@@ -94,7 +96,7 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
 
   await t.test("asked only for an opinion, the same list", async t => {
     const content = "## 请你给意见\n\n决定：导出按钮放哪\n\n问题：放右上角还是左边？\n";
-    const asked = detail({ task: { ...kit.detail().task, content }, revision: { ...kit.detail().revision, content },
+    const asked = detail({ task: { ...kit.detail().task, content }, revision: { ...revision, content },
       proposal: { ...proposal, acceptancePurpose: "opinion", completionBoundary: "delivered" } });
     const { page } = await open(t, dist, scene(asked));
     await kit.toTask(page);
@@ -118,11 +120,11 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
     await kit.toTask(page);
     await stood(page);
     await page.locator("main").getByRole("button", { name: "铺满" }).first().click();
-    const made = page.getByRole("region", { name: "成果 4 样" });
-    await made.getByRole("button", { name: listed[0]! }).waitFor({ timeout: 5_000 });
-    assert.match(await made.getByRole("button", { name: listed[0]! }).innerText(), /开着/);
+    // Spread, how it stands is between its kind and its name.
+    const made = page.getByRole("region", { name: "成果 4 样" }), pullRow = made.getByRole("button", { name: /^PR\s*开着\s*#12 订单按月导出/ });
+    await pullRow.waitFor({ timeout: 5_000 });
     await stood(page);
-    await made.getByRole("button", { name: listed[0]! }).click();
+    await pullRow.click();
     assert.deepEqual((await sent("external.open")).map(input => input.url), [pull]);
     await made.getByRole("button", { name: listed[2]! }).click();
     const piece = page.getByRole("region", { name: "文档「装法说明」" });

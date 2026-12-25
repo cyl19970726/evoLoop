@@ -2,9 +2,9 @@
  * What a hand-in of several pieces holds, each under the name to show. A hand-in of one thing has none of this, and the page says of it what it
  * always did. The main piece has no name of its own: it is the wanted one of its kind that no other piece claims, else what its address says.
  */
-import type { PullRequestsView, TaskDetail } from "@evoloop/contracts";
+import type { TaskDetail } from "@evoloop/contracts";
 import { parseArtifactReference, type ArtifactReference } from "@evoloop/contracts/artifact-reference";
-import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
+import { pullRequestNumberOf, type PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
 import { repository } from "./side";
 
