@@ -30,8 +30,8 @@ export interface GoalMapTask {
   owner: string | null;
   /** 等的就是现在登录的这个人。 */
   forYou: boolean;
-  /** `forYou` 时，要他做的是验收（`accept`）还是去真用（`use`）；是别的事（回答、给意见、关闭、交接）或没在等他是 null。 */
-  forYouTo: "accept" | "use" | null;
+  /** `forYou` 时，要他做的是验收（`accept`）还是去真用（`use`）；是别的事（回答、给意见、关闭、交接）或没在等他是 null。旧服务没有这一格。 */
+  forYouTo?: "accept" | "use" | null;
   /** 任务是否已经关闭。`handed_over` 里用它分开“还开着、在等人用”和“关了但没有真用记录”。 */
   closed: boolean;
   /** `handed_over` 且还开着、约了人时，约定的真用时间；其他情况 null。 */

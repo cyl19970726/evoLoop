@@ -1597,3 +1597,15 @@ test("the service tells a schedule who is a person as well", async () => {
   assert.equal(refusal(await schedule("real-user")).code, "ACCEPTANCE_UNSIGNABLE");
   assert.equal(refusal(await schedule("dev-check")).code, "applied");
 });
+
+test("a person cannot sign for a Task an agent is to accept by saying an agent looked", async () => {
+  const f = signable();
+  await f.project();
+  await f.create({ consumer: "real-user" }, false);
+  await f.run(principal, { type: "task.start", taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.run(principal, { type: "delivery.record", taskId: taskA, expectedVersion: 2, artifactRef: "repo/check", artifactRevision: "abc123",
+    contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "Fixture passed", reason: "Ready" });
+  for (const observerKind of ["agent", "human"])
+    assert.equal(refusal(await f.run(realUser, { type: "observation.record", taskId: taskA, deliveryId: delivery.status === "applied" ? delivery.revisionId! : "",
+      observer: "real-user", observerKind, result: "notUsed", evidence: "Opened it", reason: "Checked" })).code, "INDEPENDENT_OBSERVER_REQUIRED", observerKind);
+});

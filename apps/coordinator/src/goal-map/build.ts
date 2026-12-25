@@ -2,6 +2,7 @@
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
 import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
 
@@ -20,7 +21,7 @@ function notDue(task: GoalMapTaskFacts["task"], person: (id: string) => boolean)
   // The mark is asked for whoever accepts; `judgeMyDelivery` only hears of it where a person does.
   if (task.acceptanceConvention?.readiness === "waiting_precondition") return true;
   // Its own consumer, a person where an agent signs: whoever reads it is told it waits for the owner, who can put it right.
-  if (task.delivery?.acceptanceMode === "independent_agent" && task.delivery.consumer && !task.flowSteps?.length && person(task.delivery.consumer)) return true;
+  if (nobodyCanSign(task, person)) return true;
   const judged = judgeMyDelivery(task, task.delivery?.consumer ?? "");
   return judged.kind === "none" && notDueReasons.has(judged.reason);
 }

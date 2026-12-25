@@ -8,7 +8,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 /** Whether this identity is a person. Someone nobody can place (a Hub account, a name from before) is not known to be one. */
 export type ActorIsHuman = (projectId: string, actorId: string) => Promise<boolean>;
 
-const linesToCopy = `"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"`;
+export const acceptanceLinesToCopy = `"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"`;
 
 /** A person named where an agent signs: the person may not, and no one else may in their name. */
 export const personWhoCannotAccept = async (projectId: string, consumer: string | null | undefined, mode: AcceptanceMode | null | undefined, isHuman: ActorIsHuman): Promise<boolean> =>
@@ -18,10 +18,10 @@ export async function acceptanceNobodyCouldGive(projectId: string,
   written: { consumer: string | null | undefined; mode: AcceptanceMode | null | undefined; purpose: AcceptancePurpose | null | undefined },
   isHuman: ActorIsHuman): Promise<DomainError | null> {
   if (written.mode === "human_required" && !written.purpose)
-    return new DomainError("ACCEPTANCE_UNSIGNABLE", `写了要真人本人来验，没写请他做什么（网页表单里是“本人请求用途”）。请他验收，照抄这两行：\n${linesToCopy}\n` +
+    return new DomainError("ACCEPTANCE_UNSIGNABLE", `写了要真人本人来验，没写请他做什么（网页表单里是“本人请求用途”）。请他验收，照抄这两行：\n${acceptanceLinesToCopy}\n` +
       "只想问问他的意见，把 acceptance 换成 opinion。");
   if (await personWhoCannotAccept(projectId, written.consumer, written.mode, isHuman))
     return new DomainError("ACCEPTANCE_UNSIGNABLE", `consumer 写的 ${written.consumer} 是真人，验收方式却是由智能体验：到时候 ${written.consumer} 签不了，别人也签不了。` +
-      `要 ${written.consumer} 本人验，照抄这两行：\n${linesToCopy}\n只想问问意见，把 acceptance 换成 opinion。要智能体验，consumer 换成那个智能体的业务身份，或者不写 consumer（修改任务时写 null）。`);
+      `要 ${written.consumer} 本人验，照抄这两行：\n${acceptanceLinesToCopy}\n只想问问意见，把 acceptance 换成 opinion。要智能体验，consumer 换成那个智能体的业务身份，或者不写 consumer（修改任务时写 null）。`);
   return null;
 }

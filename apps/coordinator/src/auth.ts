@@ -26,6 +26,8 @@ export function credentialGrants(credentials: AuthConfig, projectId: string, act
 /** Whether this identity is a person in the project. One the file does not hold (a Hub account) is not known to be one. */
 export const isProjectPerson = (credentials: AuthConfig, projectId: string, actorId: string): boolean =>
   credentials.some(entry => entry.actorId === actorId && entry.projectIds.includes(projectId) && entry.identityKind === "human");
+/** Reads the identity file once and answers for every member of one project. */
+export type PersonsOf = (projectId: string) => Promise<(actorId: string) => boolean>;
 /** The generic current-writer check: membership plus at least one object-write class. Object-specific gates follow. */
 export const isProjectWriter = (credentials: AuthConfig, projectId: string, actorId: string): boolean =>
   credentials.some(entry => {

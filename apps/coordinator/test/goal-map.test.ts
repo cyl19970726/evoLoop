@@ -94,6 +94,10 @@ test("an old Task that names a person where only an agent may sign waits for its
   named.task.delivery!.consumer = "check";
   assert.deepEqual([read(named, consumer).place, read(named, consumer).waitingOn], ["waiting_other", "名字 check"]);
   assert.equal(goalMapTask(named, { ...reader("check"), human: false }, lookup, "2026-12-02T00:00:00.000Z").place, "waiting_you");
+  // A Flow waits for a member who is a person: that person cannot sign either.
+  named.task.flowSteps = [{ actorId: consumer, state: "waiting" }] as never;
+  named.task.responsible = { kind: "consumer", id: consumer, label: "验收者" };
+  assert.equal(read(named, consumer).place, "waiting_other");
 });
 
 test("what waits for me says whether I am to accept it or to use it", () => {
@@ -108,7 +112,8 @@ test("what waits for me says whether I am to accept it or to use it", () => {
 
 test("a question, an opinion or a closing that waits for me is neither", () => {
   const ask = { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true };
-  for (const item of [accepted("human_required", { phase: "doing" } as never, { ask }), accepted("human_required", { reader: { kind: "opinion", consumer } as never }),
+  for (const item of [accepted("human_required", { phase: "doing" } as never, { ask }), accepted("human_required", {}, { ask }),
+    accepted("human_required", { reader: { kind: "opinion", consumer } as never }),
     accepted("human_required", { phase: "awaiting_close", responsible: { kind: "user", id: consumer, label: "关闭的人" } } as never)])
     assert.deepEqual([read(item, consumer).forYou, read(item, consumer).forYouTo], [true, null], item.task.phase);
 });
