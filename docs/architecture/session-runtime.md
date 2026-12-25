@@ -158,6 +158,8 @@
 
 **发给 Session 的文字。** 执行确认请求和 Run 指令由 `apps/coordinator/src/session-line/dispatch-text.ts` 生成，Claude 与 Codex 共用。两段文字都不写 Task 修订号：开 Run 时派发会生成一个新修订，Run 绑定的是它；确认请求让执行者读当前修订（`revision.id`）填 `expectedRevisionId`，Run 指令写“以本 Run 交接信息里的 `taskRevisionId` 为准”。**返工项**（`source=rework`）的两段文字都写明“返工”、针对的交付编号、观察编号、观察者与结果，并引用观察的 `evidence` 与 `reason` 原文；放不下时截断（Run 指令总长不超过 `runtime.run.reserve` 的 4000 字上限），并给出读全文的命令（`evoloop task TASK --project PROJECT`，在 `observations` 里找编号）；观察读不到时仍写“返工”和读法。普通项不出现返工字样。
 
+**直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，只免“分派版本是不是通知那一版”这一条（对方确认会让版本加一），别的照查。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
+
 **确认的等待。** 等待确认时：
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
@@ -181,7 +183,7 @@
 
 **防止绕过与重复开工。**
 
-- 排队、挂起或启动中的 Task，在 `task.start`、`runtime.run.reserve`、`task.assignment.set` 与 `task.assignment.release` 上被拒（`QUEUED_IN_SESSION_LINE`）。例外只有这一项自己登记的操作 ID（开始前的分派、开始 Task、开始后的分派、预留 Run），且只在“启动中”有效，在自己的步骤里豁免。要另行安排，先撤下。
+- 排队、挂起或启动中的 Task，在 `task.start`、`runtime.run.reserve`、`task.assignment.set` 与 `task.assignment.release` 上被拒（`QUEUED_IN_SESSION_LINE`）。直接分派以后再排进队伍：通知在送出前被取消，只等队伍的确认请求，对方只被叫醒一次。在常驻队列里排着的任务直接分派时不发通知，免得对方先动手、又被队列认领。例外只有这一项自己登记的操作 ID（开始前的分派、开始 Task、开始后的分派、预留 Run），且只在“启动中”有效，在自己的步骤里豁免。要另行安排，先撤下。
 - **控制者不排进自己的 Session。** 追加前按确认消息接收者的同一套解析取 Session 的业务身份（Session 自己的 `runtime.materialCli` 精确条目优先，Role 级只在唯一 Session 时使用），与队伍控制者比较；相等时拒绝为 `SELF_SESSION_LINE_FORBIDDEN`（“自己的 Task 直接执行，不经队伍”），不写队伍、分派、确认消息、assignment 或 Run。`runtime_session.actor_id`（创建者）不是业务身份：同一个身份可以创建别人的正常开发 Session，Leader 自己的 Session 也可能由 `target-owner` 创建。定时直派用同一判据，遇到这样的候选 Session 不追加，按现有规则退回 Leader，分发记录写 `NOT_AVAILABLE:CONTROLLER_SESSION`。
 - **交付后不再从外部开一轮。** 当前 Task 修订已有未取代的 Delivery，或已有 `requested`、`dispatching`、`running`、`unknown`、`completed` 的 Run 时，`line.append`、`task.assignment.set` 和外部的 `runtime.run.reserve` 都被拒，不写队伍项、assignment、确认消息或 Run。有 Delivery 或 Run 还在进行时返回 `TASK_ALREADY_DELIVERED`，消息带 Task 修订及原 Delivery、Run 引用。进行中的 Task 只有一个 `completed` 的 Run、还没有 Delivery 时返回 `RUN_COMPLETED_UNDELIVERED`：消息写“Run 已完成、还没有交付记录”，并点名由原承担者（该 Run 的固定接收者）用 `delivery.record` 带这个 `runId` 补记；Run 有签名提交在封存、被挡下，或是受管 Run 时，消息改说这件事。Run 是按请求停下的（引用它的交付会被拒为 `RUN_STOPPED`）或是评价尝试的 Run 时，消息不指向补记，改说重做的路：有决定权的人 `task.reopen` 再 `task.start`，开新 Run 签名提交（评价尝试另可开下一次尝试）。此时迟到的 `ordinary.submit` 也返回同一个码和说法，不再是 `RUN_NOT_ACTIVE`。补记的来源核对见[合同](contracts.md)的 `delivery.record`。`failed`、`interrupted` 且没有 Delivery 的 Run 仍可正常重试。声明的消费者对最新 Delivery 记录 `failed` 或 `notUsed` 后，服务端只为原 Delivery 建一条 `source=rework` 队伍项；只有该项登记的精确内部操作可继续，外部三个入口仍拒绝，完成后必须产生新 Delivery。冻结评价尝试和已核对固定答复的 Task 问答续轮保留各自的受控路径（迁移 113）。
 

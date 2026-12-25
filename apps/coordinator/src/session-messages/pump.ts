@@ -296,6 +296,8 @@ export class SessionMessagePump {
           if(error instanceof DomainError){
             // The line entry this message asks about is gone: drop the request instead of waking the Session for it.
             if(error.code==='LINE_ENTRY_WITHDRAWN'){await this.deps.service.cancelWithdrawnLineRequest(message.projectId,message.id);return;}
+            // The assignment or Task this notice asks about changed: drop the notice, the receipt of that change already said so.
+            if(error.code==='ASSIGNMENT_NOTICE_STALE'){await this.deps.service.cancelStaleAssignmentNotice(message.projectId,message.id);return;}
             // The code leads the saved reason for a missing grant: the queue skips such a message (see listPendingSessionMessages).
             await this.note(message,dispatchBlockedReason(error));return;}
           throw error;
