@@ -766,8 +766,12 @@ test("review notices reuse the decision request for a blocked head", async () =>
   requestReview(cli,T1,"org/repo","named-leader",pr(),T2);
   assert.deepEqual(commands[0],commands[1]);
   assert.deepEqual([commands[0].type,commands[0].taskId,commands[0].requestedFrom],["decision.request.create",T2,"named-leader"]);
+  // Reviewed without the line on the checks: another request, which says what is missing.
+  requestReview(cli,T1,"org/repo","named-leader",pr(),T2,true); requestReview(cli,T1,"org/repo","named-leader",pr(),T2,true);
+  const [asked, , more, again] = commands; assert.deepEqual(more, again); assert.notEqual(more.requestId, asked.requestId); assert.notEqual(more.operationId, asked.operationId);
+  assert.doesNotMatch(asked.question, /放松检查/); assert.match(more.question, /差“放松检查”那一行[^]*放松检查：没有/);
   requestReview(cli,T1,"org/repo","named-leader",pr({headRefOid:H2}),T2);
-  assert.notEqual(commands[0].operationId,commands[2].operationId);
+  assert.notEqual(commands[0].operationId,commands[4].operationId);
 });
 
 test("only matching qualification refusals advance a notice; an uncertain successor keeps its operation", async () => {
@@ -845,34 +849,45 @@ test("published risk families identify production changes and exempt ordinary mo
 
 const allGreen = ["app", "unit", "integration", "docs", "browser"].map(name => ({ name, conclusion: "SUCCESS" }));
 
-const prUrl = number => `https://github.com/example/project/pull/${number}`;
+const prUrl = number => `https://github.com/cyl19970726/evoloop/pull/${number}`;
 const signedDelivery = (number, fields = {}) => delivery({
   artifactRef: prUrl(number), artifactRevision: H, technicalResult: "passed", technicalEvidence: `#${number} abcdef12`, ...fields,
 });
 
-function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-check", actorId: "dev-check"})], behind = false } = {}) {
-  const record = taskData(T2, [signedDelivery(339)], observations, "dev-check");
-  const { adapter, log } = world({ checks, behind, tasks: new Map([[T2, record]]) });
+/** A Task that goes by itself, tried in every condition by the one named for it. */
+const byItself = data => {
+  Object.assign(data.task, { state: "in_progress", currentRevisionId: "rev" });
+  Object.assign(data.proposal, { completionBoundary: "used", parts: [{ kind: "pull_request", name: "PR", fromMethod: true }], acceptanceItems: [{ how: "点导出", expect: "有日期" }] });
+  for (const delivery of data.deliveries) delivery.taskRevisionId = "rev";
+  for (const item of data.observations) if (item.result === "used") item.conditionReview = { taskRevisionId: "rev", format: "perCondition", results: [{ number: 1, condition: "点导出", result: "passed", seen: "有日期" }] };
+  return data;
+};
+const bothLines = "碰钱：没有\n退得回去：能";
+const trialBy = (over = {}) => obs({ observer: "dev-check", actorId: "dev-check", ...over });
+
+function timerFixture({ checks = allGreen, observations = [trialBy()], behind = false, press = true } = {}) {
+  const record = byItself(taskData(T2, [signedDelivery(339)], observations, "dev-check"));
+  const second = byItself(taskData(T1, [signedDelivery(340, {id: "d2"})], [trialBy({ deliveryId: "d2" })], "dev-check"));
+  const { adapter, log } = world({ checks, behind, tasks: new Map([[T2, record], [T1, second]]) });
+  adapter.repository = () => "cyl19970726/evoLoop"; adapter.ownerAnswer = () => ({ state: "none" });
   const view = adapter.prView;
   const closed = new Map();
-  adapter.prView = n => ({ ...view(), number: n, url: prUrl(n), ...closed.get(n) });
+  adapter.prView = n => ({ ...view(), number: n, url: prUrl(n), body: `Task ${(n === 340 ? T1 : T2).slice(0, 8)}\n${bothLines}`, ...closed.get(n) });
   adapter.openNumbers = () => [339, 340].filter(n => !closed.has(n));
 
   adapter.merge = (n, head) => {
     log.push(["merge", n, head]);
     closed.set(n, {state: "MERGED", mergeCommit: {oid: M}, mergedAt: "2026-12-14T12:00:00Z"});
   };
-  record.deliveries.push(signedDelivery(340, {id: "d2"}));
-  record.observations.push(obs({ deliveryId: "d2", observer: "dev-check", actorId: "dev-check" }));
   const reports = [];
   const journal = {
-    repo: "example/project", baseBranch: "main",
+    repo: "cyl19970726/evoloop", baseBranch: "main",
     intent: null,
     remember(intent) { this.intent = intent; },
     publish(...args) { reports.push(args); },
     refresh(number, commit) { log.push(["refresh", number, commit]); },
   };
-  const tick = () => sweep({ adapter, journal, checkPr, baseBranch: "main",
+  const tick = () => sweep({ adapter, journal, checkPr, baseBranch: "main", press, owner: "owner",
     mergePr: args => mergePr({...args, waits: fast, sleep: quick, log: () => {}}) });
   return { adapter, journal, log, reports, tick };
 }
@@ -884,7 +899,7 @@ test("timer updates one accepted branch and rechecks reviews for the new head be
   adapter.reviewFacts = number => {
     const head = adapter.prView(number).headRefOid;
     heads.push(head);
-    return {...emptyFacts(), reviews:[{taskId:T2,head,at:"2026-12-13",passed:true}]};
+    return {...emptyFacts(), reviews:[{taskId:T2,head,at:"2026-12-13",passed:true,relaxed:["没有"]}]};
   };
   assert.equal((await tick()).merged, true);
   assert.deepEqual(log, [["update",339,H], ["merge",339,H2], ["refresh",339,M]]);
@@ -940,7 +955,7 @@ test("a successful update cannot reuse the previous architecture result", async 
   const { tick, adapter, log } = timerFixture({ behind: true });
   adapter.prFiles = () => ["apps/hub/src/migrations.ts"];
   adapter.reviewFacts = n => ({...emptyFacts(), reviews:adapter.prView(n).headRefOid === H
-    ? [{taskId:T2, head:H, passed:true, at:"2026-12-13"}] : []});
+    ? [{taskId:T2, head:H, passed:true, at:"2026-12-13", relaxed:["没有"]}] : []});
   assert.equal((await tick()).merged, false);
   assert.deepEqual(log, [["update",339,H]]);
 });
@@ -961,11 +976,12 @@ test("a mirror outage after merge leaves the exact intent for recovery before an
 
 test("timer checks the fixed delivery and actual independent signature before updating a branch", async () => {
   const cases = [
-    [{artifactRef: "https://github.com/example/other/pull/339"}, {}, /固定交付地址/],
-    [{artifactRef: prUrl(341)}, {}, /固定交付地址/],
+    [{artifactRef: "https://github.com/example/other/pull/339"}, {}, null],
+    [{artifactRef: prUrl(341)}, {}, null],
     [{artifactRevision: H.slice(0, 8)}, {}, /完整提交/],
-    [{artifactRevision: H.slice(0, 8) + "1".repeat(32)}, {}, /完整提交/],
-    [{technicalResult: "failed"}, {}, /技术结果/],
+    [{artifactRevision: H.slice(0, 8) + "1".repeat(32)}, {}, /要重新交付、重新试/],
+    [{technicalResult: "failed"}, {}, /没做成/],
+    [{taskRevisionId: "earlier"}, {}, /不属于当前任务修订/],
     [{submittedByActorId: null}, {}, /提交者/],
     [{submittedByActorId: "dev-check"}, {}, /独立验收/],
     [{}, {actorId: "other"}, /签名/],
@@ -978,7 +994,8 @@ test("timer checks the fixed delivery and actual independent signature before up
     Object.assign(data.deliveries[0], deliveryFields);
     Object.assign(data.observations[0], observationFields);
     assert.equal((await tick()).merged, false);
-    assert.match(reports[0][2], expected);
+    // Handed in for another PR or repository: this one is nobody's to say anything about.
+    if (expected) assert.match(reports[0][2], expected); else assert.deepEqual(reports, []);
     assert.deepEqual(log, []);
   }
 });
@@ -1046,8 +1063,11 @@ test("unreadable candidate details or incomplete candidate files leave a reason 
       if (failure === "details") throw Error("detail unavailable");
       return {...view(number), files: [], changedFiles: 2};
     };
-    assert.equal((await tick()).merged, true);
-    assert.match(reports[0][2], /PR #339.*(detail unavailable|文件清单不完整)/);
+    const outcome = await tick();
+    assert.equal(outcome.merged, true);
+    // Whose it is cannot be told, so it is said to whoever runs the tick and written on nothing.
+    assert.match(outcome.unread.map(row => row.why).join(), /PR #339.*(detail unavailable|文件清单不完整)/);
+    assert.ok(reports.every(row => row[0] === 340));
     assert.deepEqual(log, [["merge", 340, H], ["refresh", 340, M]]);
   }
 });
@@ -1062,8 +1082,8 @@ function cliFixture(t) {
   save("package.json", {type:"commonjs"});
   save("pr.json", candidate);
   save("task.json", adapter.task(T2));
-  save("config", {repo: "example/project", apiUrl: "http://fixture.test", project: T2, cli: [join(dir, "cli")],
-    automation: {stateDir: join(dir, "state"), mirror: dir, progressCli: [join(dir, "cli")]}});
+  save("config", {repo: "cyl19970726/evoloop", apiUrl: "http://fixture.test", project: T2, cli: [join(dir, "cli")],
+    acceptors: ["dev-check"], automation: {stateDir: join(dir, "state"), mirror: dir, progressCli: [join(dir, "cli")], press: true}});
   stub("gh", `#!/bin/sh
 case "$1 $2" in
 'pr view') cat pr.json ;;
@@ -1075,7 +1095,7 @@ esac
   stub("cli", `#!/usr/bin/env node
 const fs = require('node:fs');
 switch(process.argv[2]) {
-case 'get': console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:'example/project',pr:Number(new URL('http://fixture'+process.argv[3]).searchParams.get('pr')),roleId:'b14ec6d9-348a-4737-96c1-42047d023bd8',reviews:[],nominatedTasks:[]})); break;
+case 'get': console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:'cyl19970726/evoloop',pr:Number(new URL('http://fixture'+process.argv[3]).searchParams.get('pr')),roleId:'b14ec6d9-348a-4737-96c1-42047d023bd8',reviews:[],nominatedTasks:[]})); break;
 case 'list': console.log(JSON.stringify({items:[{id:${JSON.stringify(T2)}}, ...(fs.existsSync('additional-task.json') ? [{id:${JSON.stringify(T1)}}] : [])]})); break;
 case 'task': console.log(fs.readFileSync(process.argv[3] === ${JSON.stringify(T1)} ? 'additional-task.json' : 'task.json','utf8')); break;
 case 'command': {
@@ -1105,6 +1125,16 @@ esac
   });
   return {dir, adapter, candidate, save, stub, invoke};
 }
+
+test("the installed timer presses only where the deployment wrote so, and prints what it would do", t => {
+  const {dir, invoke} = cliFixture(t), config = JSON.parse(readFileSync(join(dir, "config"), "utf8"));
+  for (const press of [undefined, false]) {
+    writeFileSync(join(dir, "config"), JSON.stringify({...config, automation:{...config.automation, press}}));
+    const said = invoke("timer"); assert.equal(said.status, 0, said.stderr); assert.match(said.stdout, /#339 会合 · /);
+    assert.equal(existsSync(join(dir, "requests")), false); assert.match(readFileSync(join(dir, "reports"), "utf8"), /现在只说，不按/);
+  }
+  writeFileSync(join(dir, "config"), JSON.stringify(config)); invoke("timer"); assert.match(readFileSync(join(dir, "requests"), "utf8"), /pr merge 339/);
+});
 
 test("two normal merge commands queue, show the active and waiting PRs, and merge in order", async t => {
   const {dir, stub, save, candidate} = cliFixture(t);
@@ -1359,7 +1389,7 @@ for (const first of ["manual", "timer"]) {
       assert.equal(done.status, 0, done.stderr);
     }
     const lines = file => readFileSync(join(dir, file), "utf8").trim().split("\n");
-    assert.deepEqual(lines("requests"), [`pr merge 339 --repo example/project --merge --match-head-commit ${H}`]);
+    assert.deepEqual(lines("requests"), [`pr merge 339 --repo cyl19970726/evoloop --merge --match-head-commit ${H}`]);
     const reports = lines("reports").map(line => JSON.parse(line));
     const terminal = reports.filter(command => command.body.includes("已合并"));
     assert.equal(terminal.length, 1);
@@ -1418,7 +1448,7 @@ esac
       const unproven = run(side);
       assert.match(unproven.stdout + unproven.stderr, /waiting|等待 GitHub/);
     }
-    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H} --include`]);
+    assert.deepEqual(lines("updates"), [`api -X PUT repos/cyl19970726/evoloop/pulls/339/update-branch -f expected_head_sha=${H} --include`]);
     const pending = auditRows(dir);
     assert.ok(pending.some(row => row.action === "receipt" && row.originalAction === "update" && row.result === "unknown" && row.head === H));
     assert.ok(pending.some(row => row.action === "reconcile" && row.result === "waiting" && row.currentHead === H));
@@ -1446,7 +1476,7 @@ esac
     save("closed", true);
     for (let i = 0; i < 2; i++) assert.equal(run("timer").status, 0);
     assert.equal(lines("updates").length, 1);
-    assert.deepEqual(lines("merges"), [`pr merge 339 --repo example/project --merge --match-head-commit ${H2}`]);
+    assert.deepEqual(lines("merges"), [`pr merge 339 --repo cyl19970726/evoloop --merge --match-head-commit ${H2}`]);
     assert.equal(lines("reports").map(JSON.parse).filter(report => report.body.includes("已合并")).length, 1);
     assert.equal(lines("mirror-log").filter(line => line.includes("fetch --atomic")).length, 1);
   });
@@ -1629,12 +1659,12 @@ test("actual merge and sweep re-read the signed review before sending a write", 
     ["manual",2,"要改"], ["manual",2,"要使用者定"], ["manual",2,"unavailable"], ["manual",2,"通过"],
     ["timer",1,"unavailable"], ["timer",2,"unavailable"], ["timer",3,"unavailable"],
   ]) await t.test(`${side} read ${read}: ${verdict}`, sub => {
-    const {dir, candidate, save, stub, invoke} = cliFixture(sub);
+    const {dir, adapter, candidate, save, stub, invoke} = cliFixture(sub);
     const config = JSON.parse(readFileSync(join(dir, "config")));
     save("config", {...config, reviewNoticeCli:[join(dir, "notice")]});
     stub("git", readFileSync(join(dir, "git"), "utf8").replace("printf README.md", "printf apps/hub/src/migrations.ts"));
     save("339.json", candidate);
-    save("340.json", {...candidate, number:340, url:prUrl(340)});
+    save("340.json", adapter.prView(340)); save("additional-task.json", adapter.task(T1));
     stub("base-cli", readFileSync(join(dir, "cli"), "utf8"));
     stub("cli", `#!/usr/bin/env node
 const fs = require("node:fs"), cp = require("node:child_process");
@@ -1646,9 +1676,9 @@ if (process.argv[2] !== "get") {
   if (pr === 339) fs.writeFileSync("reads", String(reads));
   const verdict = reads === ${read} ? ${JSON.stringify(verdict)} : "通过";
   if (verdict === "unavailable") { console.error("review temporarily unavailable"); process.exit(1); }
-  const approved = {taskId:${JSON.stringify(T2)},head:${JSON.stringify(H)},at:"2026-12-13",passed:true,verdict:"通过"};
+  const approved = {taskId:pr === 340 ? ${JSON.stringify(T1)} : ${JSON.stringify(T2)},head:${JSON.stringify(H)},at:"2026-12-13",passed:true,verdict:"通过",relaxed:["没有"]};
   const reviews = verdict === "通过" ? [approved] : [{...approved, at:"2026-12-14", passed:false, verdict},approved];
-  console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:"example/project",pr,roleId:"b14ec6d9-348a-4737-96c1-42047d023bd8",leaderActorId:"leader",reviews,nominatedTasks:[]}));
+  console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:"cyl19970726/evoloop",pr,roleId:"b14ec6d9-348a-4737-96c1-42047d023bd8",leaderActorId:"leader",reviews,nominatedTasks:[]}));
 }
 `);
     stub("notice", `#!/usr/bin/env node
@@ -1725,9 +1755,9 @@ test("ready and final read failures revise the discovered Task progress and merg
   const task = adapter.task(T2);
   task.deliveries.find(d => d.artifactRef === prUrl(339)).artifactRevision = accepted;
   save("task.json", task);
-  save("additional-task.json", taskData(T1, [], []));
-  save("first.json", {...candidate, headRefOid:head, body:`Tasks ${T1} and ${T2}`});
-  save("second.json", {...candidate, number:340, url:prUrl(340)});
+  save("additional-task.json", adapter.task(T1));
+  save("first.json", {...candidate, headRefOid:head, body:`Tasks ${T1} and ${T2}\n${bothLines}`});
+  save("second.json", adapter.prView(340));
   // Git objects come from the isolated checkout. The merge request receiver is a local log.
   stub("git", `#!/bin/sh
 case "$3" in
@@ -1815,7 +1845,7 @@ test("a nominated PR without a pass reaches the same named reviewer request from
     const command = JSON.parse(readFileSync(file, "utf8"));
     notices.push(command);
     return {status:"applied", operationId:command.operationId, entityId:command.requestId};
-  }, T1, "example/project", leader, pr, task);
+  }, T1, "cyl19970726/evoloop", leader, pr, task);
   assert.equal((await tick()).merged, false);
   assert.equal(notices.length, 1, "timer notified the named recipient");
   assert.equal((await mergePr({adapter,number:339,execute:true,log:()=>{}})).merged, false);
@@ -1834,9 +1864,9 @@ test("sweep forwards the fixed review request for a blocked candidate and report
     throw Error("notice receipt unavailable");
   };
   const checked = async () => ({pr:adapter.prView(339),result:{
-    verdict:"refuse",linkedTaskId:T2,reasons:["缺架构审核通过"],awaitingReview:{tasks:[T2],leader:"leader"},
+    verdict:"refuse",goesByItself:T2,reasons:["缺架构审核通过"],awaitingReview:{tasks:[T2],leader:"leader"},
   }});
-  const result = await sweep({adapter,journal,baseBranch:"main",checkPr:checked,
+  const result = await sweep({adapter,journal,baseBranch:"main",press:true,checkPr:checked,
     mergePr:() => assert.fail("awaiting review")});
   assert.equal(result.merged,false);
   assert.deepEqual(requests,[[339,H,T2,"leader"]]);
