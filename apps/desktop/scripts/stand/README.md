@@ -33,7 +33,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gateway http://127.0.0.1:<端口>/v1 --codex <codex 0.170.0 的路径>
 ```
 
-网关地址和程序路径也可以放在 `EVOLOOP_STAND_GATEWAY`、`EVOLOOP_STAND_CODEX`。`--model` 换模型，默认 `kimi-code-cn/k3.2-flash`。仓库和席位同 `--own`；场面里的那些话和 `push=lie` 只对假引擎有用，直接对开发席位说要做什么。
+网关地址和程序路径也可以放在 `EVOLOOP_STAND_GATEWAY`、`EVOLOOP_STAND_CODEX`。`--model` 换模型，默认 `kimi-code-cn/kimi-for-coding`。仓库和席位同 `--own`；场面里的那些话和 `push=lie` 只对假引擎有用，直接对开发席位说要做什么。
 
 引擎的 `CODEX_HOME` 在试场里，不读也不复制 `~/.codex`。它跑命令用的是完全权限，所以放在 `sandbox-exec` 里：读写不了主目录下的 `.codex`、`.claude`、`.ssh`、`.config`、`.local/share`、`.aws`、`.netrc`。**别的地方它都能动**，对它说的话要当真。
 

@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const engineVersion = "0.170.0";
-export const defaultModel = "kimi-code-cn/k3.2-flash";
+export const defaultModel = "kimi-code-cn/kimi-for-coding";
 interface Listed { id: string; context_window?: number; reasoning_levels?: string[]; modalities?: { input?: string[] } }
 export interface Real { codex: string; gateway: string; model: string; listed: Listed }
 
