@@ -293,6 +293,19 @@ export class PgSeats implements SeatTransaction {
   }
 }
 
+/**
+ * The team seat whose current main Session this is, with the Session's runtime state and working directory; null when none is (never an own
+ * seat's). For the preview tunnel: asked when a connection is opened and again every 30 seconds.
+ */
+export async function seatMainSession(pool: { query(sql: string, values: unknown[]): Promise<{ rows: QueryResultRow[] }> }, projectId: string, sessionId: string):
+  Promise<{ seatId: string; state: string; cwd: string } | null> {
+  const r = await pool.query(`SELECT a.seat_id,s.state,s.cwd FROM agent_seat a
+      JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id=a.current_session_id
+    WHERE a.project_id=$1 AND a.current_session_id=$2 AND a.kind='team'`, [projectId, sessionId]);
+  const row = r.rows[0];
+  return row ? { seatId: row.seat_id as string, state: row.state as string, cwd: row.cwd as string } : null;
+}
+
 /** Projects with words still waiting for a seat: what the delivery pump looks at. */
 export async function heldSeatProjects(pool: { query(sql: string): Promise<{ rows: QueryResultRow[] }> }): Promise<string[]> {
   // Held words, and interjections that were refused before the seat could write that down.

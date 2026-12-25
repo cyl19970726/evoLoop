@@ -1153,7 +1153,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
   }
 }
 
-export { heldSeatProjects } from "./seats.js";
+export { heldSeatProjects, seatMainSession } from "./seats.js";
 export function createPool(connectionString: string): pg.Pool { return new Pool({ connectionString }); }
 export async function migrate(connectionString: string, schema = "public"): Promise<void> {
   await runner({
