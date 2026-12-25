@@ -1479,6 +1479,7 @@ test("a Task that changes what users see takes the drawing with its page's piece
   assert.match(once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }] }))), /画稿拿不掉，加上 \{"kind":"prototype"\}/);
   once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype", without: "小毛病" }] })));
   once(t.refused("TASK_METHOD_PARTS_UNKNOWN", await t.create({ ...page, method: "method-misspelt" })));
+  for (const more of [{}, { parts: [{ kind: "pull_request" }] }]) once(t.refused("TASK_METHOD_UNKNOWN", await t.create({ ...page, ...more, method: "method-change-softwre" })));
   t.ok(await t.create({ ...page, method: "method-change-software" }));
   assert.deepEqual(await t.parts(), [prOfPage, drawingOfPage]);
   assert.equal((await t.detail()).revision!.visualEvidence?.affectsInterface, true);
@@ -1503,6 +1504,16 @@ test("a Task that changes what users see takes the drawing with its page's piece
   // Written while the Task stops changing what users see: the page did not ask for that one.
   const asked = await pieces(); asked.ok(await asked.create({ ...page, method: "method-change-software" }));
   asked.ok(await asked.update({ affectsInterface: false, parts: [{ kind: "pull_request" }, { kind: "prototype" }] })); assert.deepEqual(await asked.parts(), [prOfPage, { kind: "prototype", name: "画稿" }]);
+  // What somebody wrote before a page asked for its kind is still there when the page goes, whatever happened in between.
+  const kept = async (first: Record<string, unknown>, steps: Record<string, unknown>[], name: string) => {
+    const task = await pieces(); task.ok(await task.create(first)); for (const step of steps) task.ok(await task.update(step));
+    assert.deepEqual((await task.parts())?.filter(part => part.name === name).map(part => part.fromMethod), [undefined], JSON.stringify(steps)); return (await task.parts())!.map(part => part.name); };
+  const software = { ...page, method: "method-change-software" }, off = { affectsInterface: false }, both = names(["首页", "设置页"]);
+  assert.deepEqual(await kept({ parts: [{ kind: "pull_request" }] }, [{ method: "method-change-software" }, { method: null }], "PR"), ["PR"]);
+  assert.deepEqual(await kept({ method: "method-change-software", ...names(["流程图"]) }, [page, off], "流程图"), ["PR", "流程图"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [off, page, off], "设置页"), ["PR", "设置页"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [names(["设置页", "主页"]), off], "设置页"), ["PR", "设置页"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [names(["设置页"]), off], "设置页"), ["PR", "设置页"]);
   // An interface Task from before the rule: a title goes through and adds nothing.
   const old = await pieces({ requireInterfaceMethod: false });
   old.ok(await old.create(page));
@@ -1519,6 +1530,10 @@ test("a Task a Flow takes over brings no drawing by itself, and is told so", asy
   assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await t.create({ ...page, method: "method-change-software" })), /由流转 code-change 接走，带不了几样东西，所以画稿不会自动带上/);
   assert.match(t.refused("TASK_PARTS_UNSUPPORTED", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype" }] })), /由流转 code-change 接走/);
   t.ok(await t.create({ ...page, method: "method-prototype-ui" }));
+  // Turned into one that changes a page afterwards: the same words.
+  const run = (data: Record<string, unknown>) => t.run({ taskId: taskB, title: "搜索搜不到", content: "让人搜得到", acceptance: "搜得到", owner: ownerRoleId, ...data });
+  t.ok(await run({ type: "task.create", method: "method-change-software", kind: "defect", affectsInterface: false }));
+  assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await run({ type: "task.update", expectedVersion: 1, reason: "改页面", ...page })), /由流转 code-change 接走/);
 });
 
 test("a page whose `parts` names no kind of piece registers nothing, and does not stop a Task already registered with it", async () => {

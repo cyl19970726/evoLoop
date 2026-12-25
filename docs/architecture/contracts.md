@@ -339,7 +339,7 @@
 **命令与查询。**
 
 - `task.create` 接收 title、content、acceptance（或 `acceptanceItems`）、owner 和按需元数据，一次创建 Task 与主 DocumentRevision。验收相关字段（`acceptanceTarget`、`acceptancePurpose`、`acceptancePrecondition`、`completionBoundary`）和界面申报见[验收](#验收声明接力与关闭条件)。
-- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。
+- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`；没写方法、有画稿的界面任务，这里的 `method` 是 `method-prototype-ui`。
 - 申报改变界面（`affectsInterface: true`）的任务，要么方法是 `method-prototype-ui`（照原型改界面），要么[要交的几样](#一件任务交几样)里有画稿。改前截图和目标图两种都要。创建、把任务改成界面任务、改方法、改 `parts` 这四种时候检查，两样都没有就拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
@@ -478,7 +478,7 @@
 
 - 登记时没写 `parts`，照这一行带上；改界面的任务再带上画稿。流转接走的和只做决定的不带。
 - 自己写了 `parts`，写的就是全部。默认的哪一样不要，也要写上并带 `without`，不然拒（`TASK_PARTS_INVALID`），提示里有能照抄的写法。
-- 从方法页来的那一样，服务记 `fromMethod: true`，每一种最多记一样：原来记着的那一样还在就还是它，不然是这一种的第一样。命令里不收这个字段；自己写的、方法页没要的，没有这个记号。不改界面的任务，画稿不记。
+- 从方法页来的那一样，服务记 `fromMethod: true`，每一种最多记一样：原来记着的那一样还在就还是它，不然是这一种里头一个不是以前自己写的。方法页还没要的时候就自己写好的那一样，一直算自己写的，换掉方法也留着；换方法时连着重写 `parts` 的，照新登记算。命令里不收这个字段；自己写的、方法页没要的，没有这个记号。不改界面的任务，画稿不记。
 - **只有换方法、改 `parts`、“是不是改界面”变了，才重算。** 别的改动原样照抄，老任务改个标题不会多出一样；改了方法页，已经登记的任务也不跟着变。换方法时，旧方法带来的去掉，自己写的留着。从改界面改成不改，自动带的画稿去掉。
 - 写了不认得的名字，用这一页登记就拒（`TASK_METHOD_PARTS_UNKNOWN`），说明是哪个词。仓库里有一条测试核每一页都认得。
 

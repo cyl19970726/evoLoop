@@ -769,7 +769,8 @@ export class WorkflowService {
           if (problem) throw problem;
         });
         // With the pieces refused there is no telling whether a drawing is among them, and "take another method" would contradict what was just said of them.
-        if (this.deps.requireInterfaceMethod && problems.length === before) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true, parts, flowName); if (problem) problems.push(problem); }
+        // A method that is not known (undefined) is put right first, for the same reason.
+        if (this.deps.requireInterfaceMethod && method !== undefined && problems.length === before) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true, parts, flowName); if (problem) problems.push(problem); }
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used), \"merged\" (also needs its PR merged into the main line, as the repository shows) or \"used\" (also needs a good record of real use)"));
@@ -998,7 +999,7 @@ export class WorkflowService {
         // Checked when a revision makes the Task an interface Task or changes its method or its pieces: an interface Task made before the rule keeps
         // working (titles, acceptance, owner handoffs, the workbench forms that never send a method) until someone sets either.
         if (this.deps.requireInterfaceMethod && (methodChanged || partsChanged || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
-          const problem = interfaceMethodProblem(affectsInterface, method, false, parts); if (problem) throw problem;
+          const problem = interfaceMethodProblem(affectsInterface, method, false, parts, keepsPin ? priorProposal!.flowName : null); if (problem) throw problem;
         }
         // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
         // already made under the old input could no longer be delivered.
