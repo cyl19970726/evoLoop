@@ -160,8 +160,8 @@ const TURN_LIST_ATTACH_DELAY_MS = 100;
 
 /**
  * `line_limit`: one stdout line passed `maxLineBytes`, so this side cut the connection (and so the child) itself. That is our own memory bound, not something the
- * child got wrong: JSON-RPC over stdio sets no line size. It was reported as `protocol_error` before; a `plugin/list` answer over 64 MiB ended the owner child that
- * way three times on one host (Task: child exit recovery). `protocol_error` is kept for what the child really got wrong (malformed JSON, a non-object message, an
+ * child got wrong: JSON-RPC over stdio sets no line size. It was reported as `protocol_error` before; a `plugin/list` answer over 64 MiB could end the owner child that
+ * way (Task: child exit recovery). `protocol_error` is kept for what the child really got wrong (malformed JSON, a non-object message, an
  * invalid method or response id) and for refusals of our own observers.
  */
 export type NativeChildStopReason = 'adapter_closed' | 'stdout_closed' | 'stdin_error' | 'process_exited' | 'spawn_error' | 'line_limit' | 'protocol_error';

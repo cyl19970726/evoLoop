@@ -19,7 +19,7 @@ import { OpsAlertPump } from "../../../apps/coordinator/src/ops-alerts/pump.ts";
 import type { AlertMessage } from "../../../apps/coordinator/src/ops-alerts/outlet.ts";
 
 /**
- * The Codex child is lost while Turns run (on one host a `plugin/list` answer over the 64 MiB line bound ended it, and four Sessions
+ * The Codex child is lost while Turns run (an answer over the line bound can end it, and the Sessions it cut off
  * stayed blocked until a person resumed them). Once the child is back, a gate that the cut-off Turn closed opens by itself; the
  * interrupted message is not sent again (only a model service without room is a case for that) and the reason is on the record.
  * A real protocol violation, or a recovery that does not happen in time, is told to the on-call recipient once.
