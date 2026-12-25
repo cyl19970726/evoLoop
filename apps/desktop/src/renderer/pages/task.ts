@@ -36,11 +36,15 @@ export function taskFacts(detail: Pick<TaskDetail, "task" | "proposal" | "delive
     add("开工", task.state !== "todo" || !!delivery);
     add("交付", !!delivery, delivery?.createdAt ?? null);
     add("检查", delivery?.technicalResult === "passed", null, checkFailed);
-    if (detail.proposal?.useRequired || detail.completion?.boundary === "used" || used)
-      steps.push({ name: "真用过", state: used ? "done" : tried?.result === "bad" ? "bad" : "ahead", at: tried?.usedAt ?? null });
+    // The acceptance and real use are two things: a Task may wait for the one with the other still far off.
+    const wanted = (detail.completion?.boundary ?? detail.proposal?.completionBoundary) === "used" || used, unserved = tried?.result === "bad";
+    const accepted = standing?.place === "handed_over" || used;
+    if (detail.proposal?.useRequired || wanted) add("验收", accepted, null, standing?.place === "rework" && !unserved);
+    if (wanted) steps.push({ name: "真用过", state: used ? "done" : unserved ? "bad" : "ahead", at: tried?.usedAt ?? null });
     add("完成", done, closure?.createdAt ?? null);
     const next = steps.find(step => step.state !== "done");
-    if (next?.state === "ahead" && task.state === "in_progress") next.state = "now";
+    // Whose turn the acceptance is cannot be told while the map has not said where the Task stands.
+    if (next?.state === "ahead" && task.state === "in_progress" && (standing || next.name !== "验收")) next.state = "now";
   }
   return { status, check: delivery ? checkFailed ? "没通过" : "通过" : null, used, steps };
 }

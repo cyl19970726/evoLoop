@@ -47,6 +47,23 @@ test("a passed acceptance is not real use", () => {
   assert.equal(facts("done", passed, "used", true).used, true);
 });
 
+test("waiting for the acceptance is not yet real use, and only a Task that asks for real use has that step", () => {
+  const shown = (boundary: string, place: string | null, more: object = {}, task = "in_progress") =>
+    facts(task, { ...handedIn, proposal: { useRequired: true }, completion: { boundary }, ...more }, place as never).steps.map(step => `${step.name}:${step.state}`).slice(3);
+  assert.deepEqual(shown("used", "waiting_you"), ["验收:now", "真用过:ahead", "完成:ahead"]);
+  assert.deepEqual(shown("delivered", "waiting_you"), ["验收:now", "完成:ahead"]);
+  assert.deepEqual(shown("used", "handed_over"), ["验收:done", "真用过:now", "完成:ahead"]);
+  assert.deepEqual(shown("delivered", "handed_over", {}, "done"), ["验收:done", "完成:done"]);
+  // Used for real though nobody asked for it: then there is such a step to show.
+  assert.deepEqual(shown("delivered", "used", {}, "done"), ["验收:done", "真用过:done", "完成:done"]);
+  // Sent back by the acceptance it is the acceptance that did not pass; sent back by a real use, it is the use.
+  assert.deepEqual(shown("used", "rework"), ["验收:bad", "真用过:ahead", "完成:ahead"]);
+  const unserved = { completion: { boundary: "used", liveUse: { records: [{ deliveryId: "d1", result: "bad", createdAt: at(3), usedAt: at(3) }] } } };
+  assert.deepEqual(shown("used", "rework", unserved), ["验收:now", "真用过:bad", "完成:ahead"]);
+  // The goal map not read: neither is lit.
+  assert.deepEqual(shown("used", null), ["验收:ahead", "真用过:ahead", "完成:ahead"]);
+});
+
 test("a task says only what is stored about it", () => {
   assert.deepEqual(facts("todo").steps.map(step => step.state), ["ahead", "ahead", "ahead", "ahead"]);
   assert.equal(facts("todo").check, null);
@@ -54,12 +71,12 @@ test("a task says only what is stored about it", () => {
   assert.deepEqual([delivered.check, delivered.steps.map(step => step.state)], ["通过", ["done", "done", "done", "now"]]);
   // Somebody is to use it: a step of its own, done only once it really was.
   const again = { proposal: { useRequired: true }, deliveries: [{ id: "d1", createdAt: at(1), technicalResult: "passed" }, { id: "d2", createdAt: at(2), technicalResult: "failed" }] };
-  assert.deepEqual(facts("in_progress", again, "doing").steps.map(step => `${step.name}:${step.state}`), ["开工:done", "交付:done", "检查:bad", "真用过:ahead", "完成:ahead"]);
-  assert.equal(facts("in_progress", again, "used").steps[3]!.state, "done");
+  assert.deepEqual(facts("in_progress", again, "doing").steps.map(step => `${step.name}:${step.state}`), ["开工:done", "交付:done", "检查:bad", "验收:ahead", "完成:ahead"]);
+  assert.equal(facts("in_progress", again, "used").steps[4]!.state, "done");
   // Sent back by the acceptance is not a real use that went wrong; a record that it did not serve is.
-  assert.equal(facts("in_progress", again, "rework").steps[3]!.state, "ahead");
+  assert.deepEqual(facts("in_progress", again, "rework").steps.map(step => step.name), ["开工", "交付", "检查", "验收", "完成"]);
   const bad = { ...again, completion: { boundary: "used", liveUse: { records: [{ deliveryId: "d2", result: "bad", createdAt: at(3), usedAt: at(3) }] } } };
-  assert.deepEqual([facts("in_progress", bad, "rework").steps[3]!.state, facts("in_progress", bad, "rework").steps[3]!.at], ["bad", at(3)]);
+  assert.deepEqual([facts("in_progress", bad, "rework").steps[4]!.state, facts("in_progress", bad, "rework").steps[4]!.at], ["bad", at(3)]);
   assert.deepEqual(facts("cancelled", {}, "cancelled").steps, []);
 });
 

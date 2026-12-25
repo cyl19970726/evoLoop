@@ -29,9 +29,7 @@ export function tasksUnread(read: { data: GoalMap | null; freshness: string; err
   return read.freshness === "saved" ? "离线，任务里等你的还没读过" : read.freshness === "failed" ? "没读到任务里等你的" : null;
 }
 
-export type Asked = "验收" | "关闭" | "接手" | "核对" | `到${string}用一次`;
-/** A place as a small row has room for it: its Task's page says it whole. */
-const short = (where: string): string => { const all = [...where]; return all.length > 8 ? `${all.slice(0, 8).join("")}…` : where; };
+export type Asked = "验收" | "关闭" | "接手" | "核对" | "去用一次";
 
 /**
  * What a Task that waits for the person waits for them to do, from its own record. The goal map says that it waits, not what for; of one
@@ -40,7 +38,8 @@ const short = (where: string): string => { const all = [...where]; return all.le
 export function askedOf(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "personalHandoff" | "completion">, me: string,
   standing: Pick<GoalMapTask, "place" | "forYou"> | null = null): Asked | null {
   const plan = detail.completion?.liveUse?.plan;
-  if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? `到${short(plan.where)}用一次` : null;
+  // Where to use it is not said here: a small row has no room, and the place would push the Task's name out of it. Its page says it.
+  if (standing?.place === "handed_over" && standing.forYou) return plan?.where ? "去用一次" : null;
   const delivery = detail.deliveries?.at(-1);
   if (delivery && delivery.taskRevisionId === detail.revision.id) {
     const seen = (detail.observations ?? []).filter(item => item.deliveryId === delivery.id && item.observer === detail.proposal?.consumer)
