@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "怎么拼：能力拼成智能体，智能体拼成班子，班子放上底座就是公司",
+    "locale": "zh-CN",
+    "output": "docs/assets/core-model-build.html",
+    "quality_profile": "standard",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "智能体"
+        },
+        "cloud": {
+          "label": "系统"
+        },
+        "database": {
+          "label": "记录"
+        },
+        "security": {
+          "label": "检查"
+        },
+        "external": {
+          "label": "人和外面"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "ability",
+      "type": "database",
+      "label": "能力 · 还没有文件",
+      "pos": [
+        40,
+        100
+      ],
+      "size": [
+        150,
+        96
+      ],
+      "sublabel": "做法·工具·准许·试过"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "智能体 · 有了",
+      "pos": [
+        290,
+        100
+      ],
+      "size": [
+        150,
+        96
+      ],
+      "sublabel": "职责＋模型＋会哪几项"
+    },
+    {
+      "id": "work",
+      "type": "database",
+      "label": "一类活 · 还没有文件",
+      "pos": [
+        520,
+        100
+      ],
+      "size": [
+        150,
+        96
+      ],
+      "sublabel": "每步要会什么、谁做谁验"
+    },
+    {
+      "id": "team",
+      "type": "backend",
+      "label": "班子 · 有了",
+      "pos": [
+        770,
+        100
+      ],
+      "size": [
+        150,
+        96
+      ],
+      "sublabel": "几个智能体＋常做的活"
+    },
+    {
+      "id": "company",
+      "type": "cloud",
+      "label": "公司 · 有示例",
+      "pos": [
+        1000,
+        100
+      ],
+      "size": [
+        150,
+        96
+      ],
+      "sublabel": "几支班子＋你"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "活要的和人会的，名字对得上才派得出去",
+      "wraps": [
+        "agent",
+        "work"
+      ],
+      "pad": 32
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "ability",
+      "to": "agent",
+      "label": "配给"
+    },
+    {
+      "id": "c2",
+      "from": "work",
+      "to": "agent",
+      "label": "对名字",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c3",
+      "from": "work",
+      "to": "team",
+      "label": "编进"
+    },
+    {
+      "id": "c4",
+      "from": "team",
+      "to": "company",
+      "label": "上底座"
+    }
+  ]
+}
