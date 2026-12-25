@@ -446,7 +446,7 @@ export async function conformance({ bin = bundledBinary(), keep = false } = {}) 
   return { ok: checks.every(entry => entry.ok || !entry.required), checks, facts };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const { values } = parseArgs({ options: { bin: { type: "string" }, json: { type: "boolean" }, keep: { type: "boolean" } } });
   try {
     const report = await conformance({ ...(values.bin ? { bin: values.bin } : {}), keep: !!values.keep });
