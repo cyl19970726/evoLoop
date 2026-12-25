@@ -16,6 +16,8 @@ import { PgLeaderWorkWriter, readLeaderWorkTask, readLeaderWorkTasks, readTaskSt
 import { PgResidentQueue } from "../src/queues.ts";
 import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
+import { PgTaskOrigins } from "../src/task-origin.ts";
+import { sendsBack } from "../../core/src/live-use.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
 import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
@@ -1172,4 +1174,41 @@ test("handed over, the agreed use and each record of use reach the project event
   assert.ok((await tasksHeard(() => workflow.recordHandovers(projectId))).includes(taskId), "handed over");
   assert.ok((await tasksHeard(() => apply({ type: "task.liveUse.plan", taskId, ...plan(), reason: "Agreed again" }))).includes(taskId), "agreed use");
   assert.ok((await tasksHeard(() => apply(use(taskId, deliveryId, "good", "能用。"), user))).includes(taskId), "record of use");
+});
+
+test("what was agreed before the start still counts after it: the group a Task came from hears once that it is made and not used yet, the Sessions page counts what waits for acceptance", async () => {
+  const groupId = randomUUID(), now = () => new Date().toISOString(), acting = now(), origins = new PgTaskOrigins(pool, projectId);
+  await apply({ type: "message.group.register", groupId, provider: "wechat", connectionId: "wx", conversationId: "group-1@chatroom", label: "群 1", audience: "agency", ownerActorId: lead.actorId, sessionId, wake: "doorbell" });
+  const collect = async (from = origins) => (await from.collect(acting, change => change.kind, now(), sendsBack as never)).map(notice => [notice.taskId, notice.kind]);
+  const waiting = () => uow.read(projectId, async reader => (await reader.sessionObservation!("").directory({ limit: 1, membership: "all" })).attention.pendingAcceptance!);
+  /** Made, put right, started, delivered and accepted as people do it: the second revision has what counts, the later ones say nothing of it. */
+  const made = async (name: string) => {
+    const taskId = randomUUID(), before = await waiting(), agreed = { ...base(taskId), acceptance: "1. 结论能读" }; await apply({ ...agreed, consumer: "earlier-checker", completionBoundary: "delivered" });
+    await origins.recordOrigin({ taskId, sessionId, groupId, source: "caller", actorId: lead.actorId, at: now() });
+    await apply({ ...agreed, type: "task.update", expectedVersion: 1, reason: "Agreed" }); await apply({ type: "task.start", taskId, expectedVersion: 2, reason: "Start" });
+    const delivery = await deliver(taskId, { artifactRef: `doc://${name}`, artifactRevision: "r1", contentHash: "d".repeat(64) });
+    assert.equal(await waiting(), before + 1, "delivered: its acceptance waits"); await apply(accept(taskId, delivery, [{ number: 1, result: "passed" }]), checker); assert.equal(await waiting(), before);
+    assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]); return taskId;
+  };
+  const told = await made("told"); assert.deepEqual(await collect(), [[told, "awaiting_use"]]); assert.deepEqual(await collect(), [], "once");
+
+  // Not checked is not answered yet. Sent back, it waits for its author; delivered again, for its acceptance; opened again, what was delivered before does not count.
+  const back = randomUUID(), quiet = await waiting(), start = async () => apply({ type: "task.start", taskId: back, expectedVersion: await version(back), reason: "Start" });
+  const handIn = (ref: string) => deliver(back, { artifactRef: `doc://${ref}`, artifactRevision: "r1", contentHash: hash(ref) }), answer = (delivery: string, result: string) =>
+    apply({ ...accept(back, delivery, [{ number: 1, result, ...(result === "failed" && { reason: "打不开" }) }]), result: "notUsed" }, checker);
+  await apply({ ...base(back), acceptance: "1. 结论能读" }); await start(); const first = await handIn("back-1"); assert.equal(await waiting(), quiet + 1);
+  await answer(first, "notChecked"); assert.equal(await waiting(), quiet + 1, "only not checked"); await answer(first, "failed"); assert.equal(await waiting(), quiet, "sent back");
+  const again = async () => {
+    const queued = await uow.read(projectId, reader => reader.sessionLines!.getLiveSessionLineEntryForTask(back));
+    if (queued) await apply({ type: "line.remove", entryId: queued.id, expectedVersion: queued.version, reason: "Redo by hand" });
+    await apply({ type: "task.reopen", taskId: back, expectedVersion: await version(back), reason: "Rework" }); await start();
+  };
+  await again(); await handIn("back-2"); assert.equal(await waiting(), quiet + 1, "delivered again"); await again(); assert.equal(await waiting(), quiet, "nothing is delivered for what it is now");
+
+  // As it was read before, from the current revision alone, nothing was said, and it was noted as seen: reading it right now does not bring it up again.
+  let asBefore = 0; const old = (sql: string) => sql.replace(/LEFT JOIN LATERAL \(SELECT a\.completion_boundary[^]*?\) tp ON true/, () => { asBefore += 1;
+    return "LEFT JOIN task_proposal tp ON tp.project_id=t.project_id AND tp.task_id=t.task_id AND tp.task_revision_id=t.current_revision_id"; });
+  const before = new PgTaskOrigins({ connect: async () => { const client = await pool.connect();
+    return { query: (sql: string, values?: unknown[]) => client.query(old(sql), values), release: () => client.release() }; } } as unknown as pg.Pool, projectId);
+  await made("missed"); assert.deepEqual(await collect(before), [], "what was wrong"); assert.equal(asBefore, 1); assert.deepEqual(await collect(), [], "missed then is not told now");
 });
