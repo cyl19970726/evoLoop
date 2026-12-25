@@ -19,6 +19,7 @@ import type {
 } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { failedDeliveryNext } from "@evoloop/contracts/acceptance-convention";
+import { canSignAcceptance } from "@evoloop/contracts/delivery-for-me";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import type { RunDeliveryFacts, Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
@@ -657,14 +658,15 @@ export async function applyWorkflow({
       if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer && !reviewers.includes(c.observer) &&
           !(await flowRecipients(tx, proposal, delivery.id)).includes(c.observer))
         throw new DomainError("CONSUMER_MISMATCH", "observation must come from the declared consumer actor");
+      const maySign = canSignAcceptance(proposal?.acceptanceMode, proposal?.consumer, { actorId, human: principal.identityKind === "human" });
       if (proposal?.acceptanceMode === "independent_agent") {
-        if (principal.identityKind === "human" || c.observerKind !== "agent" || c.observer !== actorId)
+        if (!maySign || c.observerKind !== "agent" || c.observer !== actorId)
           throw new DomainError("INDEPENDENT_OBSERVER_REQUIRED", "independent acceptance requires the actual agent actor");
         if (c.result === "used" && (!delivery.submittedByActorId || delivery.submittedByActorId === actorId))
           throw new DomainError("SELF_ACCEPTANCE", "the submission actor cannot accept their own delivery");
       }
       if (proposal?.acceptanceMode === "human_required" &&
-        (principal.identityKind !== "human" || c.observerKind !== "human" || c.observer !== actorId || c.observer !== proposal.consumer))
+        (!maySign || c.observerKind !== "human" || c.observer !== actorId))
         throw new DomainError("TRUSTED_HUMAN_REQUIRED", "human-required acceptance needs the declared human's credential");
       if (c.observerKind === "agent" && c.observer !== actorId)
         throw new DomainError("OBSERVER_MISMATCH", "agent use must be reported by that agent");

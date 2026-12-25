@@ -321,7 +321,7 @@ export class AcceptanceRelayService {
     if (convention?.acceptanceTarget === "human" && principal.identityKind !== "human") return null;
     const readiness = convention?.readiness ?? "ready";
     const resignRequired = task.delivery?.resignConsumer === principal.actorId && readiness === "ready";
-    const judgement = judgeMyDelivery(task, principal.actorId);
+    const judgement = judgeMyDelivery(task, principal.actorId, principal.identityKind === "human");
     if (!resignRequired && (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed")) return null;
     const delivery = task.delivery!;
     let last: "used" | "notUsed" | null = resignRequired ? "used" : judgement.kind === "waiting" ? judgement.last : null;
