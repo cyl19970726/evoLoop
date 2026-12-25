@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
 import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
 import { sendsBack } from "@evoloop/core";
+import { OpsAlertPump } from "../../apps/coordinator/src/ops-alerts/pump.js";
 import { flowProject } from "./flow-fixture.js";
 
 test("a second return on the same condition and the Nth round trip each tell the Leader once, without relaying the work", async t => {
@@ -82,4 +83,22 @@ test("a Task pinned to a Flow keeps the Flow's rule: a check step answered notUs
   assert.equal(shown?.timing.current.stage, "rework");
   const second = await p.reworkDelivery(taskId, "impl");
   assert.notEqual(second.deliveryId, first.deliveryId);
+});
+
+test("while a provider is paused, a Delivery in a Flow is still work waiting when only its first check seat is on it: another step's seat can do its part", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+      { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+  });
+  // Every seat of the fixture is on codex, and a Session never changes its provider: written past that guard.
+  await p.pool.query("ALTER TABLE runtime_session DISABLE TRIGGER USER");
+  await p.pool.query("UPDATE runtime_session SET runtime_provider='claude' WHERE project_id=$1 AND session_id=$2", [p.projectId, p.sessions["architecture"]]);
+  await p.pool.query("ALTER TABLE runtime_session ENABLE TRIGGER USER");
+  const taskId = await p.createTask(); await p.firstDelivery(taskId, "impl");
+  await p.pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,version,opened_at) VALUES($1,$2,'codex','held','quota_exhausted','quota',1,now())`, [p.projectId, randomUUID()]);
+  await new OpsAlertPump({ pool: p.pool, projects: async () => [p.projectId], canWrite: () => true, now: () => new Date(Date.now() + 2 * 3600_000), onError: error => { throw error; },
+    settings: async () => ({ enabled: true, pollIntervalMs: 15000, stallMinutes: 30, outlet: { kind: "command", argv: ["/usr/bin/true"], timeoutMs: 5000 } }) }).tick();
+  const stall = (await p.pool.query("SELECT details FROM ops_alert WHERE project_id=$1 AND kind='stall'", [p.projectId])).rows;
+  assert.deepEqual(stall.map(row => row.details.pending), [{ ready: 0, queued: 0, awaitingAcceptance: 1 }]);
 });

@@ -1192,6 +1192,19 @@ test("what was agreed before the start still counts after it: the group a Task c
   };
   const told = await made("told"); assert.deepEqual(await collect(), [[told, "awaiting_use"]]); assert.deepEqual(await collect(), [], "once");
 
+  // Not checked is not answered yet. Sent back, it waits for its author; delivered again, for its acceptance; opened again, what was delivered before does not count.
+  const back = randomUUID(), quiet = await waiting(), start = async () => apply({ type: "task.start", taskId: back, expectedVersion: await version(back), reason: "Start" });
+  const handIn = (ref: string) => deliver(back, { artifactRef: `doc://${ref}`, artifactRevision: "r1", contentHash: hash(ref) }), answer = (delivery: string, result: string) =>
+    apply({ ...accept(back, delivery, [{ number: 1, result, ...(result === "failed" && { reason: "打不开" }) }]), result: "notUsed" }, checker);
+  await apply({ ...base(back), acceptance: "1. 结论能读" }); await start(); const first = await handIn("back-1"); assert.equal(await waiting(), quiet + 1);
+  await answer(first, "notChecked"); assert.equal(await waiting(), quiet + 1, "only not checked"); await answer(first, "failed"); assert.equal(await waiting(), quiet, "sent back");
+  const again = async () => {
+    const queued = await uow.read(projectId, reader => reader.sessionLines!.getLiveSessionLineEntryForTask(back));
+    if (queued) await apply({ type: "line.remove", entryId: queued.id, expectedVersion: queued.version, reason: "Redo by hand" });
+    await apply({ type: "task.reopen", taskId: back, expectedVersion: await version(back), reason: "Rework" }); await start();
+  };
+  await again(); await handIn("back-2"); assert.equal(await waiting(), quiet + 1, "delivered again"); await again(); assert.equal(await waiting(), quiet, "nothing is delivered for what it is now");
+
   // As it was read before, from the current revision alone, nothing was said, and it was noted as seen: reading it right now does not bring it up again.
   let asBefore = 0; const old = (sql: string) => sql.replace(/LEFT JOIN LATERAL \(SELECT a\.completion_boundary[^]*?\) tp ON true/, () => { asBefore += 1;
     return "LEFT JOIN task_proposal tp ON tp.project_id=t.project_id AND tp.task_id=t.task_id AND tp.task_revision_id=t.current_revision_id"; });
