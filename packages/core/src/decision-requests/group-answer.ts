@@ -4,9 +4,20 @@
 
 /** An open request of the speaker, created before the message was written. */
 export interface GroupAnswerCandidate { id: string; subject: string; options: readonly string[]; createdAt: string }
-/** A 是指哪一条 question already asked in this group of this speaker and not yet settled: its candidates and the answer waiting for a target. */
-export interface PendingClarification { claimId: string; candidateIds: readonly string[]; answerText: string }
-export type GroupAnswerRefusal = "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH" | "NO_ANSWER_TEXT" | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS";
+/**
+ * A 是指哪一条 question already asked in this group of this speaker and not yet settled: the requests it listed (still open) and the distinct
+ * answers waiting on it. A reply that is only a short id takes the waiting answer only when there is exactly one.
+ */
+export interface PendingClarification { claimId: string; candidateIds: readonly string[]; answerTexts: readonly string[] }
+export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH" | "INVALID_REQUEST_REF" | "NO_ANSWER_TEXT"
+  | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS" | "PENDING_ANSWERS_DIFFER" | "MESSAGE_TIME_UNKNOWN";
+
+/**
+ * A question, not an answer: a question mark anywhere, or a line ending in 吗 or 么. The send gate uses the same rule for its own messages. A
+ * question never closes a request (“可以？”“可以吗”).
+ */
+export const isQuestion = (text: string): boolean =>
+  /[?？]/u.test(text) || text.split(/\r?\n/u).some(line => /(吗|么)\s*$/u.test(line.trim()));
 export type GroupAnswerMatch =
   | { kind: "answer"; requestId: string; answer: string; resolves: PendingClarification | null }
   | { kind: "clarify"; candidateIds: string[]; answerText: string; question: string }
@@ -29,20 +40,24 @@ export function shortIds(ids: readonly string[]): Map<string, string> {
 }
 
 /** Runs of hex digits (a UUID with its dashes is one) of at least 8, standing alone. */
+export function idTokens(text: string): string[] {
+  return [...text.matchAll(new RegExp(TOKEN.source, TOKEN.flags))].map(match => compact(match[0]));
+}
 const TOKEN = /(?<![0-9a-z])[0-9a-f](?:-?[0-9a-f]){7,31}(?![0-9a-z])/giu;
 /**
  * Which of the candidates the text names by id (a prefix of 8 hex digits or more, or the whole id), what is left once those are taken out, and
- * whether it names an id that is none of them. A run of digits only that names no candidate is left in the text: it is an order number or an
- * amount, not a request.
+ * whether it names an id that is none of them. `others` are the ids of the project's other requests (any state) that a token of the text is a
+ * prefix of: a token naming one of those is never plain text, digits only or not. A run of digits that names no request at all is left in the
+ * text: it is an order number or an amount.
  */
-export function namedRequests(text: string, candidates: readonly Pick<GroupAnswerCandidate, "id">[]): { named: string[]; rest: string; unknown: boolean } {
+export function namedRequests(text: string, candidates: readonly Pick<GroupAnswerCandidate, "id">[], others: readonly string[] = []): { named: string[]; rest: string; unknown: boolean } {
   const named = new Set<string>();
   let unknown = false;
   const rest = text.replace(TOKEN, token => {
     const hex = compact(token);
     const hits = candidates.filter(candidate => compact(candidate.id).startsWith(hex));
     if (hits.length) { for (const hit of hits) named.add(hit.id); return " "; }
-    if (!/^\d+$/.test(hex)) unknown = true;
+    if (!/^\d+$/.test(hex) || others.some(id => compact(id).startsWith(hex))) unknown = true;
     return token;
   });
   return { named: [...named], rest, unknown };
@@ -58,7 +73,7 @@ export function answerPart(rest: string): string {
 const FULL_WIDTH = /[Ａ-Ｚａ-ｚ]/gu;
 const letterIndex = (part: string): number | null => {
   const half = part.replace(FULL_WIDTH, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-  return /^[A-Ja-j]$/u.test(half) ? half.toUpperCase().charCodeAt(0) - 65 : null;
+  return /^[A-Za-z]$/u.test(half) ? half.toUpperCase().charCodeAt(0) - 65 : null;
 };
 /** The option a short reply names: its letter (A for the first) or its whole text. Null: it names none of them. */
 export function optionOf(part: string, options: readonly string[]): string | null {
@@ -78,7 +93,7 @@ export function clarificationQuestion(candidates: readonly GroupAnswerCandidate[
   const ordered = [...candidates].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const short = shortIds(ordered.map(candidate => candidate.id));
   const more = ordered.length - QUESTION_ITEMS;
-  return [`是指哪一条？请回短号，可以连答案一起回${more > 0 ? `（另有 ${more} 条没列出，也可以回它们的短号）` : ""}：`,
+  return [`是指哪一条？请回短号，可以连答案一起回${more > 0 ? `（另有 ${more} 条没列出）` : ""}：`,
     ...ordered.slice(0, QUESTION_ITEMS).map(candidate => `${short.get(candidate.id)} ${cut(candidate.subject, 24)}`)].join("\n");
 }
 
@@ -96,14 +111,20 @@ function settle(target: GroupAnswerCandidate, part: string): GroupAnswerMatch | 
 }
 
 /**
- * What one group message answers. `candidates` are the speaker's open requests created before the message; `pending` is the 是指哪一条 still
- * waiting in this group for this speaker; `requestRef` is what the recorder said it answers, checked, never used to break a tie.
+ * What one group message answers. `candidates` are the speaker's open requests (created before the message, when its time is known);
+ * `pending` is the 是指哪一条 still waiting in this group for this speaker; `requestRef` is what the recorder said it answers, checked, never used
+ * to break a tie; `others` are the project's other request ids a token of the text names; `shown` are the candidates whose short id this group
+ * was sent by the service's own records before the message; `timeKnown` is false when the message carries no time of its own.
  */
-export function matchGroupAnswer(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null }): GroupAnswerMatch {
+export function matchGroupAnswer(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null;
+  others?: readonly string[]; shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
   const { candidates, pending } = input;
-  const { named, rest, unknown } = namedRequests(input.text, candidates);
+  if (isQuestion(input.text)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: "这是一句问话，不是答复：请按问题回答，再报这条。" };
+  const ref = input.requestRef === undefined || input.requestRef === null ? null : compact(input.requestRef.trim());
+  if (ref !== null && !/^[0-9a-f]{8,32}$/u.test(ref)) return { kind: "refuse", code: "INVALID_REQUEST_REF", message: "--request 要写短号（8 位以上十六进制）或完整的请求编号。" };
+  const { named, rest, unknown } = namedRequests(input.text, candidates, input.others ?? []);
   const part = answerPart(rest);
-  if (unknown && !named.length)
+  if (unknown)
     return { kind: "refuse", code: "NAMED_REQUEST_NOT_OPEN", message: "消息里的短号不是这个人现在待答的请求（已答、已撤回、过期，或问的是别人）。" };
   const clarify = (among: readonly GroupAnswerCandidate[]): GroupAnswerMatch => part
     ? { kind: "clarify", candidateIds: among.map(candidate => candidate.id), answerText: part, question: clarificationQuestion(among) }
@@ -112,14 +133,23 @@ export function matchGroupAnswer(input: { text: string; candidates: readonly Gro
   if (named.length > 1) return clarify(candidates.filter(candidate => named.includes(candidate.id)));
   if (named.length === 1) {
     target = candidates.find(candidate => candidate.id === named[0])!;
-    // A reply to the question: the short id alone takes the answer that was waiting; with its own answer, that one counts.
-    if (pending && pending.candidateIds.includes(target.id)) { resolves = pending; if (!part) answerText = pending.answerText; }
+    // A reply to the question: the short id alone takes the answer that was waiting, only when one answer waits; with its own answer, that counts.
+    if (pending && pending.candidateIds.includes(target.id)) {
+      resolves = pending;
+      if (!part) {
+        if (pending.answerTexts.length !== 1)
+          return { kind: "refuse", code: "PENDING_ANSWERS_DIFFER", message: "这个人等着的答复不止一种：请回“短号 + 答案”，例如“" + shortIds(candidates.map(c => c.id)).get(target.id) + " A”。" };
+        answerText = pending.answerTexts[0]!;
+      }
+    }
+  } else if (input.timeKnown === false) {
+    return { kind: "refuse", code: "MESSAGE_TIME_UNKNOWN", message: "群记录里没有这条消息的发送时间，分不清它在请求之前还是之后：请对方带短号回复。" };
   } else if (!candidates.length) return { kind: "refuse", code: "NO_OPEN_REQUEST", message: "这个人现在没有待答的请求。" };
-  else if (candidates.length === 1) target = candidates[0]!;
+  // Only one open request, and this group was sent its short id: that one. Not sent here, or several: ask.
+  else if (candidates.length === 1 && input.shown?.has(candidates[0]!.id)) target = candidates[0]!;
   else return clarify(candidates);
-  const ref = input.requestRef?.trim();
-  if (ref && !compact(target.id).startsWith(compact(ref)))
-    return { kind: "refuse", code: "REQUEST_MISMATCH", message: `这条消息对上的是 ${shortIds(candidates.map(c => c.id)).get(target.id)}，不是 ${cut(ref, 36)}。` };
+  if (ref !== null && !compact(target.id).startsWith(ref))
+    return { kind: "refuse", code: "REQUEST_MISMATCH", message: `这条消息对上的是 ${shortIds(candidates.map(c => c.id)).get(target.id)}，不是 ${cut(input.requestRef!, 36)}。` };
   const settled = settle(target, answerText);
   if ("kind" in settled) return settled;
   return { kind: "answer", requestId: target.id, answer: settled.answer, resolves };

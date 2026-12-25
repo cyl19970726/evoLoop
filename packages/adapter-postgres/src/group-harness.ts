@@ -620,7 +620,11 @@ export type NewOutbound = Omit<GroupOutbound, "textHash" | "sendState" | "sendDe
 export interface GroupTarget { groupId: string; sessionId: string; sessionActorId: string; conversationId: string; provider: string; label: string; state: string }
 /** One incoming group message as a group assistant read it: its wx-cli cursor, its sender's id, its text. */
 /** readAt: when the group assistant's read that returned it started; null or absent when the runtime did not say. */
-export interface IncomingGroupMessage { cursor: string; sender: string | null; text: string; readAt?: string | null }
+/**
+ * sentAt: when the message itself was written (wx-cli `message.create_time`), null when the event did not say. verified: read by a plain read
+ * command whose whole output was one page (the only reads that can answer a decision request in the group).
+ */
+export interface IncomingGroupMessage { cursor: string; sender: string | null; text: string; readAt?: string | null; sentAt?: string | null; verified?: boolean }
 /** seenAt: when the observer stored it (the Turn's end); readAt: when it was read, null when unknown. */
 export interface StoredIncomingMessage extends IncomingGroupMessage { seenAt: string; readAt: string | null }
 /** Without NUL and other control characters (tab and newline stay), and well formed: what PostgreSQL text accepts. */
@@ -661,8 +665,9 @@ export class PgGroupOutbound {
       if (options.keepText) for (const m of kept) {
         const sender = m.sender ? storable(m.sender) : null;
         const readAt = m.readAt && Number.isFinite(Date.parse(m.readAt)) ? new Date(Date.parse(m.readAt)).toISOString() : null;
-        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-          [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at, readAt]);
+        const sentAt = m.sentAt && Number.isFinite(Date.parse(m.sentAt)) ? new Date(Date.parse(m.sentAt)).toISOString() : null;
+        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at,sent_at,verified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+          [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at, readAt, sentAt, m.verified === true]);
       }
       await client.query(`INSERT INTO group_incoming_seen(project_id,group_id,last_cursor,seen_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [this.projectId, groupId, newest, at]);
       const row = (await client.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2 FOR UPDATE`, [this.projectId, groupId])).rows[0];

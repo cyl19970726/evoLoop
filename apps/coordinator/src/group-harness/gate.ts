@@ -1,5 +1,6 @@
 // The send gate of the 群助手 harness (docs/architecture/group-assistant-harness.md §5.5): fixed rules over one message a group assistant wants
 // to send to its group. Deterministic, no model: the same message with the same history always gets the same verdict.
+import { isQuestion } from "@evoloop/core/group-answer";
 
 export type GateRule = "too_long" | "error_code" | "repeat" | "answered_question" | "hollow";
 export interface GateFinding { rule: GateRule; message: string }
@@ -94,7 +95,8 @@ export function answeredBy(question: string, replies: ReadonlyArray<GateReply>, 
   }
   return null;
 }
-export const isQuestion = (text: string): boolean => /[?？]/.test(text) || lines(text).some(line => /(吗|么)\s*$/.test(line.trim()));
+// One rule for what is a question, shared with 群里作答 (a question in the group never answers a decision request).
+export { isQuestion } from "@evoloop/core/group-answer";
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 /** Phrases that say only "we are on it". Longer first, so 正在处理 goes before 处理. */
 const HOLLOW = ["正在处理", "正在核实", "正在查", "核实中", "处理中", "我看一下", "我看下", "看一下", "看下", "请稍等", "稍等", "请等", "等一下", "等等", "在查", "在核", "收到", "马上",

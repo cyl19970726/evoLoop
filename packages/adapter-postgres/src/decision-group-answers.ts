@@ -2,7 +2,7 @@
 // group's own records in one transaction. The recorder gives only the message; the sender, the words and the request come from here.
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { DecisionAnswerRelay, DecisionGroupAnswer, GroupAnswerEvidence } from "@evoloop/contracts/decision-requests";
-import { matchGroupAnswer, type GroupAnswerCandidate, type PendingClarification } from "@evoloop/core/group-answer";
+import { idTokens, matchGroupAnswer, type GroupAnswerCandidate, type PendingClarification } from "@evoloop/core/group-answer";
 import { stableUuid } from "./group-harness.js";
 
 /** A sender the group's registration binds to an evoLoop identity: the exact sender id the group's records keep, never a display name. */
@@ -45,7 +45,15 @@ async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promis
 }
 
 /** The words, the sender and the time of the message, from the group's records; null while it is not there yet. */
-type Message = { text: string; speaker: string; label: string | null; at: string } | { refuse: string; message: string } | null;
+type Message = { text: string; speaker: string; label: string | null; at: string | null } | { refuse: string; message: string } | null;
+/** How far back a message sent to the group counts as the group having been shown a request's short id. */
+export const GROUP_SHOWN_DAYS = 14;
+/**
+ * Request categories a group answer never settles: the group's records come from the group assistant's own read commands, not from a source
+ * independent of it, so money and what cannot be undone stay with the answerer's own answer (workbench or CLI). The plan to add a group (its
+ * approval request) likewise.
+ */
+export const NOT_IN_GROUP_CATEGORIES = ["spend", "irreversible"] as const;
 
 export class PgDecisionGroupAnswers {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
@@ -73,6 +81,20 @@ export class PgDecisionGroupAnswers {
   async waiting(groupId: string): Promise<string[]> {
     const r = await this.pool.query(`SELECT claim_id FROM decision_group_answer WHERE project_id=$1 AND group_id=$2 AND state='waiting' ORDER BY submitted_at, claim_id`, [this.projectId, groupId]);
     return r.rows.map(row => row.claim_id as string);
+  }
+  /** Every submission of the project still waiting for its message, oldest first, with its group. */
+  async waitingAll(limit = 100): Promise<Array<{ claimId: string; groupId: string }>> {
+    const r = await this.pool.query(`SELECT claim_id,group_id FROM decision_group_answer WHERE project_id=$1 AND state='waiting' ORDER BY submitted_at, claim_id LIMIT $2`, [this.projectId, limit]);
+    return r.rows.map(row => ({ claimId: row.claim_id as string, groupId: row.group_id as string }));
+  }
+  /**
+   * The recorder pointed at the message again and got the result directly: the notice still owed for it is dropped, so it is not told twice.
+   * True when this call dropped it; false when it had already been posted, dropped, or was never owed.
+   */
+  async returnedToCaller(claimId: string): Promise<boolean> {
+    const r = await this.pool.query(`UPDATE decision_group_answer SET notice_refusal='RETURNED_TO_CALLER', version=version+1
+      WHERE project_id=$1 AND claim_id=$2 AND notice_needed AND noticed_at IS NULL AND notice_refusal IS NULL`, [this.projectId, claimId]);
+    return (r.rowCount ?? 0) > 0;
   }
   /** Settled after the submission returned, and the recorder not told yet. */
   async unnoticed(limit = 20): Promise<DecisionGroupAnswer[]> {
@@ -117,21 +139,37 @@ export class PgDecisionGroupAnswers {
       if ("refuse" in message) return refuse(message.refuse, message.message);
       const who = { speaker_actor_id: message.speaker, speaker_label: message.label, message_at: message.at };
       const subjects = context.subjectsFor(message.speaker);
-      const open = (await client.query(`SELECT request_id,subject,options,created_at,version,recipient_subjects FROM decision_request
-          WHERE project_id=$1 AND requested_from=$2 AND state='open' AND (expires_at IS NULL OR expires_at>$3) AND created_at<=$4 ORDER BY created_at FOR UPDATE`,
+      // Requests raised after the message was written are not what it answers; without the message's own time none is left out, and the
+      // message has to name its request.
+      const open = (await client.query(`SELECT request_id,subject,options,created_at,version,recipient_subjects,category,
+            EXISTS(SELECT 1 FROM group_add_plan g WHERE g.project_id=d.project_id AND g.approval_request_id=d.request_id) AS group_add
+          FROM decision_request d WHERE project_id=$1 AND requested_from=$2 AND state='open' AND (expires_at IS NULL OR expires_at>$3)
+            AND ($4::timestamptz IS NULL OR created_at<=$4) ORDER BY created_at FOR UPDATE`,
       [this.projectId, message.speaker, context.now, message.at])).rows
         .filter(r => Array.isArray(r.recipient_subjects) && r.recipient_subjects.some((subject: string) => subjects.includes(subject)));
       const candidates: GroupAnswerCandidate[] = open.map(r => ({ id: r.request_id, subject: r.subject, options: r.options ?? [], createdAt: iso(r.created_at)! }));
-      const pending = await this.pending(client, row.group_id, message.speaker, candidates, context.now);
-      const match = matchGroupAnswer({ text: message.text, candidates, pending, requestRef: row.request_ref });
+      // Any other request of the project a token names, whatever its state or recipient: such a token is never plain text.
+      const tokens = idTokens(message.text);
+      const others = tokens.length ? (await client.query(`SELECT request_id FROM decision_request WHERE project_id=$1 AND replace(request_id::text,'-','') LIKE ANY($2::text[])`,
+        [this.projectId, tokens.map(token => `${token}%`)])).rows.map(r => r.request_id as string).filter(id => !candidates.some(c => c.id === id)) : [];
+      const shown = await this.shown(client, row.group_id, candidates, message.at ?? context.now);
+      let pending = await this.pending(client, row.group_id, message.speaker, candidates, context.now);
+      const match = matchGroupAnswer({ text: message.text, candidates, pending, requestRef: row.request_ref, others, shown, timeKnown: message.at !== null });
       if (match.kind === "refuse") return refuse(match.code, match.message, who);
       if (match.kind === "clarify") {
-        // One question per group and speaker: while one waits, a second unclear answer joins it and its words become the answer waiting.
+        // One question per group and speaker: while one waits, a second unclear answer joins it, unless it fits a request the question did not
+        // list (raised since): then that question lapses and a new one lists them all, so no request is ever added to a question it was not in.
+        if (pending && !match.candidateIds.every(id => pending!.candidateIds.includes(id))) { await this.lapse(client, pending.claimId); pending = null; }
         const askedIn = pending ? pending.claimId : claimId;
         return finish({ state: "clarify", candidates: pending ? [...pending.candidateIds] : match.candidateIds, answer_text: match.answerText,
           question: pending ? null : match.question, asked_in: askedIn, ...who });
       }
-      const request = open.find(r => r.request_id === match.requestId)!;
+      const target = open.find(r => r.request_id === match.requestId)!;
+      if (target.group_add || (NOT_IN_GROUP_CATEGORIES as readonly string[]).includes(target.category))
+        return refuse("NOT_ANSWERABLE_IN_GROUP", target.group_add
+          ? "这条是加群的批准请求，只认本人在工作台或命令行的答复。"
+          : "这条请求涉及付款或做了收不回的事；群里的记录来自群助手自己的读群命令，不能替本人答这类请求，请本人在工作台或命令行答复。", who);
+      const request = target;
       const group = (await client.query("SELECT label FROM message_group WHERE project_id=$1 AND group_id=$2", [this.projectId, row.group_id])).rows[0];
       const own = row.evidence_kind === "incoming" ? { kind: "incoming" as const, cursor: row.evidence_ref, senderLabel: message.label } : { kind: "outbound" as const, outboundId: row.evidence_ref };
       const earlier = match.resolves ? await this.waiter(client, match.resolves.claimId) : null;
@@ -151,15 +189,17 @@ export class PgDecisionGroupAnswers {
   /** The message from the group's records, with the identity that wrote it; a refusal when it is there but cannot be anyone's answer. */
   private async message(client: PoolClient, row: QueryResultRow, context: GroupAnswerSettleContext): Promise<Message> {
     if (row.evidence_kind === "incoming") {
-      const m = (await client.query("SELECT sender,text,read_at,seen_at FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor=$3",
+      const m = (await client.query("SELECT sender,text,sent_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor=$3",
         [this.projectId, row.group_id, row.evidence_ref])).rows[0];
       if (!m) return null;
+      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息最先不是从一条单纯的读群命令（只有 wechat.py read、整段输出就是一页 JSON）里读到的，不能当答复：读群只用单独一条读群命令；这一条请对方带短号再回一次，或请本人在工作台答复。" };
       if (!m.sender) return { refuse: "SPEAKER_UNKNOWN", message: "群记录里这条消息没有发言人标识。" };
       const bound = context.speakers.filter(s => s.senderId === m.sender);
       const actors = new Set(bound.map(s => s.actorId));
       if (!bound.length) return { refuse: "SPEAKER_NOT_REGISTERED", message: "发言人不是这个群登记过、绑定了身份的人；只认登记的发言人标识，不认群昵称。" };
       if (actors.size > 1) return { refuse: "SPEAKER_AMBIGUOUS", message: "这个发言人标识在群登记里绑定了不止一个身份。" };
-      return { text: m.text, speaker: bound[0]!.actorId, label: bound[0]!.label, at: iso(m.read_at ?? m.seen_at)! };
+      // When the message was written, not when it was read: a message from before the request was raised cannot answer it.
+      return { text: m.text, speaker: bound[0]!.actorId, label: bound[0]!.label, at: iso(m.sent_at) };
     }
     const o = (await client.query("SELECT actor_id,text,verdict,send_state,created_at FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND outbound_id=$3",
       [this.projectId, row.group_id, row.evidence_ref])).rows[0];
@@ -169,7 +209,7 @@ export class PgDecisionGroupAnswers {
   }
 
   /**
-   * The 是指哪一条 question waiting in this group for this speaker, with the newest answer waiting on it. A question older than a day, or whose
+   * The 是指哪一条 question waiting in this group for this speaker, with the distinct answers waiting on it. A question older than a day, or whose
    * requests all closed, lapses here (with the answers waiting on it), so the next unclear answer asks again.
    */
   private async pending(client: PoolClient, groupId: string, speaker: string, candidates: readonly GroupAnswerCandidate[], now: string): Promise<PendingClarification | null> {
@@ -178,12 +218,25 @@ export class PgDecisionGroupAnswers {
     if (!asking) return null;
     const stillOpen = (asking.candidates as string[]).filter(id => candidates.some(candidate => candidate.id === id));
     if (Date.parse(iso(asking.settled_at)!) <= Date.parse(now) - GROUP_QUESTION_HOURS * 3_600_000 || !stillOpen.length) {
-      await client.query(`UPDATE decision_group_answer SET state='lapsed', version=version+1 WHERE project_id=$1 AND asked_in=$2 AND state='clarify'`, [this.projectId, asking.claim_id]);
+      await this.lapse(client, asking.claim_id);
       return null;
     }
-    const newest = (await client.query(`SELECT answer_text FROM decision_group_answer WHERE project_id=$1 AND asked_in=$2 AND state='clarify'
-      ORDER BY settled_at DESC, submitted_at DESC LIMIT 1`, [this.projectId, asking.claim_id])).rows[0];
-    return { claimId: asking.claim_id, candidateIds: stillOpen, answerText: newest?.answer_text ?? "" };
+    const waiting = (await client.query(`SELECT DISTINCT answer_text FROM decision_group_answer WHERE project_id=$1 AND asked_in=$2 AND state='clarify'`,
+      [this.projectId, asking.claim_id])).rows.map(r => r.answer_text as string);
+    return { claimId: asking.claim_id, candidateIds: stillOpen, answerTexts: waiting };
+  }
+  private async lapse(client: PoolClient, askedIn: string): Promise<void> {
+    await client.query(`UPDATE decision_group_answer SET state='lapsed', version=version+1 WHERE project_id=$1 AND asked_in=$2 AND state='clarify'`, [this.projectId, askedIn]);
+  }
+  /**
+   * The candidates whose short id (the first 8 hex digits of the id, as notices show it, or the whole id) was in a message the send gate
+   * recorded as sent to this group before `before`, within GROUP_SHOWN_DAYS: the group saw that request.
+   */
+  private async shown(client: PoolClient, groupId: string, candidates: readonly GroupAnswerCandidate[], before: string): Promise<Set<string>> {
+    if (!candidates.length) return new Set();
+    const texts = (await client.query(`SELECT lower(text) AS text FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND send_state='sent'
+        AND created_at<=$3::timestamptz AND created_at>=$3::timestamptz - make_interval(days => $4::int)`, [this.projectId, groupId, before, GROUP_SHOWN_DAYS])).rows.map(r => r.text as string);
+    return new Set(candidates.filter(c => texts.some(text => text.includes(c.id.toLowerCase()) || text.includes(c.id.toLowerCase().replace(/-/g, "").slice(0, 8)))).map(c => c.id));
   }
   /** The message of the newest answer waiting on a question: it is part of the evidence once the reply names the request. */
   private async waiter(client: PoolClient, askedIn: string): Promise<DecisionAnswerRelay["messages"][number] | null> {

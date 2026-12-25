@@ -14,8 +14,13 @@ export interface PlatformResult {
 /** One command the Turn ran; startedAt is when it started, when the runtime said (else null). */
 export interface CommandRecord { command: string; output: string; exitCode: number | null; startedAt?: string | null }
 /** One incoming group message the group assistant read in this Turn (a wx-cli event page in its read command's output). */
-/** An incoming group message a read command printed; readAt is when that read started (null when the runtime did not say). */
-export interface IncomingEvent { cursor: string; sender: string | null; text: string; readAt?: string | null }
+/**
+ * An incoming group message a read command printed; readAt is when that read started (null when the runtime did not say); sentAt is when the
+ * message itself was written, from the event's `message.create_time` (unix seconds; null when absent). `verified`: it came from a plain read
+ * command (one `wechat.py read`, no pipes, lists, substitutions, redirections or comments) whose whole output was one JSON page; only such a
+ * message can answer a decision request (群里作答).
+ */
+export interface IncomingEvent { cursor: string; sender: string | null; text: string; readAt?: string | null; sentAt?: string | null; verified?: boolean }
 export interface TurnFacts {
   itemCount: number; commands: CommandRecord[]; platform: PlatformResult[];
   /** Incoming messages from the group read commands, in cursor order, each cursor once. */
@@ -120,10 +125,31 @@ export function incomingEvents(output: string): IncomingEvent[] {
       const cursor = typeof event.cursor === "number" || typeof event.cursor === "string" ? String(event.cursor) : null;
       const body = typeof message?.text === "string" ? message.text : typeof message?.content === "string" ? message.content : null;
       if (!cursor || !body?.trim()) continue;
-      events.push({ cursor, sender: typeof message?.sender === "string" && message.sender ? message.sender : null, text: body });
+      events.push({ cursor, sender: typeof message?.sender === "string" && message.sender ? message.sender : null, text: body, sentAt: unixSeconds(message?.create_time) });
     }
   }
   return events;
+}
+const unixSeconds = (value: unknown): string | null => {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d{9,11}$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(n) && n > 1_000_000_000 && n < 10_000_000_000 ? new Date(n * 1000).toISOString() : null;
+};
+
+/** The command a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself. */
+export function unwrapShell(command: string): string {
+  const wrapped = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+'([^']*)'\s*$/u.exec(command.trim());
+  return (wrapped ? wrapped[1]! : command).trim();
+}
+/** One `wechat.py read` and nothing else: no pipe, list, background, substitution, redirection, comment or second line. */
+const PLAIN_READ = /^(?:\S*\/)?(?:python3?(?:\.\d+)?\s+)?\S*wechat\.py\s+read(?:\s|$)/u;
+const SHELL_CONTROL = /[|;&`<>#\r\n]|\$\(/u;
+export const isPlainReadCommand = (command: string): boolean => { const inner = unwrapShell(command); return PLAIN_READ.test(inner) && !SHELL_CONTROL.test(inner); };
+/** The whole output is exactly one JSON page with an events list (at the top or under result/data). */
+export function isSinglePage(output: string): boolean {
+  let page: unknown;
+  try { page = JSON.parse(output.trim()); } catch { return false; }
+  const x = object(page);
+  return !!x && [x.events, object(x.result)?.events, object(x.data)?.events].some(Array.isArray);
 }
 
 /** Everything the observer needs from one Turn's items. */
@@ -137,7 +163,16 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
     const standard = envelopeResults(record.output);
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
     // The first read that showed a message is when it was read.
-    if (read?.test(record.command)) for (const event of incomingEvents(record.output)) if (!incoming.has(event.cursor)) incoming.set(event.cursor, { ...event, readAt: record.startedAt ?? null });
+    // The configured pattern is tried on the command and on what its shell wrapper runs; the default is anchored to the latter.
+    if (read && (read.test(record.command) || read.test(unwrapShell(record.command)))) {
+      const verified = isPlainReadCommand(record.command) && isSinglePage(record.output);
+      for (const event of incomingEvents(record.output)) {
+        const seen = incoming.get(event.cursor);
+        if (!seen) incoming.set(event.cursor, { ...event, readAt: record.startedAt ?? null, verified });
+        // A later plain read of the same message makes it verified; it keeps the first read's time.
+        else if (verified && !seen.verified) incoming.set(event.cursor, { ...event, readAt: seen.readAt ?? null, verified });
+      }
+    }
     if (send?.test(record.command)) directSends++;
   }
   const ordered = [...incoming.values()].sort((a, b) => a.cursor.localeCompare(b.cursor, undefined, { numeric: true }));

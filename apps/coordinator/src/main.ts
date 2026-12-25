@@ -1110,6 +1110,8 @@ const groupHarnessWiring = harnessWiring(() => loadIntegrations(process.env.EVOL
 const decisionRecipientPrincipals = credentials.map(localDecisionPrincipal);
 const groupAnswerDeps: Omit<GroupAnswerDeps, "store"> = {
   speakers: async (projectId, groupId) => groupSpeakersOf(await groupHarnessWiring.entries(), projectId, groupId),
+  // Local identities only: unlike decision.request.create, no Hub recipient proof is asked for, so a request addressed to a Hub account is
+  // never settled by a group answer (stricter on purpose; the owner and the Leader are local identities).
   subjectsFor: (projectId, actorId) => recipientSubjects(projectId, actorId, decisionRecipientPrincipals),
   now: clock.now,
 };
@@ -1288,7 +1290,8 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   groupAnswers: async (entry, groupId) => { await settleGroupAnswers({ ...groupAnswerDeps, store: projectId => new PgDecisionGroupAnswers(pool, projectId),
     session: async (projectId, id) => (await new PgGroupTakeovers(pool, projectId).groupSession(id))?.sessionId ?? null,
     post: async (sessionId, content, messageId, operationId) =>
-      postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId) }, entry.projectId, groupId); },
+      postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId),
+    onError: harnessErrorReporter(line => console.error(line)) }, entry.projectId, groupId); },
   post: async (entry, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId),
   items: async (projectId, sessionId, turnId) => {

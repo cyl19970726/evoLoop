@@ -79,11 +79,15 @@ export const groupHarnessEntrySchema = z.strictObject({
     dispatchTo: memberName.optional(),
   }),
   platform: z.strictObject({ recognizers: z.array(recognizer).max(20).default([]) }).default({ recognizers: [] }),
-  /** How the group assistant's own WeChat commands look in its Turn: reading a group, and sending to it directly. */
+  /**
+   * How the group assistant's own WeChat commands look in its Turn: reading a group, and sending to it directly. The read pattern is tried on the
+   * command and on what its shell wrapper (`/bin/zsh -lc '…'`) runs; the default is anchored to the latter, so `echo … # wechat.py read` is not a
+   * read. Only a plain read whose whole output is one page can answer a decision request (recognize.ts isPlainReadCommand).
+   */
   wechat: z.strictObject({
-    readCommand: regex.default("wechat\\.py\\b[^\\n]*\\bread\\b"),
+    readCommand: regex.default("^(?:\\S*/)?(?:python3?(?:\\.\\d+)?\\s+)?\\S*wechat\\.py\\s+read(?:\\s|$)"),
     sendCommand: regex.default("wechat\\.py\\b[^\\n]*\\bsend\\b"),
-  }).default({ readCommand: "wechat\\.py\\b[^\\n]*\\bread\\b", sendCommand: "wechat\\.py\\b[^\\n]*\\bsend\\b" }),
+  }).default({ readCommand: "^(?:\\S*/)?(?:python3?(?:\\.\\d+)?\\s+)?\\S*wechat\\.py\\s+read(?:\\s|$)", sendCommand: "wechat\\.py\\b[^\\n]*\\bsend\\b" }),
   takeover: z.strictObject({ signals: z.array(signal).min(1).max(50).default([...DEFAULT_TAKEOVER_SIGNALS]) }).default({ signals: [...DEFAULT_TAKEOVER_SIGNALS] }),
   /** Orders (§5.4): failures on one account that ask for another, hours without progress that count as stalled, and the daily list. */
   orders: z.strictObject({

@@ -20,7 +20,7 @@ export function groupSpeakersOf(entries: readonly Pick<GroupHarnessEntry, "proje
   return (entry?.groups.find(g => g.groupId === groupId)?.owners ?? []).flatMap(o => o.actorId ? [{ senderId: o.senderId, actorId: o.actorId, label: o.label }] : []);
 }
 
-type Store = Pick<PgDecisionGroupAnswers, "submit" | "settle" | "claim" | "list" | "waiting" | "unnoticed" | "markNotice">;
+type Store = Pick<PgDecisionGroupAnswers, "submit" | "settle" | "claim" | "list" | "waiting" | "waitingAll" | "unnoticed" | "markNotice" | "returnedToCaller">;
 export interface GroupAnswerDeps {
   store(projectId: string): Store;
   /** The group's bound senders; throws when the configuration cannot be read (nothing is settled then). */
@@ -58,25 +58,38 @@ export function groupAnswerNotice(projectId: string, claim: DecisionGroupAnswer)
   return `${head}没有记成任何请求的答复：${claim.refusal?.code ?? claim.state}，${claim.refusal?.message ?? ""}`.trim();
 }
 
-/** Settle one group's waiting submissions now that its messages are stored, and tell the recorder of each one settled so. */
+/**
+ * Settle the waiting submissions, one group's (its messages were just stored) or, with `groupId` null, the whole project's (each round, so that
+ * one in a quiet group still runs out after a day), and tell the recorder of each one settled so. Each submission and each notice is tried on
+ * its own: one that fails is reported and tried again next time, the others go on. A notice's message and operation ids come from the
+ * submission, so however many loops post it, the group assistant gets one message.
+ */
 export async function settleGroupAnswers(deps: GroupAnswerDeps & {
   session(projectId: string, groupId: string): Promise<string | null>;
   post(sessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; definitelyRejected?: boolean | undefined; reason?: string | undefined }>;
-}, projectId: string, groupId: string): Promise<number> {
+  onError?(error: unknown, context: string): void;
+}, projectId: string, groupId: string | null): Promise<number> {
   const store = deps.store(projectId);
-  const waiting = await store.waiting(groupId);
-  if (waiting.length) {
-    const ctx = await context(deps, projectId, groupId);
-    for (const claimId of waiting) await store.settle(claimId, ctx, { later: true });
+  const report = deps.onError ?? (() => {});
+  const waiting = groupId ? (await store.waiting(groupId)).map(claimId => ({ claimId, groupId })) : await store.waitingAll();
+  const contexts = new Map<string, GroupAnswerSettleContext>();
+  for (const item of waiting) {
+    try {
+      let ctx = contexts.get(item.groupId);
+      if (!ctx) { ctx = await context(deps, projectId, item.groupId); contexts.set(item.groupId, ctx); }
+      await store.settle(item.claimId, ctx, { later: true });
+    } catch (error) { report(error, `group answer ${item.claimId}`); }
   }
   let told = 0;
   for (const claim of await store.unnoticed()) {
-    const sessionId = await deps.session(projectId, claim.groupId);
-    if (!sessionId) { await store.markNotice(claim.claimId, { refusal: "GROUP_HAS_NO_SESSION", at: deps.now() }); continue; }
-    const ids = groupAnswerNoticeIds(claim.claimId);
-    const posted = await deps.post(sessionId, groupAnswerNotice(projectId, claim), ids.messageId, ids.operationId);
-    if (posted.ok) { await store.markNotice(claim.claimId, { messageId: ids.messageId, at: deps.now() }); told++; }
-    else if (posted.definitelyRejected) await store.markNotice(claim.claimId, { refusal: posted.reason ?? "REJECTED", at: deps.now() });
+    try {
+      const sessionId = await deps.session(projectId, claim.groupId);
+      if (!sessionId) { await store.markNotice(claim.claimId, { refusal: "GROUP_HAS_NO_SESSION", at: deps.now() }); continue; }
+      const ids = groupAnswerNoticeIds(claim.claimId);
+      const posted = await deps.post(sessionId, groupAnswerNotice(projectId, claim), ids.messageId, ids.operationId);
+      if (posted.ok) { await store.markNotice(claim.claimId, { messageId: ids.messageId, at: deps.now() }); told++; }
+      else if (posted.definitelyRejected) await store.markNotice(claim.claimId, { refusal: posted.reason ?? "REJECTED", at: deps.now() });
+    } catch (error) { report(error, `group answer notice ${claim.claimId}`); }
   }
   return told;
 }
@@ -96,7 +109,7 @@ export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick
   const full: GroupAnswerDeps = { ...deps, store };
   app.post("/api/projects/:projectId/group-harness/decision-answers", async request => {
     const p = z.strictObject({ projectId: uuid }).parse(request.params);
-    const body = z.strictObject({ groupId: uuid, cursor: cursor.optional(), outboundId: uuid.optional(), requestRef: z.string().trim().min(8).max(64).regex(/^[0-9a-fA-F-]+$/).optional() })
+    const body = z.strictObject({ groupId: uuid, cursor: cursor.optional(), outboundId: uuid.optional(), requestRef: z.string().trim().max(64).regex(/^[0-9a-fA-F-]+$/).refine(ref => ref.replace(/-/g, "").length >= 8, "requestRef needs 8 or more hex digits").optional() })
       .refine(b => (b.cursor === undefined) !== (b.outboundId === undefined), "Give exactly one of cursor (an incoming message) or outboundId (a message sent through the send gate)")
       .parse(request.body);
     const who: Principal = await groupHarnessReader(service, request.principal, p.projectId);
@@ -107,7 +120,11 @@ export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick
     const evidence = body.cursor !== undefined ? { kind: "incoming" as const, cursor: body.cursor } : { kind: "outbound" as const, outboundId: body.outboundId! };
     const s = store(p.projectId);
     const submitted = await s.submit({ groupId: body.groupId, evidence, requestRef: body.requestRef ?? null, submittedBy: who.actorId, at: deps.now() });
-    if (submitted.claim.state !== "waiting") return view(p.projectId, submitted.claim, submitted.created);
+    if (submitted.claim.state !== "waiting") {
+      // Settled by the harness since: this answer is the result, so the notice still owed for it is dropped (told once, not twice).
+      const dropped = submitted.claim.notice.needed && !submitted.claim.notice.at && !submitted.claim.notice.refusal && await s.returnedToCaller(submitted.claim.claimId);
+      return view(p.projectId, dropped ? { ...submitted.claim, notice: { ...submitted.claim.notice, refusal: "RETURNED_TO_CALLER" } } : submitted.claim, submitted.created);
+    }
     let ctx: GroupAnswerSettleContext;
     try { ctx = await context(full, p.projectId, body.groupId); }
     catch { throw new DomainError("CAPABILITY_UNAVAILABLE", "The group harness configuration cannot be read: the submission is kept and settled once it can"); }

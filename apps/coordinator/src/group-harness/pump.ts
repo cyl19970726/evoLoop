@@ -90,9 +90,10 @@ export interface GroupHarnessDeps {
   pruneLeftoverIncoming?(before: string, keep: readonly string[]): Promise<number>;
   /**
    * 群里作答: once a Turn's incoming messages of a group are stored, settle the answers pointed at in that group that waited for them, and tell
-   * each recorder what became of its answer. Absent: such answers settle only when pointed at again.
+   * each recorder what became of its answer; with `groupId` null (once a round), every group's, so that one in a quiet group still runs out.
+   * Absent: such answers settle only when pointed at again.
    */
-  groupAnswers?(entry: GroupHarnessEntry, groupId: string): Promise<void>;
+  groupAnswers?(entry: GroupHarnessEntry, groupId: string | null): Promise<void>;
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -187,6 +188,7 @@ export class GroupHarnessPump {
       try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
       try { await this.pruneIncoming(entry); } catch (error) { this.deps.onError(error, `incoming retention ${entry.projectId}`); }
       try { await this.notifyOrigins(entry); } catch (error) { this.deps.onError(error, `origin notices ${entry.projectId}`); }
+      if (this.deps.groupAnswers) try { await this.deps.groupAnswers(entry, null); } catch (error) { this.deps.onError(error, `group answers ${entry.projectId}`); }
     }
   }
 

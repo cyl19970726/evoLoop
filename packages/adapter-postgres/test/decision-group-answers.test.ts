@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+const groups = Array.from({ length: 12 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -55,115 +55,206 @@ after(async () => {
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 /** An open request for `from`, addressed to its subject, raised `age` minutes ago. */
-async function request(from: string, options: string[], age = 60): Promise<string> {
-  const id = randomUUID();
-  await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,subject,question,options,state,version,created_at,updated_at,recipient_subjects)
-    VALUES($1,$2,'group-assistant',$3,$4,'要不要发？',$5::jsonb,'open',1,$6,$6,$7)`, [p, id, from, `请求 ${id.slice(0, 8)}`, JSON.stringify(options), minutesAgo(age), [`local:${from}`]]);
+async function request(from: string, options: string[], age = 60, more: { id?: string; category?: string; state?: string } = {}): Promise<string> {
+  const id = more.id ?? randomUUID(), state = more.state ?? "open";
+  await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,subject,question,options,state,version,created_at,updated_at,recipient_subjects,category,
+      answer,answered_by,answered_at)
+    VALUES($1,$2,'group-assistant',$3,$4,'要不要发？',$5::jsonb,$8,1,$6,$6,$7,$9,$10,$11,$12)`, [p, id, from, `请求 ${id.slice(0, 8)}`, JSON.stringify(options), minutesAgo(age),
+    [`local:${from}`], state, more.category ?? null, state === "answered" ? "x" : null, state === "answered" ? from : null, state === "answered" ? minutesAgo(age) : null]);
   return id;
 }
 const row = async (id: string) => (await pool.query("SELECT state,answer,answered_by,answer_relay FROM decision_request WHERE project_id=$1 AND request_id=$2", [p, id])).rows[0];
-async function said(groupId: string, cursor: string, from: string, text: string): Promise<void> {
-  await outbound.recordIncoming(groupId, [{ cursor, sender: from, text, readAt: minutesAgo(1) }], minutesAgo(0), { keepText: true });
+/** A message the group assistant read in this group: by default written 2 minutes ago and read by a plain read command. */
+async function said(groupId: string, cursor: string, from: string, text: string, more: { sentAt?: string | null; verified?: boolean; readAt?: string } = {}): Promise<void> {
+  await outbound.recordIncoming(groupId, [{ cursor, sender: from, text, readAt: more.readAt ?? minutesAgo(1), sentAt: more.sentAt === undefined ? minutesAgo(2) : more.sentAt,
+    verified: more.verified ?? true }], minutesAgo(0), { keepText: true });
+}
+const sessionOf = async (groupId: string) => (await pool.query("SELECT session_id FROM message_group WHERE project_id=$1 AND group_id=$2", [p, groupId])).rows[0].session_id as string;
+/** The group was sent a notice naming the request's short id, through the send gate, `age` minutes ago. */
+async function notified(groupId: string, requestId: string, age = 30): Promise<void> {
+  const id = randomUUID();
+  await outbound.save({ outboundId: id, groupId, sessionId: await sessionOf(groupId), text: `待你决定 ${requestId.slice(0, 8)}：A 发 / B 不发`, kind: "message", verdict: "pass",
+    rules: [], findings: [], isQuestion: false, withResult: false, seenCursor: null, actorId: "group-assistant", createdAt: minutesAgo(age) });
+  await outbound.markSent(id, { sent: true, detail: null, at: minutesAgo(age) });
 }
 const submit = (groupId: string, cursor: string, requestRef: string | null = null) =>
   answers.submit({ groupId, evidence: { kind: "incoming", cursor }, requestRef, submittedBy: "group-assistant", at: new Date().toISOString() });
+const settled = async (groupId: string, cursor: string, actor: string, now?: string) => (await answers.settle((await submit(groupId, cursor)).claim.claimId, ctx(actor, now))).claim;
 
-test("one open request: the registered owner's 'A' closes it, recorded as answered in the group by proxy", async () => {
+test("one open request shown in the group: the registered owner's 'A' closes it, recorded as answered in the group by proxy", async () => {
   const g = groups[0]!;
   const id = await request("owner1", ["同意发布", "先不发"]);
+  await notified(g, id);
   await said(g, "4101", sender("owner1"), "A");
   const { claim, created } = await submit(g, "4101");
   assert.equal(created, true);
   assert.equal(claim.claimId, groupAnswerClaimId(p, g, { kind: "incoming", cursor: "4101" }));
-  const settled = await answers.settle(claim.claimId, ctx("owner1"));
-  assert.equal(settled.claim.state, "answered");
-  assert.equal(settled.claim.requestId, id);
-  assert.equal(settled.claim.notice.needed, false, "settled while the recorder waited: nothing to tell later");
+  const result = await answers.settle(claim.claimId, ctx("owner1"));
+  assert.equal(result.claim.state, "answered");
+  assert.equal(result.claim.requestId, id);
+  assert.equal(result.claim.notice.needed, false, "settled while the recorder waited: nothing to tell later");
   const r = await row(id);
   assert.equal(r.state, "answered"); assert.equal(r.answer, "同意发布"); assert.equal(r.answered_by, "owner1");
   assert.deepEqual(r.answer_relay.messages, [{ kind: "incoming", cursor: "4101", senderLabel: "负责人" }]);
   assert.equal(r.answer_relay.recordedBy, "group-assistant");
   assert.equal(r.answer_relay.groupLabel, "内部群 0");
   assert.equal(r.answer_relay.claimId, claim.claimId);
-  // The same message again reads back what it became; it never answers twice.
   const again = await submit(g, "4101");
   assert.equal(again.created, false); assert.equal(again.claim.state, "answered");
-  // The answer goes back to the raising Session with its relay (none here: the request had no Session, so it is skipped, but the row says so).
   await ensureDecisionDeliveries(pool);
   assert.equal((await pool.query("SELECT state FROM decision_request_delivery WHERE project_id=$1 AND request_id=$2", [p, id])).rows[0].state, "skipped");
 });
 
-test("two open requests and an unclear answer: one question, nothing closed; a second unclear answer does not ask again; the reply closes one", async () => {
-  const g = groups[1]!;
-  const a = await request("owner2", ["同意", "退回"], 120), b = await request("owner2", ["同意", "退回"], 90);
-  await said(g, "10", sender("owner2"), "A");
-  const first = await answers.settle((await submit(g, "10")).claim.claimId, ctx("owner2"));
-  assert.equal(first.claim.state, "clarify");
-  assert.equal(first.claim.askedIn, first.claim.claimId);
-  assert.match(first.claim.question!, /^是指哪一条？/);
-  assert.deepEqual([...first.claim.candidates].sort(), [a, b].sort());
+test("the only open request, never shown in this group: a 'yes' said there asks 是指哪一条 instead of closing it", async () => {
+  const g = groups[1]!, other = groups[2]!;
+  const id = await request("owner2", [], 60);
+  await notified(other, id);
+  await said(g, "10", sender("owner2"), "可以");
+  const claim = await settled(g, "10", "owner2");
+  assert.equal(claim.state, "clarify");
+  assert.deepEqual(claim.candidates, [id]);
+  assert.equal((await row(id)).state, "open", "said in a group that never saw it");
+});
+
+test("two open requests and an unclear answer: one question, nothing closed; two different waiting answers need 短号 + 答案", async () => {
+  const g = groups[3]!;
+  const a = await request("owner3", ["同意", "退回"], 120), b = await request("owner3", ["同意", "退回"], 90);
+  await said(g, "10", sender("owner3"), "A");
+  const first = await settled(g, "10", "owner3");
+  assert.equal(first.state, "clarify");
+  assert.equal(first.askedIn, first.claimId);
+  assert.match(first.question!, /^是指哪一条？/);
+  assert.deepEqual([...first.candidates].sort(), [a, b].sort());
   assert.equal((await row(a)).state, "open"); assert.equal((await row(b)).state, "open");
 
-  await said(g, "11", sender("owner2"), "B");
-  const second = await answers.settle((await submit(g, "11")).claim.claimId, ctx("owner2"));
-  assert.equal(second.claim.state, "clarify");
-  assert.equal(second.claim.question, null, "no second question");
-  assert.equal(second.claim.askedIn, first.claim.claimId);
+  await said(g, "11", sender("owner3"), "B");
+  const second = await settled(g, "11", "owner3");
+  assert.equal(second.state, "clarify");
+  assert.equal(second.question, null, "no second question");
+  assert.equal(second.askedIn, first.claimId);
 
-  await said(g, "12", sender("owner2"), b.slice(0, 8));
-  const reply = await answers.settle((await submit(g, "12")).claim.claimId, ctx("owner2"));
-  assert.equal(reply.claim.state, "answered");
-  assert.equal(reply.claim.requestId, b);
+  // A and B both wait: the short id alone does not pick one of them.
+  await said(g, "12", sender("owner3"), b.slice(0, 8));
+  const bare = await settled(g, "12", "owner3");
+  assert.equal(bare.refusal?.code, "PENDING_ANSWERS_DIFFER");
+  assert.equal((await row(b)).state, "open");
+  await said(g, "13", sender("owner3"), `${b.slice(0, 8)} B`);
+  const reply = await settled(g, "13", "owner3");
+  assert.equal(reply.state, "answered");
   const closed = await row(b);
-  assert.equal(closed.answer, "退回", "the newest waiting answer (B) applies");
-  assert.deepEqual(closed.answer_relay.messages.map((m: { cursor: string }) => m.cursor), ["11", "12"]);
+  assert.equal(closed.answer, "退回");
+  assert.deepEqual(closed.answer_relay.messages.map((m: { cursor: string }) => m.cursor), ["11", "13"]);
   assert.equal((await row(a)).state, "open", "the other request is untouched");
   assert.deepEqual((await answers.list({ groupId: g })).map(c => [c.evidence.kind === "incoming" ? c.evidence.cursor : "", c.state]).sort(),
-    [["10", "resolved"], ["11", "resolved"], ["12", "answered"]]);
+    [["10", "resolved"], ["11", "resolved"], ["12", "refused"], ["13", "answered"]]);
 });
 
-test("a sender who is not registered, or only shares the owner's display name, answers nothing", async () => {
-  const g = groups[2]!;
-  const id = await request("owner3", [], 60);
+test("a request raised after the question is never added to it: the old question lapses and a new one lists all", async () => {
+  const g = groups[4]!;
+  const a = await request("owner4", [], 120), b = await request("owner4", [], 90);
+  await said(g, "20", sender("owner4"), "可以", { sentAt: minutesAgo(10) });
+  const first = await settled(g, "20", "owner4");
+  assert.equal(first.state, "clarify");
+  const c = await request("owner4", [], 5);
+  await said(g, "21", sender("owner4"), "不用了", { sentAt: minutesAgo(2) });
+  const second = await settled(g, "21", "owner4");
+  assert.equal(second.state, "clarify");
+  assert.equal(second.askedIn, second.claimId, "it asks its own question");
+  assert.deepEqual([...second.candidates].sort(), [a, b, c].sort());
+  assert.equal((await answers.claim(first.claimId))!.state, "lapsed");
+});
+
+test("a sender who is not registered, or only shares the owner's display name, answers nothing; a question answers nothing", async () => {
+  const g = groups[5]!;
+  const id = await request("owner5", [], 60);
+  await notified(g, id);
   await said(g, "20", "wx-someone-else", "负责人：可以");
-  const stranger = await answers.settle((await submit(g, "20")).claim.claimId, ctx("owner3"));
-  assert.equal(stranger.claim.state, "refused");
-  assert.equal(stranger.claim.refusal?.code, "SPEAKER_NOT_REGISTERED");
+  assert.equal((await settled(g, "20", "owner5")).refusal?.code, "SPEAKER_NOT_REGISTERED");
   await said(g, "21", "负责人", "可以");
-  const byName = await answers.settle((await submit(g, "21")).claim.claimId, ctx("owner3"));
-  assert.equal(byName.claim.refusal?.code, "SPEAKER_NOT_REGISTERED", "the label is never a sender id");
-  assert.equal((await row(id)).state, "open");
-  // A bare letter does not answer a request without options.
-  await said(g, "22", sender("owner3"), "A");
-  assert.equal((await answers.settle((await submit(g, "22")).claim.claimId, ctx("owner3"))).claim.refusal?.code, "LETTER_WITHOUT_OPTIONS");
+  assert.equal((await settled(g, "21", "owner5")).refusal?.code, "SPEAKER_NOT_REGISTERED", "the label is never a sender id");
+  await said(g, "22", sender("owner5"), "A");
+  assert.equal((await settled(g, "22", "owner5")).refusal?.code, "LETTER_WITHOUT_OPTIONS");
+  await said(g, "23", sender("owner5"), "可以吗？");
+  assert.equal((await settled(g, "23", "owner5")).refusal?.code, "NOT_AN_ANSWER");
   assert.equal((await row(id)).state, "open");
 });
 
-test("a message not yet stored waits, settles when it is, and is marked for telling the recorder", async () => {
-  const g = groups[3]!;
-  const id = await request("owner4", [], 60);
+test("the message's own time decides: written before the request was raised, it is not that request's answer, however late it was read", async () => {
+  const g = groups[6]!;
+  // Written 20 minutes ago, the request raised 15 minutes ago, the message first read a minute ago.
+  await said(g, "30", sender("owner6"), "可以", { sentAt: minutesAgo(20), readAt: minutesAgo(1) });
+  const id = await request("owner6", [], 15);
+  await notified(g, id, 14);
+  assert.equal((await settled(g, "30", "owner6")).refusal?.code, "NO_OPEN_REQUEST");
+  assert.equal((await row(id)).state, "open");
+  // No time of its own: only by naming the request.
+  await said(g, "31", sender("owner6"), "可以", { sentAt: null });
+  assert.equal((await settled(g, "31", "owner6")).refusal?.code, "MESSAGE_TIME_UNKNOWN");
+  await said(g, "32", sender("owner6"), `${id.slice(0, 8)} 可以`, { sentAt: null });
+  assert.equal((await settled(g, "32", "owner6")).state, "answered");
+});
+
+test("only a verified read counts; money, what cannot be undone and a group's add approval stay out of the group", async () => {
+  const g = groups[7]!;
+  const free = await request("owner7", [], 60);
+  await notified(g, free);
+  await said(g, "40", sender("owner7"), "可以", { verified: false });
+  assert.equal((await settled(g, "40", "owner7")).refusal?.code, "MESSAGE_NOT_VERIFIED");
+  await pool.query("UPDATE decision_request SET state='withdrawn', withdrawn_reason='test', version=version+1 WHERE project_id=$1 AND request_id=$2", [p, free]);
+  for (const [i, category] of ["spend", "irreversible"].entries()) {
+    const id = await request("owner7", [], 60, { category });
+    await said(g, `5${i}`, sender("owner7"), `${id.slice(0, 8)} 可以`);
+    assert.equal((await settled(g, `5${i}`, "owner7")).refusal?.code, "NOT_ANSWERABLE_IN_GROUP", category);
+    assert.equal((await row(id)).state, "open");
+    await pool.query("UPDATE decision_request SET state='withdrawn', withdrawn_reason='test', version=version+1 WHERE project_id=$1 AND request_id=$2", [p, id]);
+  }
+  const approval = await request("owner7", [], 60);
+  await asReplica(`INSERT INTO group_add_plan(project_id,plan_id,operation_id,created_by,created_at,template_session_id,group_id,session_id,team_version,input,plan,approval_request_id)
+    VALUES($1,$2,$3,'leader',now(),$4,$5,$4,1,'{}'::jsonb,'{}'::jsonb,$6)`, [p, randomUUID(), randomUUID(), await sessionOf(g), randomUUID(), approval]);
+  await said(g, "60", sender("owner7"), `${approval.slice(0, 8)} 同意`);
+  assert.equal((await settled(g, "60", "owner7")).refusal?.code, "NOT_ANSWERABLE_IN_GROUP");
+  assert.equal((await row(approval)).state, "open");
+});
+
+test("digits that name another request of the project, in any state, never pass as plain text", async () => {
+  const g = groups[8]!;
+  const open = await request("owner8", [], 60);
+  await notified(g, open);
+  const digits = `${String(Date.now()).slice(-8)}`;
+  await request("someone-else", [], 60, { id: `${digits}-0000-4000-8000-000000000abc`, state: "answered" });
+  await said(g, "70", sender("owner8"), `${digits} 可以`);
+  assert.equal((await settled(g, "70", "owner8")).refusal?.code, "NAMED_REQUEST_NOT_OPEN");
+  assert.equal((await row(open)).state, "open");
+});
+
+test("a message not yet stored waits, settles when it is, is told once, and the notice is dropped once the recorder got the result", async () => {
+  const g = groups[9]!;
+  const id = await request("owner9", [], 60);
+  await notified(g, id);
   const { claim } = await submit(g, "30");
-  const early = await answers.settle(claim.claimId, ctx("owner4"));
+  const early = await answers.settle(claim.claimId, ctx("owner9"));
   assert.deepEqual([early.claim.state, early.changed], ["waiting", false]);
   assert.deepEqual(await answers.waiting(g), [claim.claimId]);
-  await said(g, "30", sender("owner4"), "不需要人工跟进");
-  const later = await answers.settle(claim.claimId, ctx("owner4"), { later: true });
+  assert.ok((await answers.waitingAll()).some(w => w.claimId === claim.claimId && w.groupId === g));
+  await said(g, "30", sender("owner9"), "不需要人工跟进");
+  const later = await answers.settle(claim.claimId, ctx("owner9"), { later: true });
   assert.equal(later.claim.state, "answered");
   assert.equal((await row(id)).answer, "不需要人工跟进");
-  assert.deepEqual((await answers.unnoticed()).map(c => c.claimId), [claim.claimId]);
-  await answers.markNotice(claim.claimId, { messageId: randomUUID(), at: new Date().toISOString() });
-  assert.deepEqual(await answers.unnoticed(), []);
-  // Never stored within a day: refused, nothing closed.
+  assert.ok((await answers.unnoticed()).some(c => c.claimId === claim.claimId));
+  // The recorder points at it again and gets the result: the notice is not sent as well.
+  assert.equal(await answers.returnedToCaller(claim.claimId), true);
+  assert.equal(await answers.returnedToCaller(claim.claimId), false, "once");
+  assert.ok(!(await answers.unnoticed()).some(c => c.claimId === claim.claimId));
   const lost = await answers.submit({ groupId: g, evidence: { kind: "incoming", cursor: "39" }, requestRef: null, submittedBy: "group-assistant", at: minutesAgo(25 * 60) });
-  assert.equal((await answers.settle(lost.claim.claimId, ctx("owner4"))).claim.refusal?.code, "MESSAGE_NOT_OBSERVED");
+  assert.equal((await answers.settle(lost.claim.claimId, ctx("owner9"))).claim.refusal?.code, "MESSAGE_NOT_OBSERVED");
 });
 
-test("the Leader answers in the group only by its own message through the send gate; a request raised after the message is not a candidate", async () => {
-  const g = groups[4]!;
+test("the Leader answers in the group only by its own message through the send gate", async () => {
+  const g = groups[10]!;
   const id = await request("leader", ["同意", "退回"], 60);
   const sent = randomUUID();
-  await outbound.save({ outboundId: sent, groupId: g, sessionId: (await pool.query("SELECT session_id FROM message_group WHERE project_id=$1 AND group_id=$2", [p, g])).rows[0].session_id,
-    text: `${id.slice(0, 8)} B`, kind: "message", verdict: "pass", rules: [], findings: [], isQuestion: false, withResult: false, seenCursor: null, actorId: "leader", createdAt: minutesAgo(5) });
+  await outbound.save({ outboundId: sent, groupId: g, sessionId: await sessionOf(g), text: `${id.slice(0, 8)} B`, kind: "message", verdict: "pass", rules: [], findings: [],
+    isQuestion: false, withResult: false, seenCursor: null, actorId: "leader", createdAt: minutesAgo(5) });
   const pending = await answers.settle((await answers.submit({ groupId: g, evidence: { kind: "outbound", outboundId: sent }, requestRef: null, submittedBy: "group-assistant", at: minutesAgo(4) })).claim.claimId, ctx("leader"));
   assert.equal(pending.claim.state, "waiting", "not sent yet");
   await outbound.markSent(sent, { sent: true, detail: null, at: minutesAgo(4) });
@@ -172,10 +263,5 @@ test("the Leader answers in the group only by its own message through the send g
   const r = await row(id);
   assert.deepEqual([r.answer, r.answered_by], ["退回", "leader"]);
   assert.deepEqual(r.answer_relay.messages, [{ kind: "outbound", outboundId: sent }]);
-  // An owner message older than the request cannot answer it.
-  const g2 = groups[5]!;
-  await said(g2, "50", sender("owner5"), "可以");
-  await request("owner5", [], 0);
-  assert.equal((await answers.settle((await submit(g2, "50")).claim.claimId, ctx("owner5", new Date(Date.now() + 60_000).toISOString()))).claim.refusal?.code, "NO_OPEN_REQUEST");
   assert.ok(GROUP_QUESTION_HOURS > 0);
 });

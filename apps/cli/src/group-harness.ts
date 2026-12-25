@@ -372,7 +372,7 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const cursor = args.option("cursor")?.trim(), outbound = args.option("outbound");
     if (!cursor === !outbound) throw new GroupUsageError("group answer needs exactly one of --cursor CURSOR (an incoming message, as the group read printed it) or --outbound UUID (a message sent through the send gate).");
     const request = args.option("request")?.trim();
-    if (request !== undefined && !/^[0-9a-fA-F-]{8,64}$/.test(request)) throw new GroupUsageError("--request is a short id (8 or more hex digits) or the whole request id.");
+    if (request !== undefined && (!/^[0-9a-fA-F-]{8,64}$/.test(request) || request.replace(/-/g, "").length < 8)) throw new GroupUsageError("--request is a short id (8 or more hex digits) or the whole request id.");
     const answered = await client.post(`${base}/decision-answers`, { groupId, ...(cursor ? { cursor } : { outboundId: uuid(outbound, "--outbound") }), ...(request ? { requestRef: request } : {}) }) as
       { send?: { text: string; operation: string } } & Record<string, unknown>;
     // 是指哪一条: asked once, through the send gate, with the submission as the operation; asking again sends nothing new.

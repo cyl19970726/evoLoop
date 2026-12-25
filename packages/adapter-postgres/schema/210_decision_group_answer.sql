@@ -3,6 +3,13 @@
 -- through the send gate); the service reads who wrote it and what it says from the group's own records and decides which request it answers.
 -- Additive only: every request answered before keeps answer_relay null (answered by the identity itself through the service).
 
+-- On the stored group messages: when the message itself was written (wx-cli message.create_time; null when the event did not say), and whether
+-- it came from a plain read command whose whole output was one page. Only a verified message can answer a request; one without its own time
+-- can answer only by naming the request's short id. Rows stored before this have neither (null, false).
+ALTER TABLE group_incoming_message
+  ADD COLUMN sent_at timestamptz,
+  ADD COLUMN verified boolean NOT NULL DEFAULT false;
+
 -- On the request: who answered where and who recorded it. Only an answered request carries it.
 ALTER TABLE decision_request
   ADD COLUMN answer_relay jsonb CHECK (answer_relay IS NULL OR jsonb_typeof(answer_relay) = 'object'),

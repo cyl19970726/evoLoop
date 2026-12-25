@@ -1,28 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerPart, clarificationQuestion, matchGroupAnswer, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
+import { answerPart, clarificationQuestion, isQuestion, matchGroupAnswer, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
 
 const release: GroupAnswerCandidate = { id: "a1b2c3d4-0000-4000-8000-000000000001", subject: "是否发布这一版", options: ["同意发布", "先不发"], createdAt: "2026-12-21T08:36:00.000Z" };
 const review: GroupAnswerCandidate = { id: "e5f60718-0000-4000-8000-000000000002", subject: "核定新的一版", options: ["同意", "退回"], createdAt: "2026-12-21T08:53:00.000Z" };
 const free: GroupAnswerCandidate = { id: "0c0ffee1-0000-4000-8000-000000000003", subject: "提醒要不要人跟进", options: [], createdAt: "2026-12-15T02:00:00.000Z" };
+/** The one open request, its short id already sent to this group. */
+const one = (candidate: GroupAnswerCandidate, text: string, more: Record<string, unknown> = {}) =>
+  matchGroupAnswer({ text, candidates: [candidate], pending: null, shown: new Set([candidate.id]), ...more });
+const code = (match: ReturnType<typeof matchGroupAnswer>) => (match as { code?: string }).code ?? match.kind;
 
-test("one open request: a bare letter picks its option, free words answer a request without options", () => {
-  assert.deepEqual(matchGroupAnswer({ text: "A", candidates: [release], pending: null }), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null });
-  assert.deepEqual(matchGroupAnswer({ text: "选 B。", candidates: [release], pending: null }), { kind: "answer", requestId: release.id, answer: "先不发", resolves: null });
-  assert.deepEqual(matchGroupAnswer({ text: "Ａ", candidates: [release], pending: null }), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null }, "full-width letter");
-  assert.deepEqual(matchGroupAnswer({ text: "同意发布", candidates: [release], pending: null }), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null }, "the option's own words");
-  assert.deepEqual(matchGroupAnswer({ text: "不需要", candidates: [free], pending: null }), { kind: "answer", requestId: free.id, answer: "不需要", resolves: null });
+test("one open request shown in this group: a bare letter picks its option, free words answer a request without options", () => {
+  assert.deepEqual(one(release, "A"), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null });
+  assert.deepEqual(one(release, "选 B。"), { kind: "answer", requestId: release.id, answer: "先不发", resolves: null });
+  assert.deepEqual(one(release, "Ａ"), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null }, "full-width letter");
+  assert.deepEqual(one(release, "同意发布"), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null }, "the option's own words");
+  assert.deepEqual(one(free, "不需要"), { kind: "answer", requestId: free.id, answer: "不需要", resolves: null });
 });
 
-test("a letter is an option only of a request that offers options; affirmations do not pick an option", () => {
-  assert.equal((matchGroupAnswer({ text: "A", candidates: [free], pending: null }) as { code: string }).code, "LETTER_WITHOUT_OPTIONS");
-  assert.equal((matchGroupAnswer({ text: "可以", candidates: [release], pending: null }) as { code: string }).code, "ANSWER_NOT_AN_OPTION");
-  assert.equal((matchGroupAnswer({ text: "C", candidates: [release], pending: null }) as { code: string }).code, "ANSWER_NOT_AN_OPTION", "a letter past the options");
+test("a letter is an option only of a request that offers options, A to Z alike; affirmations do not pick an option", () => {
+  assert.equal(code(one(free, "A")), "LETTER_WITHOUT_OPTIONS");
+  assert.equal(code(one(free, "K")), "LETTER_WITHOUT_OPTIONS", "K–Z are letters too");
+  assert.equal(code(one(free, "ｚ")), "LETTER_WITHOUT_OPTIONS");
+  assert.equal(code(one(release, "可以")), "ANSWER_NOT_AN_OPTION");
+  assert.equal(code(one(release, "C")), "ANSWER_NOT_AN_OPTION", "a letter past the options");
+  assert.equal(code(one(release, "Q")), "ANSWER_NOT_AN_OPTION");
   assert.equal(optionOf("b", release.options), "先不发");
 });
 
+test("a question is never an answer", () => {
+  assert.equal(code(one(free, "可以？")), "NOT_AN_ANSWER");
+  assert.equal(code(one(free, "可以吗")), "NOT_AN_ANSWER");
+  assert.equal(code(one(free, "可以吗？")), "NOT_AN_ANSWER");
+  assert.equal(code(one(release, "A?")), "NOT_AN_ANSWER");
+  assert.equal(code(one(free, `${free.id.slice(0, 8)} 这个要怎么办么`)), "NOT_AN_ANSWER");
+  assert.ok(isQuestion("要不要发？") && !isQuestion("可以"));
+});
+
+test("one open request whose short id this group was never sent: one question, nothing taken", () => {
+  const match = matchGroupAnswer({ text: "可以", candidates: [free], pending: null, shown: new Set() });
+  assert.equal(match.kind, "clarify");
+  assert.equal(match.kind === "clarify" && match.candidateIds.join(), free.id);
+  assert.equal(matchGroupAnswer({ text: "可以", candidates: [free], pending: null }).kind, "clarify", "nothing shown: ask");
+  assert.equal(code(matchGroupAnswer({ text: `${free.id.slice(0, 8)} 可以`, candidates: [free], pending: null })), "answer", "naming it needs no showing");
+});
+
 test("two open requests and no short id: one question listing both, nothing picked", () => {
-  const match = matchGroupAnswer({ text: "A", candidates: [release, review], pending: null });
+  const match = matchGroupAnswer({ text: "A", candidates: [release, review], pending: null, shown: new Set([release.id, review.id]) });
   assert.equal(match.kind, "clarify");
   if (match.kind !== "clarify") return;
   assert.deepEqual(match.candidateIds.sort(), [release.id, review.id].sort());
@@ -33,30 +57,43 @@ test("two open requests and no short id: one question listing both, nothing pick
   const many = Array.from({ length: 7 }, (_, i) => ({ ...free, id: `${i}0000000-0000-4000-8000-00000000000${i}`, createdAt: `2026-12-1${i}T00:00:00.000Z` }));
   const asked = clarificationQuestion(many);
   assert.equal(asked.split("\n").length, 5);
-  assert.match(asked, /另有 3 条没列出/);
+  assert.match(asked, /另有 3 条没列出）/);
+  assert.doesNotMatch(asked, /也可以回/, "short ids it does not show are not offered");
 });
 
-test("the recorder's request reference is checked, never used to break a tie", () => {
-  assert.equal(matchGroupAnswer({ text: "A", candidates: [release, review], pending: null, requestRef: "a1b2c3d4" }).kind, "clarify");
-  assert.equal((matchGroupAnswer({ text: "A", candidates: [release], pending: null, requestRef: "e5f60718" }) as { code: string }).code, "REQUEST_MISMATCH");
-  assert.equal(matchGroupAnswer({ text: "A", candidates: [release], pending: null, requestRef: "a1b2c3d4" }).kind, "answer");
+test("the recorder's request reference is checked, never used to break a tie; an empty one is refused", () => {
+  assert.equal(matchGroupAnswer({ text: "A", candidates: [release, review], pending: null, requestRef: "a1b2c3d4", shown: new Set([release.id, review.id]) }).kind, "clarify");
+  assert.equal(code(one(release, "A", { requestRef: "e5f60718" })), "REQUEST_MISMATCH");
+  assert.equal(code(one(release, "A", { requestRef: "a1b2c3d4" })), "answer");
+  assert.equal(code(one(release, "A", { requestRef: "--------" })), "INVALID_REQUEST_REF");
+  assert.equal(code(one(release, "A", { requestRef: "" })), "INVALID_REQUEST_REF");
 });
 
-test("a short id names the request; the reply to the question takes the answer that waited", () => {
+test("a short id names the request; a reply to the question takes the waiting answer only when exactly one waits", () => {
   assert.deepEqual(matchGroupAnswer({ text: "a1b2c3d4 A", candidates: [release, review], pending: null }), { kind: "answer", requestId: release.id, answer: "同意发布", resolves: null });
-  const pending = { claimId: "c-1", candidateIds: [release.id, review.id], answerText: "B" };
+  const pending = { claimId: "c-1", candidateIds: [release.id, review.id], answerTexts: ["B"] };
   assert.deepEqual(matchGroupAnswer({ text: "e5f60718", candidates: [release, review], pending }), { kind: "answer", requestId: review.id, answer: "退回", resolves: pending });
   assert.deepEqual(matchGroupAnswer({ text: "e5f60718 A", candidates: [release, review], pending }), { kind: "answer", requestId: review.id, answer: "同意", resolves: pending }, "its own answer counts");
-  assert.equal((matchGroupAnswer({ text: "deadbeef A", candidates: [release, review], pending: null }) as { code: string }).code, "NAMED_REQUEST_NOT_OPEN");
+  const two = { claimId: "c-1", candidateIds: [release.id, review.id], answerTexts: ["A", "B"] };
+  assert.equal(code(matchGroupAnswer({ text: "e5f60718", candidates: [release, review], pending: two })), "PENDING_ANSWERS_DIFFER", "two different answers wait: never the latest");
+  assert.equal(code(matchGroupAnswer({ text: "e5f60718 B", candidates: [release, review], pending: two })), "answer", "短号 + 答案 settles it");
+  assert.equal(code(matchGroupAnswer({ text: "deadbeef A", candidates: [release, review], pending: null })), "NAMED_REQUEST_NOT_OPEN");
   assert.equal(matchGroupAnswer({ text: "a1b2c3d4 e5f60718 A", candidates: [release, review], pending: null }).kind, "clarify", "two named: still one question");
-  assert.equal((matchGroupAnswer({ text: "a1b2c3d4", candidates: [release, review], pending: null }) as { code: string }).code, "NO_ANSWER_TEXT");
+  assert.equal(code(matchGroupAnswer({ text: "a1b2c3d4", candidates: [release, review], pending: null })), "NO_ANSWER_TEXT");
 });
 
-test("order numbers are not request ids; nothing open is refused", () => {
-  const { named, rest, unknown } = namedRequests("单号 20261222 可以", [free]);
+test("a message without its own time answers only by naming its request", () => {
+  assert.equal(code(one(free, "可以", { timeKnown: false })), "MESSAGE_TIME_UNKNOWN");
+  assert.equal(code(one(free, `${free.id.slice(0, 8)} 可以`, { timeKnown: false })), "answer");
+});
+
+test("digits that name another request of the project are never plain text; other digits are", () => {
+  const closed = "20261222-0000-4000-8000-0000000000aa";
+  assert.equal(code(one(free, "20261222 可以", { others: [closed] })), "NAMED_REQUEST_NOT_OPEN");
+  const { named, rest, unknown } = namedRequests("单号 20261223 可以", [free], [closed]);
   assert.deepEqual([named, unknown], [[], false]);
-  assert.equal(answerPart(rest), "单号 20261222 可以");
-  assert.equal((matchGroupAnswer({ text: "A", candidates: [], pending: null }) as { code: string }).code, "NO_OPEN_REQUEST");
+  assert.equal(answerPart(rest), "单号 20261223 可以");
+  assert.equal(code(matchGroupAnswer({ text: "A", candidates: [], pending: null })), "NO_OPEN_REQUEST");
 });
 
 test("short ids are 8 hex digits, longer only where two requests share them", () => {

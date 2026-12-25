@@ -538,6 +538,7 @@ test("group answer points at one message; a 是指哪一条 question comes back 
     await assert.rejects(groupCommand(args(["answer"], { group }), c, projectId, io), GroupUsageError);
     await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", outbound: claimId }), c, projectId, io), GroupUsageError);
     await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", request: "A" }), c, projectId, io), GroupUsageError);
+    await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", request: "--------" }), c, projectId, io), GroupUsageError, "an id of dashes only");
     await groupCommand(args(["answers"], { group, state: "clarify" }), c, projectId, io);
     assert.deepEqual(answered.at(-1), ["GET", `/api/projects/${projectId}/group-harness/decision-answers?groupId=${group}&state=clarify`]);
   } finally { await rm(directory, { recursive: true, force: true }); }
