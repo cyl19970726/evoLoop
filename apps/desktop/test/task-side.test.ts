@@ -1,7 +1,7 @@
 // The column beside a Task spread over the window: whose turn it is, who has to do with it, and whether its first words are set larger.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressIn, askedInChat, leadFirst, knownName, linkedOf, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
+import { addressIn, askedInChat, leadFirst, knownName, linkedOf, neighboursOf, peopleOf, whoseTurn } from "../src/renderer/pages/task/side";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const facts = (more: { state?: string; [key: string]: unknown } = {}) => {
@@ -45,6 +45,16 @@ test("whose turn it is: the first that holds, and nothing is guessed", () => {
   assert.equal(turn(facts({ completion: { liveUse: { plan: { by: "me" } } } }), on({ place: "handed_over", forYou: false, waitingOn: "我自己" })), null);
 });
 
+test("whose turn it is says what the map says it waits for me to do; where an opinion is asked it is still that", () => {
+  const what = (detail: never, forYouTo: "accept" | "use" | null) => whoseTurn(detail, "me", on({ forYouTo }), titles, null)!.what;
+  // Nothing in the record shows a delivery, and the map says it is to be accepted.
+  const bare = facts({ deliveries: [] });
+  assert.equal(what(bare, "accept"), "验收");
+  assert.equal(what(bare, "use"), "去用一次");
+  assert.equal(what(facts({ deliveries: [], proposal: { acceptancePurpose: "opinion", consumer: "role-tester" } }), "accept"), "给意见");
+  assert.equal(what(facts(), null), "验收");
+});
+
 const id = "0b7e6c1a-1111-4222-8333-944444444444";
 const members = [{ name: "开发甲", roleId: "role-dev", sessionIds: ["s1"] }] as never;
 
@@ -70,17 +80,20 @@ test("the first block is set larger only where it is one short paragraph", () =>
     assert.equal(leadFirst(content), false, content.slice(0, 12));
 });
 
-test("a question of the seat's conversation is this Task's, unless it names another", () => {
-  const now = new Date(at(2)), question = { id: "q", sessionId: "s1", questions: [{ id: "a" }] };
-  const request = (more: object) => ({ kind: "decision_request", id: "d", sessionId: "s1", taskId: null, ...more });
-  const asked = (items: unknown[], sessionQuestions: unknown[] = []) => askedInChat({ items, sessionQuestions, observedAt: at(1) } as never, ["s1"], now);
-  assert.equal(asked([], [question]), true);
-  assert.equal(asked([], [{ ...question, sessionId: "s2" }]), false);
-  assert.equal(asked([request({})]), true);
-  // One that names a Task is that Task's card, this one's too: it is not looked for here.
-  assert.equal(asked([request({ taskId: "t1" })]), false);
-  assert.equal(asked([request({ taskId: "t2" })]), false);
-  assert.equal(askedInChat(null, ["s1"], now), false);
+test("a question in the Task's conversation is this Task's only where it says so", () => {
+  const now = new Date(at(2)), question = { id: "q", sessionId: "s1", taskId: "t1", questions: [{ id: "a" }] };
+  const asked = (sessionQuestions: unknown[], items: unknown[] = []) => askedInChat({ items, sessionQuestions, observedAt: at(1) } as never, ["s1"], "t1", now);
+  assert.equal(asked([question]), true);
+  // Another Task's in the same conversation; one a message started; one from a service before this.
+  assert.equal(asked([{ ...question, taskId: "t2" }]), false);
+  assert.equal(asked([{ ...question, taskId: null }]), false);
+  assert.equal(asked([{ ...question, taskId: undefined }]), false);
+  // It is answered in this conversation or not said here at all.
+  assert.equal(asked([{ ...question, sessionId: "s2" }]), false);
+  // A request made in the conversation that names no Task is not this one's; one that names it is its card.
+  assert.equal(asked([], [{ kind: "decision_request", id: "d", sessionId: "s1", taskId: null }]), false);
+  assert.equal(asked([], [{ kind: "decision_request", id: "d", sessionId: "s1", taskId: "t1" }]), false);
+  assert.equal(askedInChat(null, ["s1"], "t1", now), false);
 });
 
 test("a hand-in's address is the one it writes, whatever stands behind the number", () => {
@@ -96,4 +109,19 @@ test("a linked number that the hand-ins name of another repository is not listed
   assert.deepEqual(listed("https://github.com/This/Repo/pull/12/files"), [12, 7]);
   assert.deepEqual(listed("#12", "https://github.com/other/thing/pull/12"), [12, 7]);
   assert.deepEqual(listed(), [12, 7]);
+});
+
+test("before and after a Task: side by side, said to be unread where they are, nothing where the service does not say", () => {
+  const task = (id: string, dependsOn?: string[]) => ({ id, ...dependsOn ? { dependsOn } : {} });
+  const map = (tasks: unknown[], truncated = false) => ({ tasks, truncated }) as never;
+  const found = neighboursOf(map([task("a", []), task("b", []), task("me", ["a", "b", "gone"]), task("c", ["me"]), task("d", ["x", "me"]), task("e", [])]), "me")!;
+  assert.deepEqual([found.before.map(each => each.id), found.unread, found.after.map(each => each.id), found.more], [["a", "b"], 1, ["c", "d"], false]);
+  // Nothing on either side is no part at all.
+  assert.equal(neighboursOf(map([task("me", []), task("e", [])]), "me"), null);
+  // A service from before says nothing of it: that is not the same as there being none.
+  assert.equal(neighboursOf(map([task("me"), task("c")]), "me"), null);
+  assert.equal(neighboursOf(null, "me"), null);
+  assert.equal(neighboursOf(map([task("a", []), task("me", ["a"])], true), "me")!.more, true);
+  // Not all read and none found: there may still be some waiting for it, and that is said.
+  assert.equal(neighboursOf(map([task("me", [])], true), "me")!.more, true);
 });
