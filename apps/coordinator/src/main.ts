@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { recipientSubjects, WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects, seatMainSession } from "@evoloop/adapter-postgres";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
 import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
@@ -43,7 +43,7 @@ import { logHubIdentityRejected } from "./hub/log.js";
 import { acquireCoordinatorLease, leaseFencedUnitOfWork } from "./lease.js";
 import { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import { CodexAppServerAdapter, redactSecrets } from "@evoloop/adapter-codex-app-server";
-import { createScene, followRuntimes } from "./scene/compose.js";
+import { createScene, followRuntimes, seatSessionIn } from "./scene/compose.js";
 import { withTurnCopies } from "./scene/runtime.js";
 import { ClaudeAgentSdkAdapter } from "@evoloop/adapter-claude-agent-sdk";
 import { FeishuBitableConnector } from "@evoloop/connector-feishu";
@@ -656,7 +656,7 @@ async function configuredOwner(projectId: string): Promise<string | null> {
  * the owner's own Sessions; every other Session's Turns start exactly as before.
  */
 const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, canWrite: lease.canWrite,
-  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId),
+  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId), ownDirectories: () => ownSessionSnapshot.directories(),
   isOwner: async (projectId, actorId) => await configuredOwner(projectId) === actorId,
   terminalPids: sessionId => terminalManager.terminalPids(sessionId),
   lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
@@ -1466,7 +1466,7 @@ if (mediaRoot === process.cwd() || mediaRoot.startsWith(process.cwd() + sep)) th
 const pagesPort = process.env.EVOLOOP_PAGES_PORT ? Number(process.env.EVOLOOP_PAGES_PORT) : null;
 if (pagesPort !== null && (!Number.isInteger(pagesPort) || pagesPort < 1 || pagesPort > 65535 || pagesPort === port)) throw new Error("EVOLOOP_PAGES_PORT must be a port different from EVOLOOP_PORT.");
 const sessionMedia = new SessionMediaService({ store: new PgSessionMedia(pool), files: new MediaFiles(mediaRoot), uow, canWrite: lease.canWrite,
-  thumbnail: sipsThumbnailer, log: message => console.warn(message) });
+  directory: (projectId, sessionId, cwd) => scene.directory(projectId, sessionId, cwd), thumbnail: sipsThumbnailer, log: message => console.warn(message) });
 const turnDiffs = new TurnDiffService({ store: new PgTurnDiffs(pool), uow, log: message => console.warn(message) });
 const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), source: new GhPullRequestSource(),
   roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))],
@@ -1474,7 +1474,7 @@ const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), s
 const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
 // The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
 // on. Which Session the owner opened, and its working directory, come from own Sessions (the service further down); the preview also takes
-// a team seat's current main Session, its directory from the runtime record.
+// a team seat's current main Session, in the directory the scene says it is at work in.
 const terminalOwnSession = (projectId: string, sessionId: string): Promise<OwnSessionFacts | null> => ownSessions.ownSession(projectId, sessionId);
 const terminalGate: GateDeps = {
   identities: currentIdentity,
@@ -1485,7 +1485,7 @@ const terminalGate: GateDeps = {
     return entry ? { terminal: entry.terminal === true } : null;
   },
   ownSession: terminalOwnSession,
-  seatSession: (projectId, sessionId) => seatMainSession(pool, projectId, sessionId),
+  seatSession: seatSessionIn(pool, scene),
   canWrite: lease.canWrite,
 };
 const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,

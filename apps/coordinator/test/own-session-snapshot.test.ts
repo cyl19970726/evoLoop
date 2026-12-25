@@ -27,6 +27,7 @@ test("a look-only Session's rule stays when a read of the records fails; a team 
   assert.equal(snapshot.instructionsOf(projectId, "session-look"), LOOK_ONLY_INSTRUCTIONS, "the rule is not lost with the read");
   assert.equal(snapshot.instructionsOf(projectId, "session-free"), null);
   assert.equal(snapshot.instructionsOf(projectId, "session-team"), null);
+  assert.deepEqual(snapshot.directories(), ["/tmp/own-look", "/tmp/own-free"], "nor that these directories are only their opener's to read");
 
   // A Session that has ended is no longer read, and is still what it was.
   state.fail = false; state.rows = [];
