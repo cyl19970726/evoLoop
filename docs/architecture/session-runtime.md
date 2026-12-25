@@ -266,14 +266,19 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 #### 被子进程断开打断的会话自动放开
 
-12-22 一台主机上 Codex 子进程跑了两天后退出（退出码 0），四个正在跑的 Session 的恢复门全部 `blocked`，要人逐个放行。原因：`plugin/list` 的答复一行超过 64 MiB，适配器按行上限切断连接，并向子进程组发 SIGTERM，子进程正常退出。当时这算 `protocol_error`。之后能力清单改在单独的探测子进程里读（[开工前试能力](#开工前试能力)），这一行不再打断工作；但子进程因为别的原因断开时，被打断的会话仍要人放行。现在系统自己放开：
+Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时，正在跑的每一轮都被打断；读回原轮次后结果明确是“中断”，门照常关上。下面说系统怎样自己把这些门放开，什么情况留给人，以及谁会被告知。
 
-- **断开原因分两类。** `line_limit`：一行超过本侧上限（`maxLineBytes`），是本侧切断，不是子进程违反协议；JSON-RPC 本身不限行长。`protocol_error` 只留给子进程真的发错东西（不是 JSON、不是对象、方法或回包编号不合法、回包缺结果）和本侧观察者拒绝（审批证据不可用等）。`process_exited`、`stdout_closed`、`stdin_error` 是子进程或管道自己没了。前三类加 `line_limit` 系统自己恢复；`protocol_error` 不自动放开，告诉值守（见下）。
-- **记下谁在途。** 子进程首次丢失的诊断入库时，触发器给当时在途的每条消息和 Run 记一条执行中断关注（`session_attention`，`cause=connection_unavailable`，迁移 152），迁移 214 起同时记下断开原因 `loss_reason`。更早的记录没有原因，它们关的门照旧留给人。
-- **什么样的门系统自己开。** 视图 `child_loss_recoverable_gate` 列出：门关着，关它的正是断开时在途的那条消息或 Run；断开原因可恢复；原生历史读回是中断（消息 `Native Turn interrupted` 或没有完成时间的中断，Run 为 `interrupted`），没有人叫停或插话中断，没有失败类别；没有队伍认领（那要队伍控制者决定重试）、模型设置已确认、该提供方没有暂停；30 分钟内系统没为这个 Session 做过同样的放行（一个 Session 自己的活反复弄断子进程时，留给人）。
-- **怎样开。** 门关上 30 秒后、且运行时已就绪（`ProviderRecoveryPump` 的 `canStart`：有写入租约、运行时就绪、能开新 Turn、没有排空），由 `system:runtime-recovery` 提交普通的 `runtime.session.recovery.resume`，留一条恢复决定。去处和人放行一样：门里钉着排在最前的消息就进 `message_pending`，否则 `open`。
-- **被打断的那一轮不重做。** 现有规则只有模型服务没有容量的消息会自动重发（`retriesAfterWait`），Task Run 不自动重跑。被子进程断开打断的消息保持 `failed`，Run 保持 `interrupted`，Run 的 Leader 照常收到失败通知。原因写在恢复决定的 `reason` 里（断开原因、“原消息按现有规则不重发，发送方需要时请重发”），证据 `evidenceRef` 写断开原因、丢失时间和原消息或 Run。门关着等待期间，会话的 `RECOVERY_BLOCKED` 说明是“引擎接上后会话会自动恢复；被打断的那一轮不会重做”，`canRelease` 为 false。
-- **不能自动恢复时告诉值守一次。** 用现有的执行中断关注（`SessionAttentionPump`，发给需求 Session，没有时由 Leader 代收；不是另一套告警）。可恢复的断开先等系统自己恢复：原轮次还没读回时、或门是系统会开的门且关上不到 3 分钟时不发。超过 3 分钟仍没接上（运行时没回来、自动放行被拒），或读回结果不明、属于队伍认领，或断开原因是 `protocol_error`，照常发一次；正文写明为什么系统没有自己放开。
+- **断开原因分几类。** `process_exited`、`stdout_closed`、`stdin_error`：子进程或管道自己没了。`line_limit`：一行超过本侧上限（`maxLineBytes`），本侧切断连接并结束子进程；子进程没有违反协议，JSON-RPC 不限行长。`protocol_error`：子进程真的发错了东西（不是 JSON、不是对象、方法或回包编号不合法、回包缺结果），或本侧观察者拒绝（审批证据不可用等）。前四类系统自己恢复（`RECOVERABLE_CHILD_LOSSES`，视图里同一份名单，有测试核对）；`protocol_error` 不自动放开。
+- **记下谁在途。** 子进程首次丢失的诊断入库时，触发器给当时在途的每条消息和 Run 记一条执行中断关注（`session_attention`，`cause=connection_unavailable`，迁移 152）。迁移 214 起同时记下断开原因 `loss_reason` 和哪个子进程 `loss_start_id`。更早的记录没有原因，它们关的门照旧留给人。
+- **什么样的门系统自己开。** 视图 `child_loss_recoverable_gate` 列出：门关着，关它的正是断开时在途的那条消息或 Run；断开原因可恢复；原生历史读回是中断（消息 `Native Turn interrupted` 或没有完成时间的中断，Run 为 `interrupted`），没有人叫停或中断（消息没有 `interrupt_operation_id`，Run 没有 `interrupt_requested`、`stop_requested_at`），没有失败类别；没有队伍认领（那要队伍控制者决定重试）、模型设置已确认、该提供方没有暂停；30 分钟内系统没为这个 Session 做过同样的放行（一个 Session 自己的活反复弄断子进程时，留给人）。读回结果不明的门不在其中：那等于替人判断“这条消息到底发出去没有”。
+- **怎样开。** `ProviderRecoveryPump` 每 30 秒看一次，所以门关上 30 到 60 秒后、且运行时已就绪（`canStart`：有写入租约、运行时就绪、能开新 Turn、没有排空）时，由 `system:runtime-recovery` 提交普通的 `runtime.session.recovery.resume`，留一条恢复决定。去处和人放行一样：门里钉着排在最前的消息就进 `message_pending`，否则 `open`。被拒时日志只记一次。
+- **被打断的那一轮不重做。** 现有规则只有模型服务没有容量的消息会自动重发（`retriesAfterWait`），Task Run 不自动重跑。被打断的消息保持 `failed`，Run 保持 `interrupted`，Run 的 Leader 照常收到失败通知。恢复决定的 `reason` 写明断开原因和“原消息不重发、发送方需要时请重发”；`evidenceRef` 写断开原因、丢失时间和原消息或 Run。
+- **发送方会知道。** 被打断的消息若是某个智能体 Session 发的（发送身份正好对应一个就绪的团队 Session），门自动放开后，系统用现有的通知发送身份（`leaderResultNotices` 的 `senderActorId`）给那个 Session 发一条普通消息：消息被打断、没有重发，需要的话请重发。每条被打断的消息至多一条（消息编号由原消息算出）；发送方是人或脚本时不发，不会发给所有者。
+- **等待中的说明。** 门是系统会开的门、关上不到 3 分钟时，会话的 `RECOVERY_BLOCKED` 说明是“引擎接上后会话会自动恢复；被打断的那一轮不会重做”，`canRelease` 为 false。过了 3 分钟（自动放行被拒、运行时没回来）就回到普通的“要放行”，`canRelease` 为 true。
+- **不能自动恢复时，告诉运营值守。** 走告警出口（`ops_alert`，与额度挡住的会话 `session_quota_block` 同一套，见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)），不找需求 Session，也不找 Leader：它们可能跑在同一个坏掉的运行时上，Leader 还会把告警变成给所有者的决定请求。
+  - `child_loss_block`：一个没接回的会话一条（键 `child-loss:<会话>:<原消息或 Run>`），门不再等那一轮时发一条恢复。什么时候发：断开原因是 `protocol_error`、读回结果不明、有人叫停、属于队伍认领、提供方暂停、模型设置未确认、30 分钟内第二次断开时立即发；可恢复的断开先等系统自己恢复，原轮次还没读回时最多等 3 分钟（没有完成时间、要等线程安静 10 分钟才结算的那种，等 13 分钟），门是系统会开的门时从关门起最多等 3 分钟。正文写明系统为什么没放开。
+  - `child_loss`：每个断开的子进程一条记录（键 `child-loss-child:<startId>`），列出它打断的每个会话和每条消息或 Run、发送方、是否已自动接回。只发一条，没有恢复消息。这样相隔很久的反复断开也看得见。
+  - 告警确实送到（告警打开且 `open_delivered_at` 有值）后，同一件事不再发给需求 Session 或 Leader。没配出口、出口发不出去时，照旧用执行中断关注（`SessionAttentionPump`，发给需求 Session，没有时由 Leader 代收），正文同样写明原因。配了出口时，执行中断关注先给值守一点时间（两个告警轮询间隔，至少 1 分钟），告警没送到才发。
 
 **Codex 拒绝恢复仍加载着的线程。** `thread/resume` 在 `turn/start` 之前，这个方法被拒本身就证明没有发出过任何 Turn，适配器也还没有消耗这次操作（`fullTurnAttempts` 在发出 `turn/start` 前才登记），所以同一个已保留的操作可以再试：
 

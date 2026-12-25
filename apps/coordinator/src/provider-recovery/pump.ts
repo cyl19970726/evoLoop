@@ -6,6 +6,7 @@ import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_RECOVERY_A
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
 import { claimDueProbes, listChildLossGates, listRateLimitedGates, settleProbe, type ChildLossGate } from "@evoloop/adapter-postgres/provider-recovery";
+import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
 
 export interface ProviderRecoveryDeps {
   pool: Parameters<typeof claimDueProbes>[0];
@@ -19,8 +20,14 @@ export interface ProviderRecoveryDeps {
   now?(): Date;
   onNote?(line: string): void;
   onError?(error: unknown): void;
+  /**
+   * Tells the agent Session that sent a message a lost child cut off, after its Session was got going again, that the message was not sent
+   * again (the existing notice path: an ordinary message from the notice sender). Never a person. The ids are fixed per interrupted message.
+   */
+  tellSender?(projectId: string, senderSessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean }>;
 }
 
+const SENDER_RETRY_MS = 10 * 60_000;
 /** Only this pump holds it: it exists in no identity file, and no token resolves to it. */
 const recoveryPrincipal = (projectId: string, actorId = PROVIDER_RECOVERY_ACTOR): Principal =>
   ({ actorId, projectIds: [projectId], permissions: ["session"], decisions: true, identityKind: "agent" });
@@ -37,8 +44,18 @@ export function childLossResumeReason(gate: Pick<ChildLossGate, "causeKind" | "l
   return `Codex ${lossText[gate.lossReason] ?? gate.lossReason}，打断了上一轮；原生历史读回结果明确是中断。引擎已重新接上，自动恢复接活。${original}。`;
 }
 
+/** What the sender of an interrupted message is told, in Chinese and in English (agent Sessions may work in either). */
+export function childLossSenderText(notice: { messageId: string; sessionId: string; lostAt: string }): string {
+  return `【消息被打断，没有重发】你发给会话 ${notice.sessionId} 的消息（${notice.messageId}）在 ${notice.lostAt} 被 Codex 引擎断开打断了。会话已自动恢复，但这条消息按规则不重发；如果还需要，请重新发送。\n`
+    + `[Interrupted, not resent] Your message ${notice.messageId} to Session ${notice.sessionId} was cut off by a Codex runtime disconnect at ${notice.lostAt}. `
+    + "The Session is running again, but the message is not replayed; send it again if it is still needed.";
+}
+
 export class ProviderRecoveryPump {
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Each refusal is noted once, not every round; a sender notice that failed waits this long before it is tried again. */
+  private readonly noted = new Set<string>();
+  private readonly senderRetryAt = new Map<string, number>();
   private busy: Promise<void> | null = null;
   constructor(private readonly deps: ProviderRecoveryDeps, private readonly pollMs = 30_000) {}
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
@@ -53,7 +70,7 @@ export class ProviderRecoveryPump {
   private async scan(): Promise<void> {
     if (!await this.deps.canStart()) return;
     for (const projectId of new Set(await this.deps.projects()))
-      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId), () => this.openChildLossGates(projectId)])
+      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId), () => this.openChildLossGates(projectId), () => this.tellSenders(projectId)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
   }
 
@@ -92,8 +109,26 @@ export class ProviderRecoveryPump {
         type: "runtime.session.recovery.resume", sessionId: gate.sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId,
         resumeMessageId: gate.resumeMessageId, evidenceRef: `child-loss ${gate.lossReason} at ${gate.lostAt}; interrupted ${gate.causeKind} ${gate.causeId}`,
         reason: childLossResumeReason(gate) });
-      // Refused: someone else decided first, or the Session changed. The on-call notice of the loss then goes out (session-attention/pump.ts).
-      if (resumed.status === "rejected") this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
+      // Refused: someone else decided first, or the Session changed. The on-call alert of the loss then goes out once its wait is over.
+      const key = `${gate.sessionId}:${gate.causeId}:${gate.version}`;
+      if (resumed.status === "rejected" && !this.noted.has(key)) {
+        this.noted.add(key);
+        if (this.noted.size > 1000) this.noted.delete(this.noted.values().next().value!);
+        this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
+      }
+    }
+  }
+
+  /** The agent Sessions whose message a lost child cut off hear that it was not sent again; at most once each, retried after a failure. */
+  private async tellSenders(projectId: string): Promise<void> {
+    if (!this.deps.tellSender) return;
+    const now = Date.parse(this.now());
+    for (const notice of await listChildLossSenderNotices(this.deps.pool, projectId)) {
+      if ((this.senderRetryAt.get(notice.messageId) ?? 0) > now) continue;
+      const sent = await this.deps.tellSender(projectId, notice.senderSessionId, childLossSenderText(notice), notice.noticeMessageId, notice.noticeOperationId)
+        .catch(() => ({ ok: false }));
+      if (sent.ok) this.senderRetryAt.delete(notice.messageId);
+      else this.senderRetryAt.set(notice.messageId, now + SENDER_RETRY_MS);
     }
   }
 }

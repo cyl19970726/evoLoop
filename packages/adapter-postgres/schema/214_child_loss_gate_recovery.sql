@@ -3,7 +3,10 @@
 -- 1. The execution-loss record (migration 152) keeps why the connection was lost. The adapter now names its own line bound
 --    `line_limit` instead of `protocol_error`, and such a loss is recorded too. Rows made before this keep no reason, so the
 --    gates they explain stay with the person they were left to, as before.
-ALTER TABLE session_attention ADD COLUMN loss_reason text CHECK (loss_reason IS NULL OR length(loss_reason) BETWEEN 1 AND 40);
+--    It also keeps which child it was (`loss_start_id`, the diagnostic's startId), so one on-call notice can list every Turn one loss cut off.
+ALTER TABLE session_attention ADD COLUMN loss_reason text CHECK (loss_reason IS NULL OR length(loss_reason) BETWEEN 1 AND 40),
+  ADD COLUMN loss_start_id uuid;
+CREATE INDEX session_attention_loss_start ON session_attention(project_id,loss_start_id) WHERE loss_start_id IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION record_execution_loss_attention() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -36,8 +39,9 @@ BEGIN
              WHERE g.project_id=r.project_id AND g.session_id=r.session_id AND g.phase='blocked'
                AND g.cause_kind='run' AND g.cause_id=r.run_id))))
     )
-    INSERT INTO session_attention(project_id,session_id,cause,event_id,created_at,loss_reason)
-      SELECT NEW.project_id,s.session_id,'connection_unavailable',o.original_id,lost_at,diagnostic->>'firstLossReason'
+    INSERT INTO session_attention(project_id,session_id,cause,event_id,created_at,loss_reason,loss_start_id)
+      SELECT NEW.project_id,s.session_id,'connection_unavailable',o.original_id,lost_at,diagnostic->>'firstLossReason',
+             (diagnostic->>'startId')::uuid
         FROM occupied o
         JOIN runtime_session s ON s.project_id=NEW.project_id AND s.session_id=o.session_id
                                AND s.runtime_provider='codex' AND s.state IN ('ready','closing')
@@ -83,3 +87,13 @@ CREATE VIEW child_loss_recoverable_gate AS
      AND NOT EXISTS (SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=g.project_id AND h.provider=s.runtime_provider AND h.state='held')
      AND NOT EXISTS (SELECT 1 FROM session_recovery_decision d WHERE d.project_id=g.project_id AND d.session_id=g.session_id
                      AND d.actor_id='system:runtime-recovery' AND d.created_at > g.blocked_since - interval '30 minutes');
+
+-- 3. The operations on-call hears of it (ops-alerts/pump.ts, stacked on migration 211's `session_quota_block`):
+--    `child_loss_block`: one Session the system did not get going again after a loss, one row per original (key
+--      `child-loss:<session>:<original message or Run>`), opened when the execution-loss notice would go out and resolved when the gate no
+--      longer waits on that original;
+--    `child_loss`: a record of one lost child (key `child-loss-child:<startId>`) listing every Session and Turn it cut off, written once and
+--      already over (`resolved` from the start; only its opening message is sent), so losses far apart are never invisible.
+ALTER TABLE ops_alert DROP CONSTRAINT ops_alert_kind_check;
+ALTER TABLE ops_alert ADD CONSTRAINT ops_alert_kind_check
+  CHECK(kind IN ('provider_hold','stall','scheduling_stall','leader_session_ambiguous','session_quota_block','child_loss_block','child_loss'));

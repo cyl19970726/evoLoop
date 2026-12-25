@@ -2,6 +2,8 @@ import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessi
 import type { Pool } from "pg";
 import { endedSessionQuotaAlerts, listQuotaBlockedSessions, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
   resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss } from "@evoloop/adapter-postgres/child-loss";
+import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import { sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
@@ -40,7 +42,9 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
+  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>;
+    /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
+    childLossHoldMs?: number; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
     now?: () => Date; send?: (outlet: AlertOutletConfig, message: AlertMessage) => Promise<OutletResult>; onError?: (error: unknown) => void; onGiveUp?: (line: string) => void }) {}
   start(): void { if (!this.stopped) return; this.stopped = false; this.schedule(1000); }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
@@ -64,7 +68,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }
@@ -159,6 +163,26 @@ export class OpsAlertPump {
   }
 
   /**
+   * A lost Codex child (migration 214). `child_loss_block`: a Session the system did not get going again, opened exactly when the execution-loss
+   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; once its opening got through,
+   * the requirements Session and the Leader are not told. `child_loss`: one record per lost child listing every Turn it cut off, sent once.
+   * Both go only to the configured outlet: nothing here writes to a Session, opens a decision request, or asks the owner.
+   */
+  private async reconcileChildLosses(projectId: string): Promise<void> {
+    const { pool } = this.deps;
+    const holdMs = this.deps.childLossHoldMs ?? CHILD_LOSS_ALERT_HOLD_MS, now = this.now().toISOString();
+    for (const ended of await endedChildLossBlockAlerts(pool, projectId)) {
+      const details = { ...ended.details, ...(ended.closed ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+        ...(ended.reason ? { releaseReason: ended.reason } : {}) };
+      await pool.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND kind='child_loss_block' AND state='open'",
+        [projectId, ended.alertKey, now, JSON.stringify(details)]);
+    }
+    for (const block of await listChildLossBlocks(pool, projectId, RECOVERABLE_CHILD_LOSSES, holdMs, childLossUndatedHoldMs(holdMs)))
+      await openChildLossBlockAlert(pool, { projectId, block, openedAt: now });
+    for (const record of await listUnrecordedChildLosses(pool, projectId, holdMs)) await recordChildLoss(pool, { projectId, record, at: now });
+  }
+
+  /**
    * Stall: no new Run for `stallMinutes`, no Run running now, and work waits that no provider pause explains (a pause explains only the Sessions on that provider). The clock starts at the last Run, or at the last
    * release of a provider pause (work only resumes after it), or at the project's creation. Ordinary message Turns are not Runs and count for nothing here, in either
    * direction: they neither keep a stall from being announced (a periodic request shorter than the time would otherwise silence it for ever) nor end one that was
@@ -230,14 +254,15 @@ export class OpsAlertPump {
     const { pool } = this.deps;
     const send = this.deps.send ?? ((outlet, message) => sendAlert(outlet, message));
     // A message given up on (all its tries used) is not picked again, so it never keeps newer alerts out of the batch.
+    // A lost child's record (`child_loss`) is over when it is written: only its opening message is sent.
     const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL AND open_attempts<$2
-        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2) ORDER BY opened_at,alert_key LIMIT 20`,
+        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2 AND kind<>'child_loss') ORDER BY opened_at,alert_key LIMIT 20`,
       [projectId, MAX_DELIVERY_ATTEMPTS])).rows;
     for (const row of rows) {
       if (!this.deps.canWrite()) return;
       for (const event of ["opened", "resolved"] as const) {
         const done = event === "opened" ? row.open_delivered_at : row.resolved_delivered_at;
-        if (done || (event === "resolved" && row.state !== "resolved")) continue;
+        if (done || (event === "resolved" && (row.state !== "resolved" || row.kind === "child_loss"))) continue;
         const attempts: number = event === "opened" ? row.open_attempts : row.resolved_attempts;
         if (attempts >= MAX_DELIVERY_ATTEMPTS) break;
         if (row.last_attempt_at && attempts > 0 && this.now().getTime() - new Date(row.last_attempt_at).getTime() < backoffMs(attempts)) break;

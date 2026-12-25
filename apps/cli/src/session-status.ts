@@ -1,7 +1,7 @@
 import { record } from "./receipts.js";
 
 type RuntimeRead = { state: "ok"; value: unknown } | { state: "failed" };
-const stopReasons = new Set(["adapter_closed", "stdout_closed", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
+const stopReasons = new Set(["adapter_closed", "stdout_closed", "stdin_error", "process_exited", "spawn_error", "line_limit", "protocol_error"]);
 const utc = (value: unknown): value is string => typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
 /** Read only the newest diagnostic's stable fields; never copy native text or arbitrary API keys. */

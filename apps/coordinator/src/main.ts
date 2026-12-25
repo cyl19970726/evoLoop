@@ -1311,7 +1311,12 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
     postAttentionMessage(service, target.senderActorId ? await harnessPrincipal(projectId, target.senderActorId) : null, projectId, target.sessionId, content, messageId, operationId) }),
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
-const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
+// With an alert outlet the operations on-call gets a lost child first (ops-alerts/pump.ts, child_loss_block); the requirements Session or Leader
+// hears of it only if the alert has not got through by then. Without an outlet nothing waits.
+const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never, { onCallFirstMs: async () => {
+    const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE).catch(() => null))?.alerts;
+    return alerts?.enabled ? Math.max(60_000, 2 * alerts.pollIntervalMs) : 0;
+  } }), canWrite: lease.canWrite,
   refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
   requirementsSessions: requirementsMessagePorts.requirementsSessions,
   standIn: async item => {
@@ -1346,6 +1351,12 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
     try { return await runner.probeModelFor(provider, { model, cwd }); } finally { await rm(cwd, { recursive: true, force: true }); }
   },
   execute: (principal, command) => service.execute(principal, command), nextId: randomUUID, now: () => new Date(clock.now()),
+  // The sender of a message a lost child cut off hears it was not sent again, from the notice sender, as an answered decision request is told.
+  tellSender: async (projectId, sessionId, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
   onNote: line => console.log(line),
   onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;
 // What a Role can really do on its engine is tried outside every Session, one trial at a time and never while the instance is paused.

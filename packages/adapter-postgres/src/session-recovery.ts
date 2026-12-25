@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
 import { ownOpeners, teamSessionSql } from './own-sessions.js';
 import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
-import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
+import { CHILD_LOSS_ALERT_HOLD_MS, PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
 
@@ -33,8 +33,9 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
       COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
         AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
         AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
+      -- Only while the system's own resume is due: once the alert wait is over (it was refused, or the runtime is not back), a person releases.
       EXISTS(SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=g.project_id AND c.session_id=g.session_id
-        AND c.cause_id=g.cause_id AND c.version=g.version) AS child_loss_releasing,
+        AND c.cause_id=g.cause_id AND c.version=g.version AND c.blocked_since > now() - $3::int * interval '1 millisecond') AS child_loss_releasing,
       CASE WHEN g.cause_kind='run' AND EXISTS(SELECT 1 FROM resident_queue_claim c WHERE c.project_id=g.project_id
             AND c.claim_id=g.claim_id AND c.released_at IS NULL)
           AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.state<>'completed')
@@ -46,7 +47,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
     FROM session_recovery_gate g CROSS JOIN LATERAL (SELECT COALESCE((SELECT p.failure_category FROM session_message_processing p
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
-    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId])).rows[0];
+    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,CHILD_LOSS_ALERT_HOLD_MS])).rows[0];
   return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
     childLossReleasing:row.child_loss_releasing,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
