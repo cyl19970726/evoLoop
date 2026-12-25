@@ -7,7 +7,7 @@ import { readTime } from "../../../shared/day";
 import { ask, useZone } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { since } from "../today/order";
-import { ink, noGoal, placeOf } from "./look";
+import { ink, noGoal, placeOf, waited } from "./look";
 
 /** The width it takes at the right of the canvas, with the space around it. */
 export const popRoom = 350;
@@ -31,7 +31,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
       </div>
       <dl className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-2 text-[13.5px] leading-[1.5]">
         <Fact name="属于">{goal ? goalTitle(goal) : noGoal}{stage && <span className="block text-text-secondary">{stage.name}</span>}</Fact>
-        <Fact name="现在"><span className={ink[task.place]}>{placeOf(task)}{task.since && `，已 ${since(task.since, now)}`}</span></Fact>
+        <Fact name="现在"><span className={ink[task.place]}>{placeOf(task)}{task.since && `，${waited(task, since(task.since, now))}`}</span></Fact>
         {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="block text-left text-primary hover:underline">{before.title}</button>}</Fact>}
         {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
         {doer && <Fact name="谁做的">{doer}</Fact>}
