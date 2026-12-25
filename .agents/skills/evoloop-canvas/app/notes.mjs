@@ -1,6 +1,6 @@
 // What lies loose on the wall: titles, stickers, shapes, lines, pictures, areas. Each is one entry of `notes` in the index.
 import { noteBox, noteSize, safePath } from "/lib/format.mjs";
-import { S, on, shownNotes } from "./store.mjs";
+import { S, on, shownBoards, shownNotes } from "./store.mjs";
 import { net } from "./net.mjs";
 import { h } from "./ui.mjs";
 
@@ -11,7 +11,7 @@ export const kindOf = (/** @type {any} */ note) => note.kind === "title1" ? "tit
 /** @type {Map<string, HTMLElement>} */
 const boxes = new Map();
 /** @type {HTMLElement} */ let world;
-export function startNotes(/** @type {HTMLElement} */ worldEl) { world = worldEl; on("index", draw); on("page", draw); }
+export function startNotes(/** @type {HTMLElement} */ worldEl) { world = worldEl; on("index", draw); on("page", draw); on("camera", () => raise()); }
 export const noteEl = (/** @type {string} */ id) => boxes.get(id) ?? null;
 
 export function draw() {
@@ -27,18 +27,37 @@ export function draw() {
     box.dataset.key = key; box.dataset.note = id;
     paint(box, note);
   }
+  raise(true);
+}
+/** How far a title stands above its place: the names over the boards keep their size when the wall is small, and need the room. @type {Map<string, number>} */
+const raised = new Map();
+let seenAt = 0;
+function raise(again = false) {
+  if (!again && seenAt === S.cam.z) return;
+  seenAt = S.cam.z;
+  const boards = shownBoards().map(file => S.index.boards[file]), need = 32 / S.cam.z;
+  for (const [id, box] of boxes) {
+    const note = S.index.notes[id];
+    if (note?.kind !== "title1") continue;
+    if (again || !box.dataset.tall) { box.dataset.tall = String(box.offsetHeight); box.dataset.wide = String(box.offsetWidth); }
+    const foot = note.y + Number(box.dataset.tall), over = boards.filter(one => one.x < note.x + Number(box.dataset.wide) && one.x + one.w > note.x);
+    const below = Math.min(...over.map(one => one.y).filter(y => y >= foot - 8)), above = Math.max(...over.map(one => one.y + one.h).filter(y => y <= note.y));
+    const up = Math.max(0, Math.min(foot + need - below, note.y - above));
+    if (up === (raised.get(id) ?? 0)) continue;
+    raised.set(id, up); box.style.marginTop = up ? `${-up}px` : "";
+  }
 }
 /** Its real size on the wall: titles are as wide as their words. @param {string} id */
 export function areaOf(id) {
   const note = S.index.notes[id], box = noteBox(note), el = boxes.get(id);
-  if (note.kind === "title1" && el) return { x: note.x, y: note.y, w: el.offsetWidth, h: el.offsetHeight };
+  if (note.kind === "title1" && el) return { x: note.x, y: note.y - (raised.get(id) ?? 0), w: el.offsetWidth, h: el.offsetHeight };
   if (note.kind === "link") return { ...box, h: note.h ? note.h + 44 : box.h };
   if (note.h === undefined && el) return { ...box, h: el.offsetHeight };
   return box;
 }
 function paint(/** @type {HTMLElement} */ box, /** @type {any} */ note) {
   const kind = kindOf(note), size = noteBox(note), ink = INKS[note.color];
-  box.className = `note ${kind}`; box.removeAttribute("style"); box.style.zIndex = box.style.zIndex || "1";
+  box.className = `note ${kind}`; box.removeAttribute("style"); raised.delete(box.dataset.note ?? ""); box.style.zIndex = box.style.zIndex || "1";
   Object.assign(box.style, { left: `${note.x}px`, top: `${note.y}px`, transform: note.rotate ? `rotate(${note.rotate}deg)` : "" });
   if (ink) box.style.setProperty("--n-ink", dark() && (kind === "title1" || kind === "section") ? ink[1] : ink[0]);
   if (kind === "title1") {
