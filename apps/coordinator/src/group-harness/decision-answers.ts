@@ -76,13 +76,16 @@ export async function settleGroupAnswers(deps: GroupAnswerDeps & {
   const store = deps.store(projectId);
   const report = deps.onError ?? (() => {});
   const waiting = groupId ? (await store.waiting(groupId)).map(claimId => ({ claimId, groupId })) : await store.waitingAll();
-  const contexts = new Map<string, GroupAnswerSettleContext>();
+  // Each group's context is read once a round; a group whose configuration cannot be read is reported once and its submissions wait.
+  const contexts = new Map<string, GroupAnswerSettleContext | null>();
   for (const item of waiting) {
-    try {
-      let ctx = contexts.get(item.groupId);
-      if (!ctx) { ctx = await context(deps, projectId, item.groupId); contexts.set(item.groupId, ctx); }
-      await store.settle(item.claimId, ctx, { later: true });
-    } catch (error) { report(error, `group answer ${item.claimId}`); }
+    if (!contexts.has(item.groupId)) {
+      try { contexts.set(item.groupId, await context(deps, projectId, item.groupId)); }
+      catch (error) { contexts.set(item.groupId, null); report(error, `group answers of group ${item.groupId}`); }
+    }
+    const ctx = contexts.get(item.groupId);
+    if (!ctx) continue;
+    try { await store.settle(item.claimId, ctx, { later: true }); } catch (error) { report(error, `group answer ${item.claimId}`); }
   }
   let told = 0;
   for (const claim of await store.unnoticed()) {
@@ -125,8 +128,10 @@ export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick
     const s = store(p.projectId);
     const submitted = await s.submit({ groupId: body.groupId, evidence, requestRef: body.requestRef ?? null, submittedBy: who.actorId, at: deps.now() });
     if (submitted.claim.state !== "waiting") {
-      // Settled by the harness since: this answer is the result, so the notice still owed for it is dropped (told once, not twice).
-      const dropped = submitted.claim.notice.needed && !submitted.claim.notice.at && !submitted.claim.notice.refusal && await s.returnedToCaller(submitted.claim.claimId);
+      // Settled by the harness since: when the one who reported it asks again, this answer is the result, so the notice still owed to it is
+      // dropped (told once, not twice). Someone else asking does not cancel the reporter's notice.
+      const dropped = who.actorId === submitted.claim.submittedBy && submitted.claim.notice.needed && !submitted.claim.notice.at && !submitted.claim.notice.refusal
+        && await s.returnedToCaller(submitted.claim.claimId);
       return view(p.projectId, dropped ? { ...submitted.claim, notice: { ...submitted.claim.notice, refusal: "RETURNED_TO_CALLER" } } : submitted.claim, submitted.created);
     }
     let ctx: GroupAnswerSettleContext;

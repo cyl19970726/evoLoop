@@ -201,7 +201,7 @@ export class PgDecisionGroupAnswers {
       const m = (await client.query("SELECT sender,text,sent_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor=$3",
         [this.projectId, row.group_id, row.evidence_ref])).rows[0];
       if (!m) return null;
-      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息只从存文件、接管道或几条命令连在一起的读群命令里读到过，还不能当答复。下一步：用单独一条 wechat.py read（不接管道、不重定向、不连别的命令），从这条之前的游标开始再读一次群，读到它以后再用 evoloop group answer 报同一条。重读也找不到它，才请本人在工作台答复。" };
+      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息只从存文件、接管道或几条命令连在一起的读群命令里读到过，还不能当答复。下一步：用单独一条 wechat.py read 再读一次群（例如 python3 -B …/wechat.py read --id … --after <这条之前的游标> --limit 50，可以加 2>/dev/null；不接管道、不存文件、不连别的命令），读到它以后再用 evoloop group answer 报同一条，不用请对方再回。重读也找不到它，才请本人在工作台答复。" };
       if (!m.sender) return { refuse: "SPEAKER_UNKNOWN", message: "群记录里这条消息没有发言人标识。" };
       const bound = context.speakers.filter(s => s.senderId === m.sender);
       const actors = new Set(bound.map(s => s.actorId));

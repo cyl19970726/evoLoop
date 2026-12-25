@@ -12,12 +12,18 @@ export interface PendingClarification { claimId: string; candidateIds: readonly 
 export type GroupAnswerRefusal = "NOT_AN_ANSWER" | "NO_OPEN_REQUEST" | "NAMED_REQUEST_NOT_OPEN" | "REQUEST_MISMATCH" | "INVALID_REQUEST_REF" | "NO_ANSWER_TEXT"
   | "ANSWER_NOT_AN_OPTION" | "LETTER_WITHOUT_OPTIONS" | "PENDING_ANSWERS_DIFFER" | "MESSAGE_TIME_UNKNOWN";
 
+/** Trailing punctuation, tildes, spaces and WeChat's [表情] tokens: what a line ends with once they are gone is what it says. */
+const TRAILING = /(?:\s|[。.，,、!！~～…·]|\[[^\[\]\s]{1,8}\])+$/u;
 /**
- * A question, not an answer: a question mark anywhere, or a line ending in 吗 or 么. The send gate uses the same rule for its own messages. A
- * question never closes a request (“可以？”“可以吗”).
+ * Whether a message asks back instead of answering, judged strictly (stricter than the send gate's question rule, which is about our own
+ * messages): a question mark anywhere; a line ending in 吗, 么 or 呢 once trailing punctuation and [表情] are gone (“可以吗。”“可以吗～”
+ * “可以吗[疑问]”“那B呢”); an A-not-A form (行不行, 能不能, 要不要, 是不是); 有没有. 吧 is an answer (“那就A吧”). A question never closes a request.
  */
-export const isQuestion = (text: string): boolean =>
-  /[?？]/u.test(text) || text.split(/\r?\n/u).some(line => /(吗|么)\s*$/u.test(line.trim()));
+export function asksBack(text: string): boolean {
+  if (/[?？]/u.test(text)) return true;
+  if (/(.)不\1|有没有/u.test(text)) return true;
+  return text.split(/\r?\n/u).some(line => /(吗|么|呢)$/u.test(line.replace(TRAILING, "")));
+}
 export type GroupAnswerMatch =
   | { kind: "answer"; requestId: string; answer: string; resolves: PendingClarification | null }
   | { kind: "clarify"; candidateIds: string[]; answerText: string; question: string }
@@ -106,7 +112,7 @@ function settle(target: GroupAnswerCandidate, part: string): GroupAnswerMatch | 
   }
   if (!part) return { kind: "refuse", code: "NO_ANSWER_TEXT", message: "这条消息没有答案，只有短号。" };
   if (letterIndex(part) !== null)
-    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${part}」对不上任何一项：请回完整的答复。` };
+    return { kind: "refuse", code: "LETTER_WITHOUT_OPTIONS", message: `这条请求没有给选项，「${part}」这样的单个字母不算答复（Y、N 也一样）：请对方回一句完整的话。` };
   return { answer: Array.from(part).slice(0, 4000).join("") };
 }
 
@@ -119,7 +125,7 @@ function settle(target: GroupAnswerCandidate, part: string): GroupAnswerMatch | 
 export function matchGroupAnswer(input: { text: string; candidates: readonly GroupAnswerCandidate[]; pending: PendingClarification | null; requestRef?: string | null;
   others?: readonly string[]; shown?: ReadonlySet<string>; timeKnown?: boolean }): GroupAnswerMatch {
   const { candidates, pending } = input;
-  if (isQuestion(input.text)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: "这是一句问话，不是答复：请按问题回答，再报这条。" };
+  if (asksBack(input.text)) return { kind: "refuse", code: "NOT_AN_ANSWER", message: "这是一句问话，不是答复：请按问题回答，再报这条。" };
   const ref = input.requestRef === undefined || input.requestRef === null ? null : compact(input.requestRef.trim());
   if (ref !== null && !/^[0-9a-f]{8,32}$/u.test(ref)) return { kind: "refuse", code: "INVALID_REQUEST_REF", message: "--request 要写短号（8 位以上十六进制）或完整的请求编号。" };
   const { named, rest, unknown } = namedRequests(input.text, candidates, input.others ?? []);

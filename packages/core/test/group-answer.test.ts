@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerPart, clarificationQuestion, isQuestion, matchGroupAnswer, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
+import { answerPart, asksBack, clarificationQuestion, matchGroupAnswer, namedRequests, optionOf, shortIds, type GroupAnswerCandidate } from "../src/decision-requests/group-answer.ts";
 
 const release: GroupAnswerCandidate = { id: "a1b2c3d4-0000-4000-8000-000000000001", subject: "是否发布这一版", options: ["同意发布", "先不发"], createdAt: "2026-12-21T08:36:00.000Z" };
 const review: GroupAnswerCandidate = { id: "e5f60718-0000-4000-8000-000000000002", subject: "核定新的一版", options: ["同意", "退回"], createdAt: "2026-12-21T08:53:00.000Z" };
@@ -22,6 +22,7 @@ test("a letter is an option only of a request that offers options, A to Z alike;
   assert.equal(code(one(free, "A")), "LETTER_WITHOUT_OPTIONS");
   assert.equal(code(one(free, "K")), "LETTER_WITHOUT_OPTIONS", "K–Z are letters too");
   assert.equal(code(one(free, "ｚ")), "LETTER_WITHOUT_OPTIONS");
+  assert.match((one(free, "Y") as { message: string }).message, /完整的话/, "Y alone is refused, a full sentence is asked for");
   assert.equal(code(one(release, "可以")), "ANSWER_NOT_AN_OPTION");
   assert.equal(code(one(release, "C")), "ANSWER_NOT_AN_OPTION", "a letter past the options");
   assert.equal(code(one(release, "Q")), "ANSWER_NOT_AN_OPTION");
@@ -34,7 +35,10 @@ test("a question is never an answer", () => {
   assert.equal(code(one(free, "可以吗？")), "NOT_AN_ANSWER");
   assert.equal(code(one(release, "A?")), "NOT_AN_ANSWER");
   assert.equal(code(one(free, `${free.id.slice(0, 8)} 这个要怎么办么`)), "NOT_AN_ANSWER");
-  assert.ok(isQuestion("要不要发？") && !isQuestion("可以"));
+  for (const asked of ["可以吗。", "可以吗～", "可以吗[疑问]", "行不行", "能不能下周再说", "要不要先问下财务", "是不是还没到账", "有没有别的办法", "那B呢", "好不好呀？"])
+    assert.equal(code(one(free, asked)), "NOT_AN_ANSWER", asked);
+  for (const answered of ["那就A吧", "可以", "好的[OK]", "不需要了。"]) assert.equal(asksBack(answered), false, answered);
+  assert.equal(code(one(free, "那就这样吧")), "answer");
 });
 
 test("one open request whose short id this group was never sent: one question, nothing taken", () => {

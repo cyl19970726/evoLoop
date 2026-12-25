@@ -4,7 +4,7 @@ import type { DecisionGroupAnswer } from "@evoloop/contracts/decision-requests";
 import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
 import { groupAnswerNotice, groupAnswerNoticeIds, groupSpeakersOf, settleGroupAnswers } from "../src/group-harness/decision-answers.ts";
 import { decisionMessageText } from "../src/decision-delivery/pump.ts";
-import { isPlainReadCommand, isSinglePage, recognizeTurn } from "../src/group-harness/recognize.ts";
+import { isPlainReadCommand, isSinglePage, recognizeTurn, unwrapShell } from "../src/group-harness/recognize.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
@@ -93,4 +93,55 @@ test("one submission that fails to settle does not stop the others; each round s
   settled.length = 0;
   await settleGroupAnswers(deps, projectId, null);
   assert.deepEqual(settled, ["c-3"], "a quiet group's waiting submission is settled (and runs out) on the round");
+});
+
+test("the real read form Codex records is verified: python3 -B, stderr to /dev/null, shlex-quoted Chinese group names", () => {
+  const page = JSON.stringify({ events: [{ cursor: 8, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
+  const verified = (command: string) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: page, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
+    projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming.map(e => e.verified);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B .agents/skills/wechat-group-agent/scripts/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50'"), [true]);
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B .agents/skills/wechat-group-agent/scripts/wechat.py read --id 1234567890@chatroom --after 4100 --limit 50 2>/dev/null'"), [true]);
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '"'"'内部 群'"'"' --after 4100'`), [true], "shlex's '\"'\"' escape");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat '\\''内部 群'\\'' --after 4100'`), [true], "the '\\'' escape");
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id g 2>&1'"), [false], "stderr into stdout is not the allowed redirection");
+  assert.deepEqual(verified(`/bin/zsh -lc 'python3 -B wechat.py read --chat "$(cat name)"'`), [false], "a substitution inside double quotes");
+  assert.deepEqual(verified("/bin/zsh -lc 'python3 -B wechat.py read --id g; echo done'"), [false]);
+  assert.equal(unwrapShell(`/bin/zsh -lc 'python3 wechat.py read --chat '"'"'内部 群'"'"''`), "python3 wechat.py read --chat '内部 群'");
+});
+
+test("a group whose configuration cannot be read is reported once a round, not once per waiting submission", async () => {
+  const errors: string[] = [];
+  const store = { waiting: async () => [], waitingAll: async () => [{ claimId: "c-1", groupId }, { claimId: "c-2", groupId }, { claimId: "c-3", groupId }], unnoticed: async () => [],
+    markNotice: async () => {}, returnedToCaller: async () => false, submit: async () => { throw new Error("unused"); }, claim: async () => null, list: async () => [],
+    settle: async () => { throw new Error("must not settle without its configuration"); } };
+  await settleGroupAnswers({ store: () => store as never, speakers: async () => { throw new Error("configuration invalid"); }, subjectsFor: () => [], now: () => "n",
+    session: async () => "s", post: async () => ({ ok: true }), onError: (_e: unknown, context: string) => { errors.push(context); } }, projectId, null);
+  assert.deepEqual(errors, [`group answers of group ${groupId}`]);
+});
+
+test("route: a repeat by the one who reported it drops the notice still owed; someone else's repeat does not", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { DomainError } = await import("@evoloop/contracts/ports");
+  const { registerDecisionAnswerRoutes } = await import("../src/group-harness/decision-answers.ts");
+  const dropped: string[] = [];
+  const settledLater = claim({ submittedBy: "group-assistant", notice: { needed: true, messageId: null, at: null, refusal: null } });
+  const store = { submit: async () => ({ claim: settledLater, created: false }), returnedToCaller: async (id: string) => { dropped.push(id); return true; },
+    settle: async () => { throw new Error("unused"); }, claim: async () => null, list: async () => [], waiting: async () => [], waitingAll: async () => [], unnoticed: async () => [], markNotice: async () => {} };
+  const pool = { query: async () => ({ rows: [{ session_id: "s-1", state: "active", actor_id: "group-assistant" }] }) };
+  const principals: Record<string, unknown> = {
+    assistant: { actorId: "group-assistant", projectIds: [projectId], permissions: ["task"] },
+    lead: { actorId: "leader", projectIds: [projectId], permissions: ["task", "management"], decisions: true } };
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { (request as { principal: unknown }).principal = principals[String(request.headers["x-who"])] ?? null; });
+  app.setErrorHandler((error, _request, reply) => reply.code(error instanceof DomainError ? 403 : 500).send({ code: (error as { code?: string }).code }));
+  registerDecisionAnswerRoutes(app, { getProject: async () => ({}) as never }, pool as never, { store: () => store as never, speakers: async () => [], subjectsFor: () => [], now: () => "n" });
+  const post = (who: string) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/decision-answers`, headers: { "x-who": who }, payload: { groupId, cursor: "4101" } });
+  const byLeader = await post("lead");
+  assert.equal(byLeader.statusCode, 200, byLeader.body);
+  assert.deepEqual(dropped, [], "the Leader asking again does not cancel the assistant's notice");
+  const byAssistant = await post("assistant");
+  assert.equal(byAssistant.statusCode, 200, byAssistant.body);
+  assert.deepEqual(dropped, [settledLater.claimId]);
+  assert.equal(byAssistant.json().claim.notice.refusal, "RETURNED_TO_CALLER");
 });

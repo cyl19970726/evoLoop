@@ -135,16 +135,75 @@ const unixSeconds = (value: unknown): string | null => {
   return Number.isSafeInteger(n) && n > 1_000_000_000 && n < 10_000_000_000 ? new Date(n * 1000).toISOString() : null;
 };
 
-/** The command a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself. */
-export function unwrapShell(command: string): string {
-  const wrapped = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+'([^']*)'\s*$/u.exec(command.trim());
-  return (wrapped ? wrapped[1]! : command).trim();
+/**
+ * One shell word decoded the way the shell reads it: '…' literal, "…" with \" \\ \$ \` escapes, \x outside quotes; adjacent pieces join, so the
+ * single-quote escapes shlex writes ('"'"' and '\'') come out as one quote. Null when it is not exactly one word (unbalanced quotes, or more).
+ */
+function oneShellWord(text: string): string | null {
+  let out = "", i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (/\s/u.test(c)) return text.slice(i).trim() ? null : out;
+    if (c === "'") { const end = text.indexOf("'", i + 1); if (end < 0) return null; out += text.slice(i + 1, end); i = end + 1; continue; }
+    if (c === '"') {
+      i++;
+      for (;;) {
+        if (i >= text.length) return null;
+        const d = text[i]!;
+        if (d === '"') { i++; break; }
+        if (d === "\\" && i + 1 < text.length && '"\\$`'.includes(text[i + 1]!)) { out += text[i + 1]; i += 2; continue; }
+        out += d; i++;
+      }
+      continue;
+    }
+    if (c === "\\") { if (i + 1 >= text.length) return null; out += text[i + 1]; i += 2; continue; }
+    out += c; i++;
+  }
+  return out;
 }
-/** One `wechat.py read` and nothing else: no pipe, list, background, substitution, redirection, comment or second line. */
-const PLAIN_READ = /^(?:\S*\/)?(?:python3?(?:\.\d+)?\s+)?\S*wechat\.py\s+read(?:\s|$)/u;
-const SHELL_CONTROL = /[|;&`<>#\r\n]|\$\(/u;
-export const isPlainReadCommand = (command: string): boolean => { const inner = unwrapShell(command); return PLAIN_READ.test(inner) && !SHELL_CONTROL.test(inner); };
-/** The whole output is exactly one JSON page with an events list (at the top or under result/data). */
+/** The command a shell wrapper runs (`/bin/zsh -lc '…'`, quoted as shlex quotes it), or the command itself. */
+export function unwrapShell(command: string): string {
+  const wrapper = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+/u.exec(command.trim());
+  if (!wrapper) return command.trim();
+  const inner = oneShellWord(command.trim().slice(wrapper[0].length));
+  return (inner ?? command).trim();
+}
+/** One `wechat.py read`, run by python with its own flags (`python3 -B …`) or directly. */
+const PLAIN_READ = /^(?:\S*\/)?(?:python3?(?:\.\d+)?(?:\s+-[A-Za-z]+)*\s+)?\S*wechat\.py\s+read(?:\s|$)/u;
+/** Discarding stderr is the one redirection allowed: the read's output is then its stdout alone. */
+const STDERR_TO_NULL = /(?:^|\s)2>\s*\/dev\/null(?=\s|$)/gu;
+/**
+ * Whether the command does anything besides running its words: a pipe, a list (; & && ||), a redirection, a substitution (`…`, $(…), also
+ * inside "…"), a comment or a second line, outside single quotes. Arguments in quotes (a group name in Chinese, with spaces) are fine.
+ */
+function hasShellControl(command: string): boolean {
+  let quote: "'" | '"' | null = null, wordStart = true;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote === "'") { if (c === "'") quote = null; wordStart = false; continue; }
+    if (c === "`" || (c === "$" && command[i + 1] === "(")) return true;
+    if (quote === '"') { if (c === "\\") i++; else if (c === '"') quote = null; continue; }
+    if (c === "\\") { i++; wordStart = false; continue; }
+    if (c === "'" || c === '"') { quote = c; wordStart = false; continue; }
+    if (/[|;&<>\r\n]/u.test(c)) return true;
+    if (c === "#" && wordStart) return true;
+    wordStart = /\s/u.test(c);
+  }
+  return quote !== null;
+}
+/**
+ * One `wechat.py read` and nothing else (stderr may go to /dev/null). The wrapper is unwrapped first, as Codex records
+ * `/bin/zsh -lc 'python3 -B …/wechat.py read --id … --after … --limit 50'`.
+ */
+export const isPlainReadCommand = (command: string): boolean => {
+  const inner = unwrapShell(command).replace(STDERR_TO_NULL, " ").trim();
+  return PLAIN_READ.test(inner) && !hasShellControl(inner);
+};
+/**
+ * The whole output is exactly one JSON page with an events list (at the top or under result/data). Codex's aggregatedOutput carries stdout and
+ * stderr together, so a read that writes anything to stderr is not one page: such a read is a read, but not verified (`2>/dev/null` keeps it clean).
+ * No other line is tolerated, so a second page can never pass as part of the first.
+ */
 export function isSinglePage(output: string): boolean {
   let page: unknown;
   try { page = JSON.parse(output.trim()); } catch { return false; }
