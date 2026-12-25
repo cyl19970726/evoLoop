@@ -34,6 +34,7 @@ export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
+import { acceptanceNobodyCouldGive } from "./acceptance-signable.js";
 import { applyFlow, flowPin, flowReviewConditions } from "./flow.js";
 import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
@@ -98,6 +99,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   requireInterfaceDeclaration?: boolean;
   /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`. */
   requireInterfaceMethod?: boolean;
+  /** On in the coordinator: a Task written by a person or an agent is refused when nobody could ever accept it. Absent (unit fixtures): not looked at. */
+  isHumanActor?: import("./acceptance-signable.js").ActorIsHuman;
   /** Reads the project's method skills. Absent (unit fixtures): a Task's method is stored unchecked and closing asks nobody to look. */
   taskMethods?: {
     describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
@@ -726,10 +729,18 @@ export class WorkflowService {
           problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "decision 任务没有交付，不能要求真用。"));
         const createdMode = decisionOnly ? undefined : command.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
         const createdTarget = command.acceptanceTarget === "decision" ? null : command.acceptanceTarget ?? null;
+        // A Flow may take over a Task that names a member of its first check, unless it asks for a human, the Leader or a decision (the pin below).
+        const adoptable = !!command.consumer && (command.acceptanceTarget === undefined || command.acceptanceTarget === null ||
+          command.acceptanceTarget === "named_agent" || command.acceptanceTarget === "business_session");
         if (createdMode === "human_required" && !command.consumer)
           problems.push(new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor"));
         if (command.acceptancePurpose && createdMode !== "human_required")
           problems.push(new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader"));
+        // Only what someone wrote: a Task the service makes itself (a defect card, a trial review) would be lost with nobody told.
+        if (written && this.deps.isHumanActor) {
+          const problem = await acceptanceNobodyCouldGive(command.projectId, { consumer: command.consumer, mode: createdMode, purpose: command.acceptancePurpose }, this.deps.isHumanActor);
+          if (problem && !(command.kind && command.consumer && adoptable && await flowPin(tx, command.taskId, command.kind, command.consumer))) problems.push(problem);
+        }
         if (command.acceptanceTarget === "named_agent" && !command.consumer)
           problems.push(new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly"));
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
@@ -764,8 +775,6 @@ export class WorkflowService {
         // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
         // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
         // proposal keeps what was written (flowAdoptedFrom). A human, Leader or decision target never is.
-        const adoptable = !!command.consumer && (command.acceptanceTarget === undefined || command.acceptanceTarget === null ||
-          command.acceptanceTarget === "named_agent" || command.acceptanceTarget === "business_session");
         const pin = decisionOnly || !command.kind ? null
           : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, task.id, command.kind)
           : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
@@ -897,7 +906,8 @@ export class WorkflowService {
         if (acceptanceTarget === "named_agent" && !effectiveConsumer)
           throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
         // The acceptance convention changes under the same rule as the other acceptance fields: review permission, Task still todo.
-        const conventionChanged = asked.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null) ||
+        const targetChanged = asked.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null);
+        const conventionChanged = targetChanged ||
           command.acceptancePrecondition !== undefined && command.acceptancePrecondition !== (priorProposal?.acceptancePrecondition ?? null);
         if (conventionChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance target and acceptance precondition changes require Task decision authority");
@@ -917,6 +927,12 @@ export class WorkflowService {
         }
         if (acceptanceMode === "human_required" && !(asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer))
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
+        // Looked at only when who accepts changes, so a Task written before the rule can still be edited, and one a Flow took over is left alone.
+        if (written && this.deps.isHumanActor && (purposeChanged || acceptanceMode !== (priorProposal?.acceptanceMode ?? null) || targetChanged ||
+            asked.consumer !== undefined && (asked.consumer ?? "") !== (priorProposal?.consumer ?? ""))) {
+          const problem = await acceptanceNobodyCouldGive(command.projectId, { consumer: effectiveConsumer, mode: acceptanceMode, purpose: acceptancePurpose }, this.deps.isHumanActor);
+          if (problem) throw problem;
+        }
         const priorStageId = priorProposal?.stageId ?? null;
         const stageId = command.stageId === undefined ? priorStageId : command.stageId;
         const stageChanged = stageId !== priorStageId;
@@ -1371,7 +1387,7 @@ export class WorkflowService {
           return applyDiscussion({ tx, command, principal, now, nextId: () => this.deps.ids.next(), hasher: this.deps.hasher });
         }
         if (command.type === "schedule.create" || command.type === "schedule.revise") {
-          return applySchedule(tx, principal, command as ScheduleCommand, now);
+          return applySchedule(tx, principal, command as ScheduleCommand, now, this.deps.isHumanActor);
         }
         if (command.type === "runtime.session.reserve" || command.type === "runtime.session.close" || command.type === "runtime.run.reserve" || command.type === "runtime.handoff.record" || (command.type === "runtime.run.interrupt" || command.type === "runtime.run.stop" || command.type === "runtime.run.abandonReadOnly")) {
           if (command.type === "runtime.run.reserve") await requireTaskTimingReady(tx, command.taskId, now);
