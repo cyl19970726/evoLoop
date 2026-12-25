@@ -127,6 +127,59 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
   assert.equal(await box(page).getByRole("textbox").inputValue(), "半句");
 });
 
+test("each of the four picks says while its box stands on the tab, and draws none once the person has gone to the chat's box", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "files" }));
+  const standing = async () => (await calls(page, "boxed")).reduce((now, [on]) => now + (on ? 1 : -1), 0);
+  const away = (on: boolean) => page.evaluate((value: boolean) => (window as any).h.setProps({ away: value }), on);
+  const tab = (name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+  const goes = async (what: string) => {
+    await box(page).waitFor();
+    assert.equal(await standing(), 1, what);
+    await away(true);
+    await box(page).waitFor({ state: "detached" });
+    assert.equal(await standing(), 0, what);
+    await away(false);
+    await box(page).waitFor();
+  };
+  const left = async (what: string) => { await box(page).waitFor({ state: "detached" }); assert.equal(await standing(), 0, what); };
+
+  await page.getByRole("treeitem", { name: /^LoginPage\.tsx/ }).click();
+  await page.getByRole("region", { name: "src/login/LoginPage.tsx" }).locator('[data-line="2"] [data-gutter]').click();
+  await goes("a file's lines");
+  await tab("改动");
+  await left("another tab");
+
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await goes("changes");
+  // Folded, the file takes its box with it: there is none on the tab.
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await left("folded");
+  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await box(page).waitFor();
+
+  await tab("终端");
+  await left("another tab");
+  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /npm test -- login/ }).click();
+  const output = page.getByRole("region", { name: "输出内容" });
+  const a = await output.getByText("tests/login.test.ts:58").boundingBox(), b = await output.getByText("差 204 像素").boundingBox();
+  await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, b.y + b.height / 2, { steps: 5 }); await page.mouse.up();
+  await goes("a command's output");
+  await page.getByRole("button", { name: "开一个" }).click();
+  const row = page.locator(".xterm-rows > div", { hasText: "中文一行" });
+  await row.waitFor();
+  await sweep(page, row, 60);
+  await goes("the person's own terminal");
+
+  await tab("预览");
+  await left("another tab");
+  await page.getByRole("button", { name: "选取元素" }).click();
+  const still = page.getByRole("img", { name: "定住的画面" });
+  const at = await still.boundingBox();
+  await page.mouse.move(at.x + 190, at.y + 560, { steps: 3 });
+  await page.mouse.down(); await page.mouse.up();
+  await goes("an element of the page");
+});
+
 test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx]) }));
   const pick = (words: string) => number(page, "src/login/LoginPage.tsx", words).click();

@@ -1,5 +1,5 @@
 // The right half of a Session's page on its own, with made-up reads and writes: what it is given and what it asks for are on `window.h`.
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { SceneProps, SceneTab } from "../../src/renderer/pages/session/slot";
 import { coverPreview } from "../../src/renderer/pages/scene/cover";
@@ -71,6 +71,7 @@ function App() {
   const [tab, setTab] = useState<SceneTab>(given.tab ?? "changes"), [pointed, point] = useState<Pointed | null>(null), [wide, setWide] = useState(false);
   const [more, setMore] = useState<Partial<SceneProps>>({});
   Object.assign((window as any).h, { setProps: (next: Partial<SceneProps>) => setMore(now => ({ ...now, ...next })) });
+  const boxed = useCallback((stands: boolean) => note("boxed", stands), []);
   const props: SceneProps = {
     sessionId: "s1", own: given.own, tab, onTab: next => { note("tab", next); setTab(next); }, wide, onWide: setWide, close: () => note("close"),
     pointed, point: next => { note("point", next); point(next); },
@@ -81,7 +82,7 @@ function App() {
       if (h.holdSay) await new Promise<void>(done => { h.answerSay = done; });
       const failure = h.refuse ?? null; if (failure === null) point(null); return failure;
     },
-    sayBlocked: null, covered: false, ...more,
+    sayBlocked: null, covered: false, away: false, boxed, ...more,
   };
   return <SceneIOProvider value={io}><div style={{ height: "100%", display: "flex" }}><div style={{ flex: "none", width: 420 }} aria-label="左半边" /><div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--line)" }}><SceneView {...props} /></div></div></SceneIOProvider>;
 }

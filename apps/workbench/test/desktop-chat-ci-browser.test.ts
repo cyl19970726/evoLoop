@@ -1022,6 +1022,56 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.match(message.content, /src\/money\.js[\s\S]*这里为什么改/);
   });
 
+  await t.test("what was picked goes with the words of whichever box can be seen: the one by the pick, or the chat's", async t => {
+    const { page, sent } = await opened();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    const small = side(page).getByRole("textbox", { name: "对选中的说一句" }), chat = page.getByRole("textbox", { name: "给开发甲发消息" });
+    const chip = page.getByRole("group", { name: "带着选中的一处" });
+    const pick = () => changed(page).locator("[data-gutter]").click({ timeout: 5_000 });
+    const said = async () => (await sent("chat.send")).at(-1)!.content as string;
+    const sends = async (words: string) => {
+      const before = (await sent("chat.send")).length;
+      await chat.fill(words);
+      await chat.press("Enter");
+      await page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "chat.send").length > count, before, { timeout: 5_000 });
+      return said();
+    };
+
+    // Picked: the small box alone, and what the chat's box says goes without it.
+    await pick();
+    await small.waitFor({ timeout: 5_000 });
+    assert.equal(await chip.count(), 0);
+    assert.equal(await sends("另一件事"), "另一件事");
+    assert.equal(await small.count(), 1);
+
+    // Words in the small box: a press into the chat's box leaves them, and takes nothing.
+    await small.fill("先别发");
+    await chat.click();
+    assert.equal(await chip.count(), 0);
+    assert.equal(await sends("还是另一件"), "还是另一件");
+    assert.equal(await small.inputValue(), "先别发");
+
+    // Nothing in it: the press into the chat's box puts it away, and what was picked goes from there.
+    await small.fill("");
+    await chat.click();
+    await small.waitFor({ state: "detached", timeout: 5_000 });
+    await chip.waitFor({ timeout: 5_000 });
+    assert.match(await sends("这里为什么改"), /^【指着·改动】[\s\S]*src\/money\.js[\s\S]*这里为什么改$/);
+    await chip.waitFor({ state: "detached", timeout: 5_000 });
+
+    // No small box on the page: on another tab, and with the right half closed, the chat's box carries it.
+    await pick();
+    await small.waitFor({ timeout: 5_000 });
+    await side(page).getByRole("tab", { name: "文件" }).click();
+    await chip.waitFor({ timeout: 5_000 });
+    await side(page).getByRole("tab", { name: /改动/ }).click();
+    await pick();
+    await chip.waitFor({ state: "detached", timeout: 5_000 });
+    await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await chip.waitFor({ timeout: 5_000 });
+    assert.match(await sends("收起以后"), /src\/money\.js[\s\S]*收起以后$/);
+  });
+
   await t.test("another agent and back: the right half is as it was left, and each has its own", async t => {
     const { page } = await opened();
     await page.getByRole("button", { name: "打开右边" }).click();
