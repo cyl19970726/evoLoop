@@ -137,5 +137,7 @@ export const ownSessionPartialDirectory = "这个目录里还有别的改动，�
 export const ownSessionUnsaved = "这里面的文件不会存";
 
 /** What "commit and open a pull request" says to the agent. Whether it happened is read from git and `gh`, never from its answer. */
-export const ownSessionPullRequestText =
-  "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
+const askedForPullRequest = "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
+export const ownSessionPullRequestText = `${askedForPullRequest}推不上去、远端有本地没有的提交时，先把它们合进来再推，不要强推。`;
+/** Every wording the button has sent: the earlier one still stands in conversations, and is known for what it is. */
+export const ownSessionPullRequestTexts: readonly string[] = [ownSessionPullRequestText, askedForPullRequest];

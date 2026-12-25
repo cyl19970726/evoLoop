@@ -1589,6 +1589,7 @@ const tryingRoutes = async (projectId: string, actorId: string) => { const sessi
 const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyMainAdded, principal: harnessPrincipal,
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
   leader: async projectId => (await leaderNoticeSession.target(projectId))?.receiverActorId ?? null,
+  speaker: async projectId => (await leaderNoticeSession.target(projectId))?.senderActorId ?? null,
   owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(value => value.projectId === projectId)?.actorId ?? null,
   mirrors: async (projectId, repository) => (await mirrorsOf((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).repositories, projectId, repository)).length,
   unreachable: acceptorUnreachable({ problems: acceptanceCapabilityProblems,

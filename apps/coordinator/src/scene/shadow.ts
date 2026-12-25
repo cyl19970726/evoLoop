@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fields, git, type GitOptions } from "./git.js";
+import { commandOf, fields, git, NO_INDEX, type GitOptions } from "./git.js";
 import { parseWalk, walk, type Closed, type Listed, type Unlisted } from "./walk.js";
 
 /** One file above this size, or files above the other in one snapshot, are not kept: a disk full of copies would stop everything else. */
@@ -40,11 +40,11 @@ export class Shadow {
   /** `looking`: a view for somebody who reads. It sees everything here and writes beside it, and goes with its directory. */
   constructor(readonly worktree: string, readonly root: string, private readonly limits: { fileBytes: number; newBytes: number } = SNAPSHOT_LIMITS, private readonly looking: { parent: Shadow; dir: string } | null = null) { this.dir = join(root, "git"); }
 
-  /** git on the private repository with the working tree as its own. */
+  /** git on the private repository with the working tree as its own. Every `diff-tree` goes without its index (NO_INDEX says why). */
   async run(args: string[], options: Partial<GitOptions> = {}) {
     await this.open();
     const env = this.looking ? { GIT_INDEX_FILE: join(this.looking.dir, "index"), GIT_OBJECT_DIRECTORY: join(this.looking.dir, "objects") } : {};
-    return git([...this.looking ? ["-c", "core.looseCompression=0"] : [], ...args], { cwd: this.worktree, ...options, env: { GIT_DIR: this.dir, GIT_WORK_TREE: this.worktree, ...identity, ...env, ...options.env } });
+    return git([...this.looking ? ["-c", "core.looseCompression=0"] : [], ...args], { cwd: this.worktree, ...options, env: { GIT_DIR: this.dir, GIT_WORK_TREE: this.worktree, ...identity, ...env, ...options.env, ...commandOf(args) === "diff-tree" ? NO_INDEX : {} } });
   }
   /**
    * git on the same objects without anybody's configuration: files are read and written byte for byte, and contents are merged by Git's own text merge,
