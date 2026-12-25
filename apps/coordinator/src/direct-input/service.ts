@@ -114,6 +114,8 @@ export class DirectInputService {
     if(!capabilities)return result(false,null,null,"NATIVE_CAPABILITY_UNKNOWN");
     if(state.state==="busy")return result(false,null,null,"SESSION_BUSY");
     if(state.state==="running"){
+      // Words put into a Turn that is being stopped would count as delivered and be acted on by nobody: they wait and go after it.
+      if(state.stopping)return result(false,null,null,"TURN_STOPPING","它正在停，这句先存着，停好就送。");
       // What the runtime cannot do comes first: a grant to steer does not make a runtime without mid-turn input steerable.
       if(!capabilities.delivery.midTurnInput)return result(false,null,null,"NATIVE_STEER_UNAVAILABLE");
       if(!grant.canSteer)return result(false,null,null,"DIRECT_STEER_DISABLED");

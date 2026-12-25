@@ -79,7 +79,7 @@ function Dispatched({ task, at, body }: { task: string; at: string | null; body:
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw, held, releasable, ownStop } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
@@ -105,7 +105,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
         {media}
         {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-          <span>排队中{waiting ? `：${waiting}` : ""}</span>
+          <span>{halting ? "停好就送" : `排队中${waiting ? `：${waiting}` : ""}`}</span>
           {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
         </p>}
         {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
@@ -324,6 +324,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
       {latest && hold?.state !== "released" && <p>{!hold || own ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
       {/* The Turn is over; what it started need not be. */}
       {latest && turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
+      {/* Where the box is, the button is there: not twice. */}
       {latest && hold && !(boxed && hold.state === "ready") && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>

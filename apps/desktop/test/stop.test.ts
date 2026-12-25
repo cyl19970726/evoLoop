@@ -63,6 +63,17 @@ test("with nothing being answered there is nothing to send", async t => {
   assert.equal(far.commands().length, 0);
 });
 
+test("the Turn the person saw has ended: the one begun since is left alone", async t => {
+  const next = { ...item("running", { nativeTurnId: "turn-2" }), id: uuid(804) };
+  for (const items of [[next], [item("completed", { nativeTurnId: "turn-1" }, "replied"), next], [item("", null, "queued"), item("completed", { nativeTurnId: "turn-1" }, "replied")]]) {
+    const far = await faraway(t, [items, [next]]);
+    assert.equal((await far.stop({ turnId: "turn-1" })).error?.code, "TURN_ENDED");
+    assert.equal(far.commands().length, 0);
+  }
+  const far = await faraway(t, [[running]]);
+  assert.deepEqual((await far.stop({ turnId: "turn-1" })).value, { turnId: "turn-1" });
+});
+
 test("a Task's run is stopped as a run", async t => {
   const far = await faraway(t, [[]]);
   assert.equal((await far.stop({ runId: run })).ok, true);

@@ -29,7 +29,7 @@ export interface SeatServiceDeps {
    * transaction that posts the message. */
   execute(principal: Principal, command: unknown, claim: Claim): Promise<CommandResult>;
   /** The read-only check the web entry makes before a message command: a refusal here journals nothing. */
-  authority(principal: Principal, projectId: string, sessionId: string, taskId?: string): Promise<{ code: string; message: string } | null>;
+  authority(principal: Principal, projectId: string, sessionId: string, taskId?: string, within?: Parameters<typeof releaseOwnStop>[0]): Promise<{ code: string; message: string } | null>;
   /** Changes whenever configuration or identities do, so that held words are tried again at once. */
   revision(projectId: string): Promise<string>;
   /** Absent when this instance runs no runtime: nothing can be interjected. */
@@ -330,8 +330,11 @@ export class SeatService {
       await store.insertMessage(row);
       // Their own next words to a Session they stopped release that stop, with the saving of them. Words kept from before and
       // sent by the pump release nothing, and neither does a repeat.
-      if (seat.currentSessionId && !await this.sessionBlock(tx, seat, messagesEnabled))
-        await releaseOwnStop(tx, principal, projectId, seat.currentSessionId, at, randomUUID);
+      // Words that cannot be handed to the Session release nothing: the same check delivery makes, asked only where a gate is closed.
+      const sessionId = seat.currentSessionId;
+      if (sessionId && !await this.sessionBlock(tx, seat, messagesEnabled) && (await tx.recovery?.getRecoveryGate(sessionId))?.phase === "blocked" &&
+        !await this.deps.authority(principal, projectId, sessionId, request.context?.taskId, tx))
+        await releaseOwnStop(tx, principal, projectId, sessionId, at, randomUUID);
       return { row, fresh: true };
     });
     // The words are saved. A repeat of a saved request reports where they are, after any delivery of them still under way.

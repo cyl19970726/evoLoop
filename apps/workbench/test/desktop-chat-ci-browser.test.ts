@@ -935,3 +935,43 @@ test("words sent from a question card are said once, and what is said of them is
     assert.equal(await got.page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), 0);
   });
 });
+
+test("the desktop pages: a team agent at work is stopped by who may decide, and nobody else is offered it", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const working = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "running", completedAt: null })], { session: "working" });
+
+  await t.test("one press asks for the stop and takes no second one", async t => {
+    const { page, sent } = await open(t, dist, { chat: working() });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
+    assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+  });
+
+  await t.test("words queued while it is stopping say they go once it has stopped", async t => {
+    const messageId = uuid(71), chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "running", completedAt: null })], { session: "working",
+      outgoing: [{ operationId: messageId, messageId, content: "改成这样", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } }] });
+    const { page } = await open(t, dist, { chat });
+    assert.equal(await page.getByText("停好就送").count(), 0);
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    await page.getByText("停好就送").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("without the right to decide on the Session there is no button", async t => {
+    const { page } = await open(t, dist, { chat: working(), resources: { "resource:me": read({ mayRelease: false, mayMessage: true }) } });
+    await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
+  });
+
+  await t.test("nor for who may decide but has no grant to run this Session, as the service says", async t => {
+    const { page } = await open(t, dist, { chat: working(), recovery: { gate: null, hold: null, mayInterrupt: false } });
+    await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
+  });
+
+  await t.test("a stopped agent's page has one button to set it going, not two", async t => {
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 1);
+  });
+});

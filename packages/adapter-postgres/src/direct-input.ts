@@ -82,7 +82,7 @@ export class PgDirectInputs {
       AND state IN ('dispatching','running','unknown')) AS busy`,[projectId,sessionId]);
     return r.rows[0]?.busy===true;
   }
-  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null}>{
+  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;stopping?:boolean;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null}>{
     const r=await this.pool.query(`SELECT
       (SELECT state FROM runtime_run WHERE project_id=$1 AND session_id=$2
         AND state IN ('requested','dispatching','running','unknown') LIMIT 1) AS run_state,
@@ -92,12 +92,14 @@ export class PgDirectInputs {
         AND state IN ('dispatching','running','unknown') LIMIT 1) AS message_state,
       (SELECT native_turn_id FROM session_message_processing WHERE project_id=$1 AND session_id=$2
         AND state IN ('dispatching','running','unknown') LIMIT 1) AS message_turn,
+      EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2
+        AND state IN ('running','unknown') AND interrupt_operation_id IS NOT NULL) AS stopping,
       (SELECT count(*)::integer FROM session_message_processing p JOIN session_message m
         ON m.project_id=p.project_id AND m.message_id=p.message_id
         WHERE p.project_id=$1 AND p.session_id=$2 AND m.sender_actor_id=$3
           AND NOT (p.state='failed' AND p.native_turn_id IS NULL)) AS used`,[projectId,sessionId,actorId]);
     const row=r.rows[0],state=row?.run_state??row?.message_state??null,turnId=row?.run_turn??row?.message_turn??null;
-    return {state:state===null?"idle":state==="running"&&turnId?"running":"busy",turnId,used:row?.used??0,
+    return {state:state===null?"idle":state==="running"&&turnId?"running":"busy",turnId,used:row?.used??0,stopping:!!row?.stopping,
       stop:await readRecoveryHold(this.pool,projectId,sessionId),
       unsettled:state===null?null:await readUnsettledTurn(this.pool,projectId,sessionId)};
   }

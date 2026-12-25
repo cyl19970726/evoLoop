@@ -190,3 +190,19 @@ export async function releaseOwnStop(tx: Transaction, principal: Principal, proj
     throw error;
   }
 }
+
+/**
+ * Words said to a Session after their sender pressed stop, while its Turn had not ended yet. Call this in the transaction that settles that
+ * Turn: they release the stop as words said a moment later would. When they were said is what the seat kept, where it kept them: words from
+ * before the press that were only handed on after it release nothing.
+ */
+export async function releaseForWordsSaidWhileStopping(tx: Transaction, principal: Principal, projectId: string, sessionId: string,
+  pressedAt: string, now: string, nextId: () => string) {
+  const waiting = (await tx.sessionMessages!.listSessionMessages({ kind: 'owned', sessionId }, 50)).items
+    .filter(item => item.state === 'queued' && item.senderActorId === principal.actorId && item.senderOrigin !== 'hub');
+  for (const item of waiting) {
+    const saidAt = (await tx.seats?.message(item.id))?.createdAt ?? item.createdAt;
+    if (Date.parse(saidAt) > Date.parse(pressedAt)) return releaseOwnStop(tx, principal, projectId, sessionId, now, nextId);
+  }
+  return [];
+}

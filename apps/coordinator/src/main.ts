@@ -83,7 +83,7 @@ import { createCommunicationAuthority } from "./session-messages/communication.j
 import { SeatDeliveryPump } from "./seats/pump.js";
 import { SeatService } from "./seats/service.js";
 import { createSenderWriter } from "./session-messages/sender-writer.js";
-import type { Principal } from "@evoloop/contracts";
+import { principalFromAuthEntry, type Principal } from "@evoloop/contracts";
 import { LocalBlobStore } from "@evoloop/adapter-local-blobs";
 import { PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@evoloop/adapter-postgres/chat-media";
 import { MediaFiles } from "./chat-media/files.js";
@@ -813,6 +813,8 @@ const connectorLinks = new PgConnectorMessageLinks(pool);
 const connectorRoutes = new PgConnectorRoutes(pool);
 const connectorDecisions = new PgConnectorDeliveryDecisions(pool);
 const messageService = new SessionMessageService({ uow, clock, ids,
+  principalOf: async (projectId, actorId) => (await currentIdentity()).filter(entry => entry.actorId === actorId && entry.projectIds.includes(projectId))
+    .map(principalFromAuthEntry)[0] ?? null,
   usageDay: at => usageDay(at, configuredUsageTimeZone), grantFor: async (message, session, reader) => {
   const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   const current = configured.sessionMessages;
@@ -1498,20 +1500,22 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 // The web entry and seat delivery refuse a message with the same read-only check, before anything is journalled.
-const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string) => {
+const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string, within?: Parameters<Parameters<typeof uow.read>[1]>[0]) => {
   if (!mayAccessSession(principal, projectId, sessionId))
     return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
   try {
-    // Only the one who opened an own Session speaks in it, whatever else would let another identity through.
-    const own = await uow.read(projectId, async reader => {
+    // Read with the caller's transaction when it has one: a second one is not opened inside it.
+    const look = async (reader: NonNullable<typeof within>) => {
+      // Only the one who opened an own Session speaks in it, whatever else would let another identity through.
       const scope = (await reader.getRuntimeSession(sessionId))?.authorizationScope;
-      return isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope!.slice("own-session:".length)) ?? null : null;
-    });
-    if (own && own.owner !== principal.actorId)
-      return {code:"FORBIDDEN", message:"这是别人自己开的会话，只有开的人能在里面说话。"};
-    await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
-      origin:principal.origin, action:"message", taskId}));
-    return null;
+      const own = isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope!.slice("own-session:".length)) ?? null : null;
+      if (own && own.owner !== principal.actorId)
+        return {code:"FORBIDDEN", message:"这是别人自己开的会话，只有开的人能在里面说话。"};
+      await communication.check(reader, {projectId, sessionId, sender:principal.actorId,
+        origin:principal.origin, action:"message", taskId});
+      return null;
+    };
+    return await (within ? look(within) : uow.read(projectId, look));
   } catch (error) {
     if (!(error instanceof DomainError)) throw error;
     return {code:error.code, message:error.message};
@@ -1519,7 +1523,8 @@ const messageSendAuthority = async (principal: Principal, projectId: string, ses
 };
 // Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
 const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
-  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true),
+  // The words are their sender's own, but they were kept: handing them on releases nothing (`send` released when they were said).
+  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true, false),
   authority: messageSendAuthority,
   revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
   identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,

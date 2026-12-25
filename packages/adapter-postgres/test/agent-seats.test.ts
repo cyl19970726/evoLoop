@@ -52,7 +52,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   sessionLineBusinessActor: async (_project, sessionId) => signs.get(sessionId) ?? null });
 type Guard = Parameters<typeof workflow.execute>[4];
 const post = (principal: Principal, command: unknown, guard?: Guard) =>
-  workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, guard, true);
+  workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, guard, true, false);
 const deps = { uow, execute: post,
   authority: async (_principal: Principal, _project: string, sessionId: string) =>
     noGrant.has(sessionId) ? { code: "MESSAGE_GRANT_MISSING", message: "no grant" } : null,
@@ -91,12 +91,13 @@ const send = (seatId: string, content: string, whenBusy: "interject" | "queue" =
 const inSession = async (sessionId: string) => (await pool.query(`SELECT content,state FROM session_message WHERE project_id=$1 AND session_id=$2
   ORDER BY created_at,message_id`, [projectId, sessionId])).rows.map(row => `${row.content}:${row.state}`);
 /** A message whose Turn is under way: the Session is busy. */
+// Stamped a second back: the commands stamp these rows with this process's millisecond clock, and a stamp may not go backwards.
 async function running(sessionId: string, content: string) {
   const messageId = randomUUID();
   await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
-    VALUES($1,$2,$3,'owned',$4,'owner',$5,'processing',1,now() - interval '1 minute',now())`, [projectId, messageId, randomUUID(), sessionId, content]);
+    VALUES($1,$2,$3,'owned',$4,'owner',$5,'processing',1,now() - interval '1 minute',now() - interval '1 second')`, [projectId, messageId, randomUUID(), sessionId, content]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
   return messageId;
 }
@@ -979,7 +980,7 @@ test("what people read about a change of main Session names no setting and no Se
 async function dispatched(messageId: string, sessionId: string) {
   await pool.query("UPDATE session_message SET state='processing',version=version+1 WHERE message_id=$1", [messageId]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
 }
 const gatePhase = async (sessionId: string) =>
@@ -1299,4 +1300,35 @@ test("words queued before the owner's stop still go first after they say somethi
   await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE message_id=$1", [before.sessionMessageId]);
   await seats.deliverHeld(projectId);
   assert.deepEqual(await inSession(a), ["the work:failed", "queued before the stop:cancelled", "said after the stop:queued"]);
+});
+
+test("words said before the stop and delivered around its end release nothing", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("old words delivered late", a);
+  const primary = await running(a, "the work");
+  noGrant.add(a);
+  assert.equal((await send(seatId, "said before the stop", "queue")).held?.code, "MESSAGE_GRANT_MISSING");
+  noGrant.clear();
+  // The Turn ends between the pump reading the Session and its posting of the words.
+  let ending: (() => Promise<void>) | null = () => stopByOwner(a, primary);
+  const late = new SeatService({ ...deps, authority: async (...args: Parameters<typeof deps.authority>) => {
+    const end = ending; ending = null; await end?.();
+    return deps.authority(...args);
+  } } as unknown as SeatServiceDeps);
+  await late.deliverHeld(projectId);
+  assert.equal(ending, null, "the delivery was under way");
+  assert.deepEqual(await releases(a), []);
+});
+
+test("the owner's words that cannot be delivered to a stopped seat release nothing", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("stopped and without a grant", a);
+  await stopByOwner(a, await running(a, "the work"));
+  noGrant.add(a);
+  // Kept, under the gate that is still closed.
+  assert.equal((await send(seatId, "cannot go in")).state, "held");
+  assert.deepEqual(await releases(a), []);
+  noGrant.clear();
 });

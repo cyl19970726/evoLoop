@@ -513,10 +513,10 @@ export class Space {
     catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** One press of "停下" (main/stop.ts). */
-  async stop(sessionId: string, runId?: string): Promise<Reply<{ turnId: string | null }>> {
+  async stop(sessionId: string, runId?: string, seen?: string): Promise<Reply<{ turnId: string | null }>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有停。" } };
     try {
-      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId) };
+      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId, seen) };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
