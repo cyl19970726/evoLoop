@@ -240,8 +240,8 @@ test("a reopened Task whose old confirmation is still kept is work that waits fo
   await h.pool.query(`INSERT INTO task_session_assignment(project_id,task_id,version,task_revision_id,target_kind,target_id,recipient_actor_id,state,ack_method,ack_actor_id,ack_observer_actor_id,ack_evidence,ack_at,actor_id,reason,updated_at)
     VALUES($1,$2,1,$3,'owned',$4,'worker','accepted','direct','worker','worker','Read it',now(),'reviewer','Dispatch',now())`, [h.projectId, taskId, revisionId, sessionId]);
   const pump = h.pump(); h.state.offsetMs = 31 * 60_000; await pump.tick(); assert.equal(h.received.length, 0, "somebody has it");
-  await h.workflow.execute(h.reviewer, { type: "task.update", projectId: h.projectId, operationId: randomUUID(), taskId, expectedVersion: 1, title: "Reopened", content: "# Reopened", owner, consumer: null, reason: "Another revision" });
-  await pump.tick(); assert.match(h.received[0]?.text ?? "", /压着 1 件活（就绪未派 1/);
+  const revised = await h.workflow.execute(h.reviewer, { type: "task.update", projectId: h.projectId, operationId: randomUUID(), taskId, expectedVersion: 1, title: "Reopened", content: "# Reopened", owner, consumer: "named-human", reason: "Another revision" });
+  assert.equal(revised.status, "applied", JSON.stringify(revised)); await pump.tick(); assert.match(h.received[0]?.text ?? "", /压着 1 件活（就绪未派 1/);
 });
 
 test("while a provider is paused the stall is not announced a second time, and the clock restarts at the release; a lease that is not ours sends nothing", async t => {

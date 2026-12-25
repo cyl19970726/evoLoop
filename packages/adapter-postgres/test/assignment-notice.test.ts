@@ -356,7 +356,7 @@ test("reading: nobody was told, and why", async () => {
   }
   refuseMessages = true; const ruled = await newTask(); try { await apply(await assign(ruled)); } finally { refuseMessages = false; }
   assert.deepEqual((await told(ruled)).notice, none("没有自动通知的记录"));
-  const changed = await newTask(); await apply(await assign(changed)); const [notice] = await notices(changed);
+  const changed = await newTask(false); await apply(await assign(changed)); const [notice] = await notices(changed);
   await apply({ type: "task.update", projectId: p, operationId: randomUUID(), taskId: changed, expectedVersion: (await task(changed)).version,
     title: "整理接口说明", content: "# 整理接口说明\n改了", owner: role, consumer: null, reason: "改" });
   assert.equal((await notices(changed))[0].message_id, notice.message_id); assert.deepEqual((await told(changed)).notice, none("任务改过，要重新派"));
@@ -382,8 +382,8 @@ test("reading: a Run or a Session line told it; what the Run and the Delivery wr
   await apply({ type: "delivery.record", projectId: p, operationId: randomUUID(), taskId: delivered, expectedVersion: (await task(delivered)).version, artifactRef: "https://example.invalid/result",
     artifactRevision: "1", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "照验收看过", reason: "交付" }, worker);
   assert.notEqual((await assignment(delivered)).taskRevisionId, (await task(delivered)).currentRevisionId); assert.deepEqual((await told(delivered)).notice, yes);
-  const update = { type: "task.update" as const, projectId: p, title: "整理接口说明", content: "# 整理接口说明\n又改了", owner: role, consumer: null, reason: "改" };
-  await apply({ ...update, operationId: randomUUID(), taskId: confirmed, expectedVersion: (await task(confirmed)).version }); assert.deepEqual((await told(confirmed)).notice, none("任务改过，要重新派"), "this one is a change");
+  const again = async (taskId: string) => apply({ type: "task.reopen", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, reason: "重来" });
+  await again(confirmed); assert.deepEqual((await told(confirmed)).notice, none("任务改过，要重新派"), "this one is a change");
 
   const line = await newTask(); await apply(await assign(line)); const waiting = (await notices(line))[0].message_id;
   await apply({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId: s1, taskId: line, expectedTaskVersion: (await task(line)).version, reason: "按 Run 做" });
@@ -392,7 +392,7 @@ test("reading: a Run or a Session line told it; what the Run and the Delivery wr
   const later = randomUUID(); await asked(later); assert.deepEqual((await told(line)).notice, none("排在队伍里，轮到时会通知", "line"), "its number is taken before it is written");
   await apply({ type: "session.message.post", projectId: p, operationId: randomUUID(), messageId: later, target: { kind: "owned", sessionId: s1 }, content: "请确认" });
   assert.deepEqual((await told(line)).notice, { state: "undelivered", by: "line", messageId: later, reason: "还在排队" });
-  await apply({ ...update, operationId: randomUUID(), taskId: line, expectedVersion: (await task(line)).version });
+  await again(line);
   assert.equal((await told(line)).notice?.by, "line", "in a line it cannot be assigned again by hand: the line does it");
   await pool.query("DELETE FROM session_line_entry WHERE project_id=$1 AND task_id=$2", [p, line]); await set(waiting, "cancelled").catch(() => {});
   await drain(s1);
