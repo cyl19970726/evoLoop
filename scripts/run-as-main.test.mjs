@@ -58,6 +58,16 @@ test("no script tells by comparing process.argv[1] with its own address: import.
     "run(new URL('./a.mjs', import.meta.url).href + '; take(process.argv[1])()');"]) assert.deepEqual(comparesWithoutLinks(line), [], line);
 });
 
+test("on a Node that does not have import.meta.main yet, backup, restore and release say so instead of doing nothing", () => {
+  // As such a Node reads them: the property is not there.
+  const older = `import { registerHooks } from "node:module";
+    registerHooks({ load(url, context, next) { const read = next(url, context); return url.startsWith("file:") && /\\/scripts\\//.test(url) ? { ...read, source: String(read.source).replaceAll("import.meta.main", "import.meta.notThereYet") } : read; } });`;
+  for (const script of ["scripts/backup.mjs", "scripts/restore.mjs", "scripts/release/release.mjs"]) {
+    const ran = node(["--import", `data:text/javascript,${encodeURIComponent(older)}`, join(repoRoot, script), "--anything"]);
+    assert.notEqual(ran.status, 0, `${script} did nothing and called it done`); assert.match(ran.stderr, /Node 24\.2 or a later 24 is needed/, script);
+  }
+});
+
 test("the Node this repository asks for, and a release looks for before it stops anything, is one that has import.meta.main (24.2)", async t => {
   const range = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).engines.node;
   assert.equal(range, ">=24.2 <25"); assert.equal(JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8")).packages[""].engines.node, range);
