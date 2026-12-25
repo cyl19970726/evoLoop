@@ -26,7 +26,8 @@
     "./context-budget": "./dist/context-budget.js",
     "./session-observation": "./dist/session-observation/index.js",
     "./allocation-relations": "./dist/allocation-relations/index.js",
-    "./resubmission-guard": "./dist/resubmission-guard.js"
+    "./resubmission-guard": "./dist/resubmission-guard.js",
+    "./task-parts": "./dist/task-parts.js"
   },
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts"

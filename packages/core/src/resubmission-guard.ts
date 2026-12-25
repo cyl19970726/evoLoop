@@ -2,6 +2,8 @@ import { pullRequestBinding, pullRequestUrl, sendsNothingBack } from "@evoloop/c
 import { currentRound } from "./live-use.js";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
+import { samePieces } from "./task-parts.js";
+import type { DeliveryPart } from "@evoloop/contracts/task-parts";
 
 /** The one error code of this guard (Task 399fdac2): the artifact was already sent back and nothing it was judged against has changed. */
 export const RESUBMIT_REJECTED_CODE = "RESUBMIT_REJECTED_ARTIFACT";
@@ -15,12 +17,12 @@ const firstSentence = (text: string): string => {
 
 /**
  * Refuses a delivery that repeats an artifact the consumer already sent back. In this Task, the newest Delivery that has a `failed` or `notUsed` observation is looked at:
- * when the new artifact has the same fingerprint (`artifactRevision` and `contentHash`, which for a PR is its head commit) AND the Task's business input is still what it
+ * when the new artifact has the same fingerprint (`artifactRevision` and `contentHash`, which for a PR is its head commit; and the same pieces beside it) AND the Task's business input is still what it
  * was when that observation was made (title, content, acceptance, owner, basis and the like; a revision the system makes with the same content does not count), the delivery
  * is refused. A changed artifact, a changed Task, a last observation of `used`, or another Task is never refused. Reads only: nothing is written.
  * Both entries use it: the signed submission (`ordinary.submit`) and `delivery.record`.
  */
-export async function assertNotRejectedResubmission(reader: Reader, taskId: string, artifact: { artifactRevision: string; contentHash: string }): Promise<void> {
+export async function assertNotRejectedResubmission(reader: Reader, taskId: string, artifact: { artifactRef: string; artifactRevision: string; contentHash: string; parts?: DeliveryPart[] | undefined }): Promise<void> {
   const task = await reader.getTask(taskId);
   if (!task) return;
   const observations = await reader.listObservations(taskId);
@@ -39,10 +41,10 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
   // Only a `used` Task is judged by its uses; the others never read those tables, which a database migrated only part way does not have.
   const uses = proposal?.completionBoundary === "used" ? await reader.liveUse?.listLiveUses(taskId) ?? [] : [];
   const badUses = uses.filter(use => use.result === "bad");
+  const same = (delivery: (typeof deliveries)[number]) => samePieces(delivery, artifact, task.projectId);
   for (const use of badUses) {
     const delivery = deliveries.find(item => item.id === use.deliveryId);
-    if (!delivery || delivery.artifactRevision.toLowerCase() !== artifact.artifactRevision.toLowerCase() ||
-        delivery.contentHash.toLowerCase() !== artifact.contentHash.toLowerCase()) continue;
+    if (!delivery || !same(delivery)) continue;
     if (await sameInput(reader, task, use.createdAt, delivery.taskRevisionId))
       throw new DomainError(RESUBMIT_REJECTED_CODE,
         `这份产物（${artifact.artifactRevision.slice(0, 12)}）已被退回：真用记录 ${use.id}（${use.actorId}）对交付 ${delivery.id}，`
@@ -54,7 +56,7 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
   const observation = sentBack.get(delivery.id)!;
   // A `used` observation after that one (on this delivery or on a later one) means the judgement moved on: do not block.
   if (observations.some(item => item.result === "used" && item.createdAt > observation.createdAt)) return;
-  if (delivery.artifactRevision.toLowerCase() !== artifact.artifactRevision.toLowerCase() || delivery.contentHash.toLowerCase() !== artifact.contentHash.toLowerCase()) return;
+  if (!same(delivery)) return;
   // The Task changed since: the same artifact against the new Task is a fair new check.
   if (!await sameInput(reader, task, observation.createdAt, delivery.taskRevisionId)) return;
   if (waits(observation)) throw new DomainError(RESUBMIT_REJECTED_CODE,

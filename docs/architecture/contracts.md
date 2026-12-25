@@ -351,6 +351,8 @@
 
 **验收条目和真用。** `acceptance` 也可以写成条目 `acceptanceItems`，完成条件多一档 `used`，见[真用过和验收条目](#真用过和验收条目)。
 
+**交几样。** 一件任务要交的不止一样，写 `parts`，见[一件任务交几样](#一件任务交几样)。只交一样的，什么都不用写。
+
 **不变量与失败保证。**
 
 - Task 与 Document 的普通链接只帮助导航，不能说明任务已经接受哪版内容；任务按 BasisSet 固定的修订执行。变更依据产生新的任务修订与集合。派发只能使用已封存集合；后续来源更新只触发影响复核，不重写旧 Run 的依据。
@@ -428,6 +430,51 @@
 - **在途 Task 的直接验收。** 新建 Task 不再把需求 Session 写成消费者。消费者一时改不了的在途 Task，以及需求 Session 自己的 PR，由 Leader 另建“合并前验收”或“正式验证”Task 交验收 Session 完成，需求 Session 只照报告结论签字（DEC-046，试行）。
 
 **代码位置。** `packages/contracts/src/index.ts`（`acceptanceTarget`、`completionBoundarySchema`）、`packages/contracts/src/acceptance-relay.ts`、`acceptance-convention.ts`、`acceptance-conditions.ts`、`task-opinion.ts`；迁移 062（验收安排）、070（关闭闸门）、095（`named_agent`）、109（释放）、116（`satisfiedAt`）、117（`task_proposal.completion_boundary`）、131（逐条条件）。
+
+### 一件任务交几样
+
+一次交付仍然只有一个主件（`artifactRef`、`artifactRevision`、`contentHash`）。任务要的不止一样时，另外几样放在交付的 `parts` 里。零件的种类和说法在 `packages/contracts/src/task-parts.ts`，规则在 `packages/core/src/task-parts.ts`，两列是迁移 216。**没写 `parts` 的任务和交付，和以前一模一样**：读回来没有这个字段，发给做的人的输入一个字节也不变。
+
+| 零件（`kind`） | 怎么算交了 | 谁来验 | 怎么放出去 | 什么时候问使用者 |
+| --- | --- | --- | --- | --- |
+| PR（`pull_request`） | PR 网址，加 40 位完整提交 | 没参与的人照每一条点一遍 | 试过、检查过，就能合 | 碰钱、退不回去、放松检查 |
+| 画稿（`prototype`） | 任务上已经关联了改前截图和画稿就算交了；没有的，交一份系统里的文档 | 使用者看一眼 | 开发照着做 | 新页面都问 |
+| 文档（`document`） | 系统里的文档，指到哪一版 | 没参与的人照着做一遍 | 放进手册 | 改定过的规矩 |
+| 链接（`link`） | 一个网址，加一个版本或日期 | 点得开，内容对 | 已经在外面 | 不用问 |
+
+后两列是写给人和智能体看的，系统不照着动。要不要问使用者，看的是改动碰了什么，不看有没有写哪一样零件。
+
+**任务上写要哪几样。** `task.create`、`task.update` 的 `parts` 是 `[{kind, name?, without?}]`，最多 8 样。`name` 不写就用这一种的中文名，不能重名；`without` 写“为什么不要这一样”，留在约定里读得到，交的时候不要它。它存在任务的约定里（`proposal.parts`），不进任务输入签名。`task.update` 不写就不动，写了就是全部，写空数组等于不要零件。
+
+```json
+"parts": [{ "kind": "pull_request" }, { "kind": "document", "name": "装法说明" }]
+```
+
+**交付里带另外几样。** `delivery.record` 的 `parts`，和签名提交 `ordinary.submit` 的 `deliveryIntent.parts`，都是 `[{kind, name, artifactRef, artifactRevision, contentHash?}]`，1 到 8 样。`name` 照抄任务上的名字。文档和画稿必须写 `contentHash`。做的人想多交一样，直接带上，不用改任务。
+
+- **PR 只能当主件，一件任务只能有一个。** 交付的 `parts` 里写了 PR，或者哪一样的网址其实是 PR（检查那一页、`.diff` 也算），都拒（`DELIVERY_PARTS_INVALID`）；主件写成 PR 里的某一页，也拒。不然没合的 PR 放在旁边，系统看不见，照样算交了。
+- **哪一样是主件由服务认。** 任务要的几样，去掉不要的、任务上已经有的画稿、`parts` 里名字对得上的，剩下的里头和主件同一种的那样就是主件，别的就是缺。同一份东西（地址和版本都一样）算不了两样，写两次就拒。
+- **说做成了（`passed`）的交付，缺一样就拒**（`DELIVERY_PARTS_MISSING`），写明缺哪几样、怎么补。说没做成（`failed`）的不查缺。系统只核有没有交、是不是这一种、文档指得到哪一版；写得好不好是试的人的事。
+- **另外几样和主件核得一样多**：文档在不在、哈希对不对、Run 结束以后才写的不能放进补记、报告里有没有“下次同类工作先要知道的事”那一行。
+- **被退回的又交一次**，要连另外几样一起比：只换了文档能交；都没换，或者只换了先后、名字、哪一样当主件，照旧是 `RESUBMIT_REJECTED_ARTIFACT`。链接没写 `contentHash` 的，地址和版本一样就算同一份，后来补上也一样；链接里的内容改了，`artifactRevision` 要跟着换。
+- **签过字的原样存、原样比。** 地址只在签字以前规整一次。数据库在登记时再比一次签字的和登记的，不一样就不收。
+
+**谁看得到。** 做的人的任务输入里有“要交的几样”。试的人在 `work acceptance mine` 的 `parts` 里看到每一样的地址和谁来验，接力消息的入口也列出来。流转自动派试的那条消息不变。
+
+**改要哪几样。** 待办时随便改。开工以后能多要，不能少要：少一样要先退回待办（`REOPEN_REQUIRED`）。多要了一样，已经交的那次就不是当前交付了，要重交；现在没有通知告诉做的人，由改的人说一声。已经签字、还没记成交付时先等一等（`TASK_BUSY`）。每天重复的任务，第二天那一件照抄开头登记的那几样；后来改的，要带 `repeatScope: "this_and_future"`（连同 `expectedTimingVersion`）才管以后的，不带只改当天这一件。
+
+**这几种任务不能写零件**，登记、改或派的时候就拒：
+
+| 哪一种 | 拒绝码 | 为什么 |
+| --- | --- | --- |
+| 流转接走的 | `TASK_PARTS_UNSUPPORTED` | 流转只看提交号，只换文档再交会马上又被退回 |
+| 派给个人的 | `TASK_PARTS_UNSUPPORTED` | 交接审过以后系统自己建一篇文档去交，没地方放别的 |
+| 只做决定的 | `TASK_PARTS_UNSUPPORTED` | 没有交付 |
+| 完成条件是 `merged`，又没要 PR 的 | `TASK_PARTS_INVALID` | 永远交不成 |
+
+改界面的任务，画稿那一样不能写 `without`（`TASK_PARTS_INVALID`）。
+
+**还没有的。** 方法页写默认要哪几样；改界面的任务凭“画稿”这一样换别的方法；按另外几样反查任务。
 
 ### 真用过和验收条目
 

@@ -98,6 +98,33 @@ test("the worker handoff carries the Task's method in both protocols and stays u
   assert.equal("taskMethod" in JSON.parse(buildLightweightInput(legacy, revision, basis, documents, cli, role, null).input.split("\n")[1]!), false);
 });
 
+test("the worker is told what the Task hands in, a fixed drawing left out; a Task without pieces keeps the very same message", () => {
+  const projectId = randomUUID(), taskId = randomUUID(), taskRevisionId = randomUUID(), basisSetId = randomUUID(), documentId = randomUUID(), revisionId = randomUUID();
+  const content = "把装法写清楚。", cli = { command: "/private/bound-cli", actorId: "recipient" };
+  const revision = { projectId, taskId, id: taskRevisionId, title: "写装法", content, contentDocumentId: documentId, contentRevisionId: revisionId, acceptance: "装得上" } as TaskRevision;
+  const drawn = { ...revision, visualEvidence: { affectsInterface: true } } as TaskRevision;
+  const basis = { id: basisSetId, taskRevisionId, members: [{ documentId, revisionId }] } as BasisSet;
+  const documents = [{ documentId, revisionId, contentHash: hash(content), format: "markdown", mediaType: "text/markdown", bodyBytes: Buffer.byteLength(content), assetCount: 0, assetBytes: 0 }];
+  const queued = JSON.stringify({ protocol: "evoloop-run-v2", taskId, taskRevisionId, basisSetId, kind: "queue.claim", reason: null,
+    previousRun: null, answers: [], channel: { discussionId: randomUUID(), recipientActorId: "recipient", issuerActorId: "lead" } });
+  const agreed = (parts?: unknown[]) => ({ projectId, taskId, taskRevisionId, consumer: "checker", useRequired: true, evidence: null, stopCondition: null, ...(parts && { parts }) }) as never;
+  const parts = [{ kind: "pull_request", name: "PR" }, { kind: "prototype", name: "画稿" }, { kind: "document", name: "装法说明" }, { kind: "link", name: "链接", without: "不对外" }];
+  for (const input of [queued, "Do the work"]) {
+    const run = { projectId, id: randomUUID(), taskId, taskRevisionId, basisSetId, sessionId: randomUUID(), operationId: randomUUID(), input, inputHash: hash(input) } as RuntimeRunRecord;
+    const text = (wanted?: unknown[], of = revision) => buildLightweightInput(run, of, basis, documents, cli, null, agreed(wanted)).input;
+    assert.match(text(parts), /这件任务要交 3 样，少一样交不上/);
+    assert.match(text(parts), /- PR：写在主件：PR 网址，加 40 位完整提交/);
+    assert.match(text(parts), /- 文档「装法说明」：系统里的一份文档，指到哪一版/);
+    assert.doesNotMatch(text(parts), /链接/, "what is not wanted is not asked for");
+    assert.match(text(parts, drawn), /要交 2 样/);
+    assert.doesNotMatch(text(parts, drawn), /画稿/, "the drawing is already on the Task");
+    // Nothing is added for a Task without pieces: whatever the message says, it says without a word about them.
+    assert.doesNotMatch(text(), /要交的几样|handIn|这件任务要交/);
+    const { handIn: _, ...packet } = input === queued ? { handIn: null } : JSON.parse(text(parts).split("\n")[1]!);
+    assert.equal(text(), input === queued ? text(parts).replace(/\n## 要交的几样\n[^]*?\n(?=\n## )/, "") : text(parts).replace(/\n.*/, () => `\n${JSON.stringify(packet)}`), "and is otherwise the same");
+  }
+});
+
 test("an acceptance handoff names the same commit and hash through the acceptor's own Role, or no read when it has no Role", () => {
   const projectId = randomUUID(), roleId = randomUUID();
   const method = { state: "skill" as const, method: { name: "method-sample", title: "照原型改界面", maturity: "approved" as const,

@@ -6,7 +6,7 @@ import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskInputChanged } from "@evoloop/core/task-input";
-import { taskOpinionHandoff, taskOpinionPrompt, type Task, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
+import { pullRequestUrl, taskOpinionHandoff, taskOpinionPrompt, type Task, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -187,7 +187,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
       effective_delivery.run_id AS delivery_run_id,effective_delivery.source_run_version AS delivery_run_version,
-      effective_delivery.submitted_by_actor_id AS delivery_submitter,
+      effective_delivery.submitted_by_actor_id AS delivery_submitter,effective_delivery.artifact_ref AS delivery_artifact_ref,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
@@ -212,7 +212,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,waiting_task.handed_over AS waiting_task_handed_over,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
-      declared.completion_boundary,
+      declared.completion_boundary,declared.without_pull_request,
       live_use.judged AS live_use_judged_revision_id,live_use.bad AS live_use_bad,live_use.waiting AS live_use_waiting,live_use.handed_at AS live_use_handed_at,
       live_use.plan_by AS live_use_by,live_use.plan_due_at AS live_use_due_at,live_use.plan_where AS live_use_where,
       CASE
@@ -282,7 +282,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id
+    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id,d.artifact_ref
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
         ((closure.delivery_id IS NOT NULL AND d.delivery_id=closure.delivery_id) OR
@@ -318,7 +318,8 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
         WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id LIMIT 1) follow_up_wait ON true
-    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
+    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary,
+        jsonb_typeof(to_jsonb(p)->'parts')='array' AND NOT jsonb_path_exists(to_jsonb(p)->'parts','$[*] ? (@.kind=="pull_request" && !exists(@.without))') AS without_pull_request FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
       AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL ${schema.liveUse ? `(SELECT
         EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.delivery_id=effective_delivery.delivery_id AND u.result='bad') AS bad,
@@ -501,6 +502,8 @@ function closeAction(row: QueryResultRow, base: string): string {
   if (!row.completion_boundary) return base;
   if (row.completion_boundary === "used") return row.live_use_handed_at
     ? "已交了并记了好的真用；由负责关闭的责任者按验收结论关闭"
+    // A Task that says what it hands in, and no PR among it, is told nothing about merging, unless a PR was handed in all the same.
+    : row.without_pull_request && !pullRequestUrl(String(row.delivery_artifact_ref ?? "")) ? "验收人已经验收通过；这件要真用过才算完成：系统记下交了以后等人用，现在不能关闭"
     : "验收人已经验收通过；这件要真用过才算完成：系统核到交了（有 PR 的先合并进主干）以后等人用，现在不能关闭。一直没显示“交了”，打开任务看卡在哪（没合并、仓库读不到都写在那里）";
   return row.completion_boundary === "merged"
     ? "验收人已经验收通过；这件要合并才算完成：PR 合并进主干后由负责关闭的人关闭，不等发布，发布后的正式核验另建任务"
