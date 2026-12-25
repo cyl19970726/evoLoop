@@ -88,6 +88,12 @@ export interface GroupHarnessDeps {
    * an entry that was disabled, removed or made invalid still has its stored text cleared. Absent: not done.
    */
   pruneLeftoverIncoming?(before: string, keep: readonly string[]): Promise<number>;
+  /**
+   * 群里作答: once a Turn's incoming messages of a group are stored, settle the answers pointed at in that group that waited for them, and tell
+   * each recorder what became of its answer; with `groupId` null (once a round), every group's, so that one in a quiet group still runs out.
+   * Absent: such answers settle only when pointed at again.
+   */
+  groupAnswers?(entry: GroupHarnessEntry, groupId: string | null): Promise<void>;
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -182,6 +188,7 @@ export class GroupHarnessPump {
       try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
       try { await this.pruneIncoming(entry); } catch (error) { this.deps.onError(error, `incoming retention ${entry.projectId}`); }
       try { await this.notifyOrigins(entry); } catch (error) { this.deps.onError(error, `origin notices ${entry.projectId}`); }
+      if (this.deps.groupAnswers) try { await this.deps.groupAnswers(entry, null); } catch (error) { this.deps.onError(error, `group answers ${entry.projectId}`); }
     }
   }
 
@@ -260,7 +267,7 @@ export class GroupHarnessPump {
         continue;
       }
       this.readFailures.delete(key);
-      const facts = recognizeTurn(items, entry.platform.recognizers, entry.wechat);
+      const facts = recognizeTurn(items, entry.platform.recognizers, entry.wechat, turn.conversationId ?? null);
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
         platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends,
         rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
@@ -276,8 +283,12 @@ export class GroupHarnessPump {
         }
       }
       if (saved && this.deps.incoming && facts.incoming.length) {
-        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId && group.owners.length > 0) }); }
+        let stored = false;
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId && group.owners.length > 0) }); stored = true; }
         catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
+        if (stored && this.deps.groupAnswers) {
+          try { await this.deps.groupAnswers(entry, turn.groupId); } catch (error) { this.deps.onError(error, `group answers of Turn ${turn.turnId}`); }
+        }
       }
       const results = orderResults(facts);
       if (saved && this.deps.orders && results.length) {

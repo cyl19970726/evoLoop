@@ -83,6 +83,7 @@ because("the event table itself", "project_event project_event_floor");
 because("a notice to several groups and its delivery to each group's assistant: the delivery is a session message that reports itself, and the relay is the send gate's record", "group_notice group_notice_delivery group_notice_relay");
 because("the group harness's own bookkeeping of where a task came from and what it told that group's assistant; the task's own rows report the task, and the notice is a session message that reports itself", "task_origin task_origin_seen task_origin_notice session_message_sender group_harness_acting");
 because("group messages a group assistant read, kept only for the send gate's \"already answered\" rule and deleted after the retention days; no page shows them and an event would copy their text", "group_incoming_message");
+because("group messages pointed at as answers to decision requests: read through the group-harness decision-answers route and the CLI; the request it closes raises its own decision event", "decision_group_answer");
 because("plans to add a group and the results of their steps: read through the group-plans route and the CLI; the owner's answer, the Session, the group and the team each raise their own events", "group_add_plan group_add_step");
 because("who opened and closed the owner's terminals, for finding their processes after a kill; read only through the terminals route, which reads the service's own state", "terminal_session");
 because("project setup; the desktop client reads it when it connects", `project team_revision flow_revision loop_policy_revision project_member_name_revision
@@ -353,7 +354,10 @@ test("an existing database upgrades: old records stay as they were, nothing is a
     const read = async () => Promise.all(["project_goal", "runtime_session", "decision_request"].map(async t => (await db.query(`SELECT * FROM ${t}`)).rows));
     const before = await read();
     await migrate(url, old);
-    assert.deepEqual(await read(), before);
+    // Old records keep every value they had; a column a later migration added reads null on them (215: decision_request.answer_relay).
+    const after = await read();
+    assert.deepEqual(after.map((rows, i) => rows.map(row => Object.fromEntries(Object.keys(before[i]![0] ?? {}).map(key => [key, row[key]])))), before);
+    assert.ok(after.every((rows, i) => rows.every(row => Object.keys(row).filter(key => !(key in (before[i]![0] ?? {}))).every(key => row[key] === null))));
     const first = await readProjectEvents(db, p, 0, 10);
     assert.deepEqual([first.reset, first.rows, first.head], [null, [], 0]);
     await db.query("UPDATE project_goal SET version=2 WHERE goal_id=$1", [g]);

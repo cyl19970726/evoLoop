@@ -121,7 +121,7 @@ test("the observer remembers the newest group message each group assistant read"
   };
   await new GroupHarnessPump(deps).observe(entry);
   const read = "2026-12-21T00:59:00.000Z";
-  assert.deepEqual(seen, [[groupId, [{ cursor: "9", sender: "a", text: "hi", readAt: read }, { cursor: "10", sender: "b", text: "ok", readAt: read }], "2026-12-21T01:00:00.000Z", { keepText: false }]],
+  assert.deepEqual(seen, [[groupId, [{ cursor: "9", sender: "a", text: "hi", sentAt: null, readAt: read, verified: false }, { cursor: "10", sender: "b", text: "ok", sentAt: null, readAt: read, verified: false }], "2026-12-21T01:00:00.000Z", { keepText: false }]],
     "a group the configuration does not list: only its cursor moves, its messages are not stored");
   observed = false;
   const listed = parse({ groups: [{ groupId, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }] });

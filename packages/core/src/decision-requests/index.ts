@@ -2,6 +2,13 @@ import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Princi
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { ConsumerObservation, Task } from "@evoloop/contracts";
 import type { DecisionReaderBrief, DecisionRecipientProof, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
+import { mentionsMoney } from "./group-answer.js";
+
+/** A routine (普通事项) request may be answered in a group; one that names an amount of money is a spend request and is refused as routine. */
+function refuseRoutineMoney(category: string | null | undefined, texts: ReadonlyArray<string | null | undefined>): void {
+  if (category === "routine" && texts.some(text => text && mentionsMoney(text)))
+    throw new DomainError("ROUTINE_MENTIONS_MONEY", "这条请求写了金额，不是普通事项：不要标 routine，改标 spend（付款）发起；已经发起的，撤回后改标 spend 重新发起。");
+}
 
 const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
 function validateReaderBrief(brief: DecisionReaderBrief): void {
@@ -29,6 +36,8 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (!subjects.length)
       throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
+    refuseRoutineMoney(command.category, [command.subject, command.question, ...command.options, command.defaultAnswer,
+      command.readerBrief?.question, ...(command.readerBrief?.facts ?? [])]);
     if ((command.expiresAt === undefined) !== (command.defaultAnswer === undefined))
       throw new DomainError("INVALID_COMMAND", "expiresAt and defaultAnswer go together: give both or neither");
     const expiresMs = command.expiresAt === undefined ? null : Date.parse(command.expiresAt);
@@ -84,6 +93,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     throw new DomainError("NOT_THE_ASKER", "Only the requester or a Task decision authority can edit or withdraw this request");
   if (command.type === "decision.request.brief.set") {
     validateReaderBrief(command.readerBrief);
+    refuseRoutineMoney(request.category, [command.readerBrief.question, ...command.readerBrief.facts]);
     await store.setDecisionReaderBrief(request.id, command.readerBrief, request.version, now);
     return ok(request.id, request.version + 1);
   }

@@ -37,6 +37,7 @@
     "./child-loss": "./dist/child-loss.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
+    "./decision-group-answers": "./dist/decision-group-answers.js",
     "./superseded-messages": "./dist/superseded-messages.js",
     "./session-attention": "./dist/session-attention.js",
     "./group-add": "./dist/group-add.js",

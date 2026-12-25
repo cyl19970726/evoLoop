@@ -9,6 +9,8 @@ const iso = (value: unknown): string | null => value instanceof Date ? value.toI
 /** A settled Turn of a group assistant that has no observation yet. */
 export interface UnobservedGroupTurn {
   groupId: string; sessionId: string; turnId: string; messageId: string; startedAt: string; settledAt: string;
+  /** The group's own conversation (message_group.conversation_id): only a read of it is this group's read. */
+  conversationId?: string | null;
 }
 
 /** One platform rejection as the observer recognised it in a Turn's command output. */
@@ -79,7 +81,7 @@ export class PgGroupHarness {
    * Only Turns opened by an ordinary message are here; that is how the doorbell wakes a group assistant. `notBefore`: none settled earlier.
    */
   async unobservedTurns(lookbackHours: number, limit = 20, notBefore: string | null = null): Promise<UnobservedGroupTurn[]> {
-    const r = await this.pool.query(`SELECT g.group_id, p.session_id, p.native_turn_id, p.message_id, p.started_at, p.updated_at
+    const r = await this.pool.query(`SELECT g.group_id, g.conversation_id, p.session_id, p.native_turn_id, p.message_id, p.started_at, p.updated_at
       FROM session_message_processing p
       JOIN message_group g ON g.project_id=p.project_id AND g.session_id=p.session_id AND g.state IN ('trial','active')
       WHERE p.project_id=$1 AND p.state IN ('completed','failed') AND p.native_turn_id IS NOT NULL
@@ -87,7 +89,7 @@ export class PgGroupHarness {
         AND NOT EXISTS (SELECT 1 FROM group_turn_observation o WHERE o.project_id=p.project_id AND o.session_id=p.session_id AND o.turn_id=p.native_turn_id)
       ORDER BY p.updated_at, p.native_turn_id LIMIT $3`, [this.projectId, lookbackHours, limit, notBefore]);
     return r.rows.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.native_turn_id, messageId: x.message_id,
-      startedAt: iso(x.started_at)!, settledAt: iso(x.updated_at)! }));
+      startedAt: iso(x.started_at)!, settledAt: iso(x.updated_at)!, conversationId: x.conversation_id ?? null }));
   }
 
   /** When the harness first observed a Turn of this project (its start), or null when it never has. */
@@ -620,7 +622,11 @@ export type NewOutbound = Omit<GroupOutbound, "textHash" | "sendState" | "sendDe
 export interface GroupTarget { groupId: string; sessionId: string; sessionActorId: string; conversationId: string; provider: string; label: string; state: string }
 /** One incoming group message as a group assistant read it: its wx-cli cursor, its sender's id, its text. */
 /** readAt: when the group assistant's read that returned it started; null or absent when the runtime did not say. */
-export interface IncomingGroupMessage { cursor: string; sender: string | null; text: string; readAt?: string | null }
+/**
+ * sentAt: when the message itself was written (wx-cli `message.create_time`), null when the event did not say. verified: read by a plain read
+ * command whose whole output was one page (the only reads that can answer a decision request in the group).
+ */
+export interface IncomingGroupMessage { cursor: string; sender: string | null; text: string; readAt?: string | null; sentAt?: string | null; verified?: boolean }
 /** seenAt: when the observer stored it (the Turn's end); readAt: when it was read, null when unknown. */
 export interface StoredIncomingMessage extends IncomingGroupMessage { seenAt: string; readAt: string | null }
 /** Without NUL and other control characters (tab and newline stay), and well formed: what PostgreSQL text accepts. */
@@ -650,7 +656,7 @@ export class PgGroupOutbound {
   }
   /**
    * Move the group's seen cursor to the newest message (an older cursor changes nothing); with `keepText` (a group the configuration lists) also
-   * store each message once (the first reading wins) with when it was read, cleaned of control characters so that one odd message cannot lose
+   * store each message once (the first reading wins, except that a plain read verifies one first seen otherwise) with when it was read, cleaned of control characters so that one odd message cannot lose
    * the others.
    */
   async recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string, options: { keepText?: boolean } = {}): Promise<void> {
@@ -661,8 +667,12 @@ export class PgGroupOutbound {
       if (options.keepText) for (const m of kept) {
         const sender = m.sender ? storable(m.sender) : null;
         const readAt = m.readAt && Number.isFinite(Date.parse(m.readAt)) ? new Date(Date.parse(m.readAt)).toISOString() : null;
-        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-          [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at, readAt]);
+        const sentAt = m.sentAt && Number.isFinite(Date.parse(m.sentAt)) ? new Date(Date.parse(m.sentAt)).toISOString() : null;
+        // The first reading wins, except that a plain read verifies a message first seen by another read: its words replace those (群里作答).
+        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at,sent_at,verified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          ON CONFLICT (project_id,group_id,cursor) DO UPDATE SET sender=EXCLUDED.sender, text=EXCLUDED.text, sent_at=EXCLUDED.sent_at, verified=true
+          WHERE NOT group_incoming_message.verified AND EXCLUDED.verified`,
+          [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at, readAt, sentAt, m.verified === true]);
       }
       await client.query(`INSERT INTO group_incoming_seen(project_id,group_id,last_cursor,seen_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [this.projectId, groupId, newest, at]);
       const row = (await client.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2 FOR UPDATE`, [this.projectId, groupId])).rows[0];

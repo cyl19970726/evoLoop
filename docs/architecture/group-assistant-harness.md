@@ -17,7 +17,7 @@
 | 发送闸 | 出站前拦下超过 5 行、含英文错误码、跟最近 3 条重复、问了已答过的、只有“在查”“请等”的消息 | 废话 |
 | 每轮记账 | 每轮记发了几条、几条带结果、被补位几次、写了几次平台 | 没人知道好坏 |
 
-**不在本设计里。** 下列事项归另一组修复，本设计不改它们的文件：负责人在群里答“A”即答复决定请求、门铃误报、额度告警、Codex 子进程 `protocol_error` 退出、`TASK_ALREADY_DELIVERED` 的提示。门铃脚本 `scripts/ops/wechat-doorbell.mjs` 和决定请求的代码都不动。查号诊断属于 TokenToEarn 平台，只在[第 8 节](#8-对-tokentoearn-平台的需求)列为需求。
+**不在本设计里。** 下列事项归另一组修复，本设计不改它们的文件：门铃误报、额度告警、Codex 子进程 `protocol_error` 退出、`TASK_ALREADY_DELIVERED` 的提示。门铃脚本 `scripts/ops/wechat-doorbell.mjs` 不动。负责人在群里答“A”即答复决定请求，后来做成了借用本设计来信记录的一块，见 [5.10](#510-群里作答)。查号诊断属于 TokenToEarn 平台，只在[第 8 节](#8-对-tokentoearn-平台的需求)列为需求。
 
 ## 2. 现在群助手怎样接入
 
@@ -326,6 +326,16 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 - 加成员要求新会话已经用群助手的身份签名，这取决于实例上的运行时配置；对不上时清单写明签名的是谁，要人去改。
 - 迁移 206 要在 204、205 之后合进主线和装到实例上。
 
+### 5.10 群里作答
+
+**做什么。** 被问的人在群里回“A”“可以”“确认”，群助手用 `evoloop group answer --group <群> --cursor <游标>` 报上来，服务把它记成那条决定请求的答复。规则和记录方式见[决定与授权 · 群里作答](../product/decisions-and-authority.md#群里作答)和[合同](contracts.md#待我决定与决定请求)。
+
+**依赖本设计的哪些部分。** 正文、发言人和发送时间取自 5.5 的 `group_incoming_message`，所以群要在 `groups` 里列出并配了 `owners`；能答决定的发言人要在 `owners[]` 上写 `actorId`（同一个发言人标识只能绑一个身份）。观察器记下每条来信的 `sent_at`（wx-cli 事件的 `message.create_time`）和 `verified`：读群命令去掉 shell 外壳（按 shell 规矩解开 `'"'"'`、`'\''` 这类引号）后只有一条 `wechat.py read`。可以由带参数的 python 跑，例如现在群助手的写法 `python3 -B …/wechat.py read --id … --after … --limit 50`；可以带 `2>/dev/null`。不能有管道、`;`、`&&`、`||`、反引号、`$(`、其他重定向或注释。整段输出要恰好是一页 JSON：Codex 的 `aggregatedOutput` 把报错和正常输出混在一起，所以往报错里写了东西的读群不算 verified，读群时加 `2>/dev/null` 可以避免。不容忍任何多出来的行，第二页就混不进来。读群正则（默认 `wechat\.py\b[^\n]*\bread\b`）只管“群助手读了群”，补位、发送闸和来信记录都靠它，所以保持宽：存文件、接管道、连着别的命令的读群照样算读群，来信照样存下，只是 `verified` 为假。读的必须是这个群自己的会话（`--id` 等于群名册的 `conversation_id`）：读别的会话的那一次读群，读到的消息不记在这个群名下（游标按会话各自计数）；没写 `--id`、只写 `--chat`、`--id` 写了不止一次、用了缩写或混用的读群，同样不记在这个群名下（只有轮次没带会话号的旧记录才照样记，且都不算 verified）。同一条消息先被这样读到、后来又被一条单纯的读群读到时，用后一次的发言人、正文和发送时间替换，并标为 `verified`；首次看到和首次读到的时间不变。已经 `verified` 的记录之后不再改。Leader 的答复取自 `group_outbound`（Leader 自己经发送闸发的、已发出的那条）。“是指哪一条”经发送闸发出，操作号是上报编号；“这个群见过这条请求”也看发送闸记下的已发消息里有没有它的短号。读到消息的那一轮还没结束时，或者消息已存下但还没被单纯读到时，上报先记 `waiting`（`waitingFor` 分别是 `message`、`plain_read`）；泵存下这一轮的来信后接着结算，每轮也把整个项目还在等的结算一遍（安静的群里的上报照样一天后作废），每条单独结算，一条出错不挡别的。结算后用 harness 身份给群助手发一条结果消息（固定消息号，只发一次；和补位提醒一样要有 harness 到群助手的通道）。只记录（`record`）模式下也结算、也发这条结果消息：上报是群助手自己的命令，不是 harness 自作主张。
+
+**信到哪一步。** 这份记录出自群助手自己的 shell，不是独立于它的来源。所以群里的答复只收标了 `routine`（普通事项）的请求；付款类、对外说话类、收不回类、没标类别的请求和加群批准请求一律不收。群助手若故意伪造读群输出，服务认不出；这一层防的是读错、认错人。
+
+**不做什么。** 不从群消息里自己找答复；没人上报的话不会关任何请求。不按昵称或消息里的自称认人。不替被问的人在几条请求里挑一条。
+
 ## 6. 配置与权限
 
 私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。协调服务入口经 `group-harness/wiring.ts` 读这份配置，每次用到都重新读：没有 `groupHarness`，或只有 `enabled: false` 的条目时，泵每轮只读一次配置，不碰任何 harness 表、运行时、任务或消息；Turn 的上下文原样不变；发送闸按 observe 和默认阈值判定（`group-harness-wiring.test.ts`）。`groupHarness` 校验不过时，泵和 Turn 上下文也是这样，泵的日志写出错的路径和规则，同一个原因只打一次；发送闸则不判，返回 503（见 5.5）。
@@ -347,7 +357,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "sendGate": "observe",
     "gateRules": { "repeatSimilarity": 0.8, "questionSimilarity": 0.6, "answerSimilarity": 0.3 },
     "incomingRetentionDays": 14,
-    "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
+    "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人", "actorId": "<这个人在 evoLoop 的身份，可不写；写了才能在群里答决定请求>" }], "dailyTodo": true }]
   }]
 }
 ```
@@ -377,6 +387,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 204 | `group_harness_acting`（从什么时候起动作）、`session_message_sender`（消息的发送会话）、`task_origin`（任务来源，留历史）、`task_origin_seen`（上次看到的任务状态、截止时间、验收）、`task_origin_notice`（发给来源会话的通知） |
 | 205 | `group_notice`（一条通知，按操作号只写一次）、`group_notice_delivery`（每个群一份：消息号、送到的会话、没准备好和出错的次数、拒绝原因）、`group_notice_relay`（助手经闸门转进群的那几条） |
 | 206 | `group_add_plan`、`group_add_step`：加群的清单（填的、照模板算出的、当时的团队版本、问所有者的那条请求）和 evoLoop 那三步各自的结果（§5.9） |
+| 215 | `decision_group_answer`（群里作答的上报和结果）、`decision_request.answer_relay`（谁在哪个群答、谁代录，§5.10） |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
 

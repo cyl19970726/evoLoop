@@ -60,7 +60,7 @@ async function settledTurn(settledAt: string): Promise<string> {
   return turnId;
 }
 /** What the runtime gives back for a Turn: one group read, with the start its page entry carries (absent when `readAt` is null). */
-const readItem = (readAt: number | null, events: Array<[number, string, string]>) => ({ id: randomUUID(), type: "commandExecution", command: "python3 wechat.py read --chat group-0", exitCode: 0,
+const readItem = (readAt: number | null, events: Array<[number, string, string]>) => ({ id: randomUUID(), type: "commandExecution", command: "python3 wechat.py read --id group-0@chatroom", exitCode: 0,
   ...(readAt === null ? {} : { startedAtMs: readAt, completedAtMs: readAt + 800 }),
   aggregatedOutput: JSON.stringify({ events: events.map(([cursor, sender, text]) => ({ cursor, direction: "incoming", kind: "message_observed", message: { sender, text } })) }) });
 

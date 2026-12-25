@@ -507,3 +507,68 @@ test("group send relaying a notice: an old operation only asked about (the gate 
     await assert.rejects(relay(stopped, "old-op"), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED", "the old operation, tried again, meets the relay made since");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("group answer points at one message; a 是指哪一条 question comes back and is sent once through the gate, with the submission as its operation", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-answer-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001", claimId = "80000000-0000-5000-8000-000000000001";
+    const question = "是指哪一条？请回短号，可以连答案一起回：\ne5f60718 核定新的一版\na1b2c3d4 是否发布这一版";
+    const gate = coordinator();
+    const answered: Array<[string, unknown]> = [];
+    const c = { get: async (path: string) => { answered.push(["GET", path]); return { items: [] }; }, post: async (path: string, body: unknown) => {
+      if (!path.endsWith("/decision-answers")) return gate.post(path, body);
+      answered.push([path, body]);
+      return { claim: { claimId, state: "clarify", question }, created: true, send: { text: question, operation: claimId } };
+    } };
+    const runs: string[] = [];
+    const io: GroupSendIO = { body: async () => { throw new Error("the question is not read from the command line"); }, command: "wx-send \"$1\"",
+      run: async (_command, _target, text) => { runs.push(text); return { exitCode: 0, detail: "sent" }; }, journal: new FileGroupSendJournal(directory), now: () => "2026-12-22T02:00:00.000Z" };
+    const out = await groupCommand(args(["answer"], { group, cursor: "7001", request: "a1b2c3d4" }), c, projectId, io) as Record<string, any>;
+    assert.deepEqual(answered, [[`/api/projects/${projectId}/group-harness/decision-answers`, { groupId: group, cursor: "7001", requestRef: "a1b2c3d4" }]]);
+    assert.deepEqual(runs, [question]);
+    assert.equal(gate.calls[0]![0], "outbound");
+    assert.equal((gate.calls[0]![1] as { outboundId: string }).outboundId, claimId);
+    assert.equal(out.sent.sendState, "sent");
+    // Pointed at again (or run again): the journal has the operation, nothing is sent twice.
+    await groupCommand(args(["answer"], { group, cursor: "7001" }), c, projectId, io);
+    assert.deepEqual(runs, [question]);
+    // --no-send leaves the sending to the caller.
+    const quiet = await groupCommand(args(["answer"], { group, cursor: "7002", "no-send": true }), c, projectId, io) as Record<string, any>;
+    assert.equal(quiet.sent, undefined);
+    await assert.rejects(groupCommand(args(["answer"], { group }), c, projectId, io), GroupUsageError);
+    await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", outbound: claimId }), c, projectId, io), GroupUsageError);
+    await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", request: "A" }), c, projectId, io), GroupUsageError);
+    await assert.rejects(groupCommand(args(["answer"], { group, cursor: "1", request: "--------" }), c, projectId, io), GroupUsageError, "an id of dashes only");
+    await groupCommand(args(["answers"], { group, state: "clarify" }), c, projectId, io);
+    assert.deepEqual(answered.at(-1), ["GET", `/api/projects/${projectId}/group-harness/decision-answers?groupId=${group}&state=clarify`]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("group answer sends the hint for an unclear reply once through the gate; a blocked hint is reported as such, nothing sent", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-hint-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001", claimId = "80000000-0000-5000-8000-000000000002";
+    const hint = "这条没法记成答复：请直接回“可以”或“不行”，有几条待答时带上短号；也可以在 evoLoop 里答。";
+    const runs: string[] = [];
+    const io = (gate: ReturnType<typeof coordinator>) => ({
+      client: { get: async () => ({}), post: async (path: string, body: unknown) => path.endsWith("/decision-answers")
+        ? { claim: { claimId, state: "refused", question: hint, refusal: { code: "NOT_AN_ANSWER" } }, created: true, send: { text: hint, operation: claimId } }
+        : gate.post(path, body) },
+      send: { body: async () => { throw new Error("the hint is not read from the command line"); }, command: "wx-send \"$1\"",
+        run: async (_command: string, _target: unknown, text: string) => { runs.push(text); return { exitCode: 0, detail: "sent" }; },
+        journal: new FileGroupSendJournal(directory), now: () => "2026-12-22T02:00:00.000Z" } as GroupSendIO });
+    const passing = io(coordinator());
+    const out = await groupCommand(args(["answer"], { group, cursor: "7101" }), passing.client, projectId, passing.send) as Record<string, any>;
+    assert.equal(out.sent.sendState, "sent");
+    await groupCommand(args(["answer"], { group, cursor: "7101" }), passing.client, projectId, passing.send);
+    assert.deepEqual(runs, [hint], "once per message");
+    const blockedDirectory = await mkdtemp(join(tmpdir(), "evoloop-group-hint-blocked-"));
+    try {
+      const blocked = io(coordinator({ verdict: "blocked" }));
+      blocked.send.journal = new FileGroupSendJournal(blockedDirectory);
+      await assert.rejects(groupCommand(args(["answer"], { group, cursor: "7102" }), blocked.client, projectId, blocked.send),
+        (error: unknown) => error instanceof GroupSendError && error.code === "SEND_BLOCKED" && /答复提示/.test(error.message));
+      assert.deepEqual(runs, [hint], "the gate stopped it: the send command never ran");
+    } finally { await rm(blockedDirectory, { recursive: true, force: true }); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
