@@ -240,7 +240,7 @@ test("runtime reservations freeze task basis and recover uncertain native starts
   const followupId = randomUUID();
   rejected(await issue({ ...reserveRun, runId: followupId,
     expectedVersion: ready.version! + 1, input: "Inspect the first native result and continue this accepted task" }),
-    "TASK_ALREADY_DELIVERED");
+    "RUN_COMPLETED_UNDELIVERED");
   assert.equal(await uow.read(projectId, tx => tx.getRuntimeRun(followupId)), null,
     "a completed Run cannot be followed by an ordinary reserve on the same Task revision");
 

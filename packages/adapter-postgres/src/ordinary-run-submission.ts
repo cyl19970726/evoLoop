@@ -58,6 +58,13 @@ export class PgOrdinaryRunSubmissionStore {
     return r.rows.length>0;
   }
 
+  async awaitsDelivery(run: RuntimeRunRecord): Promise<boolean> {
+    const r=await this.client.query(`SELECT 1 FROM task t WHERE t.project_id=$1 AND t.task_id=$2 AND t.state='in_progress'
+      AND NOT EXISTS(SELECT 1 FROM delivery d WHERE d.project_id=t.project_id AND d.task_id=t.task_id
+        AND (d.run_id=$3 OR d.task_revision_id=t.current_revision_id))`,[this.projectId,run.taskId,run.id]);
+    return r.rows.length>0;
+  }
+
   /** A queue Run needs its exact collaboration channel; a direct Run needs its owned Session assignment. */
   async getFixedRecipient(runId: string): Promise<string | null> {
     const run=await this.getRun(runId);

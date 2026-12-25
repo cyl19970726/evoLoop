@@ -263,7 +263,7 @@ function DeliveryRecord({ timing, projectId, detail, delivery, latest, title, ru
     </div>
     <p className="text-label text-text-secondary">登记时的任务修订：<a className="text-primary hover:underline" href={taskSectionHref(projectId, delivery.taskId, { revisionId: delivery.taskRevisionId })}>
       {current ? "当前修订" : "打开当时的修订（只读）"}</a></p>
-    <div className="text-label text-text-secondary" data-delivery-run="">来源运行：{!delivery.runId ? "未声明来源运行；旧交付不会自动归于任何评价尝试。"
+    <div className="text-label text-text-secondary" data-delivery-run="">来源运行：{delivery.recordedAfterRun && "Run 结束后补记 · "}{!delivery.runId ? "未声明来源运行；旧交付不会自动归于任何评价尝试。"
       : !inScope ? "交付来源与当前任务范围不符，不提供运行入口。"
         : run?.data ? <span className="inline-flex flex-wrap gap-x-3">
           <a className="text-primary hover:underline" href={taskSectionHref(projectId, delivery.taskId, { revisionId: run.data.taskRevisionId })}>实际执行的任务修订</a>

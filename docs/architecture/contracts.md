@@ -343,7 +343,9 @@
 - 申报改变界面（`affectsInterface: true`）的任务必须用方法 `method-prototype-ui`（照原型改界面）：创建、把任务改成界面任务、改方法这三种时候检查，缺了或写别的时拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
-- `delivery.record` 登记后 Task 仍是 `in_progress`。`delivery.record.runId` 可显式关联同项目、同 Task 的确定终态 Run；登记前核对当前完整业务输入与该 Run 的固定执行修订一致。
+- `delivery.record` 登记后 Task 仍是 `in_progress`。`delivery.record.runId` 可显式关联同项目、同 Task 的确定终态 Run；登记前核对当前完整业务输入与该 Run 的固定执行修订一致（不一致为 `DELIVERY_INPUT_CHANGED`）。约定了验收的 Task 还要核来源：提交者取自该 Run 已封存的签名提交（`ordinary.submit` 或受管 `worker.submit`）；Run 已 `completed`、没被叫停、不是受管 Run、也没有任何签名提交时，只认这个 Run 的固定接收者本人登记，提交者记为他；其余一律 `DELIVERY_ORIGIN_UNVERIFIED`。这样“Run 已完成、还没有交付记录”的 Task 由原承担者自己补记，不用开新 Run。
+  - **这条补记的来源保证比签名提交弱。** 签名提交在 Run 有效时就把整份交付意图（产物引用、修订、hash、技术结果、证据）固定下来，每个 Run 一次，终态后由封存器原样登记。补记只证明三件事：登记的是固定接收者本人，Run 已完成且没被叫停，业务输入没变。产物和结果是 Run 之后才声明的，不和 Run 的输出绑定。
+  - 所以补记有这些限制：每个 Run 只能补记一次：这个 Run 已有任何 Delivery（包括被退回的那份）就拒为 `DELIVERY_RUN_ALREADY_RECORDED`，再交要按返工开新 Run（不带 `runId` 的 `delivery.record` 不在这条规则里，照旧不核来源，本规则管不到它）；评价尝试的 Run 不能补记（`DELIVERY_EVALUATION_RUN_UNSIGNED`）；产物是 Document 时，那个修订必须写于 Run 结束之前，结束时间取 Turn 落定时写下的最后一个终态 `run.status` 事件（不是 `updatedAt`，复核会改它），否则拒为 `DELIVERY_ARTIFACT_AFTER_RUN`；仓库提交、外部地址这类产物没有时间核对；登记出的 Delivery 读回带 `recordedAfterRun: true`，自动验收的派送消息会写明这一点。存储列是 `recorded_after_run`（迁移 213，数据库另有每个 Run 至多一条补记的唯一索引）。
 - `task.close` 要求当前有效的最新技术通过交付、验收达标及必要证据；只有约定了验收的任务（存储里的 `use_required`，除“只需决定”的认知研究任务外都是）才检查指定消费者实际使用。具体关闭条件见[验收](#验收声明接力与关闭条件)。
 - 方法为 `new` 或 `trial` 的 Task 关闭时，在同一事务里向私有配置 `methodResultReviewers` 为该项目指定的身份写一条决定请求；关闭者本人是该身份、方法已认可、未写方法或未配置时不写。
 
