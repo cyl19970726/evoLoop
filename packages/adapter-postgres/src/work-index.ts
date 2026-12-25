@@ -710,6 +710,9 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
     return true;
   });
   const createdAt = uniqueEvents.find(event => event.kind === "task")?.at ?? validTime(row.created_at);
+  // Ending a Task releases its unconfirmed assignment at the same moment; that release is part of the ending, not a wait for someone.
+  const endedAt = new Set(uniqueEvents.filter(event => event.kind === "task" && (event.state === "done" || event.state === "cancelled"))
+    .map(event => Date.parse(event.at)));
   const rounds: LeaderWorkTaskTiming["rounds"] = [];
   let round: LeaderWorkTaskTiming["rounds"][number] | null = null;
   let active: LeaderWorkTimingInterval | null = null;
@@ -768,6 +771,7 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
     if (event.kind === "personal_handoff") {
       progress(event);
     } else if (event.kind === "assignment") {
+      if (event.state === "released" && endedAt.has(Date.parse(event.at))) continue;
       // The reserve transaction advances an unacknowledged assignment after inserting
       // its Run. That revision belongs to the Run; it is not a later reassignment.
       if (event.reservationRunId === activeRun?.id && activeRun &&
