@@ -13,9 +13,10 @@ import { executableNames, leftByExitedShell, shellState, terminalProcesses, type
 /**
  * Input that is only escape sequences: what a terminal reports by itself (focus ESC[I / ESC[O, the cursor's place ESC[r;cR, a mouse
  * report, an OSC reply) or a key that only moves (arrows, Home, End). None of them answers a question or runs anything.
+ * `ESC[M` is only ever the start of a mouse report: read in two ways, a long run of them would hold the service for minutes.
  */
 export function onlyReports(text: string): boolean {
-  return /^(?:\u001b\[[\d;?<>]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001bO[@-~]|\u001b\[M[\s\S]{3})+$/.test(text);
+  return /^(?:\u001b\[(?!M)[\d;?<>]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001bO[@-~]|\u001b\[M[\s\S]{3})+$/.test(text);
 }
 
 /** Processes from two lists, each once (by pid and start time). */

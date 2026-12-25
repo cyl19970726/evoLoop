@@ -387,6 +387,11 @@ test("an idle terminal: any key says at work (an answer to [yn] needs no Enter);
   const { onlyReports } = await import("../src/terminal/manager.ts");
   for (const report of ["\u001b[I", "\u001b[O", "\u001b[12;40R", "\u001b[A", "\u001bOB", "\u001b]11;rgb:0000/0000/0000\u0007", "\u001b[<0;10;5M", "\u001b[I\u001b[O"]) assert.equal(onlyReports(report), true, JSON.stringify(report));
   for (const key of ["y", "q", "\u001b[Ay", "\u0003", "ls"]) assert.equal(onlyReports(key), false, JSON.stringify(key));
+  assert.equal(onlyReports("\u001b[M !!\u001b[M\"##"), true, "mouse reports of the old kind");
+  // Pasted, and nothing a terminal reports: told at once however long it is.
+  const from = performance.now();
+  for (const run of ["\u001b[M".repeat(50_000) + "x", "\u001b[M".repeat(44) + "x", "\u001b[A".repeat(50_000) + "x"]) assert.equal(onlyReports(run), false);
+  assert.ok(performance.now() - from < 1_000, "a long run is read in one pass");
   const told: boolean[] = [];
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100,
