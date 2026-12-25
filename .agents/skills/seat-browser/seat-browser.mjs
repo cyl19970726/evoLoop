@@ -16,7 +16,7 @@ import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const IDLE_MINUTES = Number(process.env.SEAT_BROWSER_IDLE_MINUTES) > 0 ? Number(process.env.SEAT_BROWSER_IDLE_MINUTES) : 30;
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -242,6 +242,28 @@ async function devtoolsEndpoint(paths) {
   return { port: Number(port), url: `ws://127.0.0.1:${port}${path}` };
 }
 
+/**
+ * The app that answers on a debugging port of this machine, or null. Only a port can be named, and it is always asked for on loopback; the
+ * address the answer itself names is not followed. `electron` is false for a browser: that could be the owner's own.
+ */
+export async function appOn(port) {
+  try {
+    const about = await (await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: "error", signal: AbortSignal.timeout(1500) })).json();
+    const { pathname } = new URL(about.webSocketDebuggerUrl);
+    if (!pathname.startsWith("/devtools/browser/")) return null;
+    return { port, url: `ws://127.0.0.1:${port}${pathname}`, electron: /\bElectron\//.test(about["User-Agent"] ?? "") };
+  } catch { return null; }
+}
+
+/** What commands act on: the app this seat attached to, else its own browser if that runs. The address holds the app's own id, so another one on the same port is told apart. */
+async function currentEndpoint(paths) {
+  const { attached } = await readState(paths);
+  if (!attached) return devtoolsEndpoint(paths);
+  const app = await appOn(attached.port);
+  if (app?.url !== attached.url) throw new UsageError(`the app on port ${attached.port} is gone${app ? " (another one answers there now)" : ""}; \`close\` goes back to your own browser`);
+  return { ...app, attached: true, started: false };
+}
+
 export function chromeArgs(paths, viewport = DEFAULT_VIEWPORT, env = process.env) {
   return [
     "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${paths.profile}`,
@@ -275,7 +297,8 @@ async function withLaunchLock(paths, work) {
 }
 
 async function ensureBrowser(paths) {
-  const existing = await devtoolsEndpoint(paths);
+  const existing = await currentEndpoint(paths);
+  if (existing?.attached) return existing;
   if (existing) {
     // A watchdog that was killed is started again, so an idle browser still closes.
     const state = await readState(paths);
@@ -333,6 +356,7 @@ async function watchdog(base, pidText) {
   }
 }
 
+/** Closes this seat's own browser. An app it is attached to is not its to close, also when the idle own browser goes meanwhile. */
 async function closeBrowser(paths) {
   const endpoint = await devtoolsEndpoint(paths);
   const state = await readState(paths);
@@ -343,7 +367,7 @@ async function closeBrowser(paths) {
   }
   for (let index = 0; index < 50 && state.pid && alive(state.pid) && isOurChrome(state.pid, paths.profile); index++) await sleep(100);
   if (state.pid) stopOurs(state.pid, paths.profile, "SIGKILL");
-  await writeState(paths, { ...state, pid: null, target: null });
+  await writeState(paths, { ...state, pid: null, ...(!state.attached && { target: null }) });
   return !!endpoint;
 }
 
@@ -357,23 +381,26 @@ class PageSession {
     const state = await readState(paths);
     const { targetInfos } = await cdp.send("Target.getTargets");
     const pages = targetInfos.filter(target => target.type === "page");
-    let target = pages.find(page => page.targetId === state.target) ?? pages[0];
+    // An app's own page has a scheme of its own; the web pages it shows inside are listed beside it, in no order.
+    let target = pages.find(page => page.targetId === state.target) ?? (endpoint.attached && pages.find(page => !/^(https?|about|devtools|data):/.test(page.url))) ?? pages[0];
     if (!target) {
+      if (endpoint.attached) { cdp.close(); throw new UsageError(`the app on port ${endpoint.port} has no window open`); }
       if (!createIfMissing) { cdp.close(); return null; }
       const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
       target = { targetId, url: "about:blank" };
     }
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
-    const session = new PageSession(paths, cdp, sessionId, target.targetId, state, endpoint.started);
+    const session = new PageSession(paths, cdp, sessionId, target.targetId, state, endpoint);
     await session.enable();
     const viewport = state.viewport ?? DEFAULT_VIEWPORT;
-    if (viewport.width < MIN_WINDOW_WIDTH) await session.narrow(viewport);
+    if (endpoint.attached) { /* its window keeps its own size */ }
+    else if (viewport.width < MIN_WINDOW_WIDTH) await session.narrow(viewport);
     else if (endpoint.started) await fitViewport(session, viewport).catch(() => undefined);
     await writeState(paths, { ...state, target: target.targetId, lastUsed: Date.now() });
     return session;
   }
-  constructor(paths, cdp, sessionId, targetId, state, started) {
-    Object.assign(this, { paths, cdp, sessionId, targetId, state, started });
+  constructor(paths, cdp, sessionId, targetId, state, { started, attached = false }) {
+    Object.assign(this, { paths, cdp, sessionId, targetId, state, started, attached });
     this.messages = []; this.inflight = new Map(); this.lastNetwork = Date.now(); this.mainResponse = null; this.loaded = false;
     cdp.on(message => {
       if (message.sessionId !== sessionId) return;
@@ -564,11 +591,34 @@ async function navigate(session, url) {
   await session.settle();
 }
 
+/** Some things are the app's own to do while attached to one. */
+async function ownBrowserOnly(paths, why) {
+  const { attached } = await readState(paths);
+  if (attached) throw new UsageError(`attached to the app on port ${attached.port}: ${why}. \`close\` goes back to your own browser`);
+}
+
+async function cmdAttach(paths, { words }) {
+  const port = Number(words[0]);
+  if (!/^\d{1,5}$/.test(words[0] ?? "") || port < 1 || port > 65535) throw new UsageError("attach needs the number of a debugging port on this machine, for example: attach 9222");
+  const app = await appOn(port);
+  if (!app) throw new UsageError(`no app answers on debugging port ${port} of this machine`);
+  if (!app.electron) throw new UsageError(`port ${port} is a browser, which could be the owner's own; attach only takes a desktop app`);
+  const before = await readState(paths);
+  await writeState(paths, { ...before, attached: { port, url: app.url }, target: null });
+  const session = await PageSession.open(paths).catch(async error => { await writeState(paths, before); throw error; });
+  try {
+    out(`attached to the app on port ${port}; \`close\` lets go of it and leaves it running`);
+    await printPage(session);
+    printConsoleSummary(session); await session.markConsoleSeen();
+  } finally { session.close(); }
+}
+
 async function cmdOpen(paths, { words }) {
   const raw = words[0];
   if (!raw) throw new UsageError("open needs an address, for example: open http://127.0.0.1:4318/");
   const check = localAddress(raw);
   if (!check.ok) throw new UsageError(check.reason);
+  await ownBrowserOnly(paths, "it moves by its own controls, click them");
   const session = await PageSession.open(paths);
   try {
     if (session.started) out(`browser: started (profile ${paths.profile})`);
@@ -771,6 +821,7 @@ async function fitViewport(session, viewport) {
 
 async function cmdViewport(paths, { words }) {
   const viewport = parseViewport(words[0]);
+  await ownBrowserOnly(paths, "its window keeps its own size");
   const session = await PageSession.open(paths);
   try {
     if (viewport.width < MIN_WINDOW_WIDTH) { await fitViewport(session, { width: MIN_WINDOW_WIDTH, height: viewport.height }); await session.narrow(viewport); }
@@ -792,7 +843,15 @@ async function cmdLogin(paths, { words, flags }) {
     if (words[0]) {
       const check = localAddress(words[0]);
       if (!check.ok) throw new UsageError(check.reason);
-      await navigate(session, check.url.href);
+      if (!session.attached) await navigate(session, check.url.href);
+      else {
+        // An app asks for the address beside the token.
+        const address = await session.call(pageResolve, "form:has(input[type=password]) input:not([type=password])");
+        if (address.error) throw new UsageError("no address field beside a token field in this app; it may be signed in already");
+        await pointerClick(session, address.x, address.y);
+        await session.evaluate("document.activeElement && document.activeElement.select && document.activeElement.select()");
+        await session.send("Input.insertText", { text: check.url.origin });
+      }
     }
     const field = "input#token, input[type=password]";
     const deadline = Date.now() + 15_000;
@@ -818,14 +877,14 @@ async function cmdLogin(paths, { words, flags }) {
       const alert = await session.evaluate("[...document.querySelectorAll('[role=alert]')].map(el => el.innerText).join(' / ')");
       throw new Error(`still on the sign-in page${alert ? `: ${alert}` : ""}`);
     }
-    out("signed in (the token stays only in this tab's memory: do not reload the page or open the address again, move by clicking)");
+    out(session.attached ? "signed in (the app keeps it)" : "signed in (the token stays only in this tab's memory: do not reload the page or open the address again, move by clicking)");
     await printPage(session);
     printConsoleSummary(session); await session.markConsoleSeen();
   } finally { session.close(); }
 }
 
 async function cmdTabs(paths, { words }) {
-  const endpoint = await devtoolsEndpoint(paths);
+  const endpoint = await currentEndpoint(paths);
   if (!endpoint) { out("browser: not running"); return; }
   const cdp = await Cdp.connect(endpoint.url);
   try {
@@ -843,18 +902,25 @@ async function cmdTabs(paths, { words }) {
 }
 
 async function cmdStatus(paths) {
-  const endpoint = await devtoolsEndpoint(paths);
+  const endpoint = await currentEndpoint(paths);
   const state = await readState(paths);
   out(`seat-browser ${VERSION}`);
   out(`profile: ${paths.profile}`);
   out(`screenshots: ${paths.shots}`);
   if (!endpoint) { out("browser: not running (the next command starts it)"); return; }
+  if (endpoint.attached) { out(`attached: the app on port ${endpoint.port}; \`close\` lets go of it and leaves it running`); await cmdTabs(paths, { words: [] }); return; }
   out(`browser: running, pid ${state.pid ?? "?"}, closes after ${IDLE_MINUTES} idle minutes`);
   out(`viewport: ${(state.viewport ?? DEFAULT_VIEWPORT).width}x${(state.viewport ?? DEFAULT_VIEWPORT).height}`);
   await cmdTabs(paths, { words: [] });
 }
 
 async function cmdClose(paths) {
+  const { attached, ...state } = await readState(paths);
+  if (attached) {
+    await writeState(paths, { ...state, target: null });
+    out(`let go of the app on port ${attached.port}; it was not closed. Commands act on your own browser again`);
+    return;
+  }
   out((await closeBrowser(paths)) ? "browser: closed (profile kept)" : "browser: was not running");
 }
 
@@ -906,7 +972,12 @@ login [URL] --token-file PATH
                             workbench address after signing in: the sign-in lives only in the tab's memory. Move by clicking.
 tabs [N]                    list tabs, or make tab N current (a link that opens a new tab shows up here)
 status                      profile, screenshot folder, whether the browser runs
-close                       stop the browser, keep the profile
+attach PORT                 act on a desktop app that is already open with this debugging port, instead of your own browser.
+                            Everything else works the same; the app is never started or closed from here, and \`open\` and
+                            \`viewport\` are refused. A web page the app shows inside is a tab of its own: \`tabs\` lists it,
+                            and a screenshot of the app's page leaves its place empty. login URL --token-file PATH fills in
+                            the app's address and token. \`close\` lets go of the app and leaves it running.
+close                       stop the browser, keep the profile (attached to an app: only let go of it)
 reset                       stop the browser and clear the profile
 
 T (a target) is one of: @N from the last snapshot; text=Save (contains, any case) or text="Save" (exact);
@@ -925,7 +996,7 @@ or a CSS selector. A target must match exactly one visible element.
 
 [seat-browser] end of guide`;
 
-const COMMANDS = { open: cmdOpen, shot: cmdShot, screenshot: cmdShot, snapshot: cmdSnapshot, text: cmdText, click: cmdClick, type: cmdType,
+const COMMANDS = { open: cmdOpen, attach: cmdAttach, shot: cmdShot, screenshot: cmdShot, snapshot: cmdSnapshot, text: cmdText, click: cmdClick, type: cmdType,
   press: cmdPress, scroll: cmdScroll, wait: cmdWait, console: cmdConsole, eval: cmdEval, viewport: cmdViewport, login: cmdLogin,
   tabs: cmdTabs, status: cmdStatus, close: cmdClose, reset: cmdReset };
 
