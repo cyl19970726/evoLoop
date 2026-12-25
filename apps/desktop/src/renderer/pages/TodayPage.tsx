@@ -5,6 +5,7 @@
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { AlertTriangle, Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
+import { forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
 import { ask, useLink, useListIf, useResource, useSpace, useZone } from "../data/hooks";
@@ -79,7 +80,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // With two seats of one role a Task does not say whose it is: nobody is named rather than the first.
   const memberOfRole = (roleId: string): TeamMember | undefined => { const of = members.filter(member => member.roleId === roleId); return of.length === 1 ? of[0] : undefined; };
 
-  const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
+  // What waits for the person stands under 等你, or as the card of its question, and is not listed or counted a second time.
+  const inProgress = work?.tasks.filter(task => task.state === "in_progress") ?? [];
+  const yours = new Set(mapRead.data?.tasks.filter(forThePerson).map(task => task.id));
+  const underWay = inProgress.filter(task => !yours.has(task.id));
   const closed = closings && !past ? closings : null;
   const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false), [allSaid, setAllSaid] = useState(false);
   // Rows further down that have come into view.
@@ -118,7 +122,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // Where a Task stands is the goal map's to say; of one done today, a map that does not yet have it closed is from before.
   const closedStanding = (id: string) => mapRead.data?.tasks.find(item => item.id === id && item.closed) ?? null;
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
-  const owners = new Set(underWay.map(task => task.owner));
+  // An agent whose Task waits for the person is not also listed as being at something.
+  const owners = new Set(inProgress.map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
   // The number is of what is listed; how many of those stand, and for whom, is said beside it.
   const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
@@ -153,7 +158,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     if (!task) return { title: cards.titles.get(key) ?? "任务", asked: null, waited: "", gone: { place: null, words: "已经不在了" } };
     cards.titles.set(key, task.title);
     // Still waiting but not listed here: a decision about it is, and nothing more is said of it.
-    const gone = askedIds.includes(id) ? null : task.place === "waiting_you" || task.forYou ? { place: null, words: "" } : { place: task.place, words: placeOf(task) };
+    const gone = askedIds.includes(id) ? null : forThePerson(task) ? { place: null, words: "" } : { place: task.place, words: placeOf(task) };
     return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, now) : "", gone };
   };
   const openTask = (key: string, keyboard: boolean) => {

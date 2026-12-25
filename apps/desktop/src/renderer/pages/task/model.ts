@@ -30,12 +30,12 @@ const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
 /** The delivery of the Task as it is written now; an older one says nothing about it. */
-export function currentDelivery(detail: Facts): Delivery | null {
+export function currentDelivery(detail: Pick<Facts, "revision" | "deliveries">): Delivery | null {
   const last = newest(detail.deliveries);
   return last && last.taskRevisionId === detail.revision.id ? last : null;
 }
 
-const onDelivery = (detail: Facts, delivery: Delivery | null): ConsumerObservation[] =>
+const onDelivery = (detail: Pick<Facts, "observations">, delivery: Delivery | null): ConsumerObservation[] =>
   delivery ? (detail.observations ?? []).filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
 
 /** It asks the author to change something, as the service counts it (`sendsBack` in core). */
@@ -53,6 +53,12 @@ export const asksMe = (detail: Facts, me: string): boolean =>
 
 const accepted = (seen: readonly ConsumerObservation[], consumer: string | undefined): boolean =>
   seen.filter(item => !consumer || item.observer === consumer).at(-1)?.result === "used";
+
+/** The delivery of the Task as it is written now stands accepted and nothing since has sent it back: what its page, card and line go by. */
+export function acceptedNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal">, standing: Pick<GoalMapTask, "place"> | null): boolean {
+  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
+  return !!delivery && standing?.place !== "rework" && !sentBack(seen, detail.proposal?.flowName) && accepted(seen, detail.proposal?.consumer);
+}
 
 /**
  * What the goal map says of this Task, so that 目标与任务 and its page say the same. Null: it is not there, or was worked out before something
@@ -143,6 +149,23 @@ export function mayRecordUse(detail: Facts, me: string): boolean {
     && !(live.records ?? []).some(record => record.result === "good" && record.deliveryId === delivery.id);
 }
 
+/**
+ * What of a Task was written by others: what they delivered, saw, used and closed, the wording they gave it, and a merge. A change that
+ * comes with nothing new here is the person's own doing.
+ */
+export function othersWrote(detail: Facts, me: string): string[] {
+  const theirs = <T extends { id: string }>(items: readonly T[] | undefined, by: (item: T) => string) => (items ?? []).filter(item => by(item) !== me).map(item => item.id);
+  return [
+    detail.task.id,
+    ...detail.revision.actorId === me ? [] : [detail.revision.id],
+    ...theirs(detail.deliveries, item => item.submittedByActorId ?? item.actorId),
+    ...theirs(detail.observations, item => item.observer),
+    ...theirs(detail.completion?.liveUse?.records, item => item.actorId),
+    ...theirs(detail.closures, item => item.actorId),
+    ...detail.completion?.fact?.state === "merged" ? ["merged"] : [],
+  ];
+}
+
 /** What others saw of this delivery: not me. */
 export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
@@ -191,7 +214,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");
   else add("做", "ahead", owner);
 
-  const tried = !!delivery && !returned && accepted(seen, proposal?.consumer);
+  const tried = acceptedNow(detail, standing);
   const trier = proposal?.consumer ? name(proposal.consumer) : "";
   if (tried || phase === "done") add("试", "done", trier);
   else if (phase === "review") add("试", "now", waiting ? `等${waiting}` : "等你看", waiting ? "idle" : "yours", delivery!.createdAt);

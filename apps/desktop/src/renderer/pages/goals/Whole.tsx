@@ -26,10 +26,12 @@ export function said({ used, handedOver, all }: Numbers, truncated: boolean, ofG
   if (ofGoal && given >= 5 && used * 2 < given) return { words: `交了 ${given} 件，真用过 ${used} 件`, behind: true };
   return { words: used ? `真用过 ${used}，交了 ${handedOver}，共 ${all}` : `${all} 件，还没有一件真用过`, behind: false };
 }
-/** What is written at the end of a line about a Task: who it waits for, or since when it stands there. */
+/** What is written at the end of a line about a Task, listed under the name of its place: who it waits for, or since when it stands there. */
 export const beside = (task: GoalMapTask, now: number): string => {
-  const long = task.since ? since(task.since, now) : "";
-  return task.place === "waiting_other" && task.waitingOn ? `等${task.waitingOn}${long ? ` ${long}` : ""}` : task.place === "handed_over" && task.forYou ? "等你去用" : long;
+  const long = task.since ? since(task.since, now) : "", words = placeOf(task);
+  if (task.place === "waiting_other" && task.waitingOn) return `等${task.waitingOn}${long ? ` ${long}` : ""}`;
+  // The line's own word only where it says more than the name it is listed under.
+  return words !== placeNames[task.place] && !task.closed ? words : long;
 };
 
 type Placed = Overview["rows"][number]["squares"];

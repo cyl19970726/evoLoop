@@ -14,8 +14,12 @@ export const stroke: Record<TaskPlace, string> = {
   used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--warning)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
 };
 export const legend: ReadonlyArray<readonly [TaskPlace, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["not_started", "没开始"], ["cancelled", "取消"]];
-/** Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it. */
-export const placeOf = (task: GoalMapTask): string => task.place === "handed_over" && task.closed ? "关了，没有真用记录" : placeNames[task.place];
+/**
+ * Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it.
+ * Where it is the person who is to use it now, that is what is said, everywhere.
+ */
+export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou">): string =>
+  task.place !== "handed_over" ? placeNames[task.place] : task.closed ? "关了，没有真用记录" : task.forYou ? "等你去用" : placeNames.handed_over;
 /** Not all Tasks were read: what was counted is the least there are. */
 export const counted = (count: number, truncated: boolean): string => `${truncated ? "至少 " : ""}${count} 件`;
 /** Of the goal, for those that have none. */

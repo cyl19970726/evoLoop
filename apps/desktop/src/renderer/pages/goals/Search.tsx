@@ -1,8 +1,8 @@
 /** Finds a Task by its name. On the canvas what is found is lit up and listed here; the list shows only what is found. */
 import { useEffect, useRef, useState } from "react";
 import { Search as Glass, X } from "lucide-react";
-import { placeNames, type GoalMapTask } from "../../../shared/goal-map";
-import { mark } from "./look";
+import type { GoalMapTask } from "../../../shared/goal-map";
+import { mark, placeOf } from "./look";
 
 const mostShown = 8;
 export function Search({ value, onValue, found, onTask }: { value: string | null; /** Null: not looking for anything. */ onValue: (value: string | null) => void; /** Null: they are shown elsewhere. */ found: readonly GoalMapTask[] | null; onTask: (task: GoalMapTask) => void }) {
@@ -31,7 +31,7 @@ export function Search({ value, onValue, found, onTask }: { value: string | null
           {!found.length && <p role="status" className="px-3 py-2 text-label text-text-secondary">没有这样的任务</p>}
           {listed.map((task, n) => (
             <button key={task.id} type="button" onClick={() => onTask(task)} onPointerMove={() => setAt(n)} className={`flex h-9 w-full items-center gap-2.5 px-3 text-left text-label ${n === here ? "bg-selected" : ""}`}>
-              <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="min-w-0 flex-1 truncate">{task.title}</span><span className="flex-none text-text-secondary">{placeNames[task.place]}</span>
+              <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="min-w-0 flex-1 truncate">{task.title}</span><span className="flex-none text-text-secondary">{placeOf(task)}</span>
             </button>
           ))}
           {found.length > listed.length && <p className="px-3 py-2 text-label text-text-secondary">还有 {found.length - listed.length} 件</p>}

@@ -1,4 +1,4 @@
-/** The small box by what was picked: one sentence about it. Enter sends, Esc lets the pick go; words that did not get through stay. */
+/** The small box by what was picked: one sentence about it. Enter sends; 取消 or Esc drops the pick and the words; words that did not get through stay. */
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Button } from "@evoloop/ui";
 import type { SceneProps } from "../session/slot";
@@ -22,10 +22,12 @@ export function SayBox({ props, focus, inline = false, style }: { props: ScenePr
     setTrouble(failure);
     if (failure === null) setWords("");
   };
+  // Taken back, what was written goes too; picking something else keeps it. What is on its way is not taken back: it comes back if it fails.
+  const cancel = () => { if (!busy) setWords(""); props.point(null); };
   const onKeyDown = (event: KeyboardEvent) => {
     // 229 is the key the input method takes while a word is being chosen.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") { event.preventDefault(); props.point(null); }
+    if (event.key === "Escape") { event.preventDefault(); cancel(); }
     else if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
   };
   const why = props.sayBlocked ?? trouble;
@@ -33,7 +35,7 @@ export function SayBox({ props, focus, inline = false, style }: { props: ScenePr
     aria-label="对选中的说一句" placeholder="对这一处说一句" className={`${inline ? "min-w-0 flex-1" : "block w-full"} resize-none bg-transparent leading-6 outline-none`} />;
   const buttons = <>
     <Button variant="primary" size="compact" onClick={() => void send()} disabled={!words.trim() || busy || !!props.sayBlocked}>发送</Button>
-    <Button variant="ghost" size="compact" onClick={() => props.point(null)}>取消</Button>
+    <Button variant="ghost" size="compact" onClick={cancel}>取消</Button>
   </>;
   return (
     <div role="group" aria-label="对选中的说一句" data-takes-keys="" style={style}
