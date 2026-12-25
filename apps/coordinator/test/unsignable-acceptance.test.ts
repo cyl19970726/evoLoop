@@ -1,6 +1,7 @@
 // Tasks written before the rule that nobody could sign for: the task list says what to copy, and that the owner is who puts it right.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { taskOpinionPrompt } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { mendAcceptance } from "../src/work-management/unsignable.ts";
 
@@ -23,6 +24,8 @@ test("a person asked without saying for what: the same two lines", () => {
   const mended = mendAcceptance(task("person", "human_required", { reader: { kind: "purpose-unspecified", consumer: "person" }, responsible: { kind: "role", id: "role", label: "负责职责" } }), isPerson);
   assert.match(mended.nextAction, /没写请 person 做什么/);
   assert.ok(mended.nextAction.includes(lines), mended.nextAction);
+  // Asking for an opinion only shows once the question heads the body: what it says to copy is a form the service reads.
+  assert.ok(taskOpinionPrompt(/## 请你给意见\n[\s\S]*$/.exec(mended.nextAction)?.[0] ?? ""), mended.nextAction);
 });
 
 test("everything else is given as it was read", () => {

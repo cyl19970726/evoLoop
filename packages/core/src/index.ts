@@ -31,7 +31,7 @@ import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
 import { applyNativeInputReply } from "./native-input/index.js";
 export { NativeInputService } from "./native-input/index.js";
-export { acceptanceLinesToCopy } from "./acceptance-signable.js";
+export { acceptanceAskingOnly, acceptanceLinesToCopy } from "./acceptance-signable.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";

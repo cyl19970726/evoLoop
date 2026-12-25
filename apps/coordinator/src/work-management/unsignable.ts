@@ -1,6 +1,6 @@
 // Tasks written before the service refused them (ACCEPTANCE_UNSIGNABLE) and still waiting: what the task list says to do about them.
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { acceptanceLinesToCopy } from "@evoloop/core";
+import { acceptanceAskingOnly, acceptanceLinesToCopy } from "@evoloop/core";
 
 /** The delivery names a person, and only an agent may sign for it: nobody can. A Flow's own members sign for its Tasks, whoever the consumer is. */
 export const nobodyCanSign = (task: Pick<LeaderWorkTask, "delivery" | "flowSteps">, isPerson: (id: string) => boolean): boolean =>
@@ -10,7 +10,7 @@ export function mendAcceptance(task: LeaderWorkTask, isPerson: (id: string) => b
   if (task.phase !== "awaiting_acceptance") return task;
   const how = `先 task.reopen，再用 task.update 照抄这两行：\n${acceptanceLinesToCopy}`;
   if (task.reader?.kind === "purpose-unspecified")
-    return { ...task, nextAction: `没写请 ${task.reader.consumer} 做什么，不会算在等 ${task.reader.consumer}。${how}\n只想问问意见，把 acceptance 换成 opinion。` };
+    return { ...task, nextAction: `没写请 ${task.reader.consumer} 做什么，不会算在等 ${task.reader.consumer}。${how}\n${acceptanceAskingOnly}` };
   if (nobodyCanSign(task, isPerson)) {
     const { consumer } = task.delivery!;
     return { ...task, responsible: { kind: "role", id: task.owner ?? null, label: "负责职责" },
