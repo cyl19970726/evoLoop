@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { pageHeaders, pageProblems, withTheme } from "@evoloop/contracts/published-pages";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { parseTurnDiff } from "../src/chat-media/diffs.js";
@@ -110,7 +110,9 @@ test("PR numbers and checks map from what the host reports", () => {
 
 test("a file read stays inside the root even through links, and says why it refused", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-root-"));
+  after(() => rm(root, { recursive: true, force: true }));
   const outside = await mkdtemp(join(tmpdir(), "media-outside-"));
+  after(() => rm(outside, { recursive: true, force: true }));
   await mkdir(join(root, "sub"));
   await writeFile(join(root, "sub", "a.txt"), "hello");
   await writeFile(join(outside, "secret.txt"), "secret");
@@ -133,6 +135,7 @@ test("a file read stays inside the root even through links, and says why it refu
 
 test("a named pipe or device is refused before it is opened, so a read cannot hang the process", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-fifo-"));
+  after(() => rm(root, { recursive: true, force: true }));
   execFileSync("mkfifo", [join(root, "shot.png")]);
   const within = (ms: number, p: Promise<unknown>) => Promise.race([p.then(() => "done", (e: unknown) => e), new Promise(resolve => setTimeout(() => resolve("HUNG"), ms))]);
   for (const [path, limitRoot] of [[join(root, "shot.png"), root], ["shot.png", root], [join(root, "shot.png"), null], ["/dev/zero", null]] as const) {

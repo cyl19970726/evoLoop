@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { MARKER, currentBranch, databaseName, instanceName, instancePath, list, start, stop } from "./test-pg.mjs";
 import { repoRoot } from "./disk-reclaim.mjs";
 
@@ -15,6 +15,7 @@ test("instance names map to the worktree and to a database name the integration 
 
 test("the instance directory is a direct child of an absolute root outside the repository", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(instancePath(root, "wt-a"), join(root, "wt-a"));
   assert.throws(() => instancePath("relative", "a"), /absolute/);
   assert.throws(() => instancePath(undefined, "a"), /absolute/);
@@ -24,6 +25,7 @@ test("the instance directory is a direct child of an absolute root outside the r
 
 test("start writes the owner marker and returns the URL; stop and list work on the same directory", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const calls = [];
   const exec = (file, args) => { calls.push(`${file.split("/").pop()} ${args.slice(0, 2).join(" ")}`); return ""; };
   const result = await start({ root, name: "wt-a", worktree: "/work/wt-a", binDir: "/pg/bin", exec });
@@ -40,6 +42,7 @@ test("start writes the owner marker and returns the URL; stop and list work on t
 
 test("the owner marker records the branch of the worktree, or an explicit one, so a scoped reclaim can find the instance after the worktree is gone", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "tp-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const exec = (file, args) => (file === "git" ? "feat/some-branch\n" : "");
   const detected = await start({ root, name: "wt-b", worktree: "/work/wt-b", binDir: "/pg/bin", exec });
   assert.equal(JSON.parse(readFileSync(join(detected.dir, MARKER), "utf8")).branch, "feat/some-branch");

@@ -1461,7 +1461,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const observedAt = observedAtOverride ?? new Date().toISOString();
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);
-    const notices = await readAssignmentNotices(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
+    const notices = await readAssignmentNotices(snapshot, projectId, pageResult.rows.map(row => row.task_id as string), schema);
     const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row,
       live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [], assignment_notice: notices.get(row.task_id) }, observedAt));
     const nextOffset = offset + items.length;
