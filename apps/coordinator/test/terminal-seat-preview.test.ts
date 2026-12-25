@@ -30,7 +30,7 @@ async function dirs(t: TestContext) {
   for (const d of [service, seat, other, join(seat, "web")]) await mkdir(d, { recursive: true });
   return { root, service, seat, other };
 }
-function gate(seat: () => SeatSessionFacts | null, more: Partial<GateDeps> = {}): GateDeps {
+function gate(seat: () => SeatSessionFacts | null | Promise<SeatSessionFacts | null>, more: Partial<GateDeps> = {}): GateDeps {
   return { identities: async () => identities as never, owner: async () => "owner", settings: async () => ({ terminal: true }),
     ownSession: async () => null, seatSession: async (_p, sessionId) => sessionId === seatSessionId ? seat() : null, canWrite: () => true, ...more };
 }
@@ -176,7 +176,8 @@ test("a preview whose re-check could not be made twice in a row is let go, and t
   const { base } = await service(t, gate(() => {
     const look = looks[made]; made += 1;
     if (look === "") return { seatId: "seat-a", state: "ready", cwd: d.seat };
-    throw new Error("the database did not answer");
+    // As a file with the identities in it says it when it is broken: with a piece of what is in it.
+    throw new SyntaxError(`Unexpected token in JSON: "${ownerToken}"`);
   }), portsOf({ [SEAT_PID]: d.seat }, () => [SEAT_PID], d.service), 50, event => { logged.push(event); });
   opened = await open(base, port);
   assert.ok("ws" in opened, `refused: ${JSON.stringify(opened)}`);
@@ -184,7 +185,25 @@ test("a preview whose re-check could not be made twice in a row is let go, and t
   assert.equal(await closed(opened.ws), 1011);
   assert.equal(made, looks.length + 2, "kept through a failure the next re-check made up for");
   assert.deepEqual(logged.filter(event => event.event !== "tunnel.open"),
-    [{ event: "tunnel.recheck.failed", projectId, sessionId: seatSessionId, port, actorId: "owner", message: "the database did not answer" }]);
+    [{ event: "tunnel.recheck.failed", projectId, sessionId: seatSessionId, port, actorId: "owner", error: "SyntaxError" }], "what kind of failure, and nothing of what was read");
+});
+
+test("a re-check slower than the time between two is waited for: two under way at once are not two in a row", { timeout: 10_000 }, async t => {
+  let opened: Awaited<ReturnType<typeof open>> | undefined;
+  t.after(() => { if (opened && "ws" in opened) opened.ws.terminate(); });
+  const d = await dirs(t), port = await echo(t), logged: Record<string, unknown>[] = [];
+  let made = 0, atOnce = 0, most = 0;
+  const { base } = await service(t, gate(async () => {
+    const look = made; made += 1; atOnce += 1; most = Math.max(most, atOnce);
+    try {
+      // The opening and every second one answer at once; those between take three turns, and then fail.
+      if (look % 2 === 1) { await delay(70); throw new Error("slow, and then no answer"); }
+      return { seatId: "seat-a", state: "ready", cwd: d.seat };
+    } finally { atOnce -= 1; }
+  }), portsOf({ [SEAT_PID]: d.seat }, () => [SEAT_PID], d.service), 20, event => { logged.push(event); });
+  opened = await open(base, port); assert.ok("ws" in opened, `refused: ${JSON.stringify(opened)}`);
+  while (made < 8) await delay(20);
+  assert.equal(most, 1); assert.equal(opened.ws.readyState, WebSocket.OPEN); assert.deepEqual(logged.filter(event => event.event !== "tunnel.open"), []);
 });
 
 test("a port nobody listens on any more is said as what it is to whoever opened it: that page's service stopped", async t => {
