@@ -364,6 +364,26 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.deepEqual([command.result, command.seen], ["good", "没写字，按了‘好用’"]);
   });
 
+  await t.test("a verdict the service never got keeps every mark and word of it", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main"), back = main.getByRole("button", { name: "退回，让它改" });
+    await page.evaluate("window.lost = true");
+    await main.getByRole("button", { name: "不对", exact: true }).click();
+    await main.getByRole("textbox", { name: "第 1 处哪里不对" }).fill("少了一笔");
+    await main.getByRole("button", { name: "这处不对" }).click();
+    await stood(page);
+    await back.click();
+    await page.waitForFunction("window.sent.some(item => item[0] === 'operation.look')");
+    // Something else on its way makes the page look over what it keeps, ahead of the box's own next look.
+    await page.evaluate("window.standing = { state: 'unknown' }");
+    await push(page, "operations", [{ operationId: "other", type: "chat.send", createdAt: at(8), state: "sending", error: null }]);
+    await main.getByText("服务没有收到，可以再交一次。").waitFor({ timeout: 8_000 });
+    await main.getByText("少了一笔").first().waitFor({ timeout: 2_000 });
+    await back.waitFor({ timeout: 2_000 });
+    assert.equal(await page.getByText(/没有交上去/).count(), 0);
+  });
+
   await t.test("after the hand-in the page says which it was: sent back, or passed", async t => {
     for (const [press, said] of [["不对", "退回了，等返工"], ["看到了", "通过了"]] as const) {
       const { page, sent } = await open(t, dist, scene(detail()));
@@ -1255,7 +1275,7 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
   /** With a seat that has it, so that there is a conversation to go to. */
   const seated = (made_: Scene) => { made_.resources![`resource:taskAssignment:${taskId}`] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } }); return made_; };
   const whole = (page: any) => page.getByRole("region", { name: "铺开" });
-  const beside = (page: any, name: string) => page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name });
+  const beside = (page: any, name: string) => page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name, exact: true });
   const two = (page: any) => page.getByRole("region", { name: "说明和验收" });
   const open_ = async (page: any) => { await two(page).getByRole("button", { name: "铺满" }).click(); await whole(page).waitFor({ timeout: 5_000 }); };
 
@@ -1514,7 +1534,10 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
   });
 
   await t.test("in a narrow window the records asked for are brought into view", async t => {
-    const { page } = await open(t, dist, waiting(task(rounds(4))));
+    // Long enough that the records below are out of the window.
+    const many = Array.from({ length: 12 }, (_, n) => `第 ${n + 1} 样`), four = rounds(4).deliveries;
+    const { page } = await open(t, dist, waiting(task({ revision: wording("rev", many), deliveries: four,
+      observations: four.map((each, n) => tried(n, each.id, 4 + n * 2, many, many.map(() => ["passed", "看到了"]))) })));
     await toTask(page);
     await page.setViewportSize({ width: 1000, height: 420 });
     const found = await table(page);
@@ -1543,6 +1566,8 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     const main = page.locator("main");
     await main.getByText("还没定谁来试", { exact: true }).waitFor({ timeout: 5_000 });
     await main.getByText("谁来试还没定，开工前由统筹定").waitFor({ timeout: 5_000 });
+    // The service says it has the words: only then are they said.
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
     await main.getByRole("button", { name: "让统筹开工" }).click();
     await page.waitForFunction("window.sent.some(item => item[0] === 'chat.send')");
     assert.equal((await sent("chat.send"))[0].content, "任务“把导出改对”写清楚了，还没定谁来试。请先定一个没参与做的人来试，写进任务，再安排开工。");
