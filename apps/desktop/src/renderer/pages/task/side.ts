@@ -14,11 +14,11 @@ export interface Turn { who: string; /** What the person is to do, when it is th
 export type Asked = "card" | "chat" | null;
 
 /** Whether that conversation draws a question that is this Task's: a Turn's question names no Task at all. */
-export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, taskId: string, now: Date): boolean {
+export function askedInChat(decisions: DecisionsForMe | null | undefined, sessions: ReadonlyArray<string>, now: Date): boolean {
   if (!decisions) return false;
   const open = stillWaiting(decisions, now), mine = new Set(sessions);
   return (open.sessionQuestions ?? []).some(question => mine.has(question.sessionId) && question.questions.length > 0)
-    || open.items.some(item => item.kind === "decision_request" && (!item.taskId || item.taskId === taskId) && !!item.sessionId && mine.has(item.sessionId));
+    || open.items.some(item => item.kind === "decision_request" && !item.taskId && !!item.sessionId && mine.has(item.sessionId));
 }
 
 /** The pull request address in a hand-in, cut after the number: whatever stands behind it, it is that one, of that repository. */

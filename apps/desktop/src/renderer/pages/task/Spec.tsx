@@ -1,5 +1,5 @@
 /** What the Task is and what counts as done: the same words at every time. */
-import { useMemo, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { leadFirst } from "./side";
 import { Markdown } from "../agent/Markdown";
 import { Check, X } from "lucide-react";
@@ -38,8 +38,13 @@ function Cell({ mark }: { mark: Mark | null }) {
   return mark ? <span role="img" aria-label="还没试" className="size-2.5 rounded-full border-[1.5px] border-warning" /> : null;
 }
 
+/** Read out on a cell that has something written: which time, how it went, and that pressing shows the words. */
+const asked: Record<Mark, string> = { passed: "过了，看看到了什么", failed: "没过，看原因", untried: "没试成，看原因" };
+
 /** Each condition with what was found of it: the last three deliveries, in a narrow window the last one. */
-function Table({ detail, results, name }: { detail: Facts; results: Results; name: (id: string) => string }) {
+function Table({ detail, results, name, onRecords }: { detail: Facts; results: Results; name: (id: string) => string; onRecords: () => void }) {
+  // By the delivery, not the column: a new one handed in does not move what is being read.
+  const [picked, setPicked] = useState<Record<number, string>>({});
   const items = itemsOf(detail), written = items.some(item => item.expect !== null);
   const layout = acceptanceLayout(detail.revision.acceptance), { before } = layout;
   // The service puts what does not count after the words it makes of the entries; it stands in its own box under the table. A rule of the
@@ -50,26 +55,36 @@ function Table({ detail, results, name }: { detail: Facts; results: Results; nam
   const first = Math.max(0, columns.length - 3), shown = columns.slice(first);
   const template = (count: number) => `minmax(0,1fr) ${written ? "minmax(0,1fr) " : ""}repeat(${count}, 52px)`;
   const narrow = (index: number) => index < shown.length - 1 ? "@max-[860px]:hidden" : "";
+  const more = (count: number, when: string) => count > 0 && <button type="button" onClick={onRecords} className={`${when} flex-none rounded-sm underline underline-offset-2 hover:text-foreground`}>前面还有 {count} 次</button>;
   const row = "grid gap-x-3 px-3.5 [grid-template-columns:var(--wide)] @max-[860px]:[grid-template-columns:var(--narrow)]";
   return (
     <>
       {before && <div className="text-body"><Markdown source={before} /></div>}
       <div role="table" aria-label="验收" className="overflow-hidden rounded-lg border border-border bg-card" style={{ "--wide": template(shown.length), "--narrow": template(1) } as CSSProperties}>
         <div role="row" className={`${row} py-2 text-label text-muted-foreground`}>
-          <span role="columnheader">{written ? "怎么试" : "要做到"}</span>
+          <span role="columnheader" className="flex flex-wrap items-baseline justify-between gap-x-2"><span>{written ? "怎么试" : "要做到"}</span>
+            {more(first, "@max-[860px]:hidden")}{more(columns.length - 1, "hidden @max-[860px]:inline")}</span>
           {written && <span role="columnheader">应该看到</span>}
           {shown.map((column, index) => <span key={column.deliveryId} role="columnheader" className={`text-center ${narrow(index)}`}>
             {columns.length === 1 && column.current ? "结果" : `第 ${first + index + 1} 次`}</span>)}
         </div>
         {items.map((item, number) => {
-          const found = rows[number], seen = found?.seen;
+          const found = rows[number], at = columns.findIndex(column => column.deliveryId === picked[number]);
+          const seen = (at >= first ? found?.said[at] : null) ?? found?.seen;
+          // Nothing in any of them, not even a circle: every record there is kept other words here, so the condition is new.
+          const anew = !!found && found.cells.every(cell => cell === null);
           return (
             <div key={number} role="row" className={`${row} gap-y-2 border-t border-border py-3`}>
               <div role="cell" className={`min-w-0 select-text ${item.how ? "" : "text-warning"}`}>{item.how ? <Markdown source={item.how} /> : "还没写怎么试"}</div>
               {written && <div role="cell" className={`min-w-0 select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ? <Markdown source={item.expect} /> : "还没写应该看到什么"}</div>}
               {shown.map((column, index) => {
-                const mark = found?.cells[first + index] ?? null;
-                return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(index)}`}><Cell mark={mark} /></span>;
+                const mark = found?.cells[first + index] ?? null, words = found?.said[first + index], on = picked[number] === column.deliveryId;
+                return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(index)}`}>
+                  {words ? <button type="button" aria-pressed={on} aria-label={`第 ${first + index + 1} 次，${asked[words.mark]}`}
+                    onClick={() => setPicked(({ [number]: was, ...others }) => was === column.deliveryId ? others : { ...others, [number]: column.deliveryId })}
+                    className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
+                    : anew && index === shown.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
+                </span>;
               })}
               {seen && (
                 <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
@@ -86,14 +101,14 @@ function Table({ detail, results, name }: { detail: Facts; results: Results; nam
   );
 }
 
-export function Acceptance({ detail, name }: { detail: Facts; name: (id: string) => string }) {
+export function Acceptance({ detail, name, onRecords }: { detail: Facts; name: (id: string) => string; /** To the records, where the deliveries no longer in the table are. */ onRecords: () => void }) {
   // Where an opinion is asked for there is nothing to pass; where nothing was handed in, nothing to tick.
   const results = detail.proposal?.acceptancePurpose === "opinion" ? null : resultsOf(detail, acceptanceConditions(detail.revision.acceptance));
   const items = detail.proposal?.acceptanceItems, seen = seenOf(detail), notPass = detail.proposal?.notPass;
   const conditions = items ?? (acceptanceConditions(detail.revision.acceptance).length ? undefined : []);
   return (
     <div className="flex flex-col gap-3">
-      {results?.columns.length && itemsOf(detail).length ? <Table detail={detail} results={results} name={name} /> : items ? (
+      {results?.columns.length && itemsOf(detail).length ? <Table detail={detail} results={results} name={name} onRecords={onRecords} /> : items ? (
         <ol className="flex flex-col gap-2.5">
           {items.map((item, index) => (
             <li key={index} className={`flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 ${item.how && item.expect ? "border-border" : "border-warning"}`}>

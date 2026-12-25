@@ -103,7 +103,9 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   const day = (at: string) => dayOf(at, zone) === dayOf(now, zone) ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
-  const goal = goals?.items.find(item => item.id === stages?.find(stage => stage.id === proposal?.stageId)?.goalId);
+  // One put under a goal after it was written says so only in the goal map, which the list goes by too.
+  const goalId = map.data?.tasks.find(item => item.id === taskId)?.goalId ?? stages?.find(stage => stage.id === proposal?.stageId)?.goalId;
+  const goal = goals?.items.find(item => item.id === goalId);
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
   // What the service would turn down gets no buttons; and a Task naming no way of acceptance takes a person's word only with the right to decide.
   const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
@@ -318,7 +320,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
                   {spread}
                 </>} />
                 <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
-                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} /></TabsContent>
+                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} onRecords={() => setChosen("records")} /></TabsContent>
               </Tabs>
             </>
           )}
@@ -334,7 +336,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={() => setChosen("records")} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
@@ -343,7 +345,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       </div>
       {full && <Full detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(detail, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
-          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
+          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, new Date(now)) ? "chat" : null)}
         people={peopleOf(detail, revisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} onOpenTask={onOpenTask} />}
     </TaskImages>
   );

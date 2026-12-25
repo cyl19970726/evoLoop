@@ -2,7 +2,7 @@
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
 import { useContext, useEffect, useState, type ReactNode, useMemo } from "react";
-import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
+import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
@@ -112,7 +112,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
-  if (entry.body === ownSessionPullRequestText) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
+  if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})} below={below}>
       <Said text={entry.body} />
