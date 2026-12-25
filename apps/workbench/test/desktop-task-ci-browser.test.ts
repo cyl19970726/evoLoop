@@ -1484,6 +1484,21 @@ test("the Task page: while it waits for the person, what they read changes only 
     await anew(page).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("delivered while the work was being done, and the goal map not read back yet: nothing is held on a half-read Task", async t => {
+    const sentBack = [saw("failed", "someone", 5)], of = waitingMap();
+    const { page } = await open(t, dist, scene(made({ observations: sentBack })));
+    await toTask(page);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(2_600);
+    // The Task is read first: by the facts alone it is up for a look. The map, read next, says the work is still going on.
+    await push(page, "resource:goalMap", { ...read(of), freshness: "checking" });
+    await push(page, resource, redelivered({ observations: sentBack }));
+    await page.getByRole("region", { name: "请你看" }).waitFor({ timeout: 5_000 });
+    await push(page, "resource:goalMap", read({ ...of, tasks: [{ ...of.tasks[0]!, place: "doing", forYou: false }] }));
+    await page.getByRole("region", { name: "请你看" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await anew(page).count(), 0);
+  });
+
   await t.test("asked for, it is read from the top: spread over the window, and in a narrow one", async t => {
     const { page } = await open(t, dist, scene(made()));
     await toTask(page);
