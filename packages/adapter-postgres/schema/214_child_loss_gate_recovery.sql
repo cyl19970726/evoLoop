@@ -54,6 +54,25 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- 1b. A loss record speaks only of the attempt that was running when the child was lost. A message the provider had no room for goes back to
+--     the queue under its own id (migration 190) and keeps this record; its next attempt, started after the loss, is not this loss, whether it
+--     runs long or ends in an interrupt of its own. Same columns as migration 152's view.
+CREATE OR REPLACE VIEW active_execution_loss_attention AS
+  SELECT a.project_id,a.attention_id,a.session_id,a.event_id,a.created_at
+    FROM session_attention a
+    JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id=a.session_id AND s.state IN ('ready','closing')
+   WHERE a.cause='connection_unavailable' AND a.task_id IS NULL
+     AND (
+       (EXISTS (SELECT 1 FROM session_recovery_gate g WHERE g.project_id=a.project_id AND g.session_id=a.session_id
+               AND g.phase='blocked' AND g.cause_id=a.event_id)
+        AND NOT EXISTS (SELECT 1 FROM session_message_processing n WHERE n.project_id=a.project_id AND n.message_id=a.event_id
+               AND n.started_at > a.created_at))
+       OR EXISTS (SELECT 1 FROM session_message_processing m WHERE m.project_id=a.project_id AND m.session_id=a.session_id
+                  AND m.message_id=a.event_id AND m.state IN ('dispatching','running','unknown') AND m.started_at <= a.created_at)
+       OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=a.project_id AND r.session_id=a.session_id
+                  AND r.run_id=a.event_id AND r.state IN ('dispatching','running','unknown'))
+     );
+
 -- 2. Gates the system opens by itself (provider-recovery/pump.ts, through the ordinary runtime.session.recovery.resume).
 --    All of these hold:
 --    - the gate is blocked by exactly the original Run or message that was in flight when the child was lost (the record above);

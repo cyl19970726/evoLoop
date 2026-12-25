@@ -146,14 +146,15 @@ async function interruptedByLoss(firstLossReason: NativeChildDiagnosticRecord["f
   return { s, original, next, startId: loss.startId, blockedSince: Date.parse(closed.blocked_since.toISOString()) };
 }
 
-function recovery(canStart: () => Promise<boolean>) {
+function recovery(canStart: () => Promise<boolean>,
+  answer?: () => { ok: true } | { ok: false; reason: string; definitelyRejected?: boolean }) {
   let at = Date.now();
   const notes: string[] = [], told: Array<{ sessionId: string; content: string }> = [];
   const pump = new ProviderRecoveryPump({ pool, projects: async () => [p], canStart, now: () => new Date(at), nextId: randomUUID,
     probe: async () => assert.fail("no provider is probed"), execute: (principal, command) => workflow.execute(principal, command),
     tellSender: async (projectId, sessionId, content, messageId, operationId) => {
       told.push({ sessionId, content });
-      return postAttentionMessage(workflow, lead, projectId, sessionId, content, messageId, operationId);
+      return answer ? answer() : postAttentionMessage(workflow, lead, projectId, sessionId, content, messageId, operationId);
     },
     onNote: line => notes.push(line), onError: error => { throw error; } });
   return { notes, told, tickAt: (time: number) => { at = time; return pump.tick(); } };
@@ -161,9 +162,10 @@ function recovery(canStart: () => Promise<boolean>) {
 const systemDecisions = async (sessionId: string) =>
   (await uow.read(p, r => r.recovery!.listRecoveryDecisions(sessionId, 10))).filter(d => d.actorId === CHILD_LOSS_RECOVERY_ACTOR);
 /** The operations alert pump with a scripted outlet; `deliver` says whether the outlet takes the next message. */
-function alerts(options: { deliver?: () => boolean; childLossHoldMs?: number; wait?: Promise<void> } = {}) {
+function alerts(options: { deliver?: () => boolean; childLossHoldMs?: number; childLossMinAgeMs?: number; wait?: Promise<void> } = {}) {
   const sent: AlertMessage[] = [];
   const pump = new OpsAlertPump({ pool, projects: async () => [p], canWrite: () => true, ...(options.childLossHoldMs === undefined ? {} : { childLossHoldMs: options.childLossHoldMs }),
+    ...(options.childLossMinAgeMs === undefined ? {} : { childLossMinAgeMs: options.childLossMinAgeMs }),
     settings: async () => ({ enabled: true, pollIntervalMs: 15_000, stallMinutes: 100_000, outlet: { kind: "webhook", url: "http://127.0.0.1:1/unused", headers: {}, timeoutMs: 500 } }),
     send: async (_outlet, message) => {
       await options.wait;
@@ -173,7 +175,7 @@ function alerts(options: { deliver?: () => boolean; childLossHoldMs?: number; wa
     onError: error => { throw error; } });
   return { sent, tick: () => pump.tick() };
 }
-async function onCall(sessionId: string, options?: { childLossHoldMs?: number; onCallFirstMs?: () => Promise<number> }) {
+async function onCall(sessionId: string, options?: { childLossHoldMs?: number; childLossMinAgeMs?: number; onCallFirstMs?: () => Promise<number> }) {
   const store = pgSessionAttentionStore(pool, options);
   const posts: string[] = [];
   const recipient = await newSession();
@@ -396,8 +398,8 @@ test("with an outlet the on-call has the loss, the requirements Session and the 
 
 test("an alert opened while the Turn was still in flight is followed by one for the closed gate, so a stale delivered alert silences nobody", async () => {
   const { s, original } = await interruptedByLoss("protocol_error", undefined, { readBack: "none" });
-  await new Promise(resolve => setTimeout(resolve, 10_500)); // a loss the system does not recover from is told 10 s after it
-  const ops = alerts();
+  // A loss the system does not recover from is told 10 s after it; here at once.
+  const ops = alerts({ childLossMinAgeMs: 0 });
   await ops.tick();
   const inFlight = `child-loss:${s}:${original}:in-flight`;
   assert.ok((await opsAlert(inFlight))?.open_delivered_at, "the in-flight span was told");
@@ -410,23 +412,23 @@ test("an alert opened while the Turn was still in flight is followed by one for 
   assert.equal((await opsAlert(inFlight))?.state, "resolved");
   assert.match(ops.sent.find(m => m.key === inFlight && m.event === "resolved")?.text ?? "", /门.*关上/);
   assert.ok((await opsAlert(closed))?.open_delivered_at, "the closed gate is its own span, told again");
-  const page = await onCall(s, { onCallFirstMs: async () => 1 });
+  const page = await onCall(s, { childLossMinAgeMs: 0, onCallFirstMs: async () => 1 });
   await page.tick();
   assert.deepEqual(page.posts, []);
 });
 
 test("a recoverable loss that never reconnects gives the on-call its head start from the alert, not from the loss", async () => {
   const { s } = await interruptedByLoss("stdout_closed", undefined, { readBack: "none" });
-  await new Promise(resolve => setTimeout(resolve, 1_200));
+  await new Promise(resolve => setTimeout(resolve, 5_200));
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
   const ops = alerts({ childLossHoldMs: 50, wait });
   const ticking = ops.tick(); // opens the alert, then waits at the outlet
   for (let i = 0; i < 100 && !(await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND kind='child_loss_block' AND subject=$2", [p, s])).rows.length; i++)
     await new Promise(resolve => setTimeout(resolve, 20));
-  const page = await onCall(s, { childLossHoldMs: 50, onCallFirstMs: async () => 1_000 });
+  const page = await onCall(s, { childLossHoldMs: 50, onCallFirstMs: async () => 5_000 });
   await page.tick();
-  assert.deepEqual(page.posts, [], "the alert has just opened: the on-call still has its second");
+  assert.deepEqual(page.posts, [], "the alert has just opened: the on-call still has its five seconds");
   release();
   await ticking;
   await page.tick();
@@ -476,7 +478,8 @@ test("each lost child is on record once, with every Turn it cut off, and the age
   assert.equal(records[0]!.event, "opened");
   assert.match(records[0]!.text, new RegExp(original.slice(0, 8)));
   assert.match(records[0]!.text, /已自动接回/);
-  assert.equal(ops.sent.filter(m => m.kind === "child_loss_block" && m.key === `child-loss:${s}:${original}`).length, 0, "a loss the system took over is no alert");
+  assert.equal(ops.sent.filter(m => m.kind === "child_loss_block" && m.key.startsWith(`child-loss:${s}:${original}:`)).length, 0, "a loss the system took over is no alert");
+  assert.equal((await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND kind='child_loss_block' AND subject=$2", [p, s])).rows.length, 0);
 });
 
 test("a person who sent the message is never answered this way, not even through a Session they reserved", async () => {
@@ -533,6 +536,13 @@ test("a message sent again after a service without room is a new attempt: a late
   await later.tick();
   const second = (await messageService.detail(p, original)).processing!;
   assert.notEqual(second.id, first.id);
+  // The new attempt runs: it is no loss of its own, however long it runs.
+  const ops = alerts({ childLossHoldMs: 0, childLossMinAgeMs: 0 });
+  const page = await onCall(s, { childLossHoldMs: 0, childLossMinAgeMs: 0 });
+  await ops.tick(); await page.tick();
+  const blocks = async () => (await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND kind='child_loss_block' AND subject=$2", [p, s])).rows.length;
+  assert.equal(await blocks(), 0, "no alert while the new attempt runs");
+  assert.deepEqual(page.posts, [], "no notice while the new attempt runs");
   const turn = turns.get(second.nativeTurnId!)!;
   turn.status = "interrupted"; turn.completedAtUtc = clock.now();
   await messageService.settle(p, original, { id: turn.id, status: "interrupted", completedAtUtc: turn.completedAtUtc }, null);
@@ -542,6 +552,47 @@ test("a message sent again after a service without room is a new attempt: a late
   await tickAt(Date.parse(closed.blocked_since.toISOString()) + CHILD_LOSS_GATE_WAIT_MS + 60_000);
   assert.equal((await gate(s)).phase, "blocked", "this interruption is not the lost child's");
   assert.deepEqual(await systemDecisions(s), []);
+  await ops.tick(); await page.tick();
+  assert.equal(await blocks(), 0, "an ordinary interrupt of the new attempt is not blamed on the lost child");
+  assert.deepEqual(page.posts, []);
+});
+
+test("with an outlet, a gate the system would have opened but now cannot waits for the on-call alert instead of going to the old channel at once", async () => {
+  const { s } = await interruptedByLoss("stdout_closed");
+  // While the system's own resume is due the gate is in the view; then the model settings become unconfirmed and it drops out.
+  await pool.query("UPDATE session_execution_profile SET activation_state='pending' WHERE project_id=$1 AND session_id=$2", [p, s]);
+  await new Promise(resolve => setTimeout(resolve, 1_500));
+  const waiting = await onCall(s, { onCallFirstMs: async () => 1_000 });
+  await waiting.tick();
+  assert.deepEqual(waiting.posts, [], "no alert has opened yet: the on-call path is given its time");
+  const fallback = await onCall(s, { childLossHoldMs: 50, onCallFirstMs: async () => 1_000 });
+  await fallback.tick();
+  assert.equal(fallback.posts.length, 1, "with no alert by due + hold + head start, the old channel is used");
+});
+
+test("a sender that cannot be told is noted once and left; a failed post is tried again after ten minutes; neither keeps others out", async () => {
+  const senderSession = await newSession();
+  const refused = await interruptedByLoss("stdout_closed", undefined, { fromSession: senderSession });
+  let reply: { ok: true } | { ok: false; reason: string; definitelyRejected?: boolean } = { ok: false, reason: "MESSAGE_POST_REJECTED:FORBIDDEN", definitelyRejected: true };
+  const pump = recovery(async () => true, () => reply);
+  await pump.tickAt(refused.blockedSince + CHILD_LOSS_GATE_WAIT_MS + 1_000);
+  assert.equal(pump.told.length, 1);
+  await pump.tickAt(refused.blockedSince + CHILD_LOSS_GATE_WAIT_MS + 3_600_000);
+  assert.equal(pump.told.length, 1, "refused for good: not tried again");
+  assert.equal(pump.notes.filter(line => line.includes(refused.original) && /cannot be told/.test(line)).length, 1, "noted once");
+
+  const failing = await interruptedByLoss("stdout_closed", undefined, { fromSession: senderSession });
+  reply = { ok: false, reason: "POST_FAILED:timeout" };
+  const base = failing.blockedSince + CHILD_LOSS_GATE_WAIT_MS + 1_000;
+  await pump.tickAt(base);
+  const tries = () => pump.told.filter(t => t.content.includes(failing.original)).length;
+  assert.equal(tries(), 1, "the refused one does not keep the next out");
+  await pump.tickAt(base + 5 * 60_000);
+  assert.equal(tries(), 1, "not before ten minutes");
+  reply = { ok: true };
+  await pump.tickAt(base + 10 * 60_000 + 1_000);
+  assert.equal(tries(), 2, "tried again after ten minutes");
+  assert.equal(pump.told.filter(t => t.content.includes(refused.original)).length, 1, "the refused one is still left");
 });
 
 test("the lists and waits written twice agree: recoverable losses in the code and in migration 214, and the settle wait of an undated Turn", async () => {

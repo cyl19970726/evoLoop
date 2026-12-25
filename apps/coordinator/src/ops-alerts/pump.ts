@@ -44,7 +44,9 @@ export class OpsAlertPump {
   private settled: { state: string; lastError: string | null } | null = null;
   constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>;
     /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
-    childLossHoldMs?: number; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
+    childLossHoldMs?: number;
+    /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
+    childLossMinAgeMs?: number; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
     now?: () => Date; send?: (outlet: AlertOutletConfig, message: AlertMessage) => Promise<OutletResult>; onError?: (error: unknown) => void; onGiveUp?: (line: string) => void }) {}
   start(): void { if (!this.stopped) return; this.stopped = false; this.schedule(1000); }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
@@ -172,11 +174,11 @@ export class OpsAlertPump {
     const { pool } = this.deps;
     const holdMs = this.deps.childLossHoldMs ?? CHILD_LOSS_ALERT_HOLD_MS, now = this.now().toISOString();
     for (const ended of await endedChildLossBlockAlerts(pool, projectId)) {
-      const details = { ...ended.details, endedBy: ended.endedBy, ...(ended.endedBy === "closed" ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
+      const details = { ...ended.details, endedBy: ended.endedBy, ...(ended.gateClosedAt ? { gateClosedAt: ended.gateClosedAt } : {}), ...(ended.endedBy === "closed" ? { gatePhase: "closed" } : {}), ...(ended.actorId ? { releasedBy: ended.actorId } : {}),
         ...(ended.reason ? { releaseReason: ended.reason } : {}) };
       await resolveChildLossBlockAlert(pool, { projectId, alertKey: ended.alertKey, resolvedAt: now, details });
     }
-    for (const block of await listChildLossBlocks(pool, projectId, RECOVERABLE_CHILD_LOSSES, holdMs, childLossUndatedHoldMs(holdMs)))
+    for (const block of await listChildLossBlocks(pool, projectId, RECOVERABLE_CHILD_LOSSES, holdMs, childLossUndatedHoldMs(holdMs), this.deps.childLossMinAgeMs))
       await openChildLossBlockAlert(pool, { projectId, block, openedAt: now });
     for (const record of await listUnrecordedChildLosses(pool, projectId, holdMs)) await recordChildLoss(pool, { projectId, record, at: now });
   }

@@ -6,7 +6,7 @@ import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAtte
   RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
 import type { WorkflowService } from "@evoloop/core";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs, childLossWhyText } from "@evoloop/contracts/provider-hold";
-import { childLossOldChannelSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
+import { CHILD_LOSS_MIN_AGE_MS, childLossOldChannelSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
 import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
@@ -141,7 +141,9 @@ export class SessionAttentionPump {
 
 /** A resolved incident stays in the scan only while an attempted delivery still needs a receipt. */
 export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> },
-  { childLossHoldMs = CHILD_LOSS_ALERT_HOLD_MS, onCallFirstMs = async () => 0 }: { childLossHoldMs?: number;
+  { childLossHoldMs = CHILD_LOSS_ALERT_HOLD_MS, onCallFirstMs = async () => 0, childLossMinAgeMs = CHILD_LOSS_MIN_AGE_MS }: { childLossHoldMs?: number;
+    /** How old a loss whose original is still in flight must be before it is told (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
+    childLossMinAgeMs?: number;
     /** How long the operations on-call gets to have a loss before it is told here instead; 0 when no alert outlet is configured. */
     onCallFirstMs?: () => Promise<number> } = {}): SessionAttentionStore {
   return {
@@ -154,11 +156,11 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
           WHEN i.attention_id IS NOT NULL THEN session_stall_is_current(i)
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
-            AND ${executionLossNoticeSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5" })}
+            AND ${executionLossNoticeSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", minAge: "$7" })}
             -- Once the operations on-call has this loss (the current span's child_loss_block alert got through the outlet), nobody else is told: the
             -- requirements Session or the Leader may run on the same broken runtime, and would only turn it into a question for the owner.
             -- With an outlet configured the on-call is given $6 ms first; without one ($6 = 0), or while its delivery fails, it comes here.
-            AND ${childLossOldChannelSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6" })}
+            AND ${childLossOldChannelSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6", minAge: "$7" })}
         END AS active,
         a.loss_reason,CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN ${childLossWhySql("a")} END AS loss_why
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
@@ -168,7 +170,7 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
     SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
       WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted'
         AND d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM $2)
-    ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED, RECOVERABLE_CHILD_LOSSES, childLossHoldMs, childLossUndatedHoldMs(childLossHoldMs), Math.max(0, Math.round(await onCallFirstMs()))])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
+    ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED, RECOVERABLE_CHILD_LOSSES, childLossHoldMs, childLossUndatedHoldMs(childLossHoldMs), Math.max(0, Math.round(await onCallFirstMs())), childLossMinAgeMs])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
       active: r.active === true,
       ...(r.original_id ? { originalId: String(r.original_id) } : {}),

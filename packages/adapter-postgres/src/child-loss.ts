@@ -6,6 +6,8 @@ import { teamSessionSql } from "./own-sessions.js";
 // `child_loss_block` and `child_loss`), and the senders whose interrupted message was not sent again. Every write is one statement on its own.
 
 type Queryable = Pick<Pool | PoolClient, "query">;
+/** A loss whose original is still in flight is worth telling only once it is this old (unless its gate already closed); tests shorten it. */
+export const CHILD_LOSS_MIN_AGE_MS = 10_000;
 const alias = (name: string) => { if (!/^[a-z_]+$/.test(name)) throw new Error("alias must be a plain identifier"); return name; };
 
 /**
@@ -37,14 +39,14 @@ export const childLossKey = (startId: string) => `child-loss-child:${startId}`;
  * while its gate is one the system opens itself (`child_loss_recoverable_gate`) and closed less than `$hold` ms ago. The `$` names are SQL
  * expressions of the caller: a text[] and two integers (milliseconds).
  */
-export function executionLossNoticeSql(a: string, p: { recoverable: string; hold: string; undatedHold: string }): string {
+export function executionLossNoticeSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; minAge: string }): string {
   alias(a);
   return `(EXISTS (SELECT 1 FROM active_execution_loss_attention x WHERE x.project_id=${a}.project_id AND x.attention_id=${a}.attention_id)
-    AND (${a}.created_at <= now() - interval '10 seconds' OR EXISTS (SELECT 1 FROM session_recovery_gate g
+    AND (${a}.created_at <= now() - ${p.minAge}::int * interval '1 millisecond' OR EXISTS (SELECT 1 FROM session_recovery_gate g
       WHERE g.project_id=${a}.project_id AND g.session_id=${a}.session_id AND g.phase='blocked' AND g.cause_id=${a}.event_id))
     AND NOT (COALESCE(${a}.loss_reason = ANY(${p.recoverable}),false) AND (
       EXISTS (SELECT 1 FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
-        WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state IN ('dispatching','running')
+        WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state IN ('dispatching','running') AND p.started_at <= ${a}.created_at
           AND ${a}.created_at > now() - (CASE WHEN m.blocked_reason LIKE '等待原生终态核对：%' THEN ${p.undatedHold}::int ELSE ${p.hold}::int END) * interval '1 millisecond')
       OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=${a}.project_id AND r.run_id=${a}.event_id AND r.state IN ('dispatching','running')
           AND ${a}.created_at > now() - ${p.hold}::int * interval '1 millisecond')))
@@ -63,9 +65,9 @@ export function childLossWhySql(a: string): string {
   return `(SELECT CASE
       WHEN ${a}.loss_reason IS NULL THEN 'legacy'
       WHEN ${a}.loss_reason='protocol_error' THEN 'protocol_error'
-      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state='unknown')
+      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state='unknown' AND p.started_at <= ${a}.created_at)
         OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=${a}.project_id AND r.run_id=${a}.event_id AND r.state='unknown') THEN 'unknown'
-      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.interrupt_operation_id IS NOT NULL)
+      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.interrupt_operation_id IS NOT NULL AND p.started_at <= ${a}.created_at)
         OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=${a}.project_id AND r.run_id=${a}.event_id
           AND (r.interrupt_requested OR r.stop_requested_at IS NOT NULL)) THEN 'stopped'
       WHEN g.queue_id IS NOT NULL OR g.claim_id IS NOT NULL THEN 'claim'
@@ -75,7 +77,7 @@ export function childLossWhySql(a: string): string {
         AND e.activation_state<>'active') THEN 'model_settings'
       WHEN g.phase='blocked' AND g.cause_id=${a}.event_id AND EXISTS (SELECT 1 FROM session_recovery_decision d WHERE d.project_id=g.project_id
         AND d.session_id=g.session_id AND d.actor_id='system:runtime-recovery' AND d.created_at > g.blocked_since - interval '30 minutes') THEN 'repeat'
-      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state IN ('dispatching','running'))
+      WHEN EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=${a}.project_id AND p.message_id=${a}.event_id AND p.state IN ('dispatching','running') AND p.started_at <= ${a}.created_at)
         OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=${a}.project_id AND r.run_id=${a}.event_id AND r.state IN ('dispatching','running')) THEN 'in_flight'
       ELSE 'waited' END
     FROM (SELECT 1) one LEFT JOIN session_recovery_gate g ON g.project_id=${a}.project_id AND g.session_id=${a}.session_id)`;
@@ -98,14 +100,14 @@ export function childLossAlertFailingSql(a: string): string {
  * SQL: when the notice of the loss record `a` became due by executionLossNoticeSql: when its original closed the gate (plus `$hold` when it
  * is a gate the system opens itself), or, still in flight, the loss plus its wait (10 seconds for a loss the system does not recover from).
  */
-export function childLossDueAtSql(a: string, p: { recoverable: string; hold: string; undatedHold: string }): string {
+export function childLossDueAtSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; minAge: string }): string {
   alias(a);
   return `(SELECT CASE WHEN dg.blocked_since IS NOT NULL THEN dg.blocked_since + CASE WHEN EXISTS (SELECT 1 FROM child_loss_recoverable_gate dc
         WHERE dc.project_id=${a}.project_id AND dc.attention_id=${a}.attention_id) THEN ${p.hold}::int ELSE 0 END * interval '1 millisecond'
       WHEN COALESCE(${a}.loss_reason = ANY(${p.recoverable}),false) THEN ${a}.created_at + CASE WHEN EXISTS (SELECT 1 FROM session_message dm
         WHERE dm.project_id=${a}.project_id AND dm.message_id=${a}.event_id AND dm.blocked_reason LIKE '等待原生终态核对：%') THEN ${p.undatedHold}::int ELSE ${p.hold}::int END
         * interval '1 millisecond'
-      ELSE ${a}.created_at + interval '10 seconds' END
+      ELSE ${a}.created_at + ${p.minAge}::int * interval '1 millisecond' END
     FROM (SELECT 1) one LEFT JOIN session_recovery_gate dg ON dg.project_id=${a}.project_id AND dg.session_id=${a}.session_id AND dg.phase='blocked'
       AND dg.cause_id=${a}.event_id)`;
 }
@@ -113,13 +115,15 @@ export function childLossDueAtSql(a: string, p: { recoverable: string; hold: str
 /**
  * SQL: the requirements Session or the Leader is told of the loss record `a` (the old channel), given that the notice is due: not while the
  * on-call has the current span; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
- * has had `$first` ms: counted from the current span's alert, or, with none, from when the notice became due.
+ * has had `$first` ms from the current span's alert. With an outlet and no alert yet the old channel waits for the alert; only if none has
+ * opened by `$hold` + `$first` ms after the notice became due (the alert pump is not running, or does not watch this project) is it used.
  */
-export function childLossOldChannelSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string }): string {
+export function childLossOldChannelSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string; minAge: string }): string {
   alias(a);
   return `(NOT ${childLossAlertDeliveredSql(a)} AND (${p.first}::int = 0 OR ${childLossAlertFailingSql(a)}
-    OR COALESCE((SELECT ca.opened_at FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)}),
-      ${childLossDueAtSql(a, p)}) <= now() - ${p.first}::int * interval '1 millisecond'))`;
+    OR COALESCE((SELECT ca.opened_at FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)})
+        + ${p.first}::int * interval '1 millisecond',
+      ${childLossDueAtSql(a, p)} + (${p.hold}::int + ${p.first}::int) * interval '1 millisecond') <= now()))`;
 }
 
 export interface ChildLossBlock {
@@ -133,15 +137,16 @@ const kindSql = (a: string) => `CASE WHEN EXISTS (SELECT 1 FROM session_message_
 const iso = (value: unknown) => new Date(value as string | Date).toISOString();
 
 /** Team Sessions a loss left blocked and that are worth telling now (`executionLossNoticeSql`), from the last 7 days. */
-export async function listChildLossBlocks(db: Queryable, projectId: string, recoverable: readonly string[], holdMs: number, undatedHoldMs: number): Promise<ChildLossBlock[]> {
+export async function listChildLossBlocks(db: Queryable, projectId: string, recoverable: readonly string[], holdMs: number, undatedHoldMs: number,
+  minAgeMs = CHILD_LOSS_MIN_AGE_MS): Promise<ChildLossBlock[]> {
   const rows = (await db.query(`SELECT a.attention_id,a.session_id,a.event_id,a.loss_reason,a.created_at,${roleSql("s")} AS role,${kindSql("a")} AS original_kind,
       ${childLossWhySql("a")} AS why,${childLossSpanSql("a")} AS span
     FROM session_attention a JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id=a.session_id
     WHERE a.project_id=$1 AND a.cause='connection_unavailable' AND a.task_id IS NULL AND a.created_at > now() - interval '7 days'
       AND NOT EXISTS (SELECT 1 FROM session_stall_incident i WHERE i.project_id=a.project_id AND i.attention_id=a.attention_id)
       AND ${teamSessionSql("a.project_id", "a.session_id")}
-      AND ${executionLossNoticeSql("a", { recoverable: "$2::text[]", hold: "$3", undatedHold: "$4" })}
-    ORDER BY a.created_at,a.session_id LIMIT 100`, [projectId, recoverable, holdMs, undatedHoldMs])).rows;
+      AND ${executionLossNoticeSql("a", { recoverable: "$2::text[]", hold: "$3", undatedHold: "$4", minAge: "$5" })}
+    ORDER BY a.created_at,a.session_id LIMIT 100`, [projectId, recoverable, holdMs, undatedHoldMs, minAgeMs])).rows;
   return rows.map(row => ({ key: childLossBlockKey(String(row.session_id), String(row.event_id), String(row.span)), span: String(row.span),
     attentionId: String(row.attention_id), sessionId: String(row.session_id), role: row.role ?? null, originalId: String(row.event_id),
     originalKind: row.original_kind ?? null, lossReason: row.loss_reason ?? null, lostAt: iso(row.created_at), why: String(row.why) }));
@@ -166,8 +171,8 @@ export async function resolveChildLossBlockAlert(db: Queryable, value: { project
  * (the gate no longer waits on that original); with the recovery decision on the original, when one is recorded.
  */
 export async function endedChildLossBlockAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; details: Record<string, unknown>;
-  actorId: string | null; reason: string | null; endedBy: "closed" | "reclosed" | "other_cause" | "released" }>> {
-  const rows = (await db.query(`SELECT o.alert_key,o.details,s.state AS session_state,d.actor_id,d.reason,
+  actorId: string | null; reason: string | null; endedBy: "closed" | "reclosed" | "other_cause" | "released"; gateClosedAt: string | null }>> {
+  const rows = (await db.query(`SELECT o.alert_key,o.details,s.state AS session_state,d.actor_id,d.reason,CASE WHEN g.phase='blocked' THEN g.blocked_since END AS gate_closed_at,
       (g.phase='blocked' AND g.cause_id::text=o.details->>'originalId') AS reclosed,(g.phase='blocked' AND g.cause_id::text IS DISTINCT FROM o.details->>'originalId') AS other_cause
     FROM ops_alert o
     LEFT JOIN runtime_session s ON s.project_id=o.project_id AND s.session_id::text=o.subject
@@ -183,7 +188,7 @@ export async function endedChildLossBlockAlerts(db: Queryable, projectId: string
     const closed = row.session_state === "closed" || row.session_state == null;
     const endedBy = closed ? "closed" as const : row.reclosed ? "reclosed" as const : row.other_cause ? "other_cause" as const : "released" as const;
     return { alertKey: String(row.alert_key), details: row.details ?? {}, actorId: endedBy === "released" ? row.actor_id ?? null : null,
-      reason: endedBy === "released" ? row.reason ?? null : null, endedBy };
+      reason: endedBy === "released" ? row.reason ?? null : null, endedBy, gateClosedAt: row.gate_closed_at ? iso(row.gate_closed_at) : null };
   });
 }
 
@@ -205,14 +210,14 @@ export async function listUnrecordedChildLosses(db: Queryable, projectId: string
       EXISTS (SELECT 1 FROM session_recovery_decision d WHERE d.project_id=a.project_id AND d.session_id=a.session_id AND d.cause_id=a.event_id
         AND d.actor_id='system:runtime-recovery') AS resumed
     FROM session_attention a JOIN runtime_session s ON s.project_id=a.project_id AND s.session_id=a.session_id
-    LEFT JOIN session_message_processing p ON p.project_id=a.project_id AND p.message_id=a.event_id
+    LEFT JOIN session_message_processing p ON p.project_id=a.project_id AND p.message_id=a.event_id AND p.started_at <= a.created_at
     LEFT JOIN session_message m ON m.project_id=a.project_id AND m.message_id=a.event_id
     LEFT JOIN runtime_run r ON r.project_id=a.project_id AND r.run_id=a.event_id
     WHERE a.project_id=$1 AND a.cause='connection_unavailable' AND a.task_id IS NULL AND a.loss_start_id IS NOT NULL
       AND a.created_at > now() - interval '7 days' AND ${teamSessionSql("a.project_id", "a.session_id")}
       AND NOT EXISTS (SELECT 1 FROM ops_alert o WHERE o.project_id=a.project_id AND o.alert_key='child-loss-child:'||a.loss_start_id::text)
       AND a.loss_start_id IN (SELECT q.loss_start_id FROM (SELECT b.loss_start_id,b.created_at,
-            NOT EXISTS (SELECT 1 FROM session_message_processing bp WHERE bp.project_id=b.project_id AND bp.message_id=b.event_id AND bp.state IN ('dispatching','running'))
+            NOT EXISTS (SELECT 1 FROM session_message_processing bp WHERE bp.project_id=b.project_id AND bp.message_id=b.event_id AND bp.state IN ('dispatching','running') AND bp.started_at <= b.created_at)
             AND NOT EXISTS (SELECT 1 FROM runtime_run br WHERE br.project_id=b.project_id AND br.run_id=b.event_id AND br.state IN ('dispatching','running')) AS settled
           FROM session_attention b WHERE b.project_id=$1 AND b.loss_start_id IS NOT NULL) q
         GROUP BY q.loss_start_id HAVING min(q.created_at) <= now() - $2::int * interval '1 millisecond' OR bool_and(q.settled))
