@@ -175,13 +175,21 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
         stream.on("error", () => {});
         // Back pressure both ways: a slow side holds the other back instead of filling memory.
         pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
+        let failed = 0;
         const recheck = setInterval(() => {
           void (async () => {
             // Still allowed, and as the same: a seat's Session another took over as main, or that moved to another seat, is let go.
             const still = await stillSigned(deps.gate, request.headers.authorization, allowed.principal.actorId)
               && sameAccess(allowed, await checkUpgradeAccess(deps, projectId, sessionId, allowed.principal.actorId));
+            failed = 0;
             if (!still) { ws.close(4403, "不能再用这个预览了"); target.destroy(); }
-          })().catch(() => {});
+          })().catch(error => {
+            // One look that could not be made is made up for by the next; after two in a row nobody knows whether it is still allowed.
+            failed += 1;
+            if (failed !== 2) return;
+            deps.log({ event: "tunnel.recheck.failed", projectId, sessionId, port, actorId: allowed.principal.actorId, message: (error as Error).message });
+            ws.close(1011, "两次没查成还能不能用，先断开"); target.destroy();
+          });
         }, deps.recheckMs ?? SWEEP_MS);
         recheck.unref();
         const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "tunnel.silent", projectId, sessionId, port, actorId: allowed.principal.actorId }));
