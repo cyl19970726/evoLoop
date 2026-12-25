@@ -149,7 +149,7 @@ test("the gate reads marker lines and verdicts on the Delivery as one record: th
     };
     const gate = async () => {
       const facts = await mergeReviewFacts(pool,id,"team/repo",3,"leader");
-      return { facts, result: assessArchitecture({ files, facts, chain:[{ sha:head, safe:true }], acceptedTask:task, linked:[] }) };
+      return { facts, result: assessArchitecture({ files, facts, chain:[{ sha:head, safe:true }], acceptedTasks:[task], linked:[] }) };
     };
     return { line, observation, gate };
   }
