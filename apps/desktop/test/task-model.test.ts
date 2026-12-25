@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observationOf } from "../src/renderer/pages/task/judge";
-import { conversationSessionOf, othersWrote, ownWords, phaseOf, placesOf, recordOf, stepsOf, unwritten } from "../src/renderer/pages/task/model";
+import { conversationSessionOf, othersWrote, ownWords, phaseOf, placesOf, personsWords, recordOf, stepsOf, toldByService, unwritten } from "../src/renderer/pages/task/model";
 
 const at = (day: number) => `2026-01-0${day}T08:00:00.000Z`;
 const items = [{ how: "打开一张单子", expect: "说明在步骤上面" }, { how: "看默认说明", expect: "一看就懂" }, { how: "换一张单子", expect: "说明跟着换" }];
@@ -151,4 +151,15 @@ test("an ended Task keeps the conversation of the Session it was given to, thoug
   assert.equal(conversationSessionOf(given("released"), "in_progress"), null, "an open Task released on purpose has none");
   assert.equal(conversationSessionOf(given("assigned"), "in_progress"), "s1");
   assert.equal(conversationSessionOf({ state: "assigned", target: { kind: "external" } }, "done"), null);
+});
+
+test("what the service writes as the reason of a wording is told in Chinese with no identifier; what a person wrote stays", () => {
+  const id = "0b7e6c1a-1111-4222-8333-944444444444", at = "2026-01-04T00:00:00.000Z";
+  for (const [reason, told] of [["Initial task", "写下任务"], ["Runtime dispatch reserved", "派出去做一轮"], [`Managed dispatch ${id}`, "自动派出去做"],
+    [`schedule ${id} at ${at}`, "按日程生成的"], [`Task timing series ${id} at ${at}`, "按每天重复生成的"], ["Task content updated for future occurrences", "以后各次也照这样改"],
+    [`Session line: started after the Session's execution confirmation (entry ${id})`, "开工"], [`division-transfer:${id}`, "换了负责的职责"],
+    ["照着改", null], ["Initial task 我又改过", null], ["schedule the follow-up", null]] as const) assert.equal(toldByService(reason), told, reason);
+  // English the service put before a person's words: theirs stay, it does not.
+  for (const [reason, words] of [["External reference accept: 换成新的接口文档", "换成新的接口文档"], ["Scheduled Task cancelled when taken out of the line: 不做了", "不做了"],
+    ["照着改: 第二处", "照着改: 第二处"]] as const) assert.equal(personsWords(reason), words, reason);
 });

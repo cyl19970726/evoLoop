@@ -1073,7 +1073,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     delivery: row.delivery_id ? {
       deliveryId: row.delivery_id, taskRevisionId: row.delivery_task_revision_id,
       technicalResult: row.delivery_result, consumer: row.consumer ?? null,
-      useRequired: row.use_required === true, observationResult: row.observation_result ?? null,
+      useRequired: row.use_required === true, acceptanceMode: row.acceptance_mode ?? null, observationResult: row.observation_result ?? null,
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
       ...(row.resign_consumer ? { resignConsumer: row.resign_consumer } : {}),
     } : null,
