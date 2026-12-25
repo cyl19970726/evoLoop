@@ -145,7 +145,7 @@
 
 - 目录不跟随符号链接：链接按文件列出，往里走会被拒绝。带 `..` 的路径、绝对路径和 `.git` 也拒绝。
 - 端口归谁，看进程的**工作目录**在不在这个工作树里，不看父子关系：放到后台的服务，父进程早就不在了。嵌在里面的另一个工作树不算它的。
-- **看端口的页面。** `processes` 列出的端口用[预览隧道](terminal-and-preview.md#预览隧道)打开：`WS /api/projects/:projectId/sessions/:sessionId/scene/ports/:port/tunnel`。自己开的会话和团队席位现在的主会话都能开，只给项目所有者；席位的会话没有终端。服务自己（按 pid）和会话目录正好是服务运行目录时在那里起的进程，一律不转。席位换了主会话，30 秒内断开。
+- **看端口的页面。** `processes` 列出的端口用[预览隧道](terminal-and-preview.md#预览隧道)打开：`WS /api/projects/:projectId/sessions/:sessionId/scene/ports/:port/tunnel`。自己开的会话和团队席位现在的主会话都能开，只给项目所有者；席位的会话没有终端。服务自己（按 pid）和会话目录就是服务运行目录或包着它时在那里起的进程，一律不转。席位换了主会话，30 秒内断开。
 - 进程名不带参数，参数里可能有密钥。只列出，不提供停止。
 - 从使用者终端里开的标 `terminal`，其余标 `session`。
 - 这台机器没有 `lsof` 时 `unavailable` 说明原因。

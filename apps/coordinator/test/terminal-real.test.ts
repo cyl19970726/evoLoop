@@ -116,7 +116,12 @@ test("over the wire: a web page, a wrong Host, no token are refused before the u
     const child = spawn(process.execPath, ["-e", "const s=require('net').createServer(c=>c.pipe(c)).listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
       { cwd, stdio: ["ignore", "pipe", "inherit"] });
     try {
-      const childPort = await new Promise<number>(resolve => child.stdout!.once("data", d => resolve(Number(String(d).trim()))));
+      // A child that fails to start fails the test at once, not at its time limit.
+      const childPort = await new Promise<number>((resolve, reject) => {
+        child.stdout!.once("data", d => resolve(Number(String(d).trim())));
+        child.once("error", reject);
+        child.once("exit", code => reject(new Error(`the dev server exited before listening (${code})`)));
+      });
       sessionCwd = await realpath(cwd);
       const tunnel = new WebSocket(`${base}/scene/ports/${childPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
       let back = "";
