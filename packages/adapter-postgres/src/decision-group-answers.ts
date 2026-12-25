@@ -30,7 +30,7 @@ const claimOf = (r: QueryResultRow): DecisionGroupAnswer => ({
   speaker: r.speaker_actor_id, speakerLabel: r.speaker_label, messageAt: iso(r.message_at), requestId: r.request_id, answer: r.answer,
   candidates: r.candidates ?? [], answerText: r.answer_text, question: r.question, askedIn: r.asked_in, resolvedBy: r.resolved_by,
   refusal: r.refusal_code ? { code: r.refusal_code, message: r.refusal_message ?? "" } : null, settledAt: iso(r.settled_at),
-  notice: { needed: r.notice_needed, messageId: r.notice_message_id, at: iso(r.noticed_at), refusal: r.notice_refusal }, version: Number(r.version),
+  notice: { needed: r.notice_needed, messageId: r.notice_message_id, at: iso(r.noticed_at), refusal: r.notice_refusal }, attempt: Number(r.attempts ?? 1), version: Number(r.version),
 });
 
 async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -58,14 +58,23 @@ export const NOT_IN_GROUP_CATEGORIES = ["spend", "irreversible"] as const;
 export class PgDecisionGroupAnswers {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
 
-  /** Save the submission; the same message again returns the row already there (with what it became), whoever points at it. */
-  async submit(input: { groupId: string; evidence: GroupAnswerEvidence; requestRef: string | null; submittedBy: string; at: string }): Promise<{ claim: DecisionGroupAnswer; created: boolean }> {
+  /**
+   * Save the submission; the same message again returns the row already there (with what it became), whoever points at it. One exception: a
+   * submission refused because its message was not yet read by a plain read starts over as waiting (one more attempt), so that after a plain
+   * re-read the same message can be pointed at again; nobody has to answer twice.
+   */
+  async submit(input: { groupId: string; evidence: GroupAnswerEvidence; requestRef: string | null; submittedBy: string; at: string }): Promise<{ claim: DecisionGroupAnswer; created: boolean; retried?: boolean }> {
     const claimId = groupAnswerClaimId(this.projectId, input.groupId, input.evidence);
     const ref = input.evidence.kind === "incoming" ? input.evidence.cursor : input.evidence.outboundId.toLowerCase();
     const inserted = await this.pool.query(`INSERT INTO decision_group_answer(project_id,claim_id,group_id,evidence_kind,evidence_ref,request_ref,submitted_by,submitted_at,state,version)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'waiting',1) ON CONFLICT DO NOTHING`,
     [this.projectId, claimId, input.groupId, input.evidence.kind, ref, input.requestRef, input.submittedBy, input.at]);
-    return { claim: (await this.claim(claimId))!, created: (inserted.rowCount ?? 0) > 0 };
+    if ((inserted.rowCount ?? 0) > 0) return { claim: (await this.claim(claimId))!, created: true };
+    const retried = await this.pool.query(`UPDATE decision_group_answer SET state='waiting', attempts=attempts+1, request_ref=$3, submitted_by=$4, submitted_at=$5,
+        speaker_actor_id=NULL, speaker_label=NULL, message_at=NULL, refusal_code=NULL, refusal_message=NULL, settled_at=NULL,
+        notice_needed=false, notice_message_id=NULL, noticed_at=NULL, notice_refusal=NULL, version=version+1
+      WHERE project_id=$1 AND claim_id=$2 AND state='refused' AND refusal_code='MESSAGE_NOT_VERIFIED'`, [this.projectId, claimId, input.requestRef, input.submittedBy, input.at]);
+    return { claim: (await this.claim(claimId))!, created: false, ...((retried.rowCount ?? 0) > 0 ? { retried: true } : {}) };
   }
   async claim(claimId: string): Promise<DecisionGroupAnswer | null> {
     const r = await this.pool.query("SELECT * FROM decision_group_answer WHERE project_id=$1 AND claim_id=$2", [this.projectId, claimId]);
@@ -192,7 +201,7 @@ export class PgDecisionGroupAnswers {
       const m = (await client.query("SELECT sender,text,sent_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor=$3",
         [this.projectId, row.group_id, row.evidence_ref])).rows[0];
       if (!m) return null;
-      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息最先不是从一条单纯的读群命令（只有 wechat.py read、整段输出就是一页 JSON）里读到的，不能当答复：读群只用单独一条读群命令；这一条请对方带短号再回一次，或请本人在工作台答复。" };
+      if (!m.verified) return { refuse: "MESSAGE_NOT_VERIFIED", message: "这条消息只从存文件、接管道或几条命令连在一起的读群命令里读到过，还不能当答复。下一步：用单独一条 wechat.py read（不接管道、不重定向、不连别的命令），从这条之前的游标开始再读一次群，读到它以后再用 evoloop group answer 报同一条。重读也找不到它，才请本人在工作台答复。" };
       if (!m.sender) return { refuse: "SPEAKER_UNKNOWN", message: "群记录里这条消息没有发言人标识。" };
       const bound = context.speakers.filter(s => s.senderId === m.sender);
       const actors = new Set(bound.map(s => s.actorId));

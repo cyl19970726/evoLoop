@@ -19,7 +19,7 @@ const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock:
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const groups = Array.from({ length: 12 }, () => randomUUID());
+const groups = Array.from({ length: 14 }, () => randomUUID());
 const answers = new PgDecisionGroupAnswers(pool, p);
 const outbound = new PgGroupOutbound(pool, p);
 // Each test has its own asked person: a sender id as the group's records keep it, bound to that identity (the private configuration).
@@ -264,4 +264,44 @@ test("the Leader answers in the group only by its own message through the send g
   assert.deepEqual([r.answer, r.answered_by], ["退回", "leader"]);
   assert.deepEqual(r.answer_relay.messages, [{ kind: "outbound", outboundId: sent }]);
   assert.ok(GROUP_QUESTION_HOURS > 0);
+});
+
+test("a message first read by a pipe is verified by a later plain read, and the same message reported again then closes the request", async () => {
+  const g = groups[12]!;
+  const id = await request("owner12", [], 60);
+  await notified(g, id);
+  // Read through a pipe first: stored, not verified; reported, it is refused with the next step for the assistant.
+  await said(g, "80", sender("owner12"), "可以", { verified: false, sentAt: minutesAgo(3) });
+  const first = await settled(g, "80", "owner12");
+  assert.equal(first.refusal?.code, "MESSAGE_NOT_VERIFIED");
+  assert.match(first.refusal!.message, /单独一条 wechat\.py read/);
+  assert.equal((await row(id)).state, "open");
+  // Read again by a plain read: the stored row becomes verified, keeping when it was first seen and read.
+  const before = (await pool.query("SELECT seen_at,read_at FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor='80'", [p, g])).rows[0];
+  await said(g, "80", sender("owner12"), "可以", { verified: true, sentAt: minutesAgo(3), readAt: minutesAgo(0) });
+  const after = (await pool.query("SELECT seen_at,read_at,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor='80'", [p, g])).rows[0];
+  assert.deepEqual([after.verified, after.seen_at, after.read_at], [true, before.seen_at, before.read_at]);
+  // The same message pointed at again: not blocked by the earlier refusal; it starts over and closes the request.
+  const again = await submit(g, "80");
+  assert.deepEqual([again.created, again.retried, again.claim.state, again.claim.attempt], [false, true, "waiting", 2]);
+  const done = await answers.settle(again.claim.claimId, ctx("owner12"));
+  assert.equal(done.claim.state, "answered");
+  assert.equal((await row(id)).answer, "可以");
+});
+
+test("a verified message never changes: a later read with other words, plain or not, leaves it as it was", async () => {
+  const g = groups[13]!;
+  await said(g, "90", sender("owner13"), "A", { verified: true, sentAt: minutesAgo(5) });
+  await said(g, "90", "wx-someone-else", "B", { verified: true, sentAt: minutesAgo(1) });
+  await said(g, "90", "wx-someone-else", "C", { verified: false });
+  const stored = (await pool.query("SELECT sender,text,verified FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND cursor='90'", [p, g])).rows[0];
+  assert.deepEqual([stored.sender, stored.text, stored.verified], [sender("owner13"), "A", true]);
+  await assert.rejects(pool.query("UPDATE group_incoming_message SET text='x' WHERE project_id=$1 AND group_id=$2 AND cursor='90'", [p, g]), /immutable/);
+  // A refusal for another reason is not reopened by pointing at the message again.
+  const id = await request("owner13", [], 60);
+  await notified(g, id);
+  await said(g, "91", sender("owner13"), "可以吗");
+  assert.equal((await settled(g, "91", "owner13")).refusal?.code, "NOT_AN_ANSWER");
+  const again = await submit(g, "91");
+  assert.deepEqual([again.retried, again.claim.state], [undefined, "refused"]);
 });

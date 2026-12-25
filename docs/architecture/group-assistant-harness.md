@@ -330,7 +330,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **做什么。** 被问的人在群里回“A”“可以”“确认”，群助手用 `evoloop group answer --group <群> --cursor <游标>` 报上来，服务把它记成那条决定请求的答复。规则和记录方式见[决定与授权 · 群里作答](../product/decisions-and-authority.md#群里作答)和[合同](contracts.md#待我决定与决定请求)。
 
-**依赖本设计的哪些部分。** 正文、发言人和发送时间取自 5.5 的 `group_incoming_message`，所以群要在 `groups` 里列出并配了 `owners`；能答决定的发言人要在 `owners[]` 上写 `actorId`（同一个发言人标识只能绑一个身份）。观察器记下每条来信的 `sent_at`（wx-cli 事件的 `message.create_time`）和 `verified`：读群命令去掉 shell 外壳后只有一条 `wechat.py read`，没有管道、`;`、`&&`、`||`、反引号、`$(`、重定向或注释，并且整段输出恰好是一页 JSON。默认的读群正则也改成锚定在命令开头（套在 `/bin/zsh -lc '…'` 里的照样认），所以 `echo … # wechat.py read` 不算读群。同一条消息最先怎样被读到就怎样记，之后不改。Leader 的答复取自 `group_outbound`（Leader 自己经发送闸发的、已发出的那条）。“是指哪一条”经发送闸发出，操作号是上报编号；“这个群见过这条请求”也看发送闸记下的已发消息里有没有它的短号。读到消息的那一轮还没结束时，上报先记 `waiting`；泵存下这一轮的来信后接着结算，每轮也把整个项目还在等的结算一遍（安静的群里的上报照样一天后作废），每条单独结算，一条出错不挡别的。结算后用 harness 身份给群助手发一条结果消息（固定消息号，只发一次；和补位提醒一样要有 harness 到群助手的通道）。只记录（`record`）模式下也结算、也发这条结果消息：上报是群助手自己的命令，不是 harness 自作主张。
+**依赖本设计的哪些部分。** 正文、发言人和发送时间取自 5.5 的 `group_incoming_message`，所以群要在 `groups` 里列出并配了 `owners`；能答决定的发言人要在 `owners[]` 上写 `actorId`（同一个发言人标识只能绑一个身份）。观察器记下每条来信的 `sent_at`（wx-cli 事件的 `message.create_time`）和 `verified`：读群命令去掉 shell 外壳后只有一条 `wechat.py read`，没有管道、`;`、`&&`、`||`、反引号、`$(`、重定向或注释，并且整段输出恰好是一页 JSON。读群正则（默认 `wechat\.py\b[^\n]*\bread\b`）只管“群助手读了群”，补位、发送闸和来信记录都靠它，所以保持宽：存文件、接管道、连着别的命令的读群照样算读群，来信照样存下，只是 `verified` 为假。同一条消息先被这样读到、后来又被一条单纯的读群读到时，用后一次的发言人、正文和发送时间替换，并标为 `verified`；首次看到和首次读到的时间不变。已经 `verified` 的记录之后不再改。Leader 的答复取自 `group_outbound`（Leader 自己经发送闸发的、已发出的那条）。“是指哪一条”经发送闸发出，操作号是上报编号；“这个群见过这条请求”也看发送闸记下的已发消息里有没有它的短号。读到消息的那一轮还没结束时，上报先记 `waiting`；泵存下这一轮的来信后接着结算，每轮也把整个项目还在等的结算一遍（安静的群里的上报照样一天后作废），每条单独结算，一条出错不挡别的。结算后用 harness 身份给群助手发一条结果消息（固定消息号，只发一次；和补位提醒一样要有 harness 到群助手的通道）。只记录（`record`）模式下也结算、也发这条结果消息：上报是群助手自己的命令，不是 harness 自作主张。
 
 **信到哪一步。** 这份记录出自群助手自己的 shell，不是独立于它的来源。所以付款类、收不回类的请求和加群批准请求，群里的答复一律不收。
 
@@ -351,7 +351,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "lookbackHours": 72, "firstLookbackHours": 2, "quietStart": true,
     "defect": { "threshold": 2, "owner": "<开发 Role ID：试行或在岗>", "dispatchTo": "<team.yml 里开发值班席的成员名>" },
     "platform": { "recognizers": [{ "pattern": "<带 code/order/op 命名组的正则>", "write": true }] },
-    "wechat": { "readCommand": "^(?:\\S*/)?(?:python3?(?:\\.\\d+)?\\s+)?\\S*wechat\\.py\\s+read(?:\\s|$)", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
+    "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
     "sendGate": "observe",

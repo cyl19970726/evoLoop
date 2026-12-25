@@ -35,8 +35,12 @@ const context = async (deps: GroupAnswerDeps, projectId: string, groupId: string
   return { now: deps.now(), speakers, subjectsFor: actorId => deps.subjectsFor(projectId, actorId) };
 };
 
-/** The ids of the noticed message and its operation: fixed by the submission, so a retry posts the same message once. */
-export const groupAnswerNoticeIds = (claimId: string) => ({ messageId: stableUuid("evoloop-group-answer-notice", claimId), operationId: stableUuid("evoloop-group-answer-notice-op", claimId) });
+/**
+ * The ids of the noticed message and its operation: fixed by the submission and its attempt, so a retry posts the same message once, and a
+ * submission pointed at again after MESSAGE_NOT_VERIFIED is told its new outcome in a new message.
+ */
+export const groupAnswerNoticeIds = (claimId: string, attempt = 1) => ({ messageId: stableUuid("evoloop-group-answer-notice", claimId, String(attempt)),
+  operationId: stableUuid("evoloop-group-answer-notice-op", claimId, String(attempt)) });
 
 /** The command that sends the 是指哪一条 question through the send gate; the submission's id is the operation, so it goes out once. */
 export const clarificationCommand = (projectId: string, claim: DecisionGroupAnswer): string =>
@@ -85,7 +89,7 @@ export async function settleGroupAnswers(deps: GroupAnswerDeps & {
     try {
       const sessionId = await deps.session(projectId, claim.groupId);
       if (!sessionId) { await store.markNotice(claim.claimId, { refusal: "GROUP_HAS_NO_SESSION", at: deps.now() }); continue; }
-      const ids = groupAnswerNoticeIds(claim.claimId);
+      const ids = groupAnswerNoticeIds(claim.claimId, claim.attempt);
       const posted = await deps.post(sessionId, groupAnswerNotice(projectId, claim), ids.messageId, ids.operationId);
       if (posted.ok) { await store.markNotice(claim.claimId, { messageId: ids.messageId, at: deps.now() }); told++; }
       else if (posted.definitelyRejected) await store.markNotice(claim.claimId, { refusal: posted.reason ?? "REJECTED", at: deps.now() });

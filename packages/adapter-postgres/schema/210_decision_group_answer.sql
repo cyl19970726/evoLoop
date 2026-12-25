@@ -10,6 +10,21 @@ ALTER TABLE group_incoming_message
   ADD COLUMN sent_at timestamptz,
   ADD COLUMN verified boolean NOT NULL DEFAULT false;
 
+-- A stored message stays as it was, with one exception: a row first read by a read that was not plain (saved to a file, piped, chained) is
+-- verified once by a later plain read of the same message. That read's sender, text and sent time replace the first read's, and the row is
+-- marked verified. When the observer first saw it (seen_at) and when it was first read (read_at) stay as they were. A verified row never
+-- changes again.
+DROP TRIGGER group_incoming_message_immutable ON group_incoming_message;
+CREATE FUNCTION guard_group_incoming_message() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT OLD.verified AND NEW.verified AND NEW.project_id = OLD.project_id AND NEW.group_id = OLD.group_id AND NEW.cursor = OLD.cursor
+    AND NEW.seen_at = OLD.seen_at AND NEW.read_at IS NOT DISTINCT FROM OLD.read_at THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'group_incoming_message is immutable except for its one verification by a plain read' USING ERRCODE = '23514';
+END $$;
+CREATE TRIGGER group_incoming_message_guard BEFORE UPDATE ON group_incoming_message FOR EACH ROW EXECUTE FUNCTION guard_group_incoming_message();
+
 -- On the request: who answered where and who recorded it. Only an answered request carries it.
 ALTER TABLE decision_request
   ADD COLUMN answer_relay jsonb CHECK (answer_relay IS NULL OR jsonb_typeof(answer_relay) = 'object'),
@@ -39,6 +54,8 @@ CREATE TABLE decision_group_answer (
   question text CHECK (question IS NULL OR length(question) <= 2000),
   asked_in uuid,
   resolved_by uuid,
+  -- Pointed at again after MESSAGE_NOT_VERIFIED (re-read by a plain read since): the same row starts over as waiting, one more attempt.
+  attempts integer NOT NULL DEFAULT 1 CHECK (attempts > 0),
   refusal_code text CHECK (refusal_code IS NULL OR refusal_code ~ '^[A-Z][A-Z_]{1,63}$'),
   refusal_message text CHECK (refusal_message IS NULL OR length(refusal_message) <= 500),
   settled_at timestamptz,

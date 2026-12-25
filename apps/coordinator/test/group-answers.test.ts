@@ -21,7 +21,7 @@ test("only a listed sender with an identity can answer, by its exact sender id; 
 const claim = (more: Partial<DecisionGroupAnswer>): DecisionGroupAnswer => ({ claimId: "80000000-0000-5000-8000-000000000001", groupId, evidence: { kind: "incoming", cursor: "4101" },
   requestRef: null, submittedBy: "group-assistant", submittedAt: "2026-12-22T02:00:00.000Z", state: "answered", speaker: "owner", speakerLabel: "负责人", messageAt: null,
   requestId, answer: "同意发布", candidates: [], answerText: null, question: null, askedIn: null, resolvedBy: null, refusal: null, settledAt: "2026-12-22T02:01:00.000Z",
-  notice: { needed: true, messageId: null, at: null, refusal: null }, version: 2, ...more });
+  notice: { needed: true, messageId: null, at: null, refusal: null }, attempt: 1, version: 2, ...more });
 
 test("the recorder is told the outcome: closed, the one question to send (once), already asked, or why not", () => {
   assert.match(groupAnswerNotice(projectId, claim({})), /已记为 负责人 对决定请求 a1b2c3d4 的答复：同意发布/);
@@ -46,7 +46,8 @@ test("waiting answers of a group are settled after its messages are stored, and 
     post: async (sessionId, content, messageId) => { posts.push([sessionId, messageId]); assert.match(content, /群里作答/); return { ok: true }; } }, projectId, groupId);
   assert.equal(told, 1);
   assert.deepEqual(settled, ["c-1:true:1", "c-2:true:1"]);
-  const ids = groupAnswerNoticeIds("80000000-0000-5000-8000-000000000001");
+  const ids = groupAnswerNoticeIds("80000000-0000-5000-8000-000000000001", 1);
+  assert.notEqual(groupAnswerNoticeIds("80000000-0000-5000-8000-000000000001", 2).messageId, ids.messageId, "a second attempt is told in a new message");
   assert.deepEqual(posts, [["s-1", ids.messageId]]);
   assert.deepEqual(marked, [["80000000-0000-5000-8000-000000000001", { messageId: ids.messageId, at: "2026-12-22T02:02:00.000Z" }]]);
 });
@@ -61,14 +62,16 @@ test("the answer delivered to the raising Session says it was given in a group a
   assert.match(text, /答复方式：在群「内部群」里答复（来信游标 4101（负责人）），由 group-assistant 代录；不是答复人本人在工作台作答。/);
 });
 
-test("only a plain read whose whole output is one page is verified; a forged or chained read never is", () => {
+test("every read the broad default sees is a read and stores its messages; only a plain read whose whole output is one page is verified", () => {
   const page = JSON.stringify({ events: [{ cursor: 7, direction: "incoming", kind: "message", message: { sender: "wx-a", text: "可以", create_time: 1766368800 } }] });
   const facts = (command: string, output = page) => recognizeTurn([{ type: "commandExecution", command, aggregatedOutput: output, exitCode: 0 }], [], groupHarnessConfigurationSchema.parse([{
     projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!.wechat).incoming;
   const plain = facts("/bin/zsh -lc 'python3 ~/.claude/skills/wechat-group-agent/scripts/wechat.py read --id g --after 6'");
   assert.deepEqual(plain.map(e => [e.cursor, e.verified, e.sentAt]), [["7", true, "2025-12-22T02:00:00.000Z"]], "the message's own time is kept");
-  assert.deepEqual(facts(`echo '${page}' # wechat.py read`), [], "a comment that names the read is not a read (the default is anchored)");
-  assert.deepEqual(facts(`/bin/zsh -lc 'echo x # wechat.py read'`), []);
+  assert.deepEqual(facts("cd ~/work && python3 wechat.py read --id g").map(e => [e.cursor, e.verified]), [["7", false]], "a read after cd is still a read, not verified");
+  assert.deepEqual(facts("/bin/zsh -lc 'cd ~/work && python3 wechat.py read --id g > page.json; cat page.json'").map(e => [e.cursor, e.verified]), [["7", false]],
+    "saved to a file and chained: still a read, its messages stored, not verified");
+  assert.deepEqual(facts(`echo '${page}' # wechat.py read`).map(e => e.verified), [false], "a comment naming the read: never verified");
   assert.deepEqual(facts("python3 wechat.py read --id g; cat fake.json").map(e => e.verified), [false], "a second command after the read");
   assert.deepEqual(facts("python3 wechat.py read --id g | tee out.json").map(e => e.verified), [false], "a pipe");
   assert.deepEqual(facts("python3 wechat.py read --id g > out.json && cat out.json").map(e => e.verified), [false], "a redirection and a list");

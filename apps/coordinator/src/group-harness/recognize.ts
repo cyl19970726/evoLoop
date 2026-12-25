@@ -163,7 +163,7 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
     const standard = envelopeResults(record.output);
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
     // The first read that showed a message is when it was read.
-    // The configured pattern is tried on the command and on what its shell wrapper runs; the default is anchored to the latter.
+    // Any read the configured pattern sees counts as a read; only a plain one whose whole output is one page is verified.
     if (read && (read.test(record.command) || read.test(unwrapShell(record.command)))) {
       const verified = isPlainReadCommand(record.command) && isSinglePage(record.output);
       for (const event of incomingEvents(record.output)) {

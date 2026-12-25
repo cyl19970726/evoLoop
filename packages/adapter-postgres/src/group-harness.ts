@@ -654,7 +654,7 @@ export class PgGroupOutbound {
   }
   /**
    * Move the group's seen cursor to the newest message (an older cursor changes nothing); with `keepText` (a group the configuration lists) also
-   * store each message once (the first reading wins) with when it was read, cleaned of control characters so that one odd message cannot lose
+   * store each message once (the first reading wins, except that a plain read verifies one first seen otherwise) with when it was read, cleaned of control characters so that one odd message cannot lose
    * the others.
    */
   async recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string, options: { keepText?: boolean } = {}): Promise<void> {
@@ -666,7 +666,10 @@ export class PgGroupOutbound {
         const sender = m.sender ? storable(m.sender) : null;
         const readAt = m.readAt && Number.isFinite(Date.parse(m.readAt)) ? new Date(Date.parse(m.readAt)).toISOString() : null;
         const sentAt = m.sentAt && Number.isFinite(Date.parse(m.sentAt)) ? new Date(Date.parse(m.sentAt)).toISOString() : null;
-        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at,sent_at,verified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        // The first reading wins, except that a plain read verifies a message first seen by another read: its words replace those (群里作答).
+        await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at,read_at,sent_at,verified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          ON CONFLICT (project_id,group_id,cursor) DO UPDATE SET sender=EXCLUDED.sender, text=EXCLUDED.text, sent_at=EXCLUDED.sent_at, verified=true
+          WHERE NOT group_incoming_message.verified AND EXCLUDED.verified`,
           [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at, readAt, sentAt, m.verified === true]);
       }
       await client.query(`INSERT INTO group_incoming_seen(project_id,group_id,last_cursor,seen_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [this.projectId, groupId, newest, at]);

@@ -199,5 +199,7 @@ export interface DecisionGroupAnswer {
   candidates: string[]; answerText: string | null; question: string | null; askedIn: string | null; resolvedBy: string | null;
   refusal: { code: string; message: string } | null; settledAt: string | null;
   notice: { needed: boolean; messageId: string | null; at: string | null; refusal: string | null };
+  /** 1, and one more each time the same message is pointed at again after MESSAGE_NOT_VERIFIED (it starts over as waiting). */
+  attempt: number;
   version: number;
 }
