@@ -10,6 +10,8 @@ const asked = new Map<string, number>();
 const pressedAt = new Map<string, number>();
 /** For the Turn to show as running. */
 const grace = 30_000;
+/** Every place on the page that shows the button: a press in one is seen in all. */
+const shown = new Set<() => void>();
 
 /**
  * What the button says. A pull request that was not made is told only by the service's words for it (own-sessions, `没建成 PR：…`); then it
@@ -36,9 +38,14 @@ export function useAskedForPr(sessionId: string, working: boolean): [boolean, (v
   let at = asked.get(sessionId);
   if (at !== undefined && !working && Date.now() - at >= grace) { asked.delete(sessionId); at = undefined; }
   useEffect(() => {
+    const redraw = () => draw(count => count + 1);
+    shown.add(redraw);
+    return () => { shown.delete(redraw); };
+  }, []);
+  useEffect(() => {
     if (at === undefined || working) return;
     const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
     return () => clearTimeout(timer);
   }, [at, working]);
-  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); draw(count => count + 1); }, pressedAt.get(sessionId)];
+  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)];
 }

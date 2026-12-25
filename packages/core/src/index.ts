@@ -907,7 +907,8 @@ export class WorkflowService {
         if (acceptanceTarget === "named_agent" && !effectiveConsumer)
           throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
         // The acceptance convention changes under the same rule as the other acceptance fields: review permission, Task still todo.
-        const conventionChanged = asked.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null) ||
+        const targetChanged = asked.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null);
+        const conventionChanged = targetChanged ||
           command.acceptancePrecondition !== undefined && command.acceptancePrecondition !== (priorProposal?.acceptancePrecondition ?? null);
         if (conventionChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance target and acceptance precondition changes require Task decision authority");
@@ -928,7 +929,7 @@ export class WorkflowService {
         if (acceptanceMode === "human_required" && !(asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer))
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
         // Looked at only when who accepts changes, so a Task written before the rule can still be edited, and one a Flow took over is left alone.
-        if (written && this.deps.isHumanActor && (purposeChanged || acceptanceMode !== (priorProposal?.acceptanceMode ?? null) ||
+        if (written && this.deps.isHumanActor && (purposeChanged || acceptanceMode !== (priorProposal?.acceptanceMode ?? null) || targetChanged ||
             asked.consumer !== undefined && (asked.consumer ?? "") !== (priorProposal?.consumer ?? ""))) {
           const problem = await acceptanceNobodyCouldGive(command.projectId, { consumer: effectiveConsumer, mode: acceptanceMode, purpose: acceptancePurpose }, this.deps.isHumanActor);
           if (problem) throw problem;

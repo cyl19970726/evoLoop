@@ -14,6 +14,7 @@ import { taskInputSignature } from "../src/task-input.ts";
 import type { RoleRecord, RoleRevision, RoleTrialReview, RoleHandoff, RoleSessionBinding } from "@evoloop/contracts/roles";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { ScheduleDefinition, ScheduleRevision, Occurrence } from "@evoloop/contracts/scheduling";
+import { taskOpinionPrompt } from "@evoloop/contracts";
 /** A `used` observation names every condition (one here: each fixture writes a single-line acceptance). */
 const allPassed = [{ number: 1, result: "passed" as const }];
 
@@ -1517,6 +1518,13 @@ test("task.create refuses a person asked without saying for what, also when noth
   assert.equal(refused.code, "ACCEPTANCE_UNSIGNABLE");
   assert.match(refused.message, /没写请他做什么/);
   assert.ok(refused.message.includes(`"acceptanceTarget": "human",\n"acceptancePurpose": "acceptance"`), refused.message);
+  // Asking for an opinion instead takes a question at the head of the body: the block is given in the form that is read.
+  const named = refusal(await f.create({ consumer: "real-user" })).message;
+  for (const message of [refused.message, named]) {
+    // Copied to the letter, up to where the body goes on: the blank line after the question is part of it, and one can see it is there.
+    const [, block] = /(## 请你给意见\n[^]+)（原来的正文接在这里）\n/.exec(message) ?? [];
+    assert.ok(block && taskOpinionPrompt(`${block}Deliver`), message);
+  }
   assert.equal(refusal(await f.create({ consumer: "real-user", acceptanceTarget: "human", acceptancePurpose: "opinion" })).code, "applied");
 });
 
@@ -1576,6 +1584,24 @@ test("task.update looks at who accepts only when that changes", async () => {
   assert.equal(refusal(await f.update(5, { acceptancePurpose: null })).code, "ACCEPTANCE_UNSIGNABLE");
   assert.equal(refusal(await f.update(5, { acceptanceTarget: null }, realUser)).code, "ACCEPTANCE_UNSIGNABLE");
   assert.equal(refusal(await f.update(5, { acceptanceTarget: null, consumer: null }, realUser)).code, "applied");
+});
+
+test("task.update looks again when one agent target takes the place of another, also on a Task a Flow has let go of", async () => {
+  const f = signable();
+  await f.project();
+  assert.equal(refusal(await f.create({ consumer: "real-user" }, false)).code, "applied");
+  for (const [n, acceptanceTarget] of ["leader", "business_session", "named_agent"].entries())
+    assert.equal(refusal(await f.update(1, { acceptanceTarget })).code, "ACCEPTANCE_UNSIGNABLE", `${n} ${acceptanceTarget}`);
+  assert.equal(refusal(await f.update(1, { title: "Another title" })).code, "applied");
+
+  const flows = { current: async () => [{ name: "code-change", version: 1, teamVersion: 1, spec: { for: { taskKind: ["defect"] }, checks: [{ id: "check", to: ["check"], required: true }] } }],
+    get: async () => null, stepActors: async () => ["real-user"], boundStepActors: async () => ["real-user"], pick: async () => "real-user" };
+  const g = signable();
+  await g.project();
+  const transaction = g.uow.transaction.bind(g.uow);
+  g.uow.transaction = (project, action) => transaction(project, tx => action(Object.assign(tx, { flows }) as never));
+  assert.equal(refusal(await g.create({ consumer: "real-user", kind: "defect" })).code, "applied");
+  assert.equal(refusal(await g.update(1, { kind: "defect", acceptanceTarget: "leader" })).code, "ACCEPTANCE_UNSIGNABLE", "naming another target lets go of the Flow and leaves a person no one can sign for");
 });
 
 test("an old Task that asks a person without saying for what can still be edited, and mended with one field", async () => {

@@ -1,13 +1,21 @@
 /** The small box by what was picked: one sentence about it. Enter sends; 取消 or Esc drops the pick and the words; words that did not get through stay. */
-import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { Button } from "@evoloop/ui";
 import type { SceneProps } from "../session/slot";
 import { useIO } from "./io";
+
+/** A tab says that a small box stands on it: while one does, the chat's box carries nothing of the pick. Said by the tab and not by the box, which a
+ * long list takes out of the page when it is scrolled out of sight. */
+export function useBoxed({ boxed }: SceneProps, stands: boolean): void {
+  useLayoutEffect(() => { if (!stands) return; boxed(true); return () => boxed(false); }, [stands, boxed]);
+}
 
 /** `focus`: the pick was a press made to say something about it. Words marked by the mouse may be there to be copied, so they keep the cursor.
  * `takeBack` is the box's own 取消, for an Esc heard outside it. */
 export function SayBox({ props, focus, inline = false, style, takeBack }: { props: SceneProps; focus: boolean; inline?: boolean; style?: CSSProperties; takeBack?: Ref<() => void> }) {
   const [words, setWords] = useIO().useKept(`scene-say:${props.sessionId}`);
+  const { wrote } = props, written = !!words.trim();
+  useLayoutEffect(() => wrote(written), [wrote, written]);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);

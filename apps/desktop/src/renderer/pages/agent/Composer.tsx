@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { ArrowUp, Check, ChevronDown, X } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { readPointed, writePointed, type Pointed } from "../../../shared/pointed";
+import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
@@ -22,8 +22,9 @@ export interface ComposerExtras {
   model?: string;
   /** What words do while it is busy, until the person picks the other. */
   whenBusy?: Mode;
-  /** A place pointed at goes with the next words, and is shown above them until then. */
-  attach?: { pointed: Pointed | null; point(next: Pointed | null): void };
+  /** A place pointed at goes with the next words, and is shown above them until then; not while the small box by it can be seen, which takes what
+   * is said about it. `leave`: the person pressed into this box. */
+  attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
 export function Composer({ target, name, busy, hold, onSent, stop, placeholder, model, attach, whenBusy = "interject" }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop } & ComposerExtras) {
@@ -54,9 +55,11 @@ export function Composer({ target, name, busy, hold, onSent, stop, placeholder, 
     element.style.height = `${Math.min(element.scrollHeight, 24 * 8)}px`;
   }, [text]);
 
+  const carried = attach && !attach.small ? attach.pointed : null;
+
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
-    const words = text.trim(), pointed = attach?.pointed;
+    const words = text.trim(), pointed = carried;
     if (!words || sending.current) return;
     const content = pointed ? writePointed(pointed, words) : words;
     if (content.length > most) { setTrouble("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
@@ -81,8 +84,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, placeholder, 
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
-        {attach?.pointed && <PointedChip pointed={attach.pointed} remove={() => { attach.point(null); box.current?.focus(); }} />}
-        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown}
+        {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
+        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
           className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
         <div className="flex items-center justify-end gap-2">
           {/* Only while it is working is there a choice to make. */}
@@ -122,7 +125,7 @@ function PointedChip({ pointed, remove }: { pointed: Pointed; remove: () => void
   return (
     <div role="group" aria-label="带着选中的一处" className="flex h-8 items-center gap-2 rounded-md border border-line-strong pl-2.5 pr-1 text-label">
       <Icon size={14} aria-hidden="true" className="flex-none text-brand" />
-      <span className="min-w-0 flex-1 truncate">{pointed.label}</span>
+      <span className="min-w-0 flex-1 truncate">{shownName(pointed)}</span>
       <button type="button" aria-label="移除" onClick={remove} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={13} aria-hidden="true" /></button>
     </div>
   );

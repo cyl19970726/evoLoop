@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -108,6 +108,52 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, "resource:ownSessions", read([{ ...work, changes: { files: 0, added: 0, removed: 0 }, version: 2 }]));
     await pass(page, 31_000);
     await button.waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a pull request that was not made is asked for again from the line at the top, and the changes tab says the same", async t => {
+    const failed = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, problem: "没建成 PR：推送被拒绝。" });
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const panel = page.getByRole("region", { name: "现场" }), line = page.getByRole("status").filter({ hasText: "推送被拒绝" }).locator("..");
+    await panel.getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "重看" }).count(), 0, "nothing was being ended");
+    await stood(page);
+    await line.getByRole("button", { name: "再试一次" }).click();
+    await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    assert.ok(await line.getByRole("button", { name: "已经让它去做" }).isDisabled());
+    assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    // Not made again, as the Session stands now: it can be asked once more.
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "没建成 PR：又被拒绝了。", version: 2 }]));
+    await page.getByRole("status").filter({ hasText: "又被拒绝了" }).locator("..").getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where the Session is not open, a pull request that was not made is only said", async t => {
+    const failed = session(5, "核对口径", { problem: "没建成 PR：推送被拒绝。" });
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: false, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const again = page.getByRole("button", { name: /再试一次|重看/ });
+    await again.waitFor({ timeout: 5_000 });
+    for (const state of ["kept", "ending", "ended"]) {
+      await push(page, "resource:ownSessions", read([{ ...failed, state }]));
+      await again.waitFor({ state: "detached", timeout: 5_000 });
+      await page.getByRole("status").filter({ hasText: "推送被拒绝" }).waitFor({ timeout: 5_000 });
+      await push(page, "resource:ownSessions", read([failed]));
+      await again.waitFor({ timeout: 5_000 });
+    }
+  });
+
+  await t.test("one that only talks has no changes to open: the files of a step are only names", async t => {
+    const edit = { ...step(1), name: "Edit", summary: "Changed", preview: "改了一个文件", detailAvailable: false, changeTotals: { files: 1, added: 1, removed: 0 }, files: [{ path: "notes.md", kind: "add", added: 1, removed: 0 }] };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "记一下"), edit], [turn()]), resources: { ...own, "resource:ownSessions": read([session(5, "核对口径", { mode: "talk", branch: null })]) } });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: /改了 1 个文件/ }).click();
+    await page.getByRole("button", { name: /改了一个文件/ }).click();
+    await page.getByText("notes.md", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("listitem").getByRole("button").filter({ hasText: "notes.md" }).count(), 0);
   });
 
   await t.test("a place pointed at is shown above the box and goes with the next words", async t => {
