@@ -2,14 +2,14 @@
  * A Task spread over the window (canvas boards 31, 32): what it is and how it is to be judged, read from the top; beside it where it stands,
  * whose turn it is and what came of it. What is done about it stays in the two columns, which this goes back to.
  */
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode, type UIEvent } from "react";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import { ask, useResource } from "../../data/hooks";
+import { ask, useResource, useSpace } from "../../data/hooks";
 import { ink, mark, placeOf } from "../goals/look";
-import { repository, type Turn } from "./side";
+import { repository, type Neighbours, type Turn } from "./side";
 import { referenceOf } from "./Handed";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
@@ -19,18 +19,30 @@ import { Track } from "./Track";
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 type Pull = { number: number; url: string | null };
 
-export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, onTwo, onOpenTask }: {
+/** Where the spread page was read to, Task by Task: gone to another and back, it is there again. In this window only. */
+const readTo = new Map<string, number>();
+function useKeptScroll(key: string) {
+  return {
+    ref: useCallback((element: HTMLElement | null) => { if (element) element.scrollTop = readTo.get(key) ?? 0; }, [key]),
+    onScroll: (event: UIEvent<HTMLElement>) => { if (event.target === event.currentTarget) readTo.set(key, event.currentTarget.scrollTop); },
+  };
+}
+
+export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, around, onTwo, onOpenTask }: {
   detail: TaskDetail; standing: GoalMapTask | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
   turn: Turn | null; people: ReadonlyArray<readonly [string, string]>; handed: Delivery | null;
   /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
   pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
   complaint: ReactNode;
+  /** What comes before and after it; null: nothing to show. */ around: Neighbours | null;
   /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records" | "chat") => void;
   onOpenTask: (taskId: string) => void;
 }) {
+  // Narrow, the whole of it scrolls; wide, the words do.
+  const at = `${useSpace().id}:${detail.task.id}`, all = useKeptScroll(`${at}:narrow`), words = useKeptScroll(`${at}:wide`);
   return (
-    <section aria-label="铺开" className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 @max-[860px]:flex-none @max-[860px]:overflow-visible @max-[860px]:px-5">
+    <section aria-label="铺开" {...all} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
+      <div {...words} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 @max-[860px]:flex-none @max-[860px]:overflow-visible @max-[860px]:px-5">
         <article className="mx-auto flex max-w-[860px] flex-col gap-5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
@@ -55,6 +67,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
             </button>
             : <span><b className="font-semibold">{turn.who}</b></span>}
         </Part>}
+        {around && <Around key={detail.task.id} around={around} title={detail.task.title} onOpenTask={onOpenTask} />}
         {people.length > 0 && <Part name="谁">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
             {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{who}</dd></div>)}
@@ -83,6 +96,45 @@ function Part({ name, className = "", children }: { name: string; className?: st
     </section>
   );
 }
+
+/** What it waits for, then itself, then what waits for it. Those on one side stand side by side: nothing runs between them. */
+function Around({ around, title, onOpenTask }: { around: Neighbours; title: string; onOpenTask: (taskId: string) => void }) {
+  const { here, before, unread, after, more } = around;
+  const link = <span aria-hidden="true" className="my-1 ml-[3.5px] h-3 w-px bg-line-strong" />;
+  return (
+    <Part name="前后任务">
+      <div className="flex flex-col">
+        {(before.length > 0 || unread > 0) && <><Side tasks={before} note={unread > 0 ? `${unread} 件没读到` : null} onOpenTask={onOpenTask} />{link}</>}
+        <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
+        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? "可能还有没读到的" : null} onOpenTask={onOpenTask} /></>}
+      </div>
+    </Part>
+  );
+}
+
+/** One side: five, and the rest when asked for. */
+function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string | null; onOpenTask: (taskId: string) => void }) {
+  const [whole, setWhole] = useState(false);
+  const shown = whole ? tasks : tasks.slice(0, 5);
+  return (
+    <ul className="flex flex-col">
+      {shown.map(task => <li key={task.id}>
+        <button type="button" onClick={() => onOpenTask(task.id)} className="-mx-2 flex w-[calc(100%+16px)] items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-selected"><Dot task={task} /><Named task={task} title={task.title} /></button>
+      </li>)}
+      {tasks.length > shown.length && <li><button type="button" onClick={() => setWhole(true)} className="ml-4 rounded-sm py-1 text-label underline underline-offset-2 hover:text-foreground">还有 {tasks.length - shown.length} 件</button></li>}
+      {note && <li className="ml-4 py-1 text-label text-warning">{note}</li>}
+    </ul>
+  );
+}
+
+const Dot = ({ task }: { task: GoalMapTask }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${mark[task.place]}`} />;
+
+const Named = ({ task, title, strong = false }: { task: GoalMapTask; title: string; strong?: boolean }) => (
+  <span className="flex min-w-0 flex-col">
+    <span className={`truncate ${strong ? "font-semibold" : ""}`}>{title}</span>
+    <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>
+  </span>
+);
 
 const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
 

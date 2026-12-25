@@ -2,7 +2,7 @@
 import { pullRequestUrl } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
-import type { GoalMapTask } from "../../../shared/goal-map";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { askedOf } from "../today/order";
 import type { Facts } from "./model";
@@ -81,4 +81,18 @@ export function peopleOf(detail: Facts, revisions: ReadonlyArray<{ actorId: stri
 export function leadFirst(content: string): boolean {
   const first = content.trim().split(/\n\s*\n/)[0] ?? "";
   return first.length > 0 && first.length <= 80 && !first.includes("\n") && !/^(#|[-*+] |\d+[.)、] ?|>|```|~~~|\||!\[|<)/.test(first);
+}
+
+/** What a Task waits for and what waits for it, as the goal map has them. `unread`: how many it waits for are not in the map; `more`: the map
+ *  did not read all, so there may be others waiting for it. */
+export interface Neighbours { here: GoalMapTask; before: GoalMapTask[]; unread: number; after: GoalMapTask[]; more: boolean }
+
+/** Null: there is nothing on either side to show, or the service does not say (one from before), which is not that there are none. */
+export function neighboursOf(map: GoalMap | null | undefined, taskId: string): Neighbours | null {
+  const here = map?.tasks.find(task => task.id === taskId);
+  if (!map || !here?.dependsOn) return null;
+  const byId = new Map(map.tasks.map(task => [task.id, task]));
+  const before = here.dependsOn.flatMap(id => byId.get(id) ?? []), unread = here.dependsOn.length - before.length;
+  const after = map.tasks.filter(task => task.dependsOn?.includes(taskId));
+  return before.length || unread || after.length ? { here, before, unread, after, more: map.truncated } : null;
 }
