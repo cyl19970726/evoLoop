@@ -6,7 +6,8 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { goalMapTask } from "../src/goal-map/build.ts";
 
 const consumer = "person", other = "lead", revision = "r2";
-const lookup = { name: (id: string) => `名字 ${id}`, role: (id: string) => `职责 ${id}`, session: () => null, title: (id: string) => `任务 ${id}` };
+const lookup = { name: (id: string) => `名字 ${id}`, role: (id: string) => `职责 ${id}`, session: () => null, title: (id: string) => `任务 ${id}`,
+  person: (id: string) => id === consumer || id === other };
 const reader = (actorId: string) => ({ actorId, canReview: false, canAccept: true, human: true });
 
 function facts(change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFacts> = {}): GoalMapTaskFacts {
@@ -76,4 +77,38 @@ test("a question put to me is still mine while the acceptance is not due", () =>
   const item = facts({ acceptanceConvention: { readiness: "waiting_precondition", acceptanceTarget: null } as never },
     { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } });
   assert.deepEqual([read(item, consumer).place, read(item, consumer).waitingOn], ["waiting_you", `名字 ${consumer}`]);
+});
+
+/** The delivery as the task list gives it, with who accepts it. */
+const accepted = (acceptanceMode: string | null, change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFacts> = {}) => {
+  const item = facts(change, rest);
+  (item.task.delivery as { acceptanceMode?: string | null }).acceptanceMode = acceptanceMode;
+  return item;
+};
+
+test("an old Task that names a person where only an agent may sign waits for its owner, whoever reads it", () => {
+  notDue(accepted("independent_agent"), "职责 role");
+  assert.equal(read(accepted("independent_agent"), consumer).forYouTo, null);
+  // The same words naming an agent wait for that agent.
+  const named = accepted("independent_agent", { responsible: { kind: "consumer", id: "check", label: "验收者 check" } as never });
+  named.task.delivery!.consumer = "check";
+  assert.deepEqual([read(named, consumer).place, read(named, consumer).waitingOn], ["waiting_other", "名字 check"]);
+  assert.equal(goalMapTask(named, { ...reader("check"), human: false }, lookup, "2026-12-02T00:00:00.000Z").place, "waiting_you");
+});
+
+test("what waits for me says whether I am to accept it or to use it", () => {
+  assert.deepEqual([read(accepted("human_required"), consumer).forYouTo, read(accepted("human_required"), other).forYouTo], ["accept", null]);
+  assert.equal(read(accepted(null), consumer).forYouTo, "accept", "an old Task that says nothing of who accepts");
+  const handed = accepted("human_required", { phase: "awaiting_live_use" } as never, { useBy: consumer, useDueAt: "2026-12-01T00:00:00.000Z" });
+  assert.deepEqual([read(handed, consumer).place, read(handed, consumer).forYou, read(handed, consumer).forYouTo], ["handed_over", true, "use"]);
+  assert.equal(read(handed, other).forYouTo, null);
+  const later = accepted("human_required", { phase: "awaiting_live_use" } as never, { useBy: consumer, useDueAt: "2026-12-09T00:00:00.000Z" });
+  assert.deepEqual([read(later, consumer).forYou, read(later, consumer).forYouTo], [false, null], "not before the day agreed");
+});
+
+test("a question, an opinion or a closing that waits for me is neither", () => {
+  const ask = { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true };
+  for (const item of [accepted("human_required", { phase: "doing" } as never, { ask }), accepted("human_required", { reader: { kind: "opinion", consumer } as never }),
+    accepted("human_required", { phase: "awaiting_close", responsible: { kind: "user", id: consumer, label: "关闭的人" } } as never)])
+    assert.deepEqual([read(item, consumer).forYou, read(item, consumer).forYouTo], [true, null], item.task.phase);
 });

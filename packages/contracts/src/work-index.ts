@@ -107,6 +107,8 @@ export interface LeaderWorkDeliveryFact {
   observationResult: "used" | "failed" | "notUsed" | null;
   observationActorId: string | null;
   observationKind: "human" | "agent" | null;
+  /** Who may sign for it (`canSignAcceptance`); null when the Task declares nothing, absent from a service older than this field. */
+  acceptanceMode?: import("./index.js").AcceptanceMode | null;
   /** A legacy or queue consumer whose earlier use was superseded by a later observer on this delivery. */
   resignConsumer?: string;
 }
