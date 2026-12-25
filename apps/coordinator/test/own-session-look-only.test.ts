@@ -13,11 +13,21 @@ const RULE = "这个会话只看代码：不要改任何文件，也不要提交
 const lines = (file: string) => existsSync(at(file)) ? readFileSync(at(file), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 /** What the stand-in Codex was told on each thread/start and thread/resume, for one working directory. */
 const told = (cwd: string) => lines("codex/told.jsonl").filter(value => value.cwd === cwd) as Array<{ method: string; developerInstructions: string | null }>;
-/** Every user message the stand-in Codex received in a thread of this working directory, as it received them. */
+/**
+ * Every user message the stand-in Codex received in a thread of this working directory, once each, with the service's fixed
+ * envelope (the operation marker and the line naming the sender) taken off: what is left is what was said.
+ */
 const received = (cwd: string) => {
   const threads = new Set(lines("codex/threads.jsonl").filter(value => value.kind === "thread" && value.cwd === cwd).map(value => value.id));
-  return lines("codex/threads.jsonl").filter(value => value.kind === "item" && threads.has(value.threadId) && value.row.item.type === "userMessage")
-    .map(value => (value.row.item.content as Array<{ text?: string }>).map(part => part.text ?? "").join("\n"));
+  const said = new Map<string, string>();
+  for (const value of lines("codex/threads.jsonl"))
+    if (value.kind === "item" && threads.has(value.threadId) && value.row.item.type === "userMessage")
+      said.set(value.row.item.id, (value.row.item.content as Array<{ text?: string }>).map(part => part.text ?? "").join("\n"));
+  return [...said.values()].map(text => {
+    const envelope = /^\[evoloop-message-operation:[^\]]+\]\nOrdinary Session conversation [^\n]*\n/.exec(text);
+    assert.ok(envelope, text);
+    return text.slice(envelope[0].length);
+  });
 };
 const stored = async (messageId: string) => (await rows(`SELECT a.content AS seat, m.content AS session FROM agent_seat_message a
   LEFT JOIN session_message m ON m.project_id=a.project_id AND m.message_id=a.session_message_id WHERE a.message_id=$1`, [messageId]))[0];
