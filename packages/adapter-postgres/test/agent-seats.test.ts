@@ -16,7 +16,7 @@ import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
-import { heldSeatProjects } from "../src/seats.ts";
+import { heldSeatProjects, seatMainSession } from "../src/seats.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
@@ -165,6 +165,21 @@ test("changing the main Session keeps one chat: queued words move in order, the 
   assert.deepEqual((await seats.detail(owner, projectId, seatId, { limit: 1, beforeSeq: 2 })).segments.map(segment => [segment.seq, segment.to]),
     [[1, changed.segments[1]!.to]]);
   await assert.rejects(pool.query("UPDATE agent_seat_tenure SET reason='changed' WHERE project_id=$1", [projectId]), /immutable|cannot/i);
+});
+
+test("the preview's seat lookup: only a team seat's current main Session, with its runtime state and directory", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("previewed", a);
+  assert.deepEqual(await seatMainSession(pool, projectId, a), { seatId, state: "ready", cwd: "/tmp/seat-test" });
+  assert.equal(await seatMainSession(pool, projectId, b), null, "no seat has it as main");
+  assert.equal(await seatMainSession(pool, randomUUID(), a), null, "another project");
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replaced" });
+  assert.equal(await seatMainSession(pool, projectId, a), null, "replaced as the seat's main Session");
+  await close(b);
+  assert.equal((await seatMainSession(pool, projectId, b))?.state, "closed", "closed: the gate refuses it");
+  await pool.query("UPDATE agent_seat SET kind='own' WHERE project_id=$1 AND seat_id=$2", [projectId, seatId]);
+  assert.equal(await seatMainSession(pool, projectId, b), null, "an own seat is not a team seat");
+  await pool.query("UPDATE agent_seat SET kind='team' WHERE project_id=$1 AND seat_id=$2", [projectId, seatId]);
 });
 
 test("words for a closed Session are kept with a plain reason and go out in order after the change", async () => {
