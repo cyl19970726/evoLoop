@@ -205,6 +205,11 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   flows?: import("./flow.js").FlowTransaction;
   roleSettings?: import("./role-settings.js").RoleSettingsTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
+  /**
+   * How many queued assignment notices this transaction has withdrawn so far (a new assignment version or a new Task revision
+   * withdraws them). A rolled-back savepoint takes its own back. The command entry reads it once, before journalling the result.
+   */
+  withdrawnAssignmentNotices?(): number;
   leaderNoticePackets?: LeaderNoticePacketTransaction;
   sessionLines?: SessionLineTransaction;
   scheduleDispatch?: import("./schedule-dispatch.js").ScheduleDispatchTransaction;

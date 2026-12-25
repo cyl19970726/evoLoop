@@ -1,4 +1,5 @@
 import { teamSessionSql } from "./own-sessions.js";
+import { isAssignmentNoticeSql } from "./assignment-notices.js";
 import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
@@ -70,7 +71,8 @@ export class PgSeats implements SeatTransaction {
   async unprocessed(sessionId: string) {
     const r = await this.client.query(`SELECT m.message_id,m.state,m.superseded_at,
         EXISTS(SELECT 1 FROM session_direct_input d WHERE d.project_id=m.project_id AND d.from_message_id=m.message_id AND d.state<>'rejected') AS interjecting,
-        (${SYSTEM_TRACKED}) AS tracked
+        -- An assignment notice is known by its message's operation id: moving it would change that id, so it stays too.
+        (${SYSTEM_TRACKED} OR ${isAssignmentNoticeSql("m")}) AS tracked
       FROM session_message m WHERE m.project_id=$1 AND m.target_kind='owned' AND m.session_id=$2 AND m.state IN ('queued','processing','unknown')
       ORDER BY m.created_at,m.message_id`, [this.projectId, sessionId]);
     return r.rows.map(row => ({ messageId: row.message_id as string, leftReason: (row.state !== "queued" ? "IN_PROGRESS" :

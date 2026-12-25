@@ -286,6 +286,8 @@ async function reviseCurrentTask(client: PoolClient, projectId: string, taskId: 
   const revisionId = randomUUID(), nextBasisId = t.state === "todo" ? await client.query(`SELECT basis_set_id
     FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3`,
     [projectId,taskId,t.current_revision_id]).then(result => result.rows[0]?.basis_set_id ? randomUUID() : null) : null;
+  // Not reached today. A Task revision written here bypasses insertTaskRevision, which also withdraws queued assignment
+  // notices (assignment-notices.ts): if this path is ever used, withdraw them here too.
   await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,
     owner,state,kind,domain_id,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,visual_evidence,method)
     VALUES($1,$2,$3,$4,$5,$6,$7,'todo',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,

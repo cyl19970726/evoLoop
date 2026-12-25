@@ -214,6 +214,20 @@ test("words said after the press, before the Turn has ended, release the stop as
   assert.deepEqual(await words(id), ["the work:failed", "said while it worked:queued", "change it to this:queued"]);
 });
 
+test("work assigned while it stops is told, and still releases nothing: assigning is not saying go on", async () => {
+  const id = await session(), turn = await running(id);
+  const taskId = randomUUID();
+  await applied(owner, { type: "task.create", taskId, title: "整理接口说明", content: "# 整理接口说明", acceptance: "说明能照着用", owner: roleId });
+  await applied(owner, { type: "task.start", taskId, expectedVersion: 1, reason: "start" });
+  await pressStop(owner, id, turn);
+  await applied(owner, { type: "task.assignment.set", taskId, expectedTaskVersion: 2, expectedVersion: 0, target: { kind: "owned", sessionId: id },
+    recipientActorId: "agent", reason: "你管接口文档" });
+  await ends(turn);
+  assert.equal((await gate(id)).phase, "blocked");
+  assert.deepEqual(await decisions(id), []);
+  assert.equal((await words(id)).filter(word => word.startsWith("任务「整理接口说明」") && word.endsWith(":queued")).length, 1, "the notice waits, told");
+});
+
 test("what others say while it stops releases nothing, nor does a Turn that did not end as interrupted", async () => {
   const id = await session(), turn = await running(id);
   await pressStop(owner, id, turn);
