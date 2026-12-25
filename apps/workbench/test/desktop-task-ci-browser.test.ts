@@ -1415,6 +1415,101 @@ test("the Task page: while it waits for the person, what they read changes only 
     await page.getByRole("alert").filter({ hasText: "放右上角，别挡住表头" }).waitFor({ timeout: 5_000 });
     assert.equal(await box.inputValue(), "");
   });
+
+  await t.test("tried only after something has happened: the one being looked at stays as ready as it was, whichever reading comes first", async t => {
+    const work = (deliveryId: string, readiness: string) => read({ acceptanceConvention: { acceptancePrecondition: "release", readiness }, delivery: { deliveryId } });
+    const proposal = { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptancePrecondition: "release", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] };
+    const first = scene(made({ proposal }));
+    first.resources![`resource:taskWork:${taskId}`] = work(delivery.id, "ready");
+    const { page } = await open(t, dist, first);
+    await toTask(page);
+    await see(page);
+    // What is ready is read of the newest delivery, and may be read before the delivery itself is.
+    await push(page, `resource:taskWork:${taskId}`, work(again.id, "waiting_precondition"));
+    await stood(page);
+    assert.equal(await hand(page).isDisabled(), false);
+    await push(page, resource, redelivered({ proposal }));
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("heading", { name: /^请你看/ }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "重看第 1 处" }).count(), 1);
+    await anew(page).click();
+    await page.getByRole("heading", { name: /^要看/ }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("opened on a saved reading with the pointer on the page: the latest takes its place, step and all", async t => {
+    const first = scene(made());
+    first.resources![resource] = { ...read(made()), freshness: "saved" };
+    const { page } = await open(t, dist, first);
+    await toTask(page);
+    await page.getByRole("region", { name: "请你看" }).hover();
+    await push(page, resource, read(made({ observations: [saw("failed", "someone", 5)] })));
+    await page.getByRole("region", { name: "请你看" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await anew(page).count(), 0);
+  });
+
+  await t.test("sent out again, or cancelled, while being looked at: not said to be rewritten", async t => {
+    const { page } = await open(t, dist, scene(made()));
+    await toTask(page);
+    await see(page);
+    // A new revision with not a word changed, as sending a round of rework out writes one.
+    const anewly = (id: string, more: Record<string, unknown> = {}) => read(made({ task: { ...state, currentRevisionId: id, version: 5, ...more },
+      revision: { ...revision, id, createdAt: at(8), reason: "派出去返工" } }));
+    await push(page, resource, anewly("rev2"));
+    await offered(page, "这件任务往下走了").waitFor({ timeout: 5_000 });
+    assert.equal(await hand(page).isDisabled(), true);
+    await page.getByRole("region", { name: "请你看" }).getByText("这件任务往下走了，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("任务改过了", { exact: false }).count(), 0);
+    await push(page, resource, anewly("rev3", { state: "cancelled" }));
+    await offered(page, "任务取消了").waitFor({ timeout: 5_000 });
+    await page.getByRole("region", { name: "请你看" }).getByText("任务取消了，先看现在的").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the pull request that only the newer delivery names does not turn up under the one being looked at", async t => {
+    const url = "https://github.com/example/demo/pull/9";
+    const { page } = await open(t, dist, scene(made()));
+    await toTask(page);
+    await page.getByRole("tab", { name: "交来的" }).click();
+    await push(page, resource, read(made({ deliveries: [delivery, { ...again, artifactRef: url }] })));
+    await push(page, `resource:taskPullRequests:${taskId}`, read({ items: [{ number: 9, snapshot: { number: 9, url, title: "改列名", state: "open" } }] }));
+    await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "这件任务关联的 PR" }).count(), 0);
+  });
+
+  await t.test("the goal map cannot be read: what was read of the Task is held all the same", async t => {
+    const first = scene(made());
+    first.resources!["resource:goalMap"] = { ...read(waitingMap()), freshness: "failed", error: { code: "HTTP_500", message: "读不到" } };
+    const { page } = await open(t, dist, first);
+    await toTask(page);
+    await push(page, resource, redelivered());
+    await anew(page).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("asked for, it is read from the top: spread over the window, and in a narrow one", async t => {
+    const { page } = await open(t, dist, scene(made()));
+    await toTask(page);
+    const down = async (of: any) => {
+      assert.ok(await of.evaluate((element: HTMLElement) => { element.scrollTop = 200; return element.scrollTop; }) > 0);
+      await page.waitForTimeout(100);
+    };
+    const top = (of: any) => of.evaluate((element: HTMLElement) => element.scrollTop);
+    await page.getByRole("button", { name: "铺满" }).click();
+    const words = page.getByRole("region", { name: "铺开" }).locator(":scope > div").first();
+    await words.waitFor({ timeout: 5_000 });
+    await down(words);
+    await push(page, resource, redelivered());
+    await anew(page).click();
+    await anew(page).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await top(words), 0);
+    await page.getByRole("button", { name: "回两栏" }).click();
+    await page.setViewportSize({ width: 820, height: 600 });
+    // Narrow, the two columns are one above the other and read as one.
+    const columns = page.getByRole("region", { name: "请你看" }).locator("..");
+    await down(columns);
+    await push(page, resource, read(made({ deliveries: [delivery, again, { ...again, id: uuid(304), createdAt: at(10) }] })));
+    await anew(page).click();
+    await anew(page).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await top(columns), 0);
+  });
 });
 
 test("the Task page spread over the window", { skip, timeout: 120_000 }, async t => {
