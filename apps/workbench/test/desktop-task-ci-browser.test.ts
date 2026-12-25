@@ -1486,8 +1486,14 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     // Nothing was written of the second condition: nothing there to press.
     assert.equal(await row(found, 2).getByRole("button").count(), 0);
     await second.click();
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await first.getByText("第 3 回看到的").waitFor({ timeout: 2_000 });
+    assert.equal(await first.getByText("第 2 次 · tester：第 2 回看到的").isVisible(), false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await first.getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 2_000 });
     await push(page, `resource:task:${taskId}`, read(task(rounds(4))));
     await left(page).getByRole("tab", { name: /^验收/ }).click();
+    await found.getByRole("columnheader", { name: "第 4 次" }).waitFor({ timeout: 5_000 });
     await row(found, 1).getByText("第 2 次 · tester：第 2 回看到的").waitFor({ timeout: 5_000 });
   });
 
@@ -1507,6 +1513,15 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     assert.equal(await (await table(three.page)).getByRole("button", { name: /前面还有/ }).count(), 0);
   });
 
+  await t.test("in a narrow window the records asked for are brought into view", async t => {
+    const { page } = await open(t, dist, waiting(task(rounds(4))));
+    await toTask(page);
+    await page.setViewportSize({ width: 1000, height: 600 });
+    const found = await table(page);
+    await found.getByRole("button", { name: "前面还有 3 次" }).click();
+    await page.waitForFunction("(() => { const tab = [...document.querySelectorAll('[role=tab]')].find(one => one.textContent.startsWith('记录')); const at = tab.getBoundingClientRect(); return tab.getAttribute('aria-selected') === 'true' && at.top >= 0 && at.bottom <= innerHeight; })()", undefined, { timeout: 5_000 });
+  });
+
   await t.test("a condition written anew says so until the next hand-in is there to be tried", async t => {
     const before = ["旧的一条", "只回第 1 条"], after = ["换过的一条", "只回第 1 条"];
     const old = handIn(0, 3), seen = [tried(0, old.id, 4, before, [["failed", "不对"], ["passed"]])];
@@ -1523,7 +1538,7 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
 
   await t.test("with nobody named to try it work can still be set going, and the lead is asked to name one first", async t => {
     const todo = { task: { ...state, state: "todo" }, deliveries: [] };
-    const { page, sent } = await open(t, dist, scene(detail({ ...todo, proposal: { completionBoundary: "delivered", acceptanceMode: "independent_agent" } })));
+    const { page, sent } = await open(t, dist, scene(detail({ ...todo, revision: wording("rev", conditions), proposal: { completionBoundary: "delivered", acceptanceMode: "independent_agent" } })));
     await toTask(page);
     const main = page.locator("main");
     await main.getByText("还没定谁来试", { exact: true }).waitFor({ timeout: 5_000 });
@@ -1531,6 +1546,17 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     await main.getByRole("button", { name: "让统筹开工" }).click();
     await page.waitForFunction("window.sent.some(item => item[0] === 'chat.send')");
     assert.equal((await sent("chat.send"))[0].content, "任务“把导出改对”写清楚了，还没定谁来试。请先定一个没参与做的人来试，写进任务，再安排开工。");
+    await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
+    const named = (id: string, list: string[]) => read(detail({ ...todo, task: { ...todo.task, currentRevisionId: id }, revision: wording(id, list),
+      proposal: { consumer: "tester", completionBoundary: "delivered", acceptanceMode: "independent_agent" } }));
+    await push(page, `resource:task:${taskId}`, named("rev-named", conditions));
+    await main.getByText("tester来试").waitFor({ timeout: 5_000 });
+    await main.getByText("已跟统筹说").waitFor();
+    assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), 0);
+    assert.equal((await sent("chat.send")).length, 1);
+    // Other words are another thing to start: the button is there for them.
+    await push(page, `resource:task:${taskId}`, named("rev-other", ["换过的一条"]));
+    await main.getByRole("button", { name: "让统筹开工" }).waitFor({ timeout: 8_000 });
 
     const neither = await open(t, dist, scene(detail({ task: { ...todo.task, owner: null }, deliveries: [], proposal: { completionBoundary: "delivered" } })));
     await toTask(neither.page);
