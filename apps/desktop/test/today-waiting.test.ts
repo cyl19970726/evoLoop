@@ -121,3 +121,16 @@ test("a Task whose day of real use has come asks for it to be used, not to be cl
   assert.equal(askedOf(due, "me", { place: "handed_over", forYou: true }), "去用一次");
   assert.equal(askedOf(due, "me", { place: "waiting_you", forYou: false }), "关闭");
 });
+
+test("what the map says it waits for is listened to first, and the record only where it says nothing", () => {
+  const on = (forYouTo: "accept" | "use" | null | undefined, forYou = true) => ({ place: "waiting_you" as const, forYou, forYouTo });
+  const served = record({ deliveries: [delivery()], observations: [seen("used", 2)] });
+  assert.equal(askedOf(served, "me", on("accept")), "验收");
+  assert.equal(askedOf(served, "me", on("use")), "去用一次");
+  // No place to use it in is written: it is still to be used.
+  assert.equal(askedOf(record({}), "me", { place: "handed_over", forYou: true, forYouTo: "use" }), "去用一次");
+  // Something else, a service from before, and a Task that does not wait for me: as before.
+  assert.equal(askedOf(served, "me", on(null)), "关闭");
+  assert.equal(askedOf(served, "me", on(undefined)), "关闭");
+  assert.equal(askedOf(served, "me", on("accept", false)), "关闭");
+});

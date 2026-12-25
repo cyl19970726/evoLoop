@@ -79,6 +79,12 @@ test("a question put to me is still mine while the acceptance is not due", () =>
   assert.deepEqual([read(item, consumer).place, read(item, consumer).waitingOn], ["waiting_you", `名字 ${consumer}`]);
 });
 
+test("what a Task waits for is named, met or not, and none is an empty list", () => {
+  const item = facts({ dependencies: [{ taskId: "a", acceptanceSatisfied: true }, { taskId: "b", acceptanceSatisfied: false }] as never });
+  assert.deepEqual(read(item, consumer).dependsOn, ["a", "b"]);
+  assert.deepEqual(read(facts(), consumer).dependsOn, []);
+});
+
 /** The delivery as the task list gives it, with who accepts it. */
 const accepted = (acceptanceMode: string | null, change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFacts> = {}) => {
   const item = facts(change, rest);

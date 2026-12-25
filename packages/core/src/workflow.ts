@@ -25,6 +25,7 @@ import type { RunDeliveryFacts, Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
+import { assertDeliveryParts, assertPartDocuments, fixedParts } from "./task-parts.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
@@ -542,7 +543,8 @@ export async function applyWorkflow({
         throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before recording delivery");
       // A delivery that repeats an artifact the consumer already sent back, against an unchanged Task, is refused (Task 399fdac2).
       await assertTaskPullRequest(tx, task.id, c);
-      await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash });
+      await assertDeliveryParts(tx, task, c);
+      await assertNotRejectedResubmission(tx, task.id, c);
       const proposal = await tx.getTaskProposal(task.id);
       let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
@@ -563,7 +565,7 @@ export async function applyWorkflow({
         submittedByActorId = await tx.getSignedRunSubmitter?.(run.id, task.id, run.taskRevisionId,
           actorId, c.operationId, c.expectedVersion, {artifactRef:c.artifactRef,artifactRevision:c.artifactRevision,
             contentHash:c.contentHash,technicalResult:c.technicalResult,
-            technicalEvidence:c.technicalEvidence,reason:c.reason}) ?? null;
+            technicalEvidence:c.technicalEvidence,reason:c.reason,...(c.parts && {parts:c.parts})}) ?? null;
         // A completed Run whose recipient never saved a signed submission (ordinary.submit closes when the Run ends): only that
         // fixed recipient, in person, may record it. Anyone else, and any Run with a submission of its own, still needs the seal.
         const late = proposal?.acceptanceMode && !submittedByActorId
@@ -605,6 +607,10 @@ export async function applyWorkflow({
               `晚于 Run ${c.runId} 结束（${sourceRunEndedAt}）。Run 之后补记只能交这个 Run 结束前已有的修订；新写的产物要按返工开新的 Run 交。`);
         }
       }
+      if (c.parts) await assertPartDocuments(c.parts, c.projectId, async (documentId, revisionId) => {
+        const original = await tx.getDocumentRevision(documentId, revisionId);
+        return original?.projectId === c.projectId ? original : null;
+      }, recordedByRecipient ? sourceRunEndedAt : null);
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "in_progress", c.reason);
       const delivery: Delivery = { projectId: c.projectId, id: nextId(), taskId: task.id,
         taskRevisionId: revision.id, runId: c.runId ?? null, sourceRunVersion,
@@ -613,6 +619,7 @@ export async function applyWorkflow({
         artifactRevision: c.artifactRevision,
         contentHash: c.contentHash, technicalResult: c.technicalResult,
         technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now,
+        ...(c.parts && { parts: signedIntent ? c.parts : fixedParts(c.parts, c.projectId) }),
         ...(recordedByRecipient && { recordedAfterRun: true }) };
       await tx.insertDelivery(delivery);
       const delivered = result(c.operationId, task.id, delivery.id, revision.version);
