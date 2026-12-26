@@ -124,7 +124,7 @@ test("while a section of the configuration is wrong a scheduled Task waits for i
   const taskId = await r.taskOfOccurrence(scheduleId);
   r.config.closed = "leaderResultNotices";
   for (let round = 0; round < 2; round++) assert.deepEqual(await r.dispatchAt(1), { dispatched: 0, fellBack: 0 });
-  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["pending", null]]);
+  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["pending", ""]]);
   assert.deepEqual([await r.notices(taskId), await r.lineOf(session)], [[], []]);
   assert.ok(r.config.errors.length === 2 && r.config.errors.every(line => /waits.*leaderResultNotices/.test(line)));
   r.config.closed = null;

@@ -23,7 +23,7 @@ const own = async () => {
   return sessionId as string;
 };
 const wrong = () => ({ ...right(), repositories: "not this", runtime: { ...right().runtime, grants: "not this" } });
-const closed = (repositories: string, grants = repositories) => ({ state: "partly", sections: [{ section: "repositories", state: repositories }, { section: "runtime.grants", state: grants }] });
+const closed = (repositories: string, grants = repositories) => ({ state: "partly", sections: [{ section: "runtime.grants", state: grants }, { section: "repositories", state: repositories }] });
 /** Reads a file of the registered repository, through the section that names it. */
 const reads = async () => {
   const path = "src/money.js", commit = execFileSync("git", ["-C", at("app"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -46,7 +46,7 @@ test("wrong while the service runs: an own Session is opened and goes on, what t
 
 test("wrong at the start: the service starts all the same, own Sessions work, its state is told, and corrected it says what waits for a restart", async () => {
   await restart(); assert.deepEqual(await configuration(), closed("closed"));
-  assert.match(serviceLog(), /Private configuration partly: repositories closed, runtime\.grants closed/); assert.doesNotMatch(serviceLog(), /not this/);
+  assert.match(serviceLog(), /Private configuration partly: runtime\.grants closed, repositories closed/); assert.doesNotMatch(serviceLog(), /not this/);
   await own();
   assert.equal((await ok("/runtime")).available, true);
   const models = await mine("/runtime/models"); assert.equal(models.status, 503); assert.equal(models.body.code, "CONFIGURATION_SECTION_CLOSED"); assert.match(models.body.message, /runtime\.grants/);
