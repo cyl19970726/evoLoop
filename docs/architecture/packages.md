@@ -14,7 +14,7 @@
 
 ## 1. 有哪些工作区
 
-根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **17 个**：`packages/` 下 11 个，`apps/` 下 6 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
+根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **18 个**：`packages/` 下 12 个，`apps/` 下 6 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
 
 | 工作区 | 负责什么 | 不负责什么 | 主要依赖 |
 | --- | --- | --- | --- |
@@ -29,6 +29,7 @@
 | `packages/connector-wechat` | 消息平台网关的命令封装：只允许固定的一组网关命令，逐项校验会话 ID、投递 ID、文本长度和请求 ID 后调用本机网关；路由合同由协调服务按[消息 Connector](message-connectors.md)执行 | 决定路由或授权；持有平台凭据；直接写库 | 只有 `zod`，不依赖 `contracts` |
 | `packages/connector-feishu` | `CollaborationConnector` 的一个实现，配置打开才启用（DEC-066） | 持有 Task 或日程主数据；绕过 core 写库 | `contracts` |
 | `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
+| `packages/trace-files` | 轨迹库里收桌面记录的那一半：按一件活、一个人或一段时间，答出 Claude 桌面的原始记录在哪个文件、哪一段；打开时先遮密钥。只记位置，不另存正文；默认关着，只读私有配置点了名的文件夹。现在只有本机命令 `scripts/traces.mjs` 用它，用法见 `packages/trace-files/README.md` | 读 evoLoop 席位自己的记录（走会话时间线的权限）；连数据库、协调服务或网络；用模型；判断谁对谁错 | 没有依赖 |
 | `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
 | `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
 | `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |

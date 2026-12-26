@@ -186,7 +186,7 @@ export class ProviderRecoveryPump {
 
   /**
    * A stop of an hour: the Leader hears of it once, and once that it is over. A Leader on that very provider could not read it, so it hears
-   * only at the end, how long that was. Nothing is said of a stop the on-call was told of (listLongStops, listLongStopsOver).
+   * only at the end, how long that was. The alert of the on-call makes no difference (listLongStops).
    */
   private async tellLeader(projectId: string): Promise<void> {
     if (!this.deps.leader || !this.deps.tellSender) return;

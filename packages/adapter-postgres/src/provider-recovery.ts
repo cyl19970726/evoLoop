@@ -3,7 +3,6 @@ import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER
 import { NEVER_STARTED_FAILURE_CATEGORY, REFUSED_AT_START_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
 import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
-import { holdAlertDeliveredSql } from "./ops-alerts.js";
 import { teamSessionSql } from "./own-sessions.js";
 
 // What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates that open by themselves.
@@ -147,7 +146,7 @@ const postedSql = (h: string, id: string) => `EXISTS(SELECT 1 FROM session_messa
 const holdNotice = (row: Record<string, any>): HoldNotice =>
   ({ holdId: row.hold_id, provider: row.provider, messageId: row.notice_message_id, operationId: row.notice_operation_id });
 
-/** The pauses open for an hour that neither the Leader nor the on-call was told of. */
+/** The pauses open for an hour that the Leader was not told of, whoever has the alert: that it got through is not yet somebody who looked at it. */
 export async function listLongStops(db: Queryable, projectId: string, now: string): Promise<LongStop[]> {
   const waitsHere = `s.runtime_provider=h.provider AND s.state<>'closed' AND ${teamSessionSql("s.project_id", "s.session_id")}`;
   const rows = (await db.query(`SELECT h.hold_id,h.provider,h.category,h.opened_at,h.next_probe_at,${stoppedNoticeSql("h")} AS notice_message_id,
@@ -162,7 +161,7 @@ export async function listLongStops(db: Queryable, projectId: string, now: strin
           AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=m.project_id AND l.message_id=m.message_id)) AS messages
     FROM runtime_provider_hold h
     WHERE h.project_id=$1 AND h.state='held' AND h.opened_at<=$2::timestamptz-interval '${HOLD_TOLD_AFTER_MS} milliseconds'
-      AND NOT ${holdAlertDeliveredSql("h")} AND NOT ${postedSql("h", stoppedNoticeSql("h"))}
+      AND NOT ${postedSql("h", stoppedNoticeSql("h"))}
     ORDER BY h.opened_at,h.hold_id`, [projectId, now])).rows;
   return rows.map(row => ({ ...holdNotice(row), category: row.category, openedAt: row.opened_at.toISOString(),
     nextProbeAt: row.next_probe_at?.toISOString() ?? null, tasks: row.tasks, messages: row.messages }));
@@ -171,9 +170,8 @@ export async function listLongStops(db: Queryable, projectId: string, now: strin
 /** That a stop is over is news for so long to a Leader that was not told of the stop; after it, and at the first start of a version that tells, it is not. */
 const OVER_IS_NEWS_MS = 60 * 60_000;
 /**
- * The providers that go on again after a stop of an hour, one row each, for the last day: released a while ago, not stopped since, and nobody
- * told so yet. It counts from the first stop the Leader was told of, with every pause since. Who was told that it stopped is told that it is
- * over, also when the alert got out to the on-call after that.
+ * The providers that go on again after a stop of an hour, one row each, for the last day: released a while ago, not stopped since, and the
+ * Leader not told so yet. It counts from the first stop the Leader was told of, with every pause since.
  */
 export async function listLongStopsOver(db: Queryable, projectId: string, now: string): Promise<LongStopOver[]> {
   const day = `$2::timestamptz-interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds'`;
@@ -189,11 +187,10 @@ export async function listLongStopsOver(db: Queryable, projectId: string, now: s
         bool_or(${postedSql("h", stoppedNoticeSql("h"))}) AS told FROM runtime_provider_hold h
       WHERE h.project_id=r.project_id AND h.provider=r.provider AND h.state='released' AND h.released_at>${day}
         AND h.released_at-h.opened_at>=interval '${HOLD_TOLD_AFTER_MS} milliseconds'
-        AND (${postedSql("h", stoppedNoticeSql("h"))} OR NOT ${holdAlertDeliveredSql("h")})
         AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold o WHERE o.project_id=h.project_id AND o.provider=h.provider AND o.opened_at>=h.opened_at
           AND ${postedSql("o", overNoticeSql("o"))})) long ON long.since IS NOT NULL
     WHERE r.project_id=$1 AND r.state='released' AND r.released_at>${day} AND r.released_at<=$2::timestamptz-interval '${HOLD_OVER_AFTER_MS} milliseconds'
-      AND (long.told OR NOT ${holdAlertDeliveredSql("r")} AND r.released_at>$2::timestamptz-interval '${OVER_IS_NEWS_MS} milliseconds')
+      AND (long.told OR r.released_at>$2::timestamptz-interval '${OVER_IS_NEWS_MS} milliseconds')
       AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold later WHERE later.project_id=r.project_id AND later.provider=r.provider AND later.opened_at>r.opened_at)
     ORDER BY r.released_at,r.hold_id`, [projectId, now])).rows;
   return rows.map(row => ({ ...holdNotice(row), told: row.told, since: row.since.toISOString(), stoppedMs: row.stopped_ms,

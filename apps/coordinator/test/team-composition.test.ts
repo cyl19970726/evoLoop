@@ -105,3 +105,19 @@ test("one identity may sign for several seats of one Role, each with its own Ses
   assert.deepEqual(reached, ["flow-dispatcher>03", "flow-dispatcher>04", "lead>03", "lead>04", "owner>04"]);
   assert.deepEqual(out.residentQueue.roleActors.filter(r => r.projectId === P && r.roleId === role(3)), [{ projectId: P, roleId: role(3), actorId: "check" }]);
 });
+
+test("a squad with a leader adds its lines to the project's grants; one without a leader changes nothing", () => {
+  const grantsOf = (spec: object) => { const out = composeTeams(config(), [{ ...composition, team: teamSchema.parse(spec) }]);
+    return { all: out, sent: out.sessionMessages.grants.filter(g => g.projectId === P).map(g => `${g.senderActorId}>${g.receiverActorId}`).sort(), pairs: [...out.teamTaskChannels.get(P)!].sort() }; };
+  const before = grantsOf(team);
+  assert.deepEqual(grantsOf({ ...team, squads: [{ name: "all", members: ["dev", "check", "check-2"] }] }).all, before.all, "only says who belongs together");
+
+  const led = grantsOf({ ...team, squads: [{ name: "checks", lead: "check", members: ["check-2", "dev"] }] });
+  assert.deepEqual(led.sent.filter(line => !before.sent.includes(line)),
+    ["check-2>check", "check>check-2", "check>dev", "check>lead", "dev>check", "lead>check", "notice-bot>check"]);
+  assert.deepEqual(before.sent.filter(line => !led.sent.includes(line)), [], "what channels says stays");
+  assert.ok(led.pairs.includes("check-2\ndev") && led.pairs.includes("dev\ncheck-2"), "two members of one squad, inside a shared Task");
+  assert.ok(!led.sent.includes("check-2>dev"), "and not at any time");
+  assert.deepEqual(led.all.directInputs, before.all.directInputs, "nobody gains steering");
+  assert.deepEqual(led.all.leaderResultNotices, before.all.leaderResultNotices, "the notices still go where they went");
+});
