@@ -7,6 +7,7 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { RoleProposal } from "@evoloop/contracts/roles";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { PgSchedulingStore, ScheduleStoreConflict } from "../src/scheduling.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^evoloop(?:_[a-z0-9]+)*_test$/.test(decodeURIComponent(new URL(url).pathname.slice(1))))
@@ -133,6 +134,48 @@ test("role.revise refuses a closed Role and invalid first Task or review date; r
   assert.equal(created.status, "applied");
   const role = await uow.read(projectId, r => r.getRole(another));
   assert.deepEqual([role?.version, role?.state, role?.proposal.title], [1, "candidate", "Another role"]);
+});
+
+test("while a revision is pending, the Role is given Tasks and its Schedule makes one when due; one never accepted, or on its way out, gets neither", async () => {
+  const store = new PgSchedulingStore(pool), first = await task("first task of those given work", "manager");
+  const run = async (roleId: string, command: Record<string, unknown>) => {
+    const result = await workflow.execute(reviewer, { projectId, operationId: randomUUID(), roleId, ...command } as Parameters<typeof workflow.execute>[1]);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  };
+  /** What becomes of a Task written for it and of a Schedule of its own that is due. */
+  const given = async (roleId: string) => {
+    const made = await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId: randomUUID(), title: "New work", content: "# New work", acceptance: "done", owner: roleId, documentIds: [] });
+    const scheduleId = randomUUID(), revisionId = randomUUID(), planned = "2026-11-09T23:00:00.000Z", before = "2026-11-09T22:00:00.000Z";
+    const definition: Parameters<typeof store.create>[0] = { projectId, id: scheduleId, version: 1, currentRevisionId: revisionId, state: "active", watermarkUtc: before,
+      revision: { projectId, scheduleId, id: revisionId, version: 1, timezone: "UTC", rule: { kind: "once", atUtc: planned }, misfire: { kind: "latest" }, overlap: "skip",
+        template: { title: "Due work", content: "# Due work", acceptance: "done", owner: roleId }, authorization: { scopeId: "scope:release", roleId, authorizedBy: "manager", expiresAtUtc: null },
+        actorId: "manager", reason: "test", createdAtUtc: before } };
+    await store.create(definition);
+    const due = await store.materialize(definition, planned, now, "created", "tick").then(value => value.state, (error: unknown) => { if (error instanceof ScheduleStoreConflict) return error.message; throw error; });
+    const [tasks] = await rows<{ n: number }>("SELECT count(*)::int AS n FROM schedule_occurrence o JOIN task t ON t.project_id=o.project_id AND t.task_id=o.task_id WHERE o.project_id=$1 AND o.schedule_id=$2 AND t.owner=$3", [projectId, scheduleId, roleId]);
+    return [made.status === "rejected" ? made.code : made.status, due, tasks!.n];
+  };
+  const yes = ["applied", "created", 1], no = ["TASK_OWNER_ROLE_REQUIRED", "scheduled Task owner Role must be active or trial", 0];
+  const propose = (roleId: string) => run(roleId, { type: "role.propose", proposal: proposal(first) });
+  const decide = (roleId: string, expectedVersion: number, decision: string) => run(roleId, { type: "role.decide", expectedVersion, decision, reason: "decided" });
+
+  const known = randomUUID();
+  await propose(known); assert.deepEqual(await given(known), no, "nobody has accepted it yet");
+  await decide(known, 1, "accept-trial"); assert.deepEqual(await given(known), yes);
+  await run(known, { type: "role.revise", expectedVersion: 2, proposal: proposal(first, { title: "Wider scope" }), reason: "try a wider scope" });
+  assert.deepEqual(await given(known), yes, "a revision waits to be accepted");
+  await decide(known, 3, "defer"); assert.deepEqual(await given(known), yes, "the revision was put off");
+
+  const never = randomUUID();
+  await propose(never); await decide(never, 1, "defer"); assert.deepEqual(await given(never), no, "put off, and nothing accepted before it");
+  await decide(never, 2, "reject"); assert.deepEqual(await given(never), no);
+
+  const leaving = randomUUID();
+  await propose(leaving); await decide(leaving, 1, "accept-trial");
+  await run(leaving, { type: "role.review", expectedVersion: 2, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
+  assert.deepEqual(await given(leaving), no, "on its way out");
+  await run(leaving, { type: "role.retire", expectedVersion: 3, reason: "closed", knowledgeDisposition: "kept", runtimeDisposition: "none was opened" });
+  assert.deepEqual(await given(leaving), no);
 });
 
 test("rejecting a revision of an accepted Role returns it to its last accepted text; deferring keeps the revision pending", async () => {

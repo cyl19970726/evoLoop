@@ -2,13 +2,22 @@ import { hasDecisionAuthority, hasPermission, type Principal } from "@evoloop/co
 import { roleCommandSchema } from "@evoloop/contracts/roles";
 import { defaultRoleSkillSelection } from "@evoloop/contracts/role-skills";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { RoleCommand, RoleDecision, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
+import type { RoleCommand, RoleDecision, RoleReader, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
 
 export class RoleRuleError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) { super(message); this.name = "RoleRuleError"; }
 }
 export interface RoleApplyContext { nowUtc: string; nextId(): string }
 export interface RoleApplied { entityId: string; version: number; revisionId: string }
+
+/**
+ * Whether a Role may be given new work. A revision that is not accepted yet (candidate or deferred) changes nothing: the Role stands
+ * as it was accepted last. One that was never accepted, is on its way out, or is closed takes none.
+ */
+export async function takesNewWork(role: Pick<RoleRecord, "id" | "state"> | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<boolean> {
+  if (role?.state === "candidate" || role?.state === "deferred") return await reader.getLastStandingRevision(role.id) !== null;
+  return role?.state === "trial" || role?.state === "active";
+}
 const fail = (code: string, message: string, version?: number): never => { throw new RoleRuleError(code, message, version); };
 const date = (value: string) => Date.parse(value);
 

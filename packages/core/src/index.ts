@@ -28,7 +28,7 @@ export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
 import { currentRetentions, validateDispatchBasis, validateReselectedOriginals, validateSelectedExternalBasis } from "./runtime/basis.js";
-import { applyRole, applyRoleBootstrap, RoleRuleError } from "./roles/index.js";
+import { applyRole, applyRoleBootstrap, RoleRuleError, takesNewWork } from "./roles/index.js";
 import { applyRoleRuntime } from "./roles/runtime.js";
 import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
@@ -208,7 +208,7 @@ async function requireAssignableOwner(tx: Transaction, owner: string): Promise<v
 }
 async function requireRealTaskOwner(tx: Transaction, owner: string): Promise<void> {
   const role = uuid.test(owner) ? await tx.getRole(owner) : null;
-  if (!role || !["trial", "active"].includes(role.state))
+  if (!await takesNewWork(role, tx))
     throw new DomainError("TASK_OWNER_ROLE_REQUIRED", "new Task responsibility must name an active or trial Role");
 }
 
@@ -1976,7 +1976,7 @@ export class WorkflowService {
       const role = domain.roleId ? await reader.getRole(domain.roleId) : null;
       const base = { domain, role, link: null, session: null, automaticStart: false as const };
       if (domain.state !== "active" || !domain.roleId) return { ...base, status: "unassigned" as const };
-      if (!role || (role.state !== "trial" && role.state !== "active")) return { ...base, status: "role-unavailable" as const };
+      if (!role || !await takesNewWork(role, reader)) return { ...base, status: "role-unavailable" as const };
       const allLinks = await reader.listHostLinks(role.id);
       const links = allLinks.filter(link => link.state !== "revoked");
       const revokedOwnedSessions = new Set(allLinks.filter(link => link.state === "revoked" && link.host.kind === "owned")

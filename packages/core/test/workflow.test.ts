@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import type {
   BasisDecision, BasisSet, Document, DocumentDecision, DocumentRevision, Impact, Operation,
@@ -11,7 +11,7 @@ import type { Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import type { CognitiveClosureFact, WaitingHandoffFact, ChildHandoffFact, RunDeliveryFacts } from "@evoloop/contracts/ports";
 import { DomainError, WorkflowService } from "../src/index.ts";
 import { taskInputSignature } from "../src/task-input.ts";
-import type { RoleRecord, RoleRevision, RoleTrialReview, RoleHandoff, RoleSessionBinding } from "@evoloop/contracts/roles";
+import type { RoleRecord, RoleRevision, RoleState, RoleTrialReview, RoleHandoff, RoleSessionBinding } from "@evoloop/contracts/roles";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { ScheduleDefinition, ScheduleRevision, Occurrence } from "@evoloop/contracts/scheduling";
 import { taskOpinionPrompt } from "@evoloop/contracts";
@@ -1107,6 +1107,22 @@ test("adopting a newer document revision emits supersession for the previous pen
     assert.equal(f.uow.state.outbox.filter((item) => item.kind === "impact.superseded" && item.entityId === impact.id && item.version === 2).length, 1);
   }
   assert.equal((await f.service.listImpacts(principal, projectId)).filter((item) => item.state === "pending").length, 2);
+});
+
+test("a Role whose revision is pending takes new work by the one accepted last; one never accepted, or on its way out, does not", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  const take = async (...history: RoleState[]) => {
+    const roleId = randomUUID();
+    f.uow.state.roles[roleId] = { projectId, id: roleId, version: history.length, state: history.at(-1)! } as RoleRecord;
+    f.uow.state.roleRevisions.push(...history.map((state, index) => ({ projectId, roleId, id: randomUUID(), version: index + 1, state }) as RoleRevision));
+    const result = await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: randomUUID(), title: "New work", content: "# New work", acceptance: "done", owner: roleId, documentIds: [] });
+    return result.status === "rejected" ? result.code : result.status;
+  };
+  assert.deepEqual([await take("candidate", "trial", "candidate"), await take("candidate", "trial", "active", "candidate"), await take("candidate", "trial", "candidate", "deferred")], ["applied", "applied", "applied"]);
+  assert.deepEqual([await take("candidate", "trial"), await take("candidate", "trial", "active")], ["applied", "applied"]);
+  for (const history of [["candidate"], ["candidate", "deferred"], ["candidate", "rejected"], ["candidate", "trial", "retirement-pending"], ["candidate", "trial", "active", "retirement-pending", "retired"]] as RoleState[][])
+    assert.equal(await take(...history), "TASK_OWNER_ROLE_REQUIRED", history.join(" → "));
 });
 
 test("candidate revision, duplicate operation and UTF-8 byte cap are enforced without side effects", async () => {
