@@ -166,7 +166,7 @@
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
 - 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 表示会自行放开的，队伍项继续等：排空（`DRAINING`）、引擎还没就绪（`RUNTIME_NOT_READY`、`NATIVE_STARTS_UNAVAILABLE`）、提供方暂停（`PROVIDER_HELD`）、会话在忙别的（`SESSION_BUSY`、`SESSION_INPUT_BUSY`）、限流（`RATE_LIMITED`），还有 `RECOVERY_BLOCKED`（放行或自动恢复后送出）。所以发版时轮到的那一项不会被挂起，解除排空后接着走。
-- 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。提供方暂停（额度用完常常停几小时到两天）和实例排空的时间不算，那段结束以后重新起算 6 小时。到点时拦着它的不是会话手上的活（例如会话停着没放行），挂起为 `MESSAGE_UNDELIVERED`，理由里写原来那句。
+- 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。提供方暂停（额度用完常常停几小时到两天）和实例排空的时间不算进这 6 小时。到点时拦着它的不是会话手上的活（例如会话停着没放行），挂起为 `MESSAGE_UNDELIVERED`，理由里写原来那句。
 - 引擎说这个会话上还有一轮在跑，也记成 `SESSION_BUSY`：先说的话保住自己的位置，确认请求接着等。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。

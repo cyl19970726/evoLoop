@@ -536,8 +536,8 @@ const strand = (entryId: string) => pool.query(`UPDATE session_line_entry SET st
   version=version+1 WHERE project_id=$1 AND entry_id=$2`, [p, entryId]);
 /** The real message pump over a scripted native runtime; `started` lists the texts that began a Turn. */
 const messagePump = (held: () => boolean = () => false, busy: () => boolean = () => false) => {
-  const started: string[] = [];
-  const runtime = { isReady: () => true, registerBinding: async () => {}, listTurns: async () => ({ data: [], nextCursor: null }),
+  const started: string[] = [], engine = { up: true };
+  const runtime = { isReady: () => engine.up, registerBinding: async () => {}, listTurns: async () => ({ data: [], nextCursor: null }),
     listItems: async () => ({ data: [], nextCursor: null }),
     // Busy, it answers as the Codex engine does.
     qualifyConversationThread: async () => busy() ? { available: false, reason: "Owned native Thread is active", fingerprint: null, busy: true }
@@ -545,7 +545,7 @@ const messagePump = (held: () => boolean = () => false, busy: () => boolean = ()
     startConversationTurn: async (_binding: unknown, input: string) => { started.push(input); return { id: `turn-${randomUUID()}`, status: "inProgress" as const }; } };
   const messages = new SessionMessagePump({ service: queueMessages, runtime: () => runtime as never, projects: async () => [p], holdNewStarts: async () => held(),
     canStart: async () => true, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
-  return { started, tick: () => messages.tick() };
+  return Object.assign(engine, { started, tick: () => messages.tick() });
 };
 const finishTurn = async (messageId: string) => queueMessages.settle(p, messageId, { id: (await queueMessages.processing(p, messageId))!.nativeTurnId!,
   status: "completed", completedAtUtc: deps.clock.now() }, null);
@@ -1114,39 +1114,43 @@ test("an engine that is still busy keeps the order: what was said first goes fir
   assert.match((await messageRow(messageId!)).blocked_reason, /^SESSION_BUSY:/);
   await ticks(line, 2);
   assert.equal((await entryOf(taskId)).state, "starting");
-  busy = false;
+  // The engine goes away meanwhile: that is what is waited for now, and what is said.
+  native.up = false;
+  await native.tick();
+  assert.match((await messageRow(messageId!)).blocked_reason, /^RUNTIME_NOT_READY:/);
+  native.up = true; busy = false;
   await native.tick();
   assert.equal((await messageRow(messageId!)).state, "processing");
   await finishTurn(messageId!); await cleanLine();
 });
 
-test("the time a provider is paused or the instance winds down does not count towards the delivery limit; it starts again afterwards", async () => {
-  const hour = 3_600_000, start = Date.now(), at = (hours: number) => new Date(start + hours * hour);
+test("the time its provider is paused or the instance winds down does not count towards the delivery limit, and nothing else is left out", async () => {
+  const hour = 3_600_000, start = Date.now() - 100 * hour, at = (hours: number) => new Date(start + hours * hour);
   const look = (hours: number) => ticks(makePump({ now: () => at(hours).getTime() }), 1);
   const provider = (await pool.query("SELECT runtime_provider FROM runtime_session WHERE project_id=$1 AND session_id=$2", [p, session])).rows[0].runtime_provider;
-  const pauses = {
-    provider: { begin: () => pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,opened_at,version)
-        VALUES($1,$2,$3,'held','quota_exhausted','spent',$4,1)`, [p, randomUUID(), provider, at(0)]),
-      end: () => pool.query("UPDATE runtime_provider_hold SET state='released',released_at=$2,released_by='test',version=version+1 WHERE project_id=$1 AND state='held'", [p, at(30)]) },
-    instance: { begin: () => pool.query("UPDATE instance_drain SET state='draining',version=version+1,changed_at=$1", [at(0)]),
-      end: () => pool.query("UPDATE instance_drain SET state='active',version=version+1,changed_at=$1", [at(30)]) } };
-  for (const [name, pause] of Object.entries(pauses)) {
+  const hold = (which: string, from: number, to: number | null) => pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,opened_at,released_at,released_by,version)
+    VALUES($1,$2,$3,$4,'quota_exhausted','spent',$5,$6,$7,1)`, [p, randomUUID(), which, to === null ? "held" : "released", at(from), to === null ? null : at(to), to === null ? null : "test"]);
+  let version = 1000;
+  const drained = async (from: number, to: number) => { for (const [action, hours] of [["start", from], ["release", to]] as const)
+    await pool.query("INSERT INTO instance_drain_event(event_id,action,version,actor_id,reason,at) VALUES($1,$2,$3,'test','a release',$4)", [randomUUID(), action, version++, at(hours)]); };
+  /** The entry has asked at hour 0; still waiting at the first hour, stopped at the second. */
+  const waits = async (name: string, pause: () => Promise<unknown>, still: number[], stopped: number | null) => {
     await cleanLine();
-    const { taskId } = await askedEntry(`Paused: ${name}`);
+    const { taskId, entry } = await askedEntry(name);
+    await pool.query("UPDATE session_line_entry SET updated_at=$3,version=version+1 WHERE project_id=$1 AND entry_id=$2", [p, entry.id, at(0)]);
     try {
-      await pause.begin();
-      await look(29);
-      assert.equal((await entryOf(taskId)).state, "starting", `${name}: paused for 29 hours`);
-      await pause.end();
-      await look(35);
-      assert.equal((await entryOf(taskId)).state, "starting", `${name}: 5 hours after it`);
-      await look(37);
-      assert.match((await entryOf(taskId)).suspendReason!, /^CONFIRMATION_NOT_DELIVERED: .*behind the Session's other input/, `${name}: 7 hours after it`);
-    } finally {
-      await pool.query("DELETE FROM runtime_provider_hold WHERE project_id=$1 AND reason='spent'", [p]);
-      await pool.query("UPDATE instance_drain SET state='active',version=1,changed_at=$1", [new Date(start - hour)]);
-    }
-  }
+      await pause();
+      for (const hours of still) { await look(hours); assert.equal((await entryOf(taskId)).state, "starting", `${name}: hour ${hours}`); }
+      if (stopped === null) return;
+      await look(stopped);
+      assert.match((await entryOf(taskId)).suspendReason!, /^CONFIRMATION_NOT_DELIVERED: .*behind the Session's other input/, `${name}: hour ${stopped}`);
+    } finally { await pool.query("DELETE FROM runtime_provider_hold WHERE project_id=$1 AND reason='spent'", [p]); }
+  };
+  await waits("another provider", () => hold(provider === "codex" ? "claude" : "codex", 1, 31), [5], 7);
+  await waits("still paused", () => hold(provider, 1, null), [5, 90], null);
+  await waits("paused for 30 hours, twice at once", () => hold(provider, 1, 31).then(() => hold(provider, 2, 30)), [29, 35], 37);
+  // Last: what is written of a release stays. Two of an hour each, so the limit is only that much later.
+  await waits("two releases", () => drained(1, 2).then(() => drained(4, 5)), [7.9], 8.1);
   await cleanLine();
 });
 

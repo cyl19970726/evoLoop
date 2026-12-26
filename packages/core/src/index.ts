@@ -1880,8 +1880,8 @@ export class WorkflowService {
   hasOlderQueuedMessage(principal: Principal, projectId: string, sessionId: string, before: string) {
     return this.read(principal, projectId, reader => reader.sessionLines?.hasOlderQueuedMessage(sessionId, before) ?? Promise.resolve(false));
   }
-  sessionPause(principal: Principal, projectId: string, sessionId: string) {
-    return this.read(principal, projectId, reader => reader.sessionLines?.sessionPause(sessionId) ?? Promise.resolve({ paused: false, endedAt: null }));
+  sessionPausedMs(principal: Principal, projectId: string, sessionId: string, from: string, until: string) {
+    return this.read(principal, projectId, reader => reader.sessionLines?.sessionPausedMs(sessionId, from, until) ?? Promise.resolve(0));
   }
   getSessionMessageRecord(principal: Principal, projectId: string, messageId: string) {
     return this.read(principal, projectId, reader => reader.sessionMessages?.getSessionMessage(messageId) ?? Promise.resolve(null));

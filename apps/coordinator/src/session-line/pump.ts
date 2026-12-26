@@ -26,7 +26,7 @@ const failedMessage = new Set(["failed", "cancelled", "unknown", "manual_pending
 export const DEFAULT_CONFIRMATION_TIMEOUT_MS = 60 * 60 * 1000;
 /**
  * How long the request may wait undelivered behind the Session's other input before the entry is suspended: counted from entering the confirm
- * step, or from the end of a pause of its provider or of the instance when that is later.
+ * step, without the time its provider was paused or the instance wound down.
  */
 export const DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 
@@ -312,13 +312,14 @@ export class SessionLinePump {
         if (message.state === "queued") {
           // Not delivered yet: the Session cannot answer a request it has not been given, so the answer period is not running.
           const limit = this.deps.confirmationDeliveryTimeoutMs ?? DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS;
-          if (now - Date.parse(entry.updatedAt) <= limit) return;
-          // While the provider was paused (a spent quota lasts hours or days) or the instance wound down, nothing could reach the Session: the
-          // time starts again when that is over, as for a Session's stall.
-          const pause = await wf.sessionPause(lead, projectId, entry.sessionId);
-          if (pause.paused || pause.endedAt && now - Date.parse(pause.endedAt) <= limit) return;
+          const waited = now - Date.parse(entry.updatedAt);
+          if (waited <= limit) return;
+          // While the provider was paused (a spent quota lasts hours or days) or the instance wound down, nothing could reach the Session: that
+          // time does not count.
+          if (waited - await wf.sessionPausedMs(lead, projectId, entry.sessionId, entry.updatedAt, new Date(now).toISOString()) <= limit) return;
+          // What does not count is not what used up the time, though the message may still say so.
           const code = waitCodeOf(message.blockedReason);
-          if (!message.blockedReason || code === "SESSION_BUSY" || code === "SESSION_INPUT_BUSY")
+          if (!message.blockedReason || ["SESSION_BUSY", "SESSION_INPUT_BUSY", "PROVIDER_HELD", "DRAINING"].includes(code ?? ""))
             await this.suspend(projectId, entry, lead, "CONFIRMATION_NOT_DELIVERED", "the confirmation request stayed undelivered behind the Session's other input");
           else await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request waited too long: ${message.blockedReason}`);
         } else {

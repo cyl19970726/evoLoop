@@ -50,13 +50,15 @@ export class PgSessionLine implements SessionLineTransaction {
       AND ${dispatchableOrdinaryMessage} AND m.created_at<$3 LIMIT 1`,
     [this.projectId, sessionId, before])).rowCount;
   }
-  async sessionPause(sessionId: string): Promise<{ paused: boolean; endedAt: string | null }> {
-    const { rows: [row] } = await this.client.query(`SELECT COALESCE(h.held,false) OR COALESCE(d.state='draining',false) AS paused,
-        GREATEST(h.released_at,CASE WHEN d.state='active' THEN d.changed_at END) AS ended_at
-      FROM (SELECT bool_or(x.state='held') AS held,max(x.released_at) AS released_at FROM runtime_provider_hold x
-        JOIN runtime_session s ON s.project_id=x.project_id AND s.runtime_provider=x.provider WHERE s.project_id=$1 AND s.session_id=$2) h
-      LEFT JOIN instance_drain d ON true`, [this.projectId, sessionId]);
-    return { paused: !!row?.paused, endedAt: row?.ended_at ? new Date(row.ended_at).toISOString() : null };
+  async sessionPausedMs(sessionId: string, from: string, until: string): Promise<number> {
+    // The two may overlap; time covered twice counts once.
+    const { rows: [row] } = await this.client.query(`SELECT COALESCE(sum(extract(epoch FROM upper(t.span)-lower(t.span))),0)*1000 AS ms FROM (
+        SELECT unnest(range_agg(tstzrange(GREATEST(p.began,$3::timestamptz),LEAST(p.ended,$4::timestamptz)))) AS span FROM (
+          SELECT h.opened_at AS began,COALESCE(h.released_at,'infinity') AS ended FROM runtime_provider_hold h
+            JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider WHERE s.project_id=$1 AND s.session_id=$2
+          UNION ALL SELECT d.at,COALESCE(d.next_at,'infinity') FROM (SELECT action,at,lead(at) OVER (ORDER BY version) AS next_at FROM instance_drain_event) d WHERE d.action='start'
+        ) p WHERE p.began<$4::timestamptz AND p.ended>$3::timestamptz) t`, [this.projectId, sessionId, from, until]);
+    return Number(row.ms);
   }
   async listSessionLines(): Promise<SessionLine[]> {
     return (await this.client.query("SELECT * FROM session_line WHERE project_id=$1 ORDER BY session_id", [this.projectId])).rows.map(lineOf);

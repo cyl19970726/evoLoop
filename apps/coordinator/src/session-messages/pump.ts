@@ -14,7 +14,7 @@ import type { PreparedAttachments, SessionMediaService } from '../chat-media/med
 
 type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;registerBinding(binding:RuntimeBinding):Promise<void>;
   inspect?(binding:RuntimeBinding):Promise<unknown>;
-  /** `busy`: refused only because a Turn is running on it, which is over by itself. */
+  /** `busy`: refused because a Turn is running on it; words wait for its end, as behind any other work of the Session. */
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null;busy?:boolean}>;
   qualifyConnectorReceiver?(binding:RuntimeBinding,connectorBindingId:string):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   capabilities?():RuntimeCapabilities;capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
@@ -255,7 +255,7 @@ export class SessionMessagePump {
     for(const projectId of await this.deps.projects())
       for(const message of await this.deps.service.pending(projectId,30,0))
         if(message.state==='queued'&&message.target.kind==='owned'&&message.blockedReason!==reason&&
-          (message.blockedReason===null||isRuntimeWait(message.blockedReason)))
+          (message.blockedReason===null||isRuntimeWait(message.blockedReason)||waitCodeOf(message.blockedReason)==='SESSION_BUSY'))
           await this.note(message,reason);
   }
   /** Save a waiting reason only when it differs from the one the message already shows. */
