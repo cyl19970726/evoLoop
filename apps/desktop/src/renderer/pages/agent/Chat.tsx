@@ -29,6 +29,7 @@ import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { useElsewhere } from "./elsewhere";
 import { usePointing } from "./pointing";
+import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
 import { unsaidWait, useLate } from "./late";
@@ -208,6 +209,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
+      <Picked />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />

@@ -67,7 +67,7 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
   };
 
   return (
-    <div ref={root} data-said="" data-who={who} data-at={when} tabIndex={0}
+    <div ref={root} data-said="" data-who={who} data-at={when} {...formatted ? {} : { "data-plain": "" }} tabIndex={0}
       onPointerEnter={wait} onPointerMove={event => { if (event.buttons) drop(); else wait(); }} onPointerLeave={drop}
       onPointerDown={event => { if (!(event.target as HTMLElement).closest("[data-bar]")) drop(); }}
       onFocus={event => { if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) setKeyed(true); }}

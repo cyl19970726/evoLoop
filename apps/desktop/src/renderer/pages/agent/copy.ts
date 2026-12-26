@@ -81,14 +81,31 @@ const item = (part: Element, mark: string): string => {
 
 // ---- What is drawn, and the clipboard --------------------------------------------------------------------------------------------------------
 
+const attrsOf = (element: globalThis.Element): Record<string, string> => Object.fromEntries([...element.attributes].map(attribute => [attribute.name, attribute.value]));
+
 /** What is drawn under a node, as parts. */
 export function partsOf(node: Node): Part[] {
   return [...node.childNodes].flatMap((child): Part[] => {
     if (child.nodeType === 3) return [child.textContent ?? ""];
     if (child.nodeType !== 1) return [];
     const element = child as globalThis.Element;
-    return [{ tag: element.tagName.toLowerCase(), attrs: Object.fromEntries([...element.attributes].map(attribute => [attribute.name, attribute.value])), children: partsOf(element) }];
+    return [{ tag: element.tagName.toLowerCase(), attrs: attrsOf(element), children: partsOf(element) }];
   });
+}
+
+/** Words shape that stays with a piece cut out of them; the list or table itself only where the piece is of its items or rows. */
+const inlines = new Set(["strong", "em", "s", "del", "code", "pre", "a", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const holders = new Set(["ul", "ol", "table", "thead", "tbody", "tr"]);
+
+/** What is marked, with what gives it its shape up to `within`. */
+export function partsOfMarked(marked: Range, within: globalThis.Element): Part[] {
+  let parts = partsOf(marked.cloneContents());
+  for (let node: Node | null = marked.commonAncestorContainer; node && node !== within; node = node.parentNode) {
+    if (node.nodeType !== 1) continue;
+    const element = node as globalThis.Element, tag = element.tagName.toLowerCase();
+    if (inlines.has(tag) || node === marked.commonAncestorContainer && holders.has(tag)) parts = [{ tag, attrs: attrsOf(element), children: parts }];
+  }
+  return parts;
 }
 
 /** The two readings, on the clipboard. False: the system did not take them. `html` null: clean words only. */
