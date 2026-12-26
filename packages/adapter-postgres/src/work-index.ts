@@ -434,7 +434,7 @@ export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): bo
 /** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
-  if (ownSessionSays(row, phase) === ownSessionWasMerged) return phase === "ready" ? "PR 已经合了，没有交付，等组长收" : "PR 已经合了，没有再交付，等组长收";
+  if (ownSessionSays(row, phase) === ownSessionWasMerged) return "PR 已经合了，任务还没交付好，等组长收";
   if (!ownSessionHasIt(row, phase)) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }

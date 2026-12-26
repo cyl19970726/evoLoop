@@ -874,7 +874,7 @@ test("merged and not handed in: once the Leader was told, nobody is said to be a
   workDeps.execute = async (principal, command) => { if (!lost && command.type === "task.attention.followUp.set") { lost++; return { status: "rejected", operationId: command.operationId, code: "VERSION_CONFLICT", message: "changed" } as CommandResult; } return held(principal, command); };
   try { await look(never); assert.deepEqual([lost, await said(never), await recordedState(never), told.length], [1, before, "open", 1]); } finally { workDeps.execute = held; }
   await look(never);
-  const after = { version: before.version + 1, words: ownSessionWasMerged, waitsFor: "leader", next: "PR 已经合了，没有交付，等组长收", working: false };
+  const after = { version: before.version + 1, words: ownSessionWasMerged, waitsFor: "leader", next: "PR 已经合了，任务还没交付好，等组长收", working: false };
   assert.deepEqual([await said(never), await recordedState(never), told.length, (await task(never.taskId)).task!.state], [after, "merged", 1, "in_progress"]);
   assert.match(told[0]!.words, /没等试完就合了。任务还开着，请定怎么收/);
 
@@ -885,7 +885,7 @@ test("merged and not handed in: once the Leader was told, nobody is said to be a
     const was = await said(back); assert.deepEqual([was.words, was.working], stuck ? [ownSessionIsStuck, false] : [ownSessionIsDoingIt, true]);
     await look(back, merged()); const is = await said(back);
     assert.deepEqual([is.words, is.waitsFor, is.working, await recordedState(back)], [ownSessionWasMerged, "leader", false, "merged"]);
-    assert.match(is.next, /不需要再验收；PR 已经合了，没有再交付，等组长收$/);
+    assert.match(is.next, /不需要再验收；PR 已经合了，任务还没交付好，等组长收$/);
   }
 
   // What the Leader wrote there himself is his.
