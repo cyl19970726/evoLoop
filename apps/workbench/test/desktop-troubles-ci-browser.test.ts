@@ -2,7 +2,7 @@
 // about it. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, open, pages, push, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, open, pages, push, pass, toToday } from "./desktop-pages-harness";
 
 const circles = { kind: "compacting_in_circles", since: at(1), times: 6, percent: 91, words: "在原地打转：记忆压缩了 6 次，每次压完还占 91%，读几样就又满了。" };
 const unknown = { kind: "model_unknown", since: at(1), model: "example-model", words: "引擎认不出现在用的型号，按默认设置在跑，可能变慢或出错。" };
@@ -99,4 +99,82 @@ test("the desktop pages: a session of one's own that goes in circles", { skip, t
   await line(page, circles).waitFor({ timeout: 5_000 });
   assert.equal(await line(page, unknown).count(), 1);
   assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 2);
+});
+
+/** 开发甲 on two Tasks, one of them waiting for somebody else; 开发乙 on none; 独立体验 stopped, and nobody here can set it going. */
+function today() {
+  const other = (n: number, name: string, state: string, more = {}) => ({ id: `m${n}`, name, roleId: uuid(99 + n), chat: { sessionKey: `owned:${uuid(200 + n)}` }, sessionId: uuid(200 + n), state, sessionIds: [uuid(200 + n)], ...more });
+  const titles = ["登录页移动端修复", "导出改对"], places = ["doing", "waiting_other"], ids = titles.map((_, n) => uuid(500 + n));
+  const detail = (n: number) => read({ task: { id: ids[n], title: titles[n], state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 }, revision: { id: "rev", content: "", acceptance: "", createdAt: at(1), basisSetId: null },
+    basis: null, proposal: { consumer: uuid(101), completionBoundary: "handed_over" }, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null, completion: null });
+  const members = (troubles?: unknown[], second = {}) => read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId], ...troubles ? { troubles } : {} }, other(2, "开发乙", "working", second)] });
+  const withStopped = (list: { data: { members: unknown[] } }) => read({ members: [...list.data.members, other(3, "独立体验", "blocked")] });
+  const resources = { "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:openWork": read({ more: false, tasks: ids.map((id, n) => ({ id, title: titles[n], state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) })) }),
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: ids.map((id, n) => ({ id, title: titles[n], goalId: null, stageId: null, place: places[n], since: at(2), waitingOn: n ? "独立体验" : null,
+      waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) }),
+    ...Object.fromEntries(ids.map((id, n) => [`resource:task:${id}`, detail(n)])),
+    [`resource:recovery:${uuid(203)}`]: read({ gate: { phase: "blocked", causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null, failureCategory: "quota" }, hold: { code: "RUNTIME_RATE_LIMITED", reason: "模型额度用完了，它停着，要先等额度恢复。", canRelease: false } }) };
+  return { titles, members, withStopped, resources };
+}
+
+test("the desktop pages: today says who goes in circles with those that stand, and stops it from there", { skip, timeout: 120_000 }, async t => {
+  const dist = await pages(), { titles, members, withStopped, resources } = today(), flat = async (of: any) => (await of.innerText()).replace(/\s+/g, " ").trim();
+
+  await t.test("above who stands, with how full its memory is, to be looked at and stopped; and its Task says so", async t => {
+    const { page, sent } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:team": withStopped(members([circles, unknown])) } });
+    await toToday(page);
+    const rows = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
+    await rows.nth(1).waitFor({ timeout: 5_000 });
+    assert.equal(await flat(rows.nth(0)), `开发甲 ${circles.words} 记忆 去看 停下这一轮`);
+    assert.match(await flat(rows.nth(1)), /^独立体验 /);
+    assert.equal(await rows.nth(0).getByRole("meter", { name: "记忆占了 91%" }).count(), 1);
+    assert.equal(await page.getByText(unknown.words).count(), 0, "a model that is not known stops nothing");
+    const doing = (title: string) => page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: title });
+    await doing(titles[0]!).getByText("开发甲 · 可能卡住").waitFor({ timeout: 5_000 });
+    assert.equal(await amber(page, doing(titles[0]!).getByText("开发甲 · 可能卡住")), true);
+    assert.equal(await doing(titles[1]!).getByText("可能卡住").count(), 0, "what waits for somebody else is not stuck on it");
+    assert.equal(await page.getByText("没有等你的事").count(), 0);
+    await page.getByText("1 个停住了，1 个可能卡住").waitFor({ timeout: 5_000 });
+    const stop = rows.nth(0).getByRole("button", { name: "停下这一轮" });
+    await stop.click();
+    assert.equal(await rows.nth(0).getByRole("button", { name: "正在停" }).isDisabled(), true);
+    assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+    await pass(page, 3_100);
+    await rows.nth(0).getByText("还没停下来").waitFor({ timeout: 2_000 });
+    await stop.waitFor({ timeout: 2_000 });
+    // Its Turn is over: nothing is left to say of it.
+    await push(page, "resource:team", withStopped(members()));
+    await rows.filter({ hasText: "开发甲" }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.getByText("1 个停住了", { exact: true }).waitFor({ timeout: 2_000 });
+  });
+
+  await t.test("alone it is no all clear either; an agent on no Task says it in its own row; one press leads to it", async t => {
+    const { page } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:team": members(undefined, { troubles: [circles] }) } });
+    await toToday(page);
+    await page.getByText("1 个可能卡住", { exact: true }).waitFor({ timeout: 5_000 });
+    const own = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "开发乙" });
+    assert.equal(await flat(own), "开发乙 可能卡住");
+    await page.getByRole("list", { name: "停住的" }).getByRole("button", { name: "去看" }).click();
+    await page.getByRole("heading", { name: "开发乙" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where nobody here may stop it there is no such button, and with no connection no such row", async t => {
+    const { page } = await open(t, dist, { chat: running(), recovery: { gate: null, hold: null, mayInterrupt: false }, resources: { ...resources, "resource:team": members([circles]) } });
+    await toToday(page);
+    const row = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
+    await row.getByRole("button", { name: "去看" }).waitFor({ timeout: 5_000 });
+    assert.equal(await row.getByRole("button", { name: "停下这一轮" }).count(), 0);
+    await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await row.waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await page.getByText("可能卡住").count(), 0);
+  });
+
+  await t.test("in a narrow window the row folds, and nothing of it is cut off", async t => {
+    const { page } = await open(t, dist, { chat: running(), resources: { ...resources, "resource:team": members([circles]) } });
+    await toToday(page);
+    await page.setViewportSize({ width: 620, height: 800 });
+    const row = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
+    await row.waitFor({ timeout: 5_000 });
+    assert.equal(await row.evaluate((item: Element) => { const edge = item.getBoundingClientRect(); return [...item.querySelectorAll("p,button,[role=meter]")].filter(part => { const at = part.getBoundingClientRect(); return at.right > edge.right + 0.5 || at.width < 20; }).length; }), 0);
+  });
 });

@@ -1,14 +1,18 @@
-/** A stopped agent on 今天: the person can set it going right here, or is told why it stands. */
+/** A stopped agent on 今天: the person can set it going right here, or is told why it stands; one that goes in circles can be stopped here. */
 import { useEffect, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { useChat } from "../../data/hooks";
+import type { TeamMember } from "../../../shared/team";
+import { useChat, useResource, useResourceIf } from "../../data/hooks";
+import { maybeStuck } from "../../shell/state";
 import { ReleaseInCard, useHold, type Released } from "../agent/Release";
 import { useSettles } from "../agent/settle";
 import type { Slots } from "./slots";
 import { rowBuilder, stoppedWords } from "../agent/rows";
 import { outdated } from "../agent/stop";
 import { lastStop, stoppedWork, waitingWords } from "../agent/stoppedWork";
+import { Memory } from "../agent/Troubles";
+import { useStop } from "../agent/useStop";
 import type { Stop } from "./useStops";
 
 const name = "rounded-sm font-semibold hover:underline";
@@ -51,9 +55,35 @@ const standing = ({ state, why, cause }: Stop): string => state === null ? "没�
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
   : why ?? cause ?? "没读到原因";
 
-export function StoppedList({ stops, onOpenAgent }: { stops: Stop[]; onOpenAgent: (memberId: string) => void }) {
+/** Works and gets nowhere: `words` and `percent` are the service's (canvas board 92). */
+export interface Stuck { member: TeamMember; words: string; percent: number | undefined }
+
+const small = "flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60";
+
+/** The one press of its chat's "停下", for the Turn it is in. Stopping needs the same two rights as there. */
+function StuckRow({ stuck: { member, words, percent }, onOpenAgent }: { stuck: Stuck; onOpenAgent: (memberId: string) => void }) {
+  const { stop } = useStop(member.sessionId, true, null);
+  const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", member.sessionId).data?.mayInterrupt === false;
+  const note = stop.trouble ?? (stop.phase === "slow" ? "还没停下来" : null);
+  return (
+    <li className="flex min-h-[49px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3.5 py-2 first:border-t-0">
+      <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${maybeStuck.dot}`} />
+      <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(member.id)}>{member.name}</button>
+      <div className="min-w-0 flex-[1_1_240px] text-label text-text-secondary">
+        <p className="select-text text-pretty">{words}</p>
+        {note && <p role="alert" className="text-warning">{note}</p>}
+      </div>
+      {percent !== undefined && <Memory percent={percent} />}
+      <button type="button" className={small} onClick={() => onOpenAgent(member.id)}>去看</button>
+      {mayDecide && !refused && <button type="button" className={small} disabled={stop.phase === "stopping"} onClick={stop.press}>{stop.phase === "stopping" ? "正在停" : "停下这一轮"}</button>}
+    </li>
+  );
+}
+
+export function StoppedList({ stuck, stops, onOpenAgent }: { stuck: Stuck[]; stops: Stop[]; onOpenAgent: (memberId: string) => void }) {
   return (
     <ul aria-label="停住的" className="overflow-hidden rounded-lg border border-border bg-card">
+      {stuck.map(one => <StuckRow key={`${one.member.id}:${one.member.sessionId}`} stuck={one} onOpenAgent={onOpenAgent} />)}
       {stops.map(stop => (
         <li key={stop.member.id} className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
           <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
