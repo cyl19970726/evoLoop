@@ -17,6 +17,7 @@ import { buildServer } from "../../apps/coordinator/src/server.js";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
+import { EngineTroubles } from "../../apps/coordinator/src/runtime/engine-troubles.js";
 import { OpsAlertPump, type AlertSettings, type SchedulingProbe } from "../../apps/coordinator/src/ops-alerts/pump.js";
 import type { AlertOutletConfig } from "../../apps/coordinator/src/ops-alerts/outlet.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -54,7 +55,7 @@ async function harness(t: { after: (fn: () => Promise<void>) => void }, now = ()
   const scheduler = { state: "disabled", lastTickAt: null as string | null, lastError: null as string | null };
   const probe: SchedulingProbe = { status: () => ({ ...scheduler }), intervalMs: 30_000 };
   const state = { outlet: { kind: "webhook", url: "http://127.0.0.1:1/unused", headers: {}, timeoutMs: 1500 } as AlertOutletConfig, stallMinutes: 30, schedulingStallMinutes: undefined as number | undefined, offsetMs: 0, canWrite: true, gaveUp: [] as string[], errors: 0 };
-  const pump = () => new OpsAlertPump({ pool, scheduling: probe, projects: async () => [projectId], canWrite: () => state.canWrite, now: () => new Date(Date.now() + state.offsetMs),
+  const pump = (more: Partial<ConstructorParameters<typeof OpsAlertPump>[0]> = {}) => new OpsAlertPump({ ...more, pool, scheduling: probe, projects: async () => [projectId], canWrite: () => state.canWrite, now: () => new Date(Date.now() + state.offsetMs),
     settings: async (): Promise<AlertSettings> => ({ enabled: true, pollIntervalMs: 15000, stallMinutes: state.stallMinutes, schedulingStallMinutes: state.schedulingStallMinutes, outlet: state.outlet }),
     onGiveUp: line => state.gaveUp.push(line), onError: () => { state.errors++; } });
   /** A Session (provider codex) with a Task and a Run in the given state; returns what is needed to fail it. */
@@ -868,4 +869,83 @@ test("the owner's own Session is not reported; alerts given up on never keep a n
   await failedMessage(h, team);
   await pump.tick();
   assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["session_quota_block:opened"], "the new alert goes out past the given-up ones");
+});
+
+/** What the engine says about itself, as the service hears it: the real EngineTroubles, and an engine whose words are ours. */
+function engineSaying(h: Awaited<ReturnType<typeof harness>>) {
+  let connection = randomUUID() as string, hear: (event: never) => void = () => {}, turn = 0;
+  const troubles = new EngineTroubles({ canWrite: () => true, now: () => new Date().toISOString(), announce: async () => {}, log: () => {} });
+  const attach = () => troubles.attach({ onEvent: listener => { hear = listener as never; return () => {}; }, onDisconnect: () => () => {}, nativeInputConnectionId: () => connection });
+  attach();
+  const say = (sessionId: string, method: string, params: object, turnId?: string) => hear({ projectId: h.projectId, sessionId, method, params, ...(turnId ? { turnId } : {}) } as never);
+  return { troubles, unknown: (sessionId: string, model = "a-model") => say(sessionId, "warning", { message: `Model metadata for \`${model}\` not found. Defaulting to fallback metadata.` }),
+    /** A whole Turn somebody spoke in. */
+    turn: (sessionId: string) => { const id = `turn-${turn += 1}`; say(sessionId, "item/started", { item: { type: "userMessage" } }, id); say(sessionId, "turn/completed", { turn: { status: "completed" } }, id); },
+    circles: (sessionId: string, share = 0.91) => { const id = `turn-${turn += 1}`;
+      for (let n = 0; n < 2; n += 1) { for (const method of ["item/started", "item/completed"]) say(sessionId, method, { item: { type: "contextCompaction" } }, id);
+        say(sessionId, "thread/tokenUsage/updated", { tokenUsage: { last: { inputTokens: share * 1000 }, modelContextWindow: 1000 } }, id); }
+      return () => say(sessionId, "turn/completed", { turn: { status: "completed" } }, id); },
+    restart: () => { connection = randomUUID(); attach(); } };
+}
+const sent = (h: Awaited<ReturnType<typeof harness>>, from = 0) => h.received.slice(from).map(m => `${m.kind}:${m.event}:${m.facts.sessionId}`);
+
+test("an engine that does not know the model, or compacts in circles: one alert to the on-call outlet for each, one when it is over, whatever is looked at again", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const engine = engineSaying(h), pump = h.pump({ engineTroubles: engine.troubles }), a = await bareSession(h), b = await bareSession(h);
+  await pump.tick(); assert.equal(h.received.length, 0);
+  engine.unknown(a); const over = engine.circles(b);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(sent(h).sort(), [`compacting_in_circles:opened:${b}`, `model_unknown:opened:${a}`]);
+  const [model, circles] = ["model_unknown", "compacting_in_circles"].map(kind => h.received.find(m => m.kind === kind)!);
+  assert.match(model!.text, /用的型号 a-model，引擎不认识，按默认设置在跑/); assert.match(model!.key, new RegExp(`^engine:model_unknown:${a}:\\d+$`));
+  assert.match(circles!.text, /在原地打转：记忆压缩了 2 次，每次压完还占 91%/); assert.match(circles!.text, /系统不会替你停/);
+  // Turns without the sentence and the Turn that ended: both are over, and said once.
+  over(); engine.turn(a); engine.turn(a);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(sent(h, 2).sort(), [`compacting_in_circles:resolved:${b}`, `model_unknown:resolved:${a}`]);
+  assert.match(h.received.slice(2).find(m => m.kind === "model_unknown")!.text, /又跑了一轮，引擎没再说不认识型号 a-model/);
+  assert.match(h.received.slice(2).find(m => m.kind !== "model_unknown")!.text, /不再原地打转/);
+  // It begins again: that is another alert.
+  engine.circles(b); await pump.tick(); assert.deepEqual(sent(h, 4), [`compacting_in_circles:opened:${b}`]);
+  assert.notEqual(h.received[4]!.key, circles!.key);
+  assert.equal(Number((await h.pool.query("SELECT count(*) FROM session_message WHERE project_id=$1", [h.projectId])).rows[0].count), 0, "no Session is told, and nothing is stopped");
+  assert.equal(h.state.errors, 0);
+});
+
+test("an engine or a service that started anew ends the alert without a word that all is well; so do another model and a closed Session", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const engine = engineSaying(h), pump = h.pump({ engineTroubles: engine.troubles }), a = await bareSession(h);
+  engine.unknown(a); await pump.tick();
+  engine.restart(); await pump.tick();
+  assert.deepEqual(sent(h), [`model_unknown:opened:${a}`, `model_unknown:resolved:${a}`]);
+  assert.match(h.received[1]!.text, /以前的不算了。再出现会另发一条/); assert.doesNotMatch(h.received[1]!.text, /恢复|没再说/);
+  engine.unknown(a); await pump.tick();
+  // Another service process: it has heard nothing yet.
+  const next = engineSaying(h); await h.pump({ engineTroubles: next.troubles }).tick();
+  assert.match(h.received[3]!.text, /以前的不算了/);
+  next.unknown(a, "one"); await h.pump({ engineTroubles: next.troubles }).tick(); next.unknown(a, "two"); await h.pump({ engineTroubles: next.troubles }).tick();
+  assert.deepEqual(h.received.slice(4).map(m => `${m.event}:${m.facts.model}`), ["opened:one", "resolved:one", "opened:two"]); assert.match(h.received[5]!.text, /换了一个型号，引擎还是不认识/);
+  await h.pool.query("UPDATE runtime_session SET state='closing',version=version+1,close_operation_id=$2,updated_at=now() WHERE session_id=$1", [a, randomUUID()]);
+  await h.pump({ engineTroubles: next.troubles }).tick(); assert.match(h.received[7]!.text, /关了，“引擎认不出型号 two”到此结束/);
+  assert.equal(h.received.length, 8); assert.equal(h.state.errors, 0);
+});
+
+test("the owner's own Session is not reported when its engine goes wrong", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const ownRole = fixtureRoleId("ops-alert-own-engine"); await seedFixtureRole(h.pool, h.projectId, ownRole);
+  await h.pool.query("INSERT INTO own_session_role(project_id,runtime_provider,role_id,created_at) VALUES($1,'codex',$2,now())", [h.projectId, ownRole]);
+  const engine = engineSaying(h), own = await bareSession(h, ownRole); engine.unknown(own); engine.circles(own);
+  const pump = h.pump({ engineTroubles: engine.troubles }); await pump.tick(); await pump.tick();
+  assert.deepEqual([h.received, Number((await h.pool.query("SELECT count(*) FROM ops_alert WHERE project_id=$1", [h.projectId])).rows[0].count)], [[], 0]);
+});
+
+test("an alert of a kind this version does not know is left for the version that does: it is not sent as something else", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  await h.pool.query("ALTER TABLE ops_alert DROP CONSTRAINT ops_alert_kind_check");
+  await h.pool.query("INSERT INTO ops_alert(project_id,alert_key,kind,state,opened_at,resolved_at) VALUES($1,'later:1','a_later_kind','resolved',now(),now()),($1,'later:2','a_later_kind','open',now(),NULL)", [h.projectId]);
+  const pump = h.pump(); await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received, []);
+  assert.deepEqual((await h.pool.query("SELECT open_attempts,open_delivered_at,state FROM ops_alert WHERE project_id=$1 ORDER BY alert_key", [h.projectId])).rows,
+    [{ open_attempts: 0, open_delivered_at: null, state: "resolved" }, { open_attempts: 0, open_delivered_at: null, state: "open" }]);
+  assert.equal(h.state.errors, 0);
 });
