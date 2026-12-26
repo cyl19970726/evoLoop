@@ -591,7 +591,8 @@ export class PgTaskTimingStore {
   /**
    * A pause or a busy Session lets daily copies pile up unstarted. Only the newest copy that is already due is worth running; every
    * older copy of the same series that has no Run yet is returned here so the caller can close it (never one that started).
-   * Leader-Role series wait for their previous Task by rule and are not touched.
+   * Leader-Role series wait for their previous Task by rule and are not touched. While a revision of the Role is pending, no newer copy
+   * gets into a Session's queue (task_timing_dispatch_target): the one that already waits there is left to run.
    */
   async staleUnstartedCopies(projectId: string, actorId: string, roleId: string, scopeId: string, now: string, limit = 50) {
     return (await this.pool.query<{ taskId: string; version: number; seriesId: string; plannedAtUtc: Date; newestAtUtc: Date; timezone: string }>(
@@ -611,6 +612,8 @@ export class PgTaskTimingStore {
          AND standing.proposal->>'templateKey' IS DISTINCT FROM 'lead'
          AND b.task_id<>s.root_task_id
          AND t.state='todo' AND NOT EXISTS (SELECT 1 FROM runtime_run rr WHERE rr.project_id=t.project_id AND rr.task_id=t.task_id)
+         AND (role.state IN ('trial','active') OR NOT EXISTS (SELECT 1 FROM session_line_entry e
+           WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','suspended','starting')))
        ORDER BY b.planned_at_utc, b.task_id LIMIT $6`, [projectId, actorId, roleId, scopeId, now, limit])).rows;
   }
 

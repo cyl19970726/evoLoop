@@ -224,7 +224,16 @@ test("daily copies nobody started are still closed while a revision of the Role 
   // Proposed to become a Lead, whose daily copies are left alone: not before it is accepted.
   await run({ type: "role.revise", roleId, expectedVersion: 3, proposal: proposal(first, { title: "Proposed", templateKey: "lead", roleClass: "system" }), reason: "make it the Lead" });
   assert.deepEqual(await seen(), ["Accepted", 1], "a revision waits to be accepted");
-  await decide(4, "defer"); assert.deepEqual(await seen(), ["Accepted", 1], "the revision was put off");
+  // The older copy waits in its Session's queue, where no newer one gets until the revision is decided: it is the one to run.
+  const sessionId = randomUUID();
+  await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    VALUES($1,$2,$3,'/work','project','danger-full-access','never','ready',1,$4,$5,$6,'seat',now(),now())`, [projectId, sessionId, roleId, `thread-${sessionId}`, `native-${sessionId}`, randomUUID()]);
+  await pool.query("INSERT INTO session_line(project_id,session_id,controller_actor_id,version,created_at,updated_at) VALUES($1,$2,'lead',1,now(),now())", [projectId, sessionId]);
+  const [older] = await store.staleUnstartedCopies(projectId, "reviewer", roleId, taskTimingScopeId(taskId), "2026-11-13T00:00:00.000Z");
+  await pool.query(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,source,source_actor_id,version,appended_at,updated_at)
+    VALUES($1,$2,$3,$4,1,'queued','task_timing','reviewer',1,now(),now())`, [projectId, randomUUID(), sessionId, older!.taskId]);
+  assert.deepEqual(await seen(), ["Accepted", 0], "it waits in the queue");
+  await decide(4, "defer"); assert.deepEqual(await seen(), ["Accepted", 0], "the revision was put off");
   await decide(5, "reject"); assert.deepEqual(await seen(), ["Accepted", 1], "and turned down");
   await review(6, "retire"); assert.deepEqual(await seen(), [null, 0], "on its way out");
 });
