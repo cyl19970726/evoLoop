@@ -80,8 +80,8 @@ const currentOf = async (api: Api, projectId: string, sessionId: string) =>
   (await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board"))).sessions.find(session => session.sessionId === sessionId)?.current ?? null;
 
 /**
- * Stops the Task's run the Session is at. The page may see its Turn before the run's record names it, and the service takes no stop without: it is
- * waited for, and compared with the Turn the person saw.
+ * Stops the Task's run the Session is at. The page may see its Turn before the run's record names it, and a Turn not named cannot be interrupted: it
+ * is waited for, and compared with the Turn the person saw.
  */
 async function stopRunOf(api: Api, projectId: string, runId: string, seen: string | undefined, until: number, everyMs: number): Promise<Stopped> {
   for (;;) {
