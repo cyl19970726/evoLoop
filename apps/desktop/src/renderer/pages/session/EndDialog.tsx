@@ -33,10 +33,12 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     // Ending these two ways takes back the words that are waiting: the ones shown here, and the service refuses if there are others by now.
     const dropUnsent = how === "plain" || how === "discard" ? (seen.stands.unsent ?? []).map(item => item.messageId) : [];
     const operationId = operationFor(`end:${session.id}:${seen.version}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
-    if (how === "pull_request") committedToEnd.add(session.sessionId); else committedToEnd.delete(session.sessionId);
     setBusy(true); setTrouble(null);
     const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion: seen.version, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
     setBusy(false);
+    // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
+    if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
+    else if (reply.ok) committedToEnd.delete(session.sessionId);
     if (reply.ok) return onClose();
     if (reply.error.code === "UNREACHABLE") return setTrouble("没收到回话，再按一次，不会做两遍。");
     setTrouble(reply.error.message);
