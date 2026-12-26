@@ -39,3 +39,11 @@ test("a role with a seat chats with the seat, whichever Session moved last and a
   // What the Session before still asks stays with the seat.
   assert.deepEqual(after.members[0]!.sessionIds, ["s2", "s1"]);
 });
+
+test("each row says whose engine answers in the Session it reaches, and nothing where the service does not say", () => {
+  const roles = [role("a", "开发", 1), role("b", "体验", 2), role("c", "新来的", 3)];
+  const runs = (id: string, roleId: string, provider?: "codex" | "claude") => ({ ...session(id, roleId, 10), ...provider ? { runtime: { provider, model: null } } : {} }) as ObservedSession;
+  const seat = [{ seatId: "seat-1", roleId: "a", name: "小开", createdAt: "2026-01-01T00:00:00Z", current: { sessionId: "s1" } }] as unknown as SeatSummary[];
+  const members = teamOf(roles, [runs("s1", "a", "claude"), runs("s2", "b", "codex"), runs("s3", "c")], [], seat).members;
+  assert.deepEqual(members.map(member => [member.id, member.provider]), [["seat-1", "claude"], ["b", "codex"], ["c", undefined]]);
+});

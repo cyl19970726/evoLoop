@@ -32,7 +32,7 @@ const resources: Record<ResourceName, Check> = {
   ownSessions: body => Array.isArray(body) && body.every(sessionFits),
   goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
   // Put together by this client from what it read.
-  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object,
+  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object, interjectable: object,
 };
 const scenes: Record<SceneRead["name"], Check> = {
   changes: lists("files"), tree: lists("items"), processes: lists("commands", "services"), file: body => typeof at(body, "kind") === "string",
