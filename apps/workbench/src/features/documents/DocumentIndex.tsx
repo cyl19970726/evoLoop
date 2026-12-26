@@ -80,7 +80,8 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
   const list = useDocumentList(projectId, state, update);
   useRereadOnReturn(() => void list.reread());
   const railShown = useContextRailShown();
-  const [create, setCreate] = useState(false);
+  // null until first opened. After that the two forms stay mounted and are only hidden, so closing and opening again keeps what was typed.
+  const [create, setCreate] = useState<boolean | null>(null);
   const canWrite = hasPermission(context.principal, projectId, "document");
   // A phone — 760px, the same breakpoint 任务表格 itself uses for its own 列表/表格 choice, not railShown's 1100px
   // (that one decides when the rail collapses to a drawer on an ordinary desktop window, a different question) —
@@ -112,12 +113,12 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
       <div className="ml-auto flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="compact" onClick={() => { void list.reread(); overview.reread(); }}>重新读取</Button>
         {!list.filtered && <Button variant="ghost" size="compact" onClick={() => update({ byTime: !state.byTime })}>{showTable ? "按任务查看" : "按时间查看"}</Button>}
-        {canWrite && <Button variant="secondary" size="compact" aria-expanded={create} onClick={() => setCreate(value => !value)}>保存文档</Button>}
+        {canWrite && <Button variant="secondary" size="compact" aria-expanded={!!create} onClick={() => setCreate(value => !value)}>新建文档</Button>}
       </div>
     </header>
     {!railShown && !showTable && <ReadingSpaceSwitch projectId={projectId} current="documents" className="w-40" />}
-    {create && <section aria-label="保存文档" className="flex flex-col gap-3 rounded-xl bg-raised p-4 border border-border compact:p-5">
-      <h2 className="text-heading font-semibold text-foreground">保存文档</h2>
+    {create !== null && <div hidden={!create}><section aria-label="新建文档" className="flex flex-col gap-3 rounded-xl bg-raised p-4 border border-border compact:p-5">
+      <h2 className="text-heading font-semibold text-foreground">新建文档</h2>
       {/* Both are the shared command form: a Markdown text written here, or an original uploaded as a file. */}
       <div className="flex min-w-0 flex-col gap-3">
         <ActionForm context={context} title="创建 Markdown 文档" requiredPermissions={["document"]} fields={[{ name: "title", label: "文档名称", maxLength: 240 },
@@ -127,7 +128,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
           build={values => ({ type: "document.create", documentId: crypto.randomUUID(), title: values.title, body: values.body, kind: values.kind || null })} />
         <UploadDocument context={context} />
       </div>
-    </section>}
+    </section></div>}
     {showTable ? <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} />
       : <DocumentGroups projectId={projectId} actorId={context.principal.actorId} overview={overview} />}
   </div>;

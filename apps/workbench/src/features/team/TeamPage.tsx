@@ -24,7 +24,7 @@ import { buildArrangement, identityLook, isLeaderSession, sessionHref, usageToda
 import { inboxKeys, readDecisions } from "../workflow";
 import { TeamGroupBlock, TeamGroupFlags, groupDutyLine, useTeamGroups, type GroupReading, type TeamGroups } from "../groups";
 import {
-  amountText, clockText, movedText, usedUntil,  dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, openAllUpTo, peopleLine, personStateTone,
+  amountText, clockText, movedText, usedUntil,  dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, heldTasks, type HeldTask, openAllUpTo, peopleLine, personStateTone,
   personStateWord, shortQuestion, spanText,  suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, 
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
@@ -75,10 +75,12 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     tasksComplete: !!tasks.data?.complete, queuesRead: !!queues.data, directoryComplete: !!sessions.data && !sessions.data.page.nextCursor,
   });
   const rowOf = new Map(board.rows.map(row => [row.session.key, row]));
+  const taskById = new Map((tasks.data?.items ?? []).map(task => [task.taskId, task]));
   const today = usageTodayBySession(usage.data);
   const groups = groupPeople({
     sessions: agents, kindOf: session => status.statusOf(session).kind, now, roles: duties.roles, usedToday: today, isLeader: isLeaderSession,
-    tasksOf: session => { const row = rowOf.get(session.key); return row ? [...row.running, ...row.assigned] : []; },
+    tasksOf: session => { const row = rowOf.get(session.key); return row ? heldTasks(row, taskById) : []; },
+    lineUnread: session => !queues.data || !!rowOf.get(session.key)?.queued.some(entry => !taskById.has(entry.taskId)),
     unassigned: board.unassigned, nameOf: session => agentDisplayName(session), usedUntil: usage.data ? usedUntil(usage.data) : undefined,
   });
   // The next look agreed for the tasks the exceptions speak of (nobody holds them, or their one holder has been free for a day): said where they are named.
@@ -417,7 +419,7 @@ function DutyRow({ ctx, group, expanded, toggle, top, tasksRead, line }: { ctx: 
 
 // `as` is the word of the exception row a task is listed under (被打回, 没人接): the row counted it as that, so the list says that, and a question
 // that also waits for the reader is added to the quiet words instead of replacing the word.
-function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: LeaderWorkTask; unheld?: boolean; as?: "back" | "none" | undefined }) {
+function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: HeldTask; unheld?: boolean; as?: "back" | "none" | undefined }) {
   const asked = ctx.askedTasks.has(task.taskId);
   const word = as ? as === "none" && task.phase === "rework" ? "back" : as : taskWord(task, asked);
   const tail = [taskTail(task, word, { unheld, laterAt: ctx.laterAt.get(task.taskId), now: ctx.now }), as && asked ? "有一件事等你定" : ""].filter(Boolean).join("，");
@@ -471,8 +473,8 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
     </div>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
-        : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}
-          {ctx.tasksRead && note && <>最近一份回应{clockText(note.at, ctx.now)} 写完。<a className={cn(pageLink, "whitespace-nowrap")} href={href(ctx.projectId, "document", note.document.id)} data-team-leader-note="">读这份回应</a></>}</span>}
+        : <span className="text-small text-text-secondary">{!ctx.tasksRead ? "任务没读到，说不准手上有什么。" : person.lineUnread ? "排队的任务没读到，说不准手上有什么。" : "手上没有任务。"}
+          {ctx.tasksRead && !person.lineUnread && note && <>最近一份回应{clockText(note.at, ctx.now)} 写完。<a className={cn(pageLink, "whitespace-nowrap")} href={href(ctx.projectId, "document", note.document.id)} data-team-leader-note="">读这份回应</a></>}</span>}
       {person.tasks.length > 3 && <a href={sessionHref(ctx.projectId, person.key)} className={cn(pageLink, "text-caption")}>另有 {person.tasks.length - 3} 项</a>}
     </div>
     <span className="pt-0.5 text-caption text-muted-foreground tabular-nums">上次动 <span className="text-text-secondary">{movedText(person.moved, ctx.now)}</span></span>

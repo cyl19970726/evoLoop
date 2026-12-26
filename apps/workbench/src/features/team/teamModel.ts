@@ -9,6 +9,7 @@ import type { UsageOverview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
 import { readerName } from "../../shared/readerNames";
+import type { ArrangementRow } from "../sessions/arrangementModel";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
@@ -122,7 +123,7 @@ export const waitedMs = (task: Pick<LeaderWorkTask, "timing">): number | null =>
  * The quiet words after a task's title: how long it has waited where it is, and for 等你 what it waits for. `unheld` is a task nobody holds (a return
  * nobody took back says so); `laterAt` is a next look agreed for a later day, which the words end with.
  */
-export function taskTail(task: LeaderWorkTask, word: TaskWord, more: { unheld?: boolean; laterAt?: string | null | undefined; now?: number } = {}): string {
+export function taskTail(task: HeldTask, word: TaskWord, more: { unheld?: boolean; laterAt?: string | null | undefined; now?: number } = {}): string {
   const waited = waitedMs(task);
   const span = waited === null ? null : spanText(waited);
   const said = word === "you" ? span ? `等你定，已等 ${span}` : "等你定"
@@ -131,7 +132,19 @@ export function taskTail(task: LeaderWorkTask, word: TaskWord, more: { unheld?: 
     : word === "doing" ? span ? `已做 ${span}` : ""
     : span ? `已等 ${span}` : "";
   const later = more.laterAt ? `约好 ${clockText(more.laterAt, more.now ?? Date.now())} 再看` : "";
-  return [said, later].filter(Boolean).join("，");
+  const place = task.place === undefined ? "" : task.place === null ? "在排队" : `排第 ${task.place}`;
+  return [place, said, later].filter(Boolean).join("，");
+}
+
+/** A task as one agent holds it. `place` is set when it waits in that agent's line: its rank there, or null when the line gives none. */
+export type HeldTask = LeaderWorkTask & { place?: number | null };
+
+/** What one agent holds: running, assigned, and what waits in its line (arrangementModel keeps those apart). */
+export function heldTasks(row: Pick<ArrangementRow, "running" | "assigned" | "queued">, read: ReadonlyMap<string, LeaderWorkTask>): HeldTask[] {
+  return [...row.running, ...row.assigned, ...row.queued.flatMap(entry => {
+    const task = read.get(entry.taskId);
+    return task ? [{ ...task, place: entry.position }] : [];
+  })];
 }
 
 const openTask = (task: LeaderWorkTask) => task.taskState === "todo" || task.taskState === "in_progress";
@@ -147,7 +160,8 @@ export interface Person {
   idleMs: number | null;
   /** The latest sign it moved: a run's progress, or the end of the last ledger day it used anything (the ledger keeps days, not times). */
   moved: { at: number; day: string | null } | null;
-  tasks: LeaderWorkTask[];
+  tasks: HeldTask[];
+  lineUnread?: boolean;
   usedToday: number | null;
   flagged: boolean;
 }
@@ -173,7 +187,9 @@ export interface PeopleInput {
   /** The agent's state, judged once (useAgentStatusOf). */
   kindOf(session: ObservedSession): StatusKind;
   /** The agent's open tasks (arrangementModel's rows: running, assigned and queued). */
-  tasksOf(session: ObservedSession): LeaderWorkTask[];
+  tasksOf(session: ObservedSession): HeldTask[];
+  /** The agent's line was not read (or names a task that was not), so having no task listed does not mean having none. */
+  lineUnread?(session: ObservedSession): boolean;
   /** Open tasks nobody holds. */
   unassigned: readonly LeaderWorkTask[];
   roles: readonly RoleRecord[] | null;
@@ -226,7 +242,7 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
     const tasks = input.tasksOf(session);
     const usedToday = ownedId ? input.usedToday.get(ownedId) ?? null : null;
     const flagged = state === "stopped" || idleMs !== null && idleMs > idleFlagMs || tasks.some(task => task.phase === "rework" && (waitedMs(task) ?? 0) > day);
-    group.people.push({ key: session.key, session, name: input.nameOf(session), state, idleMs, moved, tasks, usedToday, flagged });
+    group.people.push({ key: session.key, session, name: input.nameOf(session), state, idleMs, moved, tasks, usedToday, flagged, lineUnread: input.lineUnread?.(session) ?? false });
   }
   for (const task of input.unassigned) {
     const owner = task.owner ?? null;
@@ -355,8 +371,8 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
     rows.push({
       kind: "idle", word: `闲了 ${spanText(first.idleMs!)}`, wordTone: "waiting", people: idle, duties: [],
       who: idle.length === 1 ? first.name : `${first.name}等 ${idle.length} 个`,
-      lead: !held ? "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
-      rest: !held ? "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
+      lead: !held ? first.lineUnread ? "" : "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
+      rest: !held ? first.lineUnread ? "排队的任务没读到，说不准手上有什么。" : "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
         : onlyLater ? `约好 ${clockText(onlyLater, now)} 再看。接下来是统筹的事：现在派它去做，或者照约定等。` : "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。",
       link: held === 1 ? { label: "看这项任务", to: { kind: "task", taskId: first.tasks[0]!.taskId } } : { label: "看它", to: { kind: "agent", key: first.key } },
     });
