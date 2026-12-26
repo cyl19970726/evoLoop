@@ -13,6 +13,7 @@ const at = name => join(process.env.EVOLOOP_SHELL_DIR, name), log = (what, detai
 if (process.platform === "darwin") { app.setActivationPolicy("accessory"); app.dock.show = async () => {}; app.dock.bounce = () => -1; }
 app.focus = () => {};
 shell.openExternal = async url => log("open outside", url);
+shell.showItemInFolder = path => log("show in folder", path);
 // Nobody sees the question, so nobody has agreed to anything.
 const unanswered = args => { log("dialog", JSON.stringify(args.at(-1))); return args.at(-1)?.cancelId ?? -1; };
 dialog.showMessageBox = async (...args) => ({ response: unanswered(args), checkboxChecked: false });
