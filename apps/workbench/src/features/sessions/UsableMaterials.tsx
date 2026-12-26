@@ -11,7 +11,7 @@ import { projectQueryOptions, useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { date } from "../../shared/ui/shared";
 import type { DutyRead } from "./AgentPanel";
-import { useDrawn } from "./diagnosticsOrder";
+import { answered, useDrawn } from "./diagnosticsOrder";
 import { panelCard, panelCardHeading } from "./panelCard";
 import { dutyVersionText, runtimeMaterials, type MaterialRow } from "./usableMaterialsPresentation";
 
@@ -42,13 +42,13 @@ function dutyRuntimeRead(projectId: string, roleId: string | undefined, enabled:
   };
 }
 
-/** Whether each duty's runtime has answered (read or failed), in the duties' order. `enabled` false reads nothing and only watches. */
+/** Whether each duty's runtime has answered (diagnosticsOrder.ts), in the duties' order. `enabled` false reads nothing and only watches. */
 export function useDutyAnswers(projectId: string, session: ObservedSession | undefined, enabled: boolean): boolean[] {
   const roleIds = session?.kind === "owned" ? session.roles.map(role => role.id) : [];
   return useQueries({ queries: roleIds.map(roleId => {
     const { key, read, options } = dutyRuntimeRead(projectId, roleId, enabled);
     return projectQueryOptions(projectId, key, read, options);
-  }) }).map(answer => !answer.isPending);
+  }) }).map(answered);
 }
 
 /** One duty: its description, then what its runtime loads. */
@@ -92,8 +92,7 @@ export function UsableMaterials({ projectId, session, dutyOf, rolesHrefOf, ready
   /** The files this conversation's steps read (newest first). */
   readFiles?: readonly { path: string; at: string | null }[];
 }) {
-  const answered = useDutyAnswers(projectId, session, ready && enabled);
-  const waiting = answered.indexOf(false);
+  const waiting = useDutyAnswers(projectId, session, ready && enabled).indexOf(false);
   // How many duties are drawn: up to the first still being read, and never fewer than before (a reread takes nothing back).
   const reached = waiting < 0 ? session.roles.length : waiting + 1;
   const [most, setMost] = useState(0);

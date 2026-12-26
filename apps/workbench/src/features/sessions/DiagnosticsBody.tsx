@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { LoadingState } from "@evoloop/ui";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
-import { useDrawn } from "./diagnosticsOrder";
+import { answered, useDrawn } from "./diagnosticsOrder";
 import { useModelReads } from "./SessionModelControl";
 import { useDutyAnswers } from "./UsableMaterials";
 
@@ -22,7 +22,7 @@ export function DiagnosticsBody({ projectId, session, recoveryRead, dutiesRead, 
   // These only watch the reads the two cards make. 运行环境 of an own agent also waits for its recovery, runtime list and model catalogue.
   const own = session.kind === "owned" && session.target.kind === "owned";
   const { sessions, catalog } = useModelReads(projectId, false);
-  const environmentDrawn = useDrawn(session.key, dutiesRead && (!own || recoveryRead && !sessions.isPending && !catalog.isPending));
+  const environmentDrawn = useDrawn(session.key, dutiesRead && (!own || recoveryRead && answered(sessions) && answered(catalog)));
   const materialsDrawn = useDrawn(session.key, useDutyAnswers(projectId, session, false).every(Boolean) && environmentDrawn);
   return <div className="flex min-w-0 flex-col gap-3 pt-1">
     <SectionBoundary label="运行环境">{environment}</SectionBoundary>
