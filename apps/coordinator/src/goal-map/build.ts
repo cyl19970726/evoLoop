@@ -4,7 +4,7 @@ import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-
 import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
 import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
-import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
+import { dayIn, deriveStageProjection, stageAwaitsReview, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
 
 /** `canAccept` and `human` are what `work acceptance mine` asks of a reader before it lists a delivery for them. */
 export interface GoalMapReader { actorId: string; canReview: boolean; canAccept: boolean; human: boolean }
@@ -70,7 +70,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
   const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
 
-  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "Leader" : null;
+  // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
+  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
   let waitingOn: string | null = null;
   if (place === "used" || place === "cancelled") waitingOn = null;
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
@@ -91,6 +92,11 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const open = place !== "cancelled" && !closed;
   const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
+  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
+  const atWork = open && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
+  // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
+  const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
+  const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
     place, since, waitingOn, waitingTaskId, owner: task.owner ?? null,
@@ -99,6 +105,9 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,
     sessionId: !open ? null : task.sessionLine?.sessionId ??
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
+    workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
+    ...atWork || !outside ? { working: atWork } : {},
+    checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),
   };
@@ -132,7 +141,7 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
       name: stage.shortName?.trim() || deliverables.get(stage.id)?.split("\n").map(line => line.trim()).find(Boolean) || "未命名阶段",
       dueOn: stage.dueOn, status: stage.status, statusLabel: stage.statusLabel,
       current: current.has(stage.id),
-      reviewForYou: reader.canReview && stage.status === "overdue_awaiting_review",
+      reviewForYou: reader.canReview && stageAwaitsReview(stage),
     })),
     tasks: facts.tasks.map(item => goalMapTask(item, reader, lookup, asOf)),
     truncated: facts.truncated,
