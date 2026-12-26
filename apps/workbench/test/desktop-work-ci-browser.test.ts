@@ -95,6 +95,17 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("status").filter({ hasText: "离线，没读到最新的" }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("merged and not installed: one column whatever was written since, and no count of files that the merge has emptied", async t => {
+    const after = { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]]), createdAt: at(40) };
+    const detail = task({ deliveries: [delivery(1)], observations: [after] });
+    const { page } = await open(t, dist, scene(session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("to_install", { mergedAt: at(20), why: "没等试完就合了。" }) }), detail));
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("list", { name: "逐条" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上线后").count(), 0);
+    assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    await panel.getByRole("button", { name: "看改动" }).waitFor();
+  });
+
   await t.test("after the merge and looked at again there are two columns, and the task is gone into from its name", async t => {
     const merged = at(20), after = { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "正式站上横过来就挡住"]]), createdAt: at(40) };
     const detail = task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]]), after] });

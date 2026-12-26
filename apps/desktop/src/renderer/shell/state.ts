@@ -14,13 +14,14 @@ export const waitingForYou = { word: "等你", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
 export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
   if (asks || session.work?.step === "asks_owner") return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
-  if (session.work?.step === "used") return { dot: "bg-(--role-green)", side: "用过了" };
   if (session.state === "preparing") return { dot: "bg-idle", side: "正在准备" };
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
   if (session.state === "kept") return { dot: "bg-idle", side: "先留着" };
   if (session.state === "ending") return { dot: "bg-idle", side: "正在结束" };
   const now = stateNow(session.activity, offline);
-  return session.activity === "idle" || session.activity === "closed" ? { dot: now.dot, side: day } : { dot: now.dot, side: now.word };
+  if (session.activity !== "idle" && session.activity !== "closed") return { dot: now.dot, side: now.word };
+  // 用过了 stands where the day would: while the session is doing something, that is what is said.
+  return session.work?.step === "used" ? { dot: "bg-(--role-green)", side: "用过了" } : { dot: now.dot, side: day };
 }
 
 /** With no connection nothing is known to be going on: an agent last seen working is not said to be. */
