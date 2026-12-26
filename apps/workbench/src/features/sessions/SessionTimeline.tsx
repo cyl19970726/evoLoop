@@ -78,6 +78,10 @@ type ReadingPosition = { top: number; height: number; id: string | null; offset:
   /** The entries under it, in case it is not there when the list is put back: earlier entries that join its row take its name with them. */
   after: { id: string; pageTop: number }[] };
 const readingPositions = new Map<string, ReadingPosition>();
+// DIAG (throwaway, never merged): notes what the page does into the array the test puts on window.
+const diag = (...what: unknown[]) => { (window as any).__t?.push([Math.round(performance.now()) % 100000, ...what]); };
+const brief = (p: ReadingPosition | undefined | null) => p ? { top: Math.round(p.top), listTop: Math.round(p.listTop), pageTop: p.pageTop === null ? null : Math.round(p.pageTop), follow: p.follow } : null;
+if (typeof window !== "undefined") (window as any).__saved = () => [...readingPositions.values()].map(brief);
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
 /** Full reads of tool steps and messages already fetched, by project, agent and entry. */
@@ -112,6 +116,7 @@ function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
 /** Keeps the reading place of an agent, for the two opened last. */
 function keepPlace(scope: string, node: HTMLElement, follow: boolean) {
   readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, follow));
+  diag("keep", brief(readingPositions.get(scope)));
   while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
 }
 /**
@@ -137,6 +142,7 @@ function landOnLastReply(node: HTMLElement) {
  * runs out of room and scrolls back by itself: that part of the move is taken off, so the text stays where the eye is instead of jumping down by it.
  */
 function restorePosition(node: HTMLElement, prior: ReadingPosition) {
+  diag("restore", brief(prior), "now", Math.round(node.scrollTop), "by", (new Error().stack ?? "").split("\n")[2]?.trim().split("/").at(-1), "userScroll", (window as any).__us?.current);
   if (prior.follow) { node.scrollTop = node.scrollHeight; return; }
   const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")];
   const [kept] = [{ id: prior.id, pageTop: prior.pageTop }, ...prior.after].flatMap(noted => {
@@ -788,6 +794,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const scrollMemory = useRef({ top: 0, run: 0 });
   // Set by the reader's wheel, touch or keys, so scrolling the page does by itself (landing, following new text) never folds the card.
   const userScroll = useRef(false);
+  (window as any).__us = userScroll;
   const onReadingDownRef = useRef(onReadingDown); onReadingDownRef.current = onReadingDown;
   const userTimer = useRef<number | undefined>(undefined);
   // A press counts as scrolling only on the list's own scroll bar (the list itself is the target): a press on a button inside it is not, so a
@@ -1202,7 +1209,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       const node = event.currentTarget;
       if (!mayKeep.current(node)) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again).
-      if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
+      if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) { diag("scroll-skipped", Math.round(node.scrollTop), "c", node.clientHeight, "was", viewportSize.current.height, "userScroll", userScroll.current); return; }
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
       // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).
       if (node.scrollTop < 48 && userScroll.current && (timeline.nextCursor || timeline.messagesCursor) && !timeline.moreBusy && !timeline.reconciling) {
@@ -1220,8 +1227,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Those include bringing an opened step into sight, which often follows a key or the wheel closely enough to look like the reader's.
       if (!userScroll.current || node.dataset.revealing !== undefined) scrollMemory.current.run = 0;
       // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
-      else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
-      else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
+      else if (node.scrollTop < 8 || near && delta > 0) { diag("OPEN", "top", Math.round(node.scrollTop), "near", near, "delta", Math.round(delta)); scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
+      else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); if (scrollMemory.current.run > 40) diag("FOLD", "top", Math.round(node.scrollTop), "run", Math.round(scrollMemory.current.run)); }
       if (putBack.current === null || Math.abs(node.scrollTop - putBack.current) >= 1) { putBack.current = null; keepPlace(scope, node, follow.current); }
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}

@@ -260,13 +260,27 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
           await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
           await page.mouse.wheel(0, 150); await page.waitForTimeout(100); await page.mouse.wheel(0, 150);
           await page.locator("[data-now-fold=collapsed]").first().waitFor({ timeout: 8000 }); await page.waitForTimeout(500);
-          at.a = await probe();
+          at.a = await probe(); at.saved = await page.evaluate(() => (window as any).__saved());
           await list.evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });
           at.b = await probe(); await page.waitForTimeout(200); at.c = await probe();
           await page.mouse.wheel(0, -80); await page.waitForTimeout(150); at.d = await probe();
           await page.waitForTimeout(1000); at.e = await probe();
         } catch (error) { at.failed = String(error).slice(0, 200); at.at = await probe(); }
         await say(`SCRIPT rate=${rate}`, at); await say(`SCRIPT-LOG rate=${rate}`, await take());
+      }
+      // A person, not a script: from the top, on down to the middle with the wheel (the card folds on the way), then on back up.
+      for (const rate of [1, 0.1, 0.03]) {
+        const at: unknown[] = [];
+        try {
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await toEnd(); await page.mouse.wheel(0, -99999); await page.waitForTimeout(600); await take();
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+          for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 150); await page.waitForTimeout(60); at.push(["down", await probe()]); }
+          await page.waitForTimeout(600); at.push(["rest", await probe()]);
+          await page.mouse.wheel(0, -80); await page.waitForTimeout(150); at.push(["up", await probe()]);
+          await page.waitForTimeout(1500); at.push(["end", await probe()]);
+        } catch (error) { at.push(String(error).slice(0, 200)); }
+        await say(`HUMAN rate=${rate} down=900 up=80`, at); await say(`HUMAN-LOG rate=${rate}`, await take());
       }
       for (const [rate, gap, steps] of [[1, 16, 12], [1, 60, 8], [0.1, 200, 8]] as const) {
         const seen: unknown[] = [];

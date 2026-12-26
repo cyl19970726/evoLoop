@@ -347,6 +347,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const [reach, setReach] = useState<ComposerSummary | null>(null);
   // The 现在 card folds to one line while the conversation is read down.
   const [nowFolded, setNowFolded] = useState(false);
+  useEffect(() => { (window as any).__t?.push([Math.round(performance.now()) % 100000, "nowFolded", nowFolded]); }, [nowFolded]); // DIAG
   const [stopRequest, setStopRequest] = useState(0);
   useEffect(() => { setNowFolded(false); }, [sessionKey]);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("talk");
@@ -830,7 +831,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {failedRun && <Notice tone="waiting">最近一次运行{failedRun.state === "failed" ? "失败了" : failedRun.state === "interrupted" ? "被中断了" : "结果没读到"}；{recentRunHref ? <>先<a className="text-primary hover:underline" href={recentRunHref}>看看这次运行</a>和手上的任务，再决定下一步。</> : "这次运行没有关联到任务，请重新读取后在任务里看运行记录。"}</Notice>}
       {(session.runtimeState === "unknown" || session.runtimeState === "closed" || recoveryRead.status === "failed") && session.kind === "owned" &&
         <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
-      <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded || (reading && chatNarrow && !narrowNowOpen)} onExpand={() => { setNowFolded(false); setNarrowNowOpen(true); }} /></SectionBoundary>
+      <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded || (reading && chatNarrow && !narrowNowOpen)} onExpand={() => { (window as any).__t?.push([0, "expand-pressed"]); setNowFolded(false); setNarrowNowOpen(true); }} /></SectionBoundary>
       {/* On a phone, reading down the conversation folds the two tiles with the 现在 card, so the conversation gets the room (item 1); their
           facts stay under the 手上 and 花费 tabs. The rows ease shut; reduced motion just hides them. */}
       {!wideLayout && <div aria-hidden={nowFolded || undefined} inert={nowFolded || undefined} data-phone-tiles-fold={nowFolded ? "folded" : "open"}
