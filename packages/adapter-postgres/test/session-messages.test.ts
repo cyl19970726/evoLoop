@@ -107,6 +107,7 @@ test('a Turn just sent that cannot be read yet is read again; two minutes after 
       time=sent+120_000;assert.deepEqual(await tick(),['unknown','unknown','blocked']);
       assert.equal((await scoped.processing(projectId,msg.id))!.failure,'Bound native Turn is not currently readable');
       time++;assert.deepEqual(await tick(),['unknown','unknown','blocked']);
+      history=[turn('completed')];assert.deepEqual(await tick(),['replied','completed','blocked'],'read later: the answer is kept, and this look does not open the gate');
     }
     assert.equal(sends,1,'it is never sent again');
   }
