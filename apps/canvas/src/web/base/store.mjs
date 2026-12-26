@@ -51,8 +51,6 @@ let done = [];
 /** @type {typeof done} */
 let undone = [];
 export const lastDone = () => done.at(-1);
-export const canUndo = () => done.length > 0;
-export const canRedo = () => undone.length > 0;
 const copy = (/** @type {any} */ value) => value === undefined ? undefined : structuredClone(value);
 const same = (/** @type {any} */ a, /** @type {any} */ b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const got = (/** @type {string} */ key) => {

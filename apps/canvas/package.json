@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "description": "A wall you share with an agent: every board is an HTML file, both of you change the same ones. Opens in any browser, needs no account, works with any model.",
   "bin": {
     "canvas": "bin/canvas.mjs"

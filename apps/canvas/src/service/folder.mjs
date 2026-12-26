@@ -1,7 +1,7 @@
 // A canvas on disk: one folder with canvas.json and one file per board. What was said about it, its versions and what is being looked at lie in
 // `.canvas/` beside them. Every write is whole or not at all, and one made from an older text is refused, so an agent and a person can work at once.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, watch } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
@@ -19,7 +19,7 @@ export class CanvasError extends Error { constructor(/** @type {string} */ messa
 export function canvasRoot(dir) {
   const at = resolve(dir), here = (/** @type {string} */ path) => existsSync(join(path, INDEX));
   for (const own of [at, join(at, "project")]) if (here(own)) return realpathSync(own);
-  const inside = existsSync(at) ? readdirSync(at, { withFileTypes: true }).filter(one => one.isDirectory() && !one.name.startsWith(".") && here(join(at, one.name))) : [];
+  const inside = statSync(at, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(at, { withFileTypes: true }).filter(one => one.isDirectory() && !one.name.startsWith(".") && here(join(at, one.name))) : [];
   if (inside.length > 1) throw new CanvasError(`${at} 里有几张画布：${inside.map(one => one.name).join("、")}。说是哪一张`, "WHICH");
   return inside.length ? realpathSync(join(at, inside[0].name)) : null;
 }
@@ -46,7 +46,7 @@ export class Folder {
   /** @param {string} dir */
   static async open(dir) {
     const root = canvasRoot(dir);
-    if (!root) throw new CanvasError(`${resolve(dir)} 里没有 ${INDEX}。新开一张用 canvas new`, "NO_CANVAS");
+    if (!root) throw new CanvasError(`${resolve(dir)} 里没有 ${INDEX}。新开一张用 new`, "NO_CANVAS");
     return new Folder(root);
   }
   /** @param {string} root */

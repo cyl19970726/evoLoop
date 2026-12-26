@@ -10,22 +10,23 @@
 
 ## 打开看看
 
-要有 [Node](https://nodejs.org) 24。截图和自查还要有 Chrome、Chromium 或 Edge。
+要有 [Node](https://nodejs.org) 24。截图和自查还要有 Chrome、Chromium 或 Edge。在 Mac 上用过，Linux 上只跑过测试，Windows 没有试过。
 
 ```bash
 git clone --depth 1 https://github.com/cyl19970726/evoLoop
-node evoLoop/apps/canvas/bin/canvas.mjs open evoLoop/apps/canvas/examples/refund --show
+cd evoLoop/apps/canvas
+node bin/canvas.mjs open examples/refund --show
 ```
 
 点下面那排最后一个图标（说话的气泡），再点画上任何一处，就能说一句。双击任何一行字，直接改。
 
 ## 让你的智能体会画
 
-这个文件夹自己就是一个 skill，整个拷过去就行，不用别的文件：
+这个文件夹自己就是一个 skill，不靠外面的任何文件。在这个文件夹里，把它整个拷过去：
 
 ```bash
-mkdir -p ~/.claude/skills && cp -R evoLoop/apps/canvas ~/.claude/skills/canvas    # Claude Code
-mkdir -p ~/.agents/skills && cp -R evoLoop/apps/canvas ~/.agents/skills/canvas    # Codex
+mkdir -p ~/.claude/skills && cp -R . ~/.claude/skills/canvas    # Claude Code
+mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 ```
 
 然后跟它说“用画布画出来”。
@@ -49,11 +50,9 @@ mkdir -p ~/.agents/skills && cp -R evoLoop/apps/canvas ~/.agents/skills/canvas  
 
 画布不认识任何平台，平台来接它。有三个口：
 
-- **放进你的界面**：`open` 回一个本机地址，用 `<iframe>` 放进来。只有本机的页面能嵌它。
+- **放进你的界面**：`open` 回一个本机地址，用 `<iframe>` 放进来。只有本机 `http` 地址的页面能嵌它。
 - **给你的智能体**：把这个文件夹放到它找 skill 的地方，再另写一个你自己的 skill，说明画布放哪、定稿存到哪。
 - **存进你的文档或任务**：`export 画布 --format folder --out 新文件夹`。`index.html` 谁都能打开，`canvas/` 里是画布本身，存哪儿都行，拿回来还能 `open`。
-
-evoLoop 就是这样接的，全部在 [`.agents/skills/evoloop-canvas`](../../.agents/skills/evoloop-canvas/)，可以照着写自己的。
 
 ## 目录
 

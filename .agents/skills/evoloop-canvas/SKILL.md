@@ -1,16 +1,19 @@
 ---
 name: evoloop-canvas
-description: 在 evoLoop 里用画布：放在哪、客户端里怎么看到它、定稿怎么存成文档、怎么挂到任务和当画稿交付。画图本身和各条命令看 `canvas` 这个 skill，两个一起用。
+description: 一面能拖、能放大、能圈着说话的墙，每块画板是一个 HTML 文件。要把一件事讲清楚、画界面原型、并排几个方案、画流程和结构图，或使用者说“画出来”“出个图”“用画布”“图文并茂”时用它。人在墙上改的字、挪的位置、说的话，都会回到你手里。任何智能体都能用，不要登录。
 ---
 
-# 画布接到 evoLoop
+# 画布
 
-画布是独立的程序，在 `apps/canvas`，说明书是 `canvas` 这个 skill，先读它。这里只写 evoLoop 自己的事。
+一张画布是一个文件夹，每块画板是一个 HTML 文件。你写文件，人在网页里看、拖、改字、圈着说话，两边的改动会合到一起。
+
+**先读 [apps/canvas/SKILL.md](../../../apps/canvas/SKILL.md)**：一轮怎么走、怎么画人才看得懂、怎么自查、人说了话怎么接。那是画布自己的说明书，谁都能用。这里只写 evoLoop 多出来的事。
 
 ```bash
-C=apps/canvas/bin/canvas.mjs
-D=.local/canvas/名字          # 画布目录
-P=.agents/skills/evoloop-canvas/pack.mjs
+C=.agents/skills/evoloop-canvas/canvas.mjs    # 画布的命令全在这里，另加一条 pack
+D=.local/canvas/名字                          # 画布目录
+node $C new $D --title "这张画布讲什么"
+node $C open $D                               # 回一个地址，给人看
 ```
 
 ## 放在哪
@@ -29,7 +32,7 @@ P=.agents/skills/evoloop-canvas/pack.mjs
 2. 用你的绑定 CLI 看自己是谁、项目是哪个（见 `evoloop-onboarding`），再做导入请求：
 
    ```bash
-   node $P $D --project PROJECT_UUID --author ACTOR_ID --out 私有目录/import.json
+   node $C pack $D --project PROJECT_UUID --author ACTOR_ID --out 私有目录/import.json
    evoloop request document.import --project PROJECT_UUID --file 私有目录/import.json
    ```
 

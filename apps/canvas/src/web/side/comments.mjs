@@ -15,8 +15,6 @@ import { clamp, h, icon, iconButton, menu, toast } from "../base/ui.mjs";
 let open = null;
 /** What was written and not sent, by place, so that a slip does not lose it. @type {Map<string, string>} */
 const drafts = new Map();
-const acts = { list: () => {} };
-export const whenSaid = (/** @type {Partial<typeof acts>} */ given) => Object.assign(acts, given);
 
 export function startComments(/** @type {HTMLElement} */ stageEl) {
   stage = stageEl;

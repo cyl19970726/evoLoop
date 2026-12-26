@@ -58,8 +58,9 @@ test("a folder that holds one canvas is that canvas, one that holds several asks
   await assert.rejects(canvas("tidy", room), error => /甲、乙|乙、甲/.test(error.stderr) && error.code === 2);
   await canvas("new", join(room, "project")); await canvas("add", room, "P.dc.html", "--title", "project 的一块");
   assert.ok(existsSync(join(room, "project/P.dc.html")), "where Claude's own canvases have theirs");
-  await canvas("new", room); await canvas("add", room, "B.dc.html", "--title", "自己的一块");
-  assert.ok(existsSync(join(room, "B.dc.html")), "its own index comes first");
+  assert.match((await canvas("new", room)).stdout, /project 已经是一张画布了/, "no second one around it");
+  await assert.rejects(canvas("tidy", join(room, "甲/A.dc.html")), error => /里没有 canvas\.json/.test(error.stderr) && !/at /.test(error.stderr));
+  await assert.rejects(canvas("export", room, "P.dc.html", "--format", "folder", "--out", join(room, "带走")), error => error.code === 2 && /整张画布/.test(error.stderr));
 });
 
 test("a canvas from nothing to a folder to give away, and back", { skip: chrome ? false : "no Chrome on this machine", timeout: 120_000 }, async () => {

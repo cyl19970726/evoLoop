@@ -8,7 +8,7 @@ description: 一面能拖、能放大、能圈着说话的墙，每块画板是�
 一张画布是一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件。你写文件，人在浏览器里看；两边随时都能改，改动会合到一起。
 
 ```bash
-C=<本 SKILL.md 所在目录>/bin/canvas.mjs   # 要有 Node；截图和自查还要有 Chrome
+C=<本 SKILL.md 所在目录>/bin/canvas.mjs   # 要有 Node 24；截图和自查还要有 Chrome
 D=画布目录                                # 放哪都行；`new` 说“会跟着 git 提交”而你不想，就换到 git 不收的地方
 node $C new $D --title "这张画布讲什么"
 node $C add $D Main.dc.html --title "这一块的结论" --w 1280 --h 720

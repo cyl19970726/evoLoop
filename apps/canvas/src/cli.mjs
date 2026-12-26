@@ -2,12 +2,12 @@
 // versions, take it along. No dependency and nothing to build; Chrome is needed only for pictures and the check.
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, openSync, realpathSync } from "node:fs";
+import { openSync, realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CanvasError, Folder, changedBetween, tellThread } from "./service/folder.mjs";
+import { CanvasError, Folder, canvasRoot, changedBetween, tellThread } from "./service/folder.mjs";
 import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
 import { stillPage } from "./board/page.mjs";
 import { bundle } from "./picture/bundle.mjs";
@@ -15,7 +15,7 @@ import { tellFaults } from "./picture/check.mjs";
 import { serve } from "./service/server.mjs";
 
 const program = fileURLToPath(new URL("../bin/canvas.mjs", import.meta.url)), say = (/** @type {string} */ line) => { process.stdout.write(`${line}\n`); };
-const HELP = `canvas <命令> <画布的文件夹> …
+const HELP = `node canvas.mjs <命令> <画布的文件夹> …
 
   new DIR --title 名字                    新开一张（已经有 canvas.json 就只是用它）
   tidy DIR [--page 页]                    照现在的行列排整齐
@@ -159,6 +159,7 @@ const commands = {
   async export(folder, words, flags) {
     if (!flags.out) throw new CanvasError("要 --out 存到哪儿", "USE");
     if (flags.format === "folder") {
+      if (words.length || flags.page) throw new CanvasError("文件夹里是整张画布，不能只挑几块。只给几块，用 png、pdf、html", "USE");
       const to = resolve(flags.out);
       if ((await readdir(to).catch(() => [])).length) throw new CanvasError(`${to} 里已经有东西了，换个新文件夹`, "USE");
       const files = await with_(folder, studio => bundle(folder, studio));
@@ -208,7 +209,8 @@ async function run(/** @type {string[]} */ args) {
   if (name === "new") {
     if (!dir) throw new CanvasError("要一个文件夹", "USE");
     const root = resolve(dir);
-    if (existsSync(join(root, INDEX))) return say(`${root} 已经是一张画布了`), 0;
+    const had = canvasRoot(root);
+    if (had) return say(`${had} 已经是一张画布了`), 0;
     await mkdir(root, { recursive: true });
     await writeFile(join(root, INDEX), writeIndex({ v: 3, title: String(values.title || basename(root)), pages: [], boards: {}, order: [], notes: {} }), { flag: "wx" });
     await new Folder(realpathSync(root)).ownSide();
@@ -218,5 +220,7 @@ async function run(/** @type {string[]} */ args) {
   }
   const work = commands[name];
   if (!work) { process.stderr.write(`没有 ${name} 这个命令\n\n${HELP}`); return 2; }
-  return await work(await Folder.open(dir ?? "."), words, values) || 0;
+  const folder = await Folder.open(dir ?? ".");
+  if (folder.root !== realpathSync(resolve(dir ?? "."))) process.stderr.write(`用的是里面的 ${folder.root}\n`);
+  return await work(folder, words, values) || 0;
 }

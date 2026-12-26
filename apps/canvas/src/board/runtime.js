@@ -1,5 +1,5 @@
 // Runs inside a board's own frame, never on the wall itself: fills `{{holes}}`, repeats `<sc-for>`, chooses `<sc-if>`, takes in `<dc-import>` boards and
-// calls the board's class. Written from the documented syntax of `.dc.html` files. It is put after lib/source.mjs in one script, so `parse`,
+// calls the board's class. Written from the documented syntax of `.dc.html` files. It is put after parse.mjs in one script, so `parse`,
 // `decode`, `attr` and the others are at hand. Talks to the page around it only by messages.
 /* global parse, decode, attr, resolvePath */
 

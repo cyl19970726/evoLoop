@@ -116,7 +116,6 @@ export function later(work, ms) { let timer = 0; const go = (/** @type {any[]} *
 /** The keyboard is being used to write. @param {EventTarget | null} at */
 export const writing = at => at instanceof HTMLElement && (/^(input|textarea|select)$/.test(at.localName) && !/^(checkbox|radio|range|color|button)$/.test(/** @type {any} */ (at).type) || at.isContentEditable);
 export const clamp = (/** @type {number} */ n, /** @type {number} */ low, /** @type {number} */ high) => Math.min(high, Math.max(low, n));
-export const isMac = mac;
 /** One line written over a place. @param {{ x: number, y: number, w?: number }} at @param {string} value @param {string} label @returns {Promise<string | null>} */
 export const askLine = (at, value, label) => new Promise(done => {
   const field = h("input.ask-line", { type: "text", value, "aria-label": label, style: { left: `${clamp(at.x, 8, innerWidth - 260)}px`, top: `${clamp(at.y, 8, innerHeight - 48)}px`, width: `${Math.max(220, at.w ?? 0)}px` } });
