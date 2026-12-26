@@ -6,6 +6,7 @@ import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
 import { sinceStop, stateOfStop } from "../../shared/waiting";
+import { circling } from "../../shared/troubles";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
@@ -13,7 +14,7 @@ import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { todayCount } from "../pages/today/order";
 import { useWaitingTasks } from "../pages/today/useWaitingTasks";
-import { ownState, stateNow, waitingForYou } from "./state";
+import { maybeStuck, ownState, stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -32,11 +33,11 @@ function MemberRow({ member, waiting, own, offline, here, onOpen }: { member: Te
   // Two things at once: the dot says whether it is working, the words say whether it waits for you.
   // What one stopped oneself is not stuck: it rests until something is said.
   const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
-  const state = now ? stateNow(now, offline) : null;
+  const stuck = circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
   // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
   const dot = asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
-  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
-  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
+  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
+  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 

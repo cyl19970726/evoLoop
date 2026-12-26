@@ -69,7 +69,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
     "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
-    "turn.stop": ({ spaceId, sessionId, runId, turnId }) => flat(spaceId, space => space.engine.stop(sessionId, runId, turnId)),
+    "turn.stop": ({ spaceId, sessionId, runId, turnId, current }) => flat(spaceId, space => space.engine.stop(sessionId, { runId, seen: turnId, current })),
     "scene.read": input => flat(input.spaceId, space => space.engine.readScene(input.sessionId, input.read)),
     "scene.undo": ({ spaceId, sessionId, ...body }) => flat(spaceId, space => space.engine.act<SceneUndone>(`/sessions/${sessionId}/scene/undo`, body)),
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
