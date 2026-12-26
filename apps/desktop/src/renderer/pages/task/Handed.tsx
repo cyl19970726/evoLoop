@@ -35,10 +35,17 @@ function Named({ name, how, children }: { name?: string | undefined; how?: strin
   );
 }
 
-interface Words { of: string; words: string; html: boolean; whole: boolean; problem: string | null }
+interface Words { of: string; words: string; html: boolean; whole: boolean; problem: string | null; code: string | null }
+type Read = Words & { /** Asks again for what failed. */ retry(): void };
+
+/**
+ * The fixed revisions found to be of web format. A revision does not change its format, so one found once is shown as such without the service
+ * too: the main process may still hold it.
+ */
+const webOnes = new Set<string>();
 
 /** A Document's words as they were when handed in; null while they are not here, and of none. Read once; a read that failed is tried again when the service is back. */
-function useWords(documentId: string | null, revisionId: string | null): Words | null {
+function useWords(documentId: string | null, revisionId: string | null): Read | null {
   const { id: spaceId } = useSpace(), online = useLink().state === "online";
   const [got, setGot] = useState<Words | null>(null);
   const of = `${documentId} ${revisionId}`, read = got?.of === of ? got : null;
@@ -47,20 +54,22 @@ function useWords(documentId: string | null, revisionId: string | null): Words |
     if (documentId === null || revisionId === null || read && !again) return undefined;
     let here = true;
     void ask("document.words", { spaceId, documentId, revisionId }).then(reply => {
-      if (here) setGot(reply.ok ? { of, ...reply.value, problem: null } : { of, words: "", html: false, whole: false, problem: reply.error.message });
+      if (reply.ok && reply.value.html) webOnes.add(`${spaceId} ${of}`);
+      if (here) setGot(reply.ok ? { of, ...reply.value, problem: null, code: null } : { of, words: "", html: false, whole: false, problem: reply.error.message, code: reply.error.code });
     });
     return () => { here = false; };
   }, [spaceId, documentId, revisionId, again]); // eslint-disable-line react-hooks/exhaustive-deps
-  return read;
+  return read && { ...read, retry: () => setGot(null) };
 }
 
 function DocumentWords({ documentId, revisionId, under, given, onLook }: { documentId: string; revisionId: string; /** The heading it stands under, which names it: its own title is not said again. */ under?: string;
-  /** Its words when the side has read them already. */ given?: Words | null; /** For one of web format among several: to see it. */ onLook?: (() => void) | undefined }) {
+  /** Its words when the side has read them already. */ given?: Read | null; /** For one of web format among several: to see it. */ onLook?: (() => void) | undefined }) {
+  const online = useLink().state === "online";
   const title = useResource("document", documentId).data?.document.title ?? "交来的文档";
   const mine = useWords(given === undefined ? documentId : null, given === undefined ? revisionId : null), read = given === undefined ? mine : given;
   const own = under === undefined ? title : undefined;
   if (!read) return <Named name={own} how="正在读" />;
-  if (read.problem) return <Named name={own} how={read.problem} />;
+  if (read.problem) return <Named name={own} how={read.problem}>{online && <button type="button" className={button} onClick={read.retry}>再试</button>}</Named>;
   if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={14} aria-hidden="true" />看画稿</button></Named>;
   return (
     <article aria-label={under ?? title} className={`flex flex-col gap-3 ${under === undefined ? "" : "rounded-lg border border-border bg-card px-3.5 py-3"}`}>
@@ -79,7 +88,7 @@ function PullRequest({ pull, called = `PR ${pull.number}` }: { pull: Pull; calle
   </Named>;
 }
 
-function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">; pull: Pull | null; under?: string; given?: Words | null | undefined; onLook?: () => void }) {
+function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">; pull: Pull | null; under?: string; given?: Read | null | undefined; onLook?: () => void }) {
   const ref = referenceOf(delivery), number = pullRequestNumberOf(delivery.artifactRef);
   if (ref?.kind === "document") return <DocumentWords documentId={ref.documentId} revisionId={ref.revisionId} onLook={onLook} {...under !== undefined && { under }} {...given !== undefined && { given }} />;
   // The pull request is below, with its own button: the same address is not offered twice.
@@ -90,7 +99,7 @@ function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delive
 }
 
 /** A piece of several, under its own name. */
-function One({ piece, given, onLook }: { piece: Piece; given: Words | null | undefined; onLook: () => void }) {
+function One({ piece, given, onLook }: { piece: Piece; given: Read | null | undefined; onLook: () => void }) {
   const heading = headingOf(piece);
   return (
     <section aria-label={heading} data-piece={piece.key} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-2 rounded-lg outline-none focus-visible:shadow-[var(--focus-ring)]">
@@ -127,21 +136,25 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
   /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; who: string; when: string;
   /** Of a hand-in of several, each of them; and the one the person asked to see. */ pieces: readonly Piece[] | null; to: { key: string; times: number } | null;
   /** Whether the list of them stands beside this side; and to see one of them here. */ listed: boolean; onShow: (key: string) => void }) {
-  const arrive = useArrive(to), online = useLink().state === "online";
+  const arrive = useArrive(to), { id: spaceId } = useSpace();
   // What this side would show whole, if it is of web format: the piece asked for, else the first drawing, else the first Document; of a hand-in
   // of one thing, that.
   const first = pieces ? (to && pieces.find(piece => piece.key === to.key)) || pieces.find(piece => piece.kind === "prototype" && documentOf(piece.held)) || pieces.find(piece => documentOf(piece.held)) || null : null;
   const held = pieces ? first?.held ?? null : delivery, ref = held && documentOf(held);
   const read = useWords(ref?.documentId ?? null, ref?.revisionId ?? null);
   const title = useResourceIf("document", ref?.documentId ?? null).data?.document.title ?? "交来的文档";
-  // A piece called a drawing is taken for one while the service cannot be asked: its view says that, and reads it once it can be.
-  const drawing = ref && (read?.html || first?.kind === "prototype" && !!read?.problem && !online) ? ref : null;
+  // A piece called a drawing is taken for one while its words cannot be had for want of the service: its view says that, and reads it once it can
+  // be. The words' own failure holds while they are asked anew, so the view is not taken down in between.
+  const offline = read?.code === "OFFLINE" || read?.code === "UNREACHABLE";
+  const drawing = ref && (webOnes.has(`${spaceId} ${ref.documentId} ${ref.revisionId}`) || read?.html || first?.kind === "prototype" && offline) ? ref : null;
 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
     <h3 className="font-semibold">这件任务关联的 PR</h3>
     <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
     {linked.map(item => <PullRequest key={item.number} pull={item} />)}
   </section>;
+  // One not among the pieces, as one whose address was not read: said here as in the list.
+  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <PullRequest pull={pull} /> : null;
   const said = delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
     <h3 className="font-semibold">交的人说</h3>
     {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
@@ -154,8 +167,8 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
       <Drawing key={`${drawing.documentId} ${drawing.revisionId}`} documentId={drawing.documentId} revisionId={drawing.revisionId} name={first ? headingOf(first) : `画稿「${title}」`} when={when} />
       {/* Under the view, never behind it: what else there is of this hand-in. */}
       {/* The strip has its own line above: the first thing in it draws none. */}
-      {(others || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
-        {others && <PiecesHanded pieces={others} onShow={onShow} />}{pulls}{said}
+      {(others || unlisted || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
+        {others && <PiecesHanded pieces={others} onShow={onShow} />}{unlisted}{pulls}{said}
       </div>}
     </>;
   }
@@ -167,10 +180,10 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
           <div ref={arrive} className="flex flex-col gap-4">
             <h3 className="font-semibold">这次交了 {pieces.length} 样</h3>
             {pieces.map(piece => <One key={`${piece.key} ${piece.held.artifactRef}`} piece={piece} given={piece.key === first?.key && ref ? read : undefined} onLook={() => onShow(piece.key)} />)}
-            {pull && !pieces.some(piece => piece.pull?.number === pull.number) && <PullRequest pull={pull} />}
+            {unlisted}
           </div>
         ) : <>
-          {pull && <PullRequest pull={pull} />}
+          {unlisted}
           <Thing delivery={delivery} pull={pull} given={ref ? read : undefined} />
         </>}
         {pulls}

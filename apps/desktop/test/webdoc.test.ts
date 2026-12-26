@@ -60,12 +60,12 @@ test("what the Document asks for and is not there is named; a picture is answere
   assert.equal(gone.status, 200);
   assert.equal(gone.headers["Content-Type"], "image/svg+xml");
   assert.ok(text(gone.body).includes("这张图没读到"));
-  assert.equal(gone.lacking, "shots/two.png");
+  assert.deepEqual(gone.lacking, { path: "shots/two.png", picture: true });
   // A picture by what is asked for, when its name has no ending.
   const bare = answerWebdoc(doc, "evoloop-webdoc://here/shots/one", "GET", "image/avif,image/webp,*/*");
-  assert.deepEqual([bare.status, bare.headers["Content-Type"], bare.lacking], [200, "image/svg+xml", "shots/one"]);
+  assert.deepEqual([bare.status, bare.headers["Content-Type"], bare.lacking], [200, "image/svg+xml", { path: "shots/one", picture: true }]);
   const style = at(doc, "look2.css");
-  assert.deepEqual([style.status, style.lacking], [404, "look2.css"]);
+  assert.deepEqual([style.status, style.lacking], [404, { path: "look2.css", picture: false }]);
   // The browser asks for this by itself; the Document did not.
   assert.equal(at(doc, "favicon.ico").lacking, undefined);
   assert.equal(at(doc, "%2e%2e/%2e%2e/etc/hosts").status, 404);
@@ -91,7 +91,7 @@ test("with one registered picture unreadable, the rest is read piece by piece an
   assert.equal(text(at(doc, "look.css").body), "img{}");
   const lost = at(doc, "shots/one.png");
   assert.ok(text(lost.body).includes("这张图没读到"));
-  assert.equal(lost.lacking, "shots/one.png");
+  assert.equal(lost.lacking?.path, "shots/one.png");
   assert.equal(asked.length, 5);
 });
 
@@ -139,15 +139,15 @@ test("every link says again, in front, whether it is a stylesheet, and every fra
 });
 
 test("a picture or stylesheet from outside, stopped by the policy, is named", () => {
-  assert.equal(blockedFrom(`Loading the image 'https://x.example/a.png' violates the following Content Security Policy directive: "img-src 'self' data:". The action has been blocked.`), "https://x.example/a.png");
-  assert.equal(blockedFrom(`Loading the stylesheet 'http://x.example/a.css' violates the following Content Security Policy directive: "style-src 'self'".`), "http://x.example/a.css");
+  assert.deepEqual(blockedFrom(`Loading the image 'https://x.example/a.png' violates the following Content Security Policy directive: "img-src 'self' data:". The action has been blocked.`), { path: "https://x.example/a.png", picture: true });
+  assert.deepEqual(blockedFrom(`Loading the stylesheet 'http://x.example/a.css' violates the following Content Security Policy directive: "style-src 'self'".`), { path: "http://x.example/a.css", picture: false });
   assert.equal(blockedFrom(`Framing 'http://x.example/' violates the following Content Security Policy directive: "frame-src 'none'".`), null);
   assert.equal(blockedFrom("Blocked script execution in 'evoloop-webdoc://d1/target.html' because the document's frame is sandboxed."), null);
   // Written without a scheme it takes the view's own, and is outside all the same; fonts and sounds too.
-  assert.equal(blockedFrom(`Loading the image 'evoloop-webdoc://cdn.example.com/a.png' violates the following Content Security Policy directive: "img-src 'self' data:".`), "//cdn.example.com/a.png");
-  assert.equal(blockedFrom(`Loading the font 'https://x.example/f.woff2' violates the following Content Security Policy directive: "font-src 'self' data:".`), "https://x.example/f.woff2");
+  assert.deepEqual(blockedFrom(`Loading the image 'evoloop-webdoc://cdn.example.com/a.png' violates the following Content Security Policy directive: "img-src 'self' data:".`), { path: "//cdn.example.com/a.png", picture: true });
+  assert.deepEqual(blockedFrom(`Loading the font 'https://x.example/f.woff2' violates the following Content Security Policy directive: "font-src 'self' data:".`), { path: "https://x.example/f.woff2", picture: false });
   // Said of sound and film with two spaces (seen in Electron).
-  assert.equal(blockedFrom(`Loading media from  'https://x.example/a.mp4' violates the following Content Security Policy directive: "media-src 'self' data:".`), "https://x.example/a.mp4");
+  assert.deepEqual(blockedFrom(`Loading media from  'https://x.example/a.mp4' violates the following Content Security Policy directive: "media-src 'self' data:".`), { path: "https://x.example/a.mp4", picture: false });
 });
 
 test("from inside the Document only its own address is asked for", () => {

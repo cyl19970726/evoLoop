@@ -74,9 +74,13 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
   await t.test("what it asked for and did not get is counted, pictures apart from the rest", async t => {
     const { panel, push, asked } = await onIt();
     await asked("webdoc.show");
-    await push("webdoc", { ...ready, missing: ["shots/a.png"] });
+    const picture = (path: string) => ({ path, picture: true }), file = (path: string) => ({ path, picture: false });
+    await push("webdoc", { ...ready, missing: [picture("shots/a.png")] });
     await panel.getByText("1 张图没读到", { exact: true }).waitFor({ timeout: 5_000 });
-    await push("webdoc", { ...ready, missing: ["shots/a.png", "shots/two", "look.css"] });
+    // By what was wanted there, not by the ending of its name: a stylesheet from a font service has none.
+    await push("webdoc", { ...ready, missing: [file("https://fonts.example/css2?family=Inter")] });
+    await panel.getByText("1 个文件没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await push("webdoc", { ...ready, missing: [picture("shots/a.png"), picture("shots/two"), file("look.css")] });
     await panel.getByText("2 张图、1 个文件没读到", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
@@ -143,6 +147,70 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await page.getByRole("region", { name: "画稿画面" }).scrollIntoViewIfNeeded();
     const rect = (await asked("webdoc.show", before)).rect;
     assert.ok(rect.y >= 0 && rect.y + rect.height <= 601 && rect.x >= 0 && rect.x + rect.width <= 801, JSON.stringify(rect));
+  });
+
+  await t.test("in a narrow window what grows above takes the view down with it", async t => {
+    const { page, settled, asked } = await onIt();
+    await asked("webdoc.show");
+    await page.setViewportSize({ width: 800, height: 900 });
+    const before = await settled("webdoc.show"), first = (await asked("webdoc.show")).rect;
+    await page.getByRole("region", { name: "请你看" }).evaluate((section: HTMLElement) => { const box = document.createElement("div"); box.style.height = "60px"; box.style.flex = "none"; section.append(box); });
+    const then = (await asked("webdoc.show", before)).rect;
+    assert.ok(Math.abs(then.y - first.y - 60) <= 1, `from ${first.y} to ${then.y}`);
+  });
+
+  await t.test("read once, it is still looked at after the tab with the service gone", async t => {
+    const { page, main, count, asked, push } = await onIt();
+    await asked("webdoc.show");
+    await push("webdoc", ready);
+    await push("link", { state: "offline", chat: false });
+    await page.evaluate(() => { (window as any).fails = { "document.words": { code: "OFFLINE", message: "现在连不上服务，这份文档没有存在这台电脑上。" } }; });
+    await main.getByRole("tab", { name: "记录" }).click();
+    const shown = await count("webdoc.show");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    await main.getByRole("region", { name: "画稿画面" }).waitFor({ timeout: 5_000 });
+    await asked("webdoc.show", shown);
+    assert.equal(await main.getByText(/没有存在这台电脑上/).count(), 0);
+  });
+
+  await t.test("one just put up that still says cut off is read again at once, and only once", async t => {
+    const { page, count, asked, push } = await onIt();
+    await asked("webdoc.show");
+    const cut = { state: "failed", message: "现在连不上服务。", offline: true, missing: [] };
+    await push("webdoc", cut);
+    await asked("webdoc.retry");
+    await push("webdoc", { ...cut, state: "loading", offline: false, message: null });
+    await push("webdoc", cut);
+    await page.waitForTimeout(500);
+    assert.equal(await count("webdoc.retry"), 1);
+  });
+
+  await t.test("words that cannot be had while the service is there say why and can be tried again", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await kit.toTask(page);
+    await page.evaluate(() => { (window as any).fails = { "document.words": { code: "FORBIDDEN", message: "你没有看这份文档的权限。" } }; });
+    const main = page.locator("main");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    await main.getByText("你没有看这份文档的权限。").waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).fails = null; });
+    await main.getByRole("button", { name: "再试" }).click();
+    await main.getByRole("region", { name: "画稿画面" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("with little height the side scrolls to what is under the drawing", async t => {
+    const { page, panel } = await onIt(detail({ deliveries: [{ ...drawn, technicalEvidence: "画好了，请看。" }] }));
+    await page.setViewportSize({ width: 1440, height: 420 });
+    const said = panel.getByText("交的人说"), header = panel.getByText("画稿「设置页」");
+    await header.hover();
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(300);
+    const box = (await said.boundingBox())!, room = (await panel.boundingBox())!;
+    assert.ok(box.y >= room.y && box.y + box.height <= room.y + room.height + 1, `${JSON.stringify(box)} in ${JSON.stringify(room)}`);
+  });
+
+  await t.test("a pull request the head cannot offer is under the drawing", async t => {
+    const { panel } = await onIt(detail({ completion: { boundary: "delivered", met: false, pullRequest: 12 } }));
+    await panel.getByText(/PR 12/).waitFor({ timeout: 5_000 });
   });
 
   await t.test("one piece of several: it is what 交来的 shows, the others are a press away", async t => {

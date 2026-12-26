@@ -1,4 +1,5 @@
 /** What a web-format Document is made of, read from the service, and what its own address answers with. No Electron here. */
+import type { WebdocLack } from "../shared/webdoc";
 import { projectPath, ServiceError, UnreachableError } from "./api";
 
 export const webdocScheme = "evoloop-webdoc";
@@ -101,7 +102,7 @@ const placeholder = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height=
   + '<text x="160" y="66" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="16" fill="#52525b">这张图没读到</text></svg>';
 
 /** `lacking`: what the Document asked for and is not here. */
-export interface WebdocAnswer { status: number; headers: Record<string, string>; body: Uint8Array | string; lacking?: string }
+export interface WebdocAnswer { status: number; headers: Record<string, string>; body: Uint8Array | string; lacking?: WebdocLack }
 
 /** By name only: nothing on this computer's disk is looked at. */
 export function answerWebdoc(doc: Webdoc, url: string, method: string, accept = ""): WebdocAnswer {
@@ -114,15 +115,18 @@ export function answerWebdoc(doc: Webdoc, url: string, method: string, accept = 
   if (file) return { status: 200, headers: headers(file.type), body: file.bytes };
   // The browser asks for an icon by itself.
   if (path === "favicon.ico") return nothing;
-  return picture.test(path) || accept.startsWith("image/") ? { status: 200, headers: headers("image/svg+xml"), body: placeholder, lacking: path } : { ...nothing, lacking: path };
+  return picture.test(path) || accept.startsWith("image/") ? { status: 200, headers: headers("image/svg+xml"), body: placeholder, lacking: { path, picture: true } }
+    : { ...nothing, lacking: { path, picture: false } };
 }
 
 /**
  * A picture, stylesheet, font or sound from outside is stopped before anything asks for it: the console is where that is said. One written
  * without a scheme (`//host/…`) takes the view's own, and is outside all the same.
  */
-export const blockedFrom = (message: string): string | null =>
-  /^Loading (?:the )?(?:image|stylesheet|font|media(?: from)?) +'((?:https?|evoloop-webdoc):[^']+)' violates/.exec(message)?.[1]!.replace(`${webdocScheme}:`, "") ?? null;
+export const blockedFrom = (message: string): WebdocLack | null => {
+  const said = /^Loading (?:the )?(image|stylesheet|font|media(?: from)?) +'((?:https?|evoloop-webdoc):[^']+)' violates/.exec(message);
+  return said && { path: said[2]!.replace(`${webdocScheme}:`, ""), picture: said[1] === "image" };
+};
 
 /** What may be asked for from inside the view: its own address, and what is written out in the Document itself. */
 export const allowedFrom = (own: string, url: string): boolean => url === own || url.startsWith(`${own}/`) || url.startsWith("data:");

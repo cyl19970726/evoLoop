@@ -130,6 +130,8 @@ const bridge = `function (given) {
         setTimeout(() => { throw new Error(why); });
         return { ok: false, error: { code: "INVALID_REQUEST", message: why } };
       }
+      // A test says which requests are refused just now, and with what.
+      if (window.fails && window.fails[name]) return { ok: false, error: window.fails[name] };
       return { ok: true, value: await answers[name](input) };
     },
     subscribe: (topic, listener) => {

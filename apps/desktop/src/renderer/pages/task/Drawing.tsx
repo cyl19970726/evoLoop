@@ -29,10 +29,26 @@ function onScreen(element: HTMLElement): PreviewRect | null {
   return right - left < 40 || bottom - top < 40 ? null : { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** What the Document asked for and did not get: a picture, which may have no ending, or another file of it. */
-function lacking(missing: readonly string[]): string {
-  const files = missing.filter(path => /\.(css|js|woff2?|[ot]tf|mp4|webm|mp3|wav)($|\?)/i.test(path)).length, pictures = missing.length - files;
+/** What the Document asked for and did not get: pictures, and other files of it. */
+function lacking(missing: WebdocState["missing"]): string {
+  const pictures = missing.filter(one => one.picture).length, files = missing.length - pictures;
   return `${[pictures && `${pictures} 张图`, files && `${files} 个文件`].filter(Boolean).join("、")}没读到`;
+}
+
+/**
+ * Calls `moved` when the element may have moved. In the flow of a page that takes a change of size of what stands beside it, or beside what holds
+ * it, or something put in or taken out there: the column above it growing in a narrow window moves it and leaves its own size alone.
+ */
+function watchPlace(element: HTMLElement, moved: () => void): () => void {
+  const sizes = new ResizeObserver(moved);
+  const around = () => {
+    sizes.disconnect();
+    for (let at: Element = element; at.parentElement; at = at.parentElement) for (const each of at.parentElement.children) sizes.observe(each);
+  };
+  const come = new MutationObserver(() => { around(); moved(); });
+  for (let at = element.parentElement; at; at = at.parentElement) come.observe(at, { childList: true });
+  around();
+  return () => { sizes.disconnect(); come.disconnect(); };
 }
 
 export function Drawing({ documentId, revisionId, name, when }: { documentId: string; revisionId: string; name: string; /** When it was handed in. */ when: string }) {
@@ -82,21 +98,25 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
   useUnderDialogs();
   useEffect(() => {
     show();
-    const observer = new ResizeObserver(show);
-    observer.observe(frame.current!);
+    const unwatch = watchPlace(frame.current!, show);
     window.addEventListener("resize", show);
     // Scrolled, or slid into place: no size changes.
     document.addEventListener("scroll", show, true);
     document.addEventListener("animationend", show, true);
-    return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("scroll", show, true); document.removeEventListener("animationend", show, true); };
+    return () => { unwatch(); window.removeEventListener("resize", show); document.removeEventListener("scroll", show, true); document.removeEventListener("animationend", show, true); };
   }, [show, zoom, failed]);
   // Leaving the side or the Task takes the view with it.
   useEffect(() => () => { void ask("webdoc.hide", at); }, [at]);
 
-  // Only what failed for want of the service is read again by itself: when it is back, and now and then while the read still does not come through.
+  // Only what failed for want of the service is read again by itself: as soon as the service is there and the view says so (it came back, or the
+  // view just put up still tells of the time before), and then by the clock while the read does not come through.
   const again = () => void ask("webdoc.retry", at);
-  useEffect(() => { if (online && failed && state.offline) again(); }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEvery(online && failed && state.offline, again);
+  const wanting = online && failed && state.offline, hurried = useRef(false);
+  useEffect(() => {
+    if (!online) hurried.current = false;
+    else if (wanting && !hurried.current) { hurried.current = true; again(); }
+  }, [online, wanting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEvery(wanting, again);
 
   const step = (by: number) => setZoom(was => zooms[Math.min(zooms.length - 1, Math.max(0, zooms.indexOf(was) + by))]!);
   return (

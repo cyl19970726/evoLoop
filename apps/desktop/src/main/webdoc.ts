@@ -5,7 +5,7 @@
  */
 import { BrowserWindow, WebContentsView, type Session } from "electron";
 import type { PreviewRect, PreviewStill } from "../shared/preview";
-import { noWebdoc, type WebdocState } from "../shared/webdoc";
+import { noWebdoc, type WebdocLack, type WebdocState } from "../shared/webdoc";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 import type { WebdocHost, WebdocKey } from "./webdoc-host";
 import { allowedFrom, answerWebdoc, blockedFrom, webdocScheme, type Webdoc, type WebdocRead } from "./webdoc-source";
@@ -148,8 +148,8 @@ export class Webdocs implements WebdocHost {
     return partition;
   }
 
-  private lacks(entry: Entry, what: string): void {
-    if (!entry.state.missing.includes(what)) this.tell(entry, { missing: [...entry.state.missing, what] });
+  private lacks(entry: Entry, what: WebdocLack): void {
+    if (!entry.state.missing.some(one => one.path === what.path)) this.tell(entry, { missing: [...entry.state.missing, what] });
   }
 
   private wire(entry: Entry, view: WebContentsView): void {
