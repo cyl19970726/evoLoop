@@ -10,6 +10,7 @@ import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contrac
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
 import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
@@ -49,6 +50,8 @@ export interface OwnSessionServiceDeps {
   say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
   /** Takes back words still held at a seat. */
   unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
+  /** What is wrong with how the engine works in a Session now. Absent: nobody looks. */
+  troubles?(projectId: string, sessionId: string): SessionTrouble[];
   /** Reads the records again, so that the authorizations made from them are current. */
   refresh(): Promise<void>;
   /** Projects' records that still need work. */
@@ -212,12 +215,13 @@ export class OwnSessionService {
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
     const starting = record.state === "preparing" && facts.activity !== "working";
+    const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem: record.problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
-      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, changes, pullRequest: record.pullRequest,
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest,
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }

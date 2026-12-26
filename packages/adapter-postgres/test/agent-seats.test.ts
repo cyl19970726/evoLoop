@@ -486,6 +486,17 @@ test("one seat that cannot follow the team does not hold the others back", async
   } finally { await pool.query("DROP TRIGGER refuse_stuck ON agent_seat_tenure"); await pool.query("DROP FUNCTION refuse_stuck()"); }
 });
 
+test("a seat carries what is wrong with the engine in the Session it has now, and says nothing when nothing is", async () => {
+  const a = await session(), b = await session(), seatId = await register("troubled", a);
+  const troubles = [{ kind: "model_unknown" as const, since: "2026-12-25T00:00:00.000Z", words: "a sentence" }], asked: string[][] = [];
+  const seen = new SeatService({ ...deps, troubles: (...of) => { asked.push(of); return of[1] === a ? troubles : []; } });
+  const both = async () => [(await seen.list(owner, projectId)).find(seat => seat.seatId === seatId)!, (await seen.detail(owner, projectId, seatId, { limit: 5 })).seat];
+  for (const seat of await both()) assert.deepEqual(seat.troubles, troubles);
+  assert.ok(asked.every(([project]) => project === projectId));
+  await moveSeat(seatId, b);
+  for (const seat of await both()) assert.equal("troubles" in seat, false);
+});
+
 test("a repeat of a saved request is the same request, down to its context, choice, Session and reason", async () => {
   const a = await session(), b = await session();
   const registration = { operationId: randomUUID(), seatId: randomUUID(), roleId, name: "repeated", sessionId: a, reason: "start" };
