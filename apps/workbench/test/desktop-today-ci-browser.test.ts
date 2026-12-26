@@ -1150,7 +1150,7 @@ test("today: at the narrowest window a name just over one row is not left with o
     const long = range.getBoundingClientRect().width;
     element.style.whiteSpace = "";
     const sides = parseFloat(getComputedStyle(element).paddingLeft) + parseFloat(getComputedStyle(element).paddingRight);
-    element.style.width = `${Math.floor(long - long / element.textContent!.length + sides)}px`;
+    element.style.width = `${Math.ceil(long - long / element.textContent!.length + sides)}px`;
     const text = element.firstChild as Text, on: number[] = [];
     for (let at = 0, top = -Infinity; at < text.length; at += 1) {
       range.setStart(text, at);
