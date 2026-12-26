@@ -4,12 +4,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
-import type { NativeInputView } from "@evoloop/contracts/session-observation";
+import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../../shared/bridge";
 import { sessionsWaitingForYou, stillWaiting } from "../../../shared/team";
+import { circling, troublesNow } from "../../../shared/troubles";
 import { takingBack } from "../task/send";
 import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
@@ -18,6 +19,7 @@ import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
 import { useStop } from "./useStop";
+import { Troubles } from "./Troubles";
 import { Said } from "./Said";
 import { Changed, ChatContext, type ChatActions } from "./context";
 import { changedIn } from "./files";
@@ -56,11 +58,14 @@ export interface Speaker {
   sessionIds: readonly string[];
   /** Said by the head while the conversation itself does not know. Null: not known. */
   state: ProjectSessionState | null;
+  troubles?: readonly SessionTrouble[] | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
   offline: boolean;
   state: ProjectSessionState | null;
+  /** It works and gets nowhere. */
+  stuck: boolean;
   asks: boolean;
   /** What it asks, when a card for it is on the page. */
   asked: string;
@@ -132,6 +137,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const stoppedIds = [...byYou].join();
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
+  // The conversation knows first that a Turn is over.
+  const now = { state: view?.session ?? who.state, troubles: who.troubles };
   const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end");
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
@@ -196,7 +203,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
-      {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      <Troubles troubles={troublesNow(now, offline)} stop={mayStop ? stopping : undefined} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />

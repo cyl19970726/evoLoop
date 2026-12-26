@@ -228,7 +228,10 @@ export class Space {
         this.chats.interrupted();
         this.outbox.resumed();
         this.scenes.missed();
-        for (const ref of afresh) { store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0); }
+        // Troubles live in the memory of the service: one that was cut off had no time to say they are gone.
+        for (const ref of [...afresh, ...this.held<TeamView>("team")?.members.some(member => member.troubles) ? [{ name: "team" } as const] : []]) {
+          store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
+        }
         return;
       case "beat":
         store.setPosition(frame.head, frame.at);
