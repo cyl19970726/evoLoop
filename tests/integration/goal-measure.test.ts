@@ -99,6 +99,31 @@ test("a reading written wrong is written again: the line has the new one, the ol
   for (const sql of ["UPDATE goal_reading SET value=1", "DELETE FROM goal_reading", "UPDATE goal_measure SET target=1", "DELETE FROM goal_measure"]) await assert.rejects(pool.query(sql), /immutable/i, sql);
 });
 
+test("of two readings of one day the first, put right, stays the first; one read for an earlier target is put right with what the map gives", async () => {
+  const goal = randomUUID(), measureId = randomUUID(), at = (more: Record<string, unknown>) => ({ ...reading(measureId, 0, "2026-12-25"), goalId: goal, ...more });
+  await apply({ type: "goal.create", goalId: goal, outcome: "第三个", constraints: "无", consumer: "lead", authority: "lead", scope: "全部", owner: "lead" });
+  await apply({ ...orders, goalId: goal, measureId });
+  await apply(at({ value: 31.5 })); await apply(at({ value: 33 }));
+  const values = async () => (await seen(goal))!.readings.map(r => r.value);
+  await apply(at({ value: 32, corrects: (await seen(goal))!.readings[0]!.id }));
+  assert.deepEqual(await values(), [32, 33]);
+  await apply(at({ value: 30, corrects: (await seen(goal))!.readings[0]!.id }));
+  assert.deepEqual(await values(), [30, 33]);
+  await apply({ ...orders, goalId: goal, measureId: randomUUID(), target: 200 });
+  const further = (await seen(goal))!, wrong = further.readings[1]!;
+  assert.notEqual(wrong.measureId, further.id);
+  await refused(at({ value: 34, measureId: further.id, corrects: wrong.id }), "INVALID_STATE", /照那一条填/);
+  await apply(at({ value: 34, measureId: wrong.measureId, corrects: wrong.id }));
+  assert.deepEqual(await values(), [30, 34]);
+  // Neither the reading nor the measure of another goal.
+  await refused(reading((await seen())!.id, 1, "2026-12-25", { corrects: wrong.id }), "NOT_FOUND");
+  await refused(reading(further.id, 1, "2026-12-25"), "INVALID_STATE");
+  // Without its unit it is another number.
+  const { unit: _unit, ...bare } = orders;
+  await apply({ ...bare, goalId: goal, measureId: randomUUID() });
+  assert.deepEqual([(await seen(goal))!.unit, await values()], [null, []]);
+});
+
 test("another target goes on with the same line; another number begins its own, and going back finds the old line", async () => {
   const first = (await seen())!, further = randomUUID(), other = randomUUID(), back = randomUUID();
   await refused({ ...orders, measureId: randomUUID(), dueOn: "2027-01-31" }, "INVALID_STATE", /一样/);
@@ -119,8 +144,11 @@ test("only who may decide writes it, and nothing that cannot be so is taken", as
   await assert.rejects(send(reading(measureId, 1, "2026-12-26"), hand), { code: "FORBIDDEN" });
   await refused({ ...orders, goalId: randomUUID(), measureId: randomUUID() }, "NOT_FOUND");
   await refused({ ...orders, target: 7, measureId }, "ALREADY_EXISTS");
-  // It is the 27th already in the east when it is noon of the 26th in Shanghai's morning, and nowhere the 28th.
   await refused(reading(measureId, 1, "2026-12-27"), "INVALID_STATE", /还没到/);
+  // In UTC it is still the 26th; in Shanghai the 27th has begun, and nowhere the 28th.
+  now = "2026-12-26T23:30:00.000Z";
+  await refused(reading(measureId, 1, "2026-12-28"), "INVALID_STATE", /还没到/);
+  await apply(reading(measureId, 41, "2026-12-27"));
   for (const bad of [{ value: "12" }, { value: 1e16 }, { source: " " }, { source: "两\n行" }, { readOn: "昨天" }])
     await assert.rejects(send({ ...reading(measureId, 1, "2026-12-26"), ...bad }), { code: "INVALID_COMMAND" }, JSON.stringify(bad));
   await assert.rejects(send({ ...orders, measureId: randomUUID(), better: "more" }), { code: "INVALID_COMMAND" });

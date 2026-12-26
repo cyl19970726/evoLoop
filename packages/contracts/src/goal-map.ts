@@ -68,7 +68,7 @@ export interface GoalMapGoal {
 
 /** 看哪个数、要到多少、读到过多少。都是人写的，服务不算。 */
 export interface GoalMeasure {
-  /** 现在算数的那条登记的编号，记读数时要填它。 */
+  /** 现在算数的那条登记的编号，记新读数时填它。 */
   id: string;
   /** 看哪个数，一句话。 */
   what: string;
@@ -92,6 +92,8 @@ export interface GoalMeasure {
 
 export interface GoalReading {
   id: string;
+  /** 它是给哪条登记读的。要改这一条，`measureId` 填这个，不填现在那条的。 */
+  measureId: string;
   value: number;
   /** 哪天读的（YYYY-MM-DD）。 */
   readOn: string;

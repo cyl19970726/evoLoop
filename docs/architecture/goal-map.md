@@ -54,10 +54,10 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 | 命令 | 写什么 | 不收的 |
 | --- | --- | --- |
 | `goal.measure.set` | `goalId`、`measureId`、`what`（一句话）、`unit`（可省）、`target`、`better`（`higher` 或 `lower`）、`dueOn`（可省） | 跟现在登记的一字不差 |
-| `goal.reading.record` | `goalId`、`readingId`、`measureId`、`value`、`readOn`（哪天读的）、`source`（从哪读的，一句话或一个链接）、`corrects`（可省） | 哪天读的还没到；对着的不是现在这条登记 |
+| `goal.reading.record` | `goalId`、`readingId`、`measureId`、`value`、`readOn`（哪天读的）、`source`（从哪读的，一句话或一个链接）、`corrects`（可省） | 哪天读的还没到；`measureId` 不是现在这条登记的（改以前的读数时，不是那一条自己的） |
 
-- **要改就再写一条。** 登记以最新一条为准。读数写错了，再写一条，`corrects` 填写错那条的编号；`readings` 里只剩改后的，写错的留在库里。一条只能改一次，再要改就改后写的那条。
-- **换了数，线就重新开始。** 看的还是同一个数（`what` 和 `unit` 都没变），只改了要到多少、哪天前，以前读到的接着用。换成另一个数，以前的不混进来；换回去，原来那条线还在。
+- **要改就再写一条。** 登记以最新一条为准，每次写全，省掉就是没有：没带 `unit` 算换了一个数，没带 `dueOn` 就没有日期。读数写错了，再写一条，`corrects` 填写错那条的编号，`measureId` 填那条读数自己的（`readings[].measureId`）；`readings` 里只剩改后的，写错的留在库里。改后的那条排在原来的位置，不会因为后写就变成“现在”。一条只能改一次，再要改就改后写的那条。
+- **换了数，线就重新开始。** 看的还是同一个数（`what` 和 `unit` 都没变），只改了要到多少、哪天前、越大还是越小越好，以前读到的接着用。换成另一个数，以前的不混进来；换回去，原来那条线还在。
 - **`readings` 按哪天读的从旧到新**，最后一条就是“现在”。最多最近 100 次，更早的还有时 `more` 为真。
 - **久了没读要说。** 最近一次到今天满三天，`unreadDays` 是几天，页面写“N 天没读了”。今天按这份答复的 `timeZone` 算。
 

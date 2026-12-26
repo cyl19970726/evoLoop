@@ -40,10 +40,14 @@ export async function readGoalMeasures(client: PoolClient, projectId: string): P
   const latest = `SELECT DISTINCT ON (goal_id) * FROM goal_measure WHERE project_id=$1 ORDER BY goal_id,sequence DESC`;
   const measures = (await client.query(`SELECT ${measureColumns} FROM (${latest}) l`, [projectId])).rows.map(measure);
   if (!measures.length) return new Map();
-  const { rows } = await client.query(`SELECT ${readingColumns} FROM (
-      SELECT r.*, row_number() OVER (PARTITION BY r.goal_id ORDER BY r.read_on DESC, r.sequence DESC) AS n
+  // One written again keeps the place of the one it corrects: put right, the earlier of two of a day does not become the latest.
+  const { rows } = await client.query(`WITH RECURSIVE placed AS (
+      SELECT reading_id,sequence AS place FROM goal_reading WHERE project_id=$1 AND corrects IS NULL
+      UNION ALL SELECT c.reading_id,p.place FROM placed p JOIN goal_reading c ON c.project_id=$1 AND c.corrects=p.reading_id)
+    SELECT ${readingColumns} FROM (
+      SELECT r.*, row_number() OVER (PARTITION BY r.goal_id ORDER BY r.read_on DESC, placed.place DESC) AS n
       FROM (${latest}) l JOIN goal_measure m ON m.project_id=l.project_id AND m.goal_id=l.goal_id AND m.what=l.what AND m.unit IS NOT DISTINCT FROM l.unit
-        JOIN goal_reading r ON r.project_id=m.project_id AND r.measure_id=m.measure_id
+        JOIN goal_reading r ON r.project_id=m.project_id AND r.measure_id=m.measure_id JOIN placed ON placed.reading_id=r.reading_id
       WHERE NOT EXISTS(SELECT 1 FROM goal_reading c WHERE c.project_id=r.project_id AND c.corrects=r.reading_id)) x
     WHERE n<=$2 ORDER BY goal_id,n DESC`, [projectId, goalReadingLimit + 1]);
   const readings = new Map<string, GoalReadingRecord[]>();
@@ -51,7 +55,7 @@ export async function readGoalMeasures(client: PoolClient, projectId: string): P
   return new Map(measures.map(m => {
     const all = readings.get(m.goalId) ?? [];
     return [m.goalId, { id: m.measureId, what: m.what, unit: m.unit, target: m.target, better: m.better, dueOn: m.dueOn, setBy: m.actorId, setAt: m.at,
-      readings: all.slice(-goalReadingLimit).map(r => ({ id: r.readingId, value: r.value, readOn: r.readOn, source: r.source, by: r.actorId })),
+      readings: all.slice(-goalReadingLimit).map(r => ({ id: r.readingId, measureId: r.measureId, value: r.value, readOn: r.readOn, source: r.source, by: r.actorId })),
       more: all.length > goalReadingLimit }];
   }));
 }
