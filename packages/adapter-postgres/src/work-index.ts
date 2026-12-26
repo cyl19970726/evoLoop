@@ -1,7 +1,9 @@
 import { pendingPersonalReviewSql } from "./team.js";
 import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
+import { PREREQUISITE_CHANGE_KINDS_SQL, relatedTaskChangeScope } from "./task-change-scope.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
+import { ownSessionIsDoingIt, ownSessionIsStuck } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -68,22 +70,6 @@ function optionalIso(value: unknown): string | null {
 }
 function int(value: unknown): number {
   return typeof value === "number" ? value : Number(value);
-}
-
-/** Changes that affect a Task itself or the current acceptance state of its direct prerequisites. */
-function relatedTaskChangeScope(projectColumn: string, taskColumn: string, changeAlias: string): string {
-  return `(
-    ${changeAlias}.task_id=${taskColumn}
-    OR (
-      ${changeAlias}.entity_kind IN ('task','closure','queue','handover','live_use')
-      AND EXISTS (
-        SELECT 1 FROM task_dependency related_dependency
-        WHERE related_dependency.project_id=${projectColumn}
-          AND related_dependency.task_id=${taskColumn}
-          AND related_dependency.depends_on_task_id=${changeAlias}.task_id
-      )
-    )
-  )`;
 }
 
 /** The wait that is left once the declared consumer has signed `used` (defect b1f5d4c7). The same order as the `phase` CASE in taskFactsSql. */
@@ -366,7 +352,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
         COALESCE((SELECT MAX(c.sequence) FROM task_dependency d
           JOIN leader_work_change c ON c.project_id=d.project_id AND c.task_id=d.depends_on_task_id
           WHERE d.project_id=t.project_id AND d.task_id=t.task_id
-            AND c.entity_kind IN ('task','closure','queue','handover','live_use')),0)
+            AND c.entity_kind IN ${PREREQUISITE_CHANGE_KINDS_SQL}),0)
       )::bigint AS work_change_sequence) work_change_latest ON true
     LEFT JOIN LATERAL (SELECT c.sequence,c.entity_kind,c.entity_id,c.changed_at,
         (c.entity_kind='assignment' AND ${unresolvedHandoffChangeSql("c")}) AS unresolved_handoff
@@ -440,6 +426,13 @@ function documentFactsSql(includeClosed: boolean): string {
 function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefined, otherwise: string): string {
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
+}
+/** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. Or that the Session is stuck. */
+function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
+  if (row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework") return null;
+  if (row.follow_up_action === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
+  if (row.follow_up_action !== ownSessionIsDoingIt) return null;
+  return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
 function taskAction(phase: LeaderWorkPhase): string {
   switch (phase) {
@@ -565,7 +558,7 @@ function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: s
   if (phase === "rework" && row.live_use_bad === true)
     return "真用下来不好：按真用记录里看到的改（原 PR 已合并就开新 PR），在原任务重新交付，独立验收后再真用一次";
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
-  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；在原任务安排返工并重新交付，新交付登记后才回到待验收`;
+  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；${sessionHasIt(row, phase) ?? "在原任务安排返工并重新交付，新交付登记后才回到待验收"}`;
 }
 /** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
 function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
@@ -1056,7 +1049,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, noticeAction(phase, notice, taskAction(phase)), observedAt)))))))),
+      : voidedAction(row, phase, failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, noticeAction(phase, notice, sessionHasIt(row, phase) ?? taskAction(phase)), observedAt)))))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }

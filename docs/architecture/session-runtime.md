@@ -258,14 +258,14 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 | 运行时连接丢失 | 原生子进程退出或连接断开；协调服务保留首次丢失与确认退出两条诊断 | Codex 子进程的退出已被观察到时，协调服务自己恢复（见下）。其他情况、或自动恢复停止后：有权者请求 `runtime.recover` 重建连接，再按原 Run 的 Turn 历史和完成时间用 `runtime.reconcile` 对账。离线时不能把数据库里的 `running` 直接结算。 |
 | 原 Thread 被其他宿主占用 | `thread/resume` 明确返回同一 Thread 的 `-32600 active writer`，且还没有调用 `turn/start` | 在原 Run 或消息处理上保存 `preTurnProof`（证明这次确实还没发出 Turn 的凭证），恢复门保持 `blocked`。确认原 Thread 的写入权已交还后，复核者调用 `pre-turn-continue`，在**原 Thread** 上继续，不新建 Session。 |
 | Codex 拒绝恢复仍加载着的线程 | 子进程没退出、仍报告就绪，但普通消息开始前的 `thread/resume` 返回 `-32600`（`server_rejected`），且不是“已有活跃写入者” | 同一操作退避重试，必要时换一次子进程（见下）。 |
-| 原生结果未知 | 发送后回包丢失、超时或历史暂时读不到 | 保留原操作 ID 与占用，只读对账；不重放提示或消息。 |
+| 原生结果未知 | 发送后回包丢失、超时，或历史读不到（消息的一轮开始不到两分钟的先等，见[刚送出去的先等两分钟](codex-integration.md)） | 保留原操作 ID 与占用，只读对账；不重放提示或消息。 |
 
 **Codex 子进程退出后的自动恢复。** `RuntimeRunner` 在下面全部成立时自己恢复，复用 `reopen()`（先证明旧子进程已退出，只替换失去连接的提供方，另一提供方正在跑的 Turn 不受影响）：
 
 - **只在证据已证实时。** 断开的只是 Codex 运行时（只驱动 Claude，或 Claude 一方断开，不自动恢复），并且最近一条子进程诊断是 `exitObserved:true` 且不是 `adapter_closed`。断开后最多等 30 秒看退出是否被观察到；没观察到就不恢复（旧子进程可能还活着），`status().error` 写明“没有观察到旧子进程已退出”，`autoRecover.state` 为 `no_exit_evidence`，仍要有权者显式恢复。
 - **退避与上限。** 第 1、2、3 次分别在 5 秒、30 秒、2 分钟后尝试；30 分钟窗口内最多 3 次。第 3 次也失败（或新子进程起不来）就停止，`autoRecover.state` 为 `exhausted`，`status().error` 写“自动恢复已尝试 3 次仍未成功，已停止，需要检查后显式恢复”，`autoRecover.lastError` 留最后一次失败原因的前 200 个字符。有权者显式 `runtime.recover` 随时有效，并让还没到点的自动恢复让位。审批回执失败等其他不可用原因不触发自动恢复。
 - **开关。** 协调服务启动时默认打开；环境变量 `EVOLOOP_RUNTIME_AUTO_RECOVER=off` 关闭（`autoRecover.state` 为 `disabled`）。`RuntimeRunner` 自身默认关闭，只有协调服务的装配处（`apps/coordinator/src/main.ts`）打开，所以测试或工具里构造的 runner 不会自己拉起子进程。不需要改私有配置。
-- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；读不回或不明确就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
+- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；不明确，或送出去满两分钟还读不回，就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
 - **状态。** `GET /api/projects/{id}/runtime` 带 `autoRecover`：`state`（`disabled|idle|waiting_for_exit|scheduled|recovering|exhausted|no_exit_evidence`）、`attempts`、`maxAttempts`、`nextAttemptAtUtc`、`lastError`、`reason`。
 
 #### 被子进程断开打断的会话自动放开

@@ -35,14 +35,24 @@ export interface OnceToLeaderDeps extends LeaderWordDeps {
   /** Why nobody was told: once for each reason and Session until it is told, not every round. */
   note(words: string): void;
 }
+/** Whether the Leader has this one already, also from before the service was restarted. One that cannot be looked up is not known to be there. */
+export const leaderHas = (deps: Pick<OnceToLeaderDeps, "target" | "id"> & { message(projectId: string, messageId: string): Promise<unknown> }) => async (projectId: string, about: string): Promise<boolean> => {
+  try {
+    const target = await deps.target(projectId);
+    return !!target && !!await deps.message(projectId, deps.id("message", projectId, target.sessionId, about));
+  } catch { return false; }
+};
+
+/** `never`: nobody is named, or it is refused for good. After that and after `told` there is nothing left to wait for. */
+export type LeaderHeard = "told" | "never" | "later";
 /**
  * Tells the Leader one thing once, however often it is called while the thing lasts. Never throws: what is held up by it must not depend on
  * whether the Leader could be told. The message id is of the Session and the thing: one Leader gets it at most once, also after a restart, and
  * one that takes over while it lasts gets its own. An operation that was refused because the Session closed just then, or that was used for
  * other words or by another sender (the count starts anew with the service), stays on record; the next round takes a new one.
  */
-export function onceToLeader(deps: OnceToLeaderDeps): (projectId: string, about: string, words: string) => Promise<void> {
-  const told = new Set<string>(), noted = new Map<string, Set<string>>(), used = new Map<string, number>();
+export function onceToLeader(deps: OnceToLeaderDeps): (projectId: string, about: string, words: string) => Promise<LeaderHeard> {
+  const settled = new Map<string, LeaderHeard>(), noted = new Map<string, Set<string>>(), used = new Map<string, number>();
   return async (projectId, about, words) => {
     let sessionId = "-";
     const note = (why: string) => {
@@ -51,21 +61,25 @@ export function onceToLeader(deps: OnceToLeaderDeps): (projectId: string, about:
       noted.set(at, known.add(why));
       deps.note(`The Leader of project ${projectId} (Session ${sessionId}) was not told: ${why}`);
     };
+    const later = (why: string): LeaderHeard => { note(why); return "later"; };
     try {
       const target = await deps.target(projectId);
-      if (!target) return;
+      if (!target) return "never";
       sessionId = target.sessionId;
       const key = `${projectId}:${sessionId}:${about}`, tries = used.get(key) ?? 0;
-      if (told.has(key)) return;
+      const before = settled.get(key);
+      if (before) return before;
       const answer = await sayTo(deps, projectId, target, words, deps.id("message", projectId, sessionId, about), deps.id("operation", projectId, sessionId, about, String(tries))).catch(thrownRefusal);
-      if (answer.notReady) return note("SESSION_NOT_READY; looked at again every round");
+      if (answer.notReady) return later("SESSION_NOT_READY; looked at again every round");
       const reason = answer.reason ?? "UNKNOWN";
-      if (/SESSION_NOT_READY|OPERATION_REUSED/.test(reason)) { used.set(key, tries + 1); return note(`${reason}; tried again under a new operation`); }
+      if (/SESSION_NOT_READY|OPERATION_REUSED/.test(reason)) { used.set(key, tries + 1); return later(`${reason}; tried again under a new operation`); }
       // Here already, from before the service was restarted.
       const there = /ALREADY_EXISTS/.test(reason);
       if (!answer.ok && !there) note(answer.definitelyRejected ? `${reason}; refused for good` : `${reason}; tried again every round`);
-      if (answer.ok || answer.definitelyRejected) { told.add(key); used.delete(key); }
       if (answer.ok || there) noted.delete(`${projectId}:${sessionId}`);
-    } catch (error) { note(`${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown error"}; tried again every round`); }
+      const heard: LeaderHeard = answer.ok || there ? "told" : answer.definitelyRejected ? "never" : "later";
+      if (heard !== "later") { settled.set(key, heard); used.delete(key); }
+      return heard;
+    } catch (error) { return later(`${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown error"}; tried again every round`); }
   };
 }

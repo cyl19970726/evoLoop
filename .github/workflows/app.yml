@@ -13,9 +13,14 @@ permissions:
 # The `app` job below is the only required-check name; it summarises the parallel jobs,
 # so splitting work here never changes what branch protection waits for.
 jobs:
-  unit:
+  # Two halves, each on a machine of its own. The number of groups is the length of the matrix; without EVOLOOP_TEST_GROUP the same command runs every file.
+  unit-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
@@ -43,10 +48,16 @@ jobs:
       # Types and bundles of the Mac client. Electron itself is not downloaded: its npm package fetches the 128 MB binary only when it is first started.
       - run: npm run build --workspace @evoloop/desktop
       - run: npm run test:unit
+        env:
+          EVOLOOP_TEST_GROUP: ${{ matrix.group }}/${{ strategy.job-total }}
 
-  integration:
+  integration-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
@@ -61,6 +72,8 @@ jobs:
       - run: npm ci
       - run: npm run build:packages
       - run: npm run test:integration
+        env:
+          EVOLOOP_TEST_GROUP: ${{ matrix.group }}/${{ strategy.job-total }}
 
   # The built workbench over the screenshot fixture, in a real browser: the pages a hook-order mistake breaks must read back.
   # Playwright stays out of the dependencies (docs/frontend/architecture.md); it is installed beside the checkout, and the
@@ -90,7 +103,31 @@ jobs:
           EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE: ${{ runner.temp }}/playwright/node_modules/playwright-core/index.js
           EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH: /usr/bin/google-chrome
 
-  # The name the merge gate waits for: green only when every group succeeded, red when one failed, was cancelled or was skipped.
+  # The names the merge gate waits for: green only when every group succeeded, red when one failed, was cancelled or was skipped.
+  unit:
+    if: ${{ always() }}
+    needs: [unit-shard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every unit group to succeed
+        env:
+          RESULT: ${{ needs.unit-shard.result }}
+        run: |
+          echo "unit groups: $RESULT"
+          [ "$RESULT" = "success" ]
+
+  integration:
+    if: ${{ always() }}
+    needs: [integration-shard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every integration group to succeed
+        env:
+          RESULT: ${{ needs.integration-shard.result }}
+        run: |
+          echo "integration groups: $RESULT"
+          [ "$RESULT" = "success" ]
+
   browser:
     if: ${{ always() }}
     needs: [browser-shard]

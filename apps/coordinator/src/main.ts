@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { recipientSubjects, WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects } from "@evoloop/adapter-postgres";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects, teamMemberSession } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
 import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
@@ -32,7 +32,7 @@ import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
-import { gitMergeFacts } from "./completion/merge-facts.js";
+import { gitMergeFacts, mirrorsOf } from "./completion/merge-facts.js";
 import { HandoverPump } from "./completion/handover-pump.js";
 import { LiveUseReminder } from "./completion/live-use-reminder.js";
 import { CloseReadyPump } from "./completion/close-ready-pump.js";
@@ -117,7 +117,7 @@ import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { principalOf } from "./identity-principal.js";
-import { leaderWord, onceToLeader } from "./leader-word.js";
+import { leaderHas, leaderWord, onceToLeader } from "./leader-word.js";
 import { GroupNoticePump } from "./group-notices/pump.js";
 import { cancelAsAuthor, retryNoticeCopy } from "./group-notices/retry.js";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
@@ -179,6 +179,9 @@ import { OwnSessionService } from "./own-sessions/service.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
+import { acceptorRoute, acceptorUnreachable } from "./own-sessions/acceptor.js";
+import { onlyMainAdded } from "./own-sessions/git.js";
+import { PullRequestWork } from "./own-sessions/work.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
@@ -255,7 +258,8 @@ const refreshTeams = async () => {
 await refreshTeams();
 useTeamCompositions(() => teamSnapshot);
 useRoleCompositions(() => roleSnapshot);
-const ownSessionSnapshot = new OwnSessionSnapshot(pool);
+const ownSessionSnapshot = new OwnSessionSnapshot(pool, async () => ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects ?? [])
+  .filter(value => value.acceptorActorId).map(value => value.projectId));
 await ownSessionSnapshot.refresh();
 useOwnSessions(ownSessionSnapshot.records);
 setInterval(() => { void refreshTeams(); }, 5000).unref();
@@ -919,12 +923,14 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
 // routes (beside a team route of the same recipient or Session they send only declared-consumer items; the very same route
 // sends both). Both existing in a project is logged once per change.
 let flowRouteLog = "";
-const mergedAcceptanceRoutes = async () => {
+const mergedAcceptanceRoutes = async (declared: Awaited<ReturnType<typeof listDeclaredRecipients>>) => {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-  const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), declared: await listDeclaredRecipients(pool), legacy: current.automaticAcceptance,
-    senders: current.flowCheckSenders,
+  return mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), declared, legacy: current.automaticAcceptance, senders: current.flowCheckSenders,
     // The last to be asked: while it is wrong a project that names no other sender sends nothing, and nobody writes down that there is none.
     leaderSenders: orWithout(() => (current.leaderResultNotices?.targets ?? []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })), null) });
+};
+const declaredAcceptanceRoutes = async () => {
+  const merged = await mergedAcceptanceRoutes(await listDeclaredRecipients(pool));
   const log = JSON.stringify([merged.overridden, merged.unsent, merged.undecided]);
   if (log !== flowRouteLog) {
     flowRouteLog = log;
@@ -934,7 +940,7 @@ const mergedAcceptanceRoutes = async () => {
   }
   return merged;
 };
-const acceptanceRoutes = async () => (await mergedAcceptanceRoutes()).routes;
+const acceptanceRoutes = async () => (await declaredAcceptanceRoutes()).routes;
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
   principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
@@ -963,7 +969,7 @@ const acceptanceTimer=setInterval(()=>{
   const escalate = Date.now() - flowEscalatedAt >= 60_000;
   if (escalate) flowEscalatedAt = Date.now();
   void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
-    ...(escalate ? [escalateFlowChecks(pool), mergedAcceptanceRoutes().then(merged => settleUnroutedAcceptance(pool, merged.routes, merged.undecided))] : [])])
+    ...(escalate ? [escalateFlowChecks(pool), declaredAcceptanceRoutes().then(merged => settleUnroutedAcceptance(pool, merged.routes, merged.undecided))] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});
@@ -1608,8 +1614,35 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
         grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
   } });
 const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => heldSeatProjects(pool), canWrite: lease.canWrite });
+// As the automatic dispatch would make them with work for this identity waiting; it lists only those that have some.
+const tryingRoutes = async (projectId: string, actorId: string) => { const sessionId = await teamMemberSession(pool, projectId, actorId);
+  const merged = await mergedAcceptanceRoutes(sessionId ? [{ projectId, recipient: actorId, sessionId }] : []);
+  // Nobody is said to be out of reach while it is not known who asks them.
+  if (merged.undecided.includes(projectId)) throw new ConfigurationSectionClosed("leaderResultNotices");
+  return merged.routes; };
+const ownPullRequestWordId = (kind: string, ...parts: string[]) => fixedId(`own-pr-${kind}`, ...parts);
+// What an own Session's pull request changes is tried by somebody else, for a project that names who (own-sessions.md §7).
+const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyMainAdded, principal: harnessPrincipal,
+  execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+  leader: async projectId => (await leaderNoticeSession.target(projectId))?.receiverActorId ?? null,
+  speaker: async projectId => (await leaderNoticeSession.target(projectId))?.senderActorId ?? null,
+  owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(value => value.projectId === projectId)?.actorId ?? null,
+  mirrors: async (projectId, repository) => (await mirrorsOf((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).repositories, projectId, repository)).length,
+  unreachable: acceptorUnreachable({ problems: acceptanceCapabilityProblems,
+    session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
+    routes: tryingRoutes }),
+  asker: async (projectId, actorId) => (await acceptorRoute({ routes: tryingRoutes }, projectId, actorId))?.sender ?? null,
+  askAcceptor: async (projectId, actorId, words, messageId, operationId) => {
+    const route = await acceptorRoute({ routes: tryingRoutes }, projectId, actorId);
+    const sender = route && (await currentIdentity()).find(p => p.actorId === route.sender && mayAccessSession(p, projectId, route.sessionId));
+    return route ? postAttentionMessage(service, sender ?? null, projectId, route.sessionId, words, messageId, operationId) : { ok: false, reason: "NO_ROUTE" };
+  },
+  say: (projectId, sessionId, words, messageId, operationId) => postReminder(projectId, sessionId, words, messageId, operationId),
+  tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
+    id: ownPullRequestWordId, note: words => console.error(`Own session pull requests: ${words}`) }),
+  leaderHas: leaderHas({ target: leaderNoticeSession.target, id: ownPullRequestWordId, message: (projectId, messageId) => uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId)) }) });
 // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+const ownSessions = new OwnSessionService({ uow, work: pullRequestWork, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
   configuration: async () => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
