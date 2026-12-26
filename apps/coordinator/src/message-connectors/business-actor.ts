@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { RuntimeSessionRecord } from '@evoloop/contracts/runtime';
+import { standingRevisionSql } from '@evoloop/adapter-postgres/roles';
 import { selectMaterialCli, type loadIntegrations } from '../configuration.js';
 
 type Configuration=Awaited<ReturnType<typeof loadIntegrations>>;
@@ -19,7 +20,8 @@ export async function currentConnectorBusinessActor(session:RuntimeSessionRecord
   if(!own&&((resident&&resident!==actorId)||(cli&&cli!==actorId)||(!resident&&!cli)))return false;
   const binding=await pool.query(`SELECT 1 FROM role_session_binding b JOIN role_definition r
     ON r.project_id=b.project_id AND r.role_id=b.role_id
-    WHERE b.project_id=$1 AND b.session_id=$2 AND b.role_id=$3 AND r.state IN ('trial','active') LIMIT 1`,
+    ${standingRevisionSql('r','standing')}
+    WHERE b.project_id=$1 AND b.session_id=$2 AND b.role_id=$3 LIMIT 1`,
     [session.projectId,session.id,session.roleId]);
   return binding.rows.length>0;
 }

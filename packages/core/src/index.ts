@@ -1935,6 +1935,8 @@ export class WorkflowService {
   }); }
   getRole(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => required(await reader.getRole(roleId), "Role")); }
   listRoles(principal: Principal, projectId: string, limit = 50, cursor?: string) { return this.read(principal, projectId, reader => reader.listRoles(pageLimit(limit), cursor)); }
+  /** The Role's latest trial or active revision; null for one never accepted. */
+  getLastStandingRoleRevision(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, reader => reader.getLastStandingRevision(roleId)); }
   listRoleRevisions(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => { required(await reader.getRole(roleId), "Role"); return reader.listRevisions(roleId); }); }
   getRoleRevision(principal: Principal, projectId: string, roleId: string, revisionId: string) { return this.read(principal, projectId, async reader => {
     required(await reader.getRole(roleId), "Role");

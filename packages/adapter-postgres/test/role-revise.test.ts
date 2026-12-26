@@ -12,7 +12,8 @@ import { PgSchedulingStore, ScheduleStoreConflict } from "../src/scheduling.ts";
 import { PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
 import { standingRevisionSql } from "../src/roles.ts";
 import { standingOf } from "@evoloop/core/roles";
-import { roleActorCheck } from "../../../apps/coordinator/src/resident-queue/role-actor.ts";
+import { currentConnectorBusinessActor } from "../../../apps/coordinator/src/message-connectors/business-actor.ts";
+import { boundReadySession, roleActorCheck, roleMayRun } from "../../../apps/coordinator/src/resident-queue/role-actor.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^evoloop(?:_[a-z0-9]+)*_test$/.test(decodeURIComponent(new URL(url).pathname.slice(1))))
@@ -227,6 +228,45 @@ test("daily copies nobody started are still closed while a revision of the Role 
   await decide(4, "defer"); assert.deepEqual(await seen(), ["Accepted", 1], "the revision was put off");
   await decide(5, "reject"); assert.deepEqual(await seen(), ["Accepted", 1], "and turned down");
   await review(6, "retire"); assert.deepEqual(await seen(), [null, 0], "on its way out");
+});
+
+test("the Sessions of a Role go on claiming, answering and running while a revision of it is pending; not of one never accepted or on its way out", async () => {
+  const first = await task("first task of those who work", "manager"), known = randomUUID(), never = randomUUID(), sessions = new Map<string, string>();
+  const run = async (command: Record<string, unknown>) => {
+    const result = await workflow.execute(reviewer, { projectId, operationId: randomUUID(), ...command } as Parameters<typeof workflow.execute>[1]);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  };
+  const decide = (roleId: string, expectedVersion: number, decision: string) => run({ type: "role.decide", roleId, expectedVersion, decision, reason: "decided" });
+  for (const roleId of [known, never]) {
+    await run({ type: "role.propose", roleId, proposal: proposal(first) });
+    const sessionId = randomUUID(); sessions.set(roleId, sessionId);
+    await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,'/work','project','danger-full-access','never','ready',1,$4,$5,$6,'seat',now(),now())`, [projectId, sessionId, roleId, `thread-${sessionId}`, `native-${sessionId}`, randomUUID()]);
+    await pool.query(`INSERT INTO role_session_binding(project_id,binding_id,role_id,session_id,role_revision_id,actor_id,note,created_at_utc)
+      SELECT project_id,$3,role_id,$4,current_revision_id,'manager','test',now() FROM role_definition WHERE project_id=$1 AND role_id=$2`, [projectId, roleId, randomUUID(), sessionId]);
+  }
+  /** From the queue, for the outside connector, and with the browser. */
+  const works = async (roleId: string) => {
+    const sessionId = sessions.get(roleId)!;
+    return [await boundReadySession(pool, projectId, roleId, sessionId), await currentConnectorBusinessActor({ projectId, id: sessionId, roleId, actorId: "seat" } as never, "worker",
+      { residentQueue: { enabled: true, roleActors: [{ projectId, roleId, actorId: "worker" }] } } as never, pool, async () => true), await roleMayRun(pool, projectId, roleId)];
+  };
+  const yes = [true, true, true], no = [false, false, false];
+  assert.deepEqual(await works(known), no, "nobody has accepted it yet");
+  await decide(known, 1, "accept-trial"); assert.deepEqual(await works(known), yes);
+  await run({ type: "role.revise", roleId: known, expectedVersion: 2, proposal: proposal(first, { title: "Wider scope" }), reason: "try a wider scope" });
+  assert.deepEqual(await works(known), yes, "a revision waits to be accepted");
+  await decide(known, 3, "defer"); assert.deepEqual(await works(known), yes, "the revision was put off");
+  await decide(known, 4, "reject"); assert.deepEqual(await works(known), yes, "and turned down");
+  assert.equal(await boundReadySession(pool, projectId, known, sessions.get(never)!), false, "a Session of another Role");
+  const ready = (state: string) => pool.query("UPDATE runtime_session SET state=$3 WHERE project_id=$1 AND session_id=$2", [projectId, sessions.get(known), state]);
+  await ready("unknown"); assert.equal(await boundReadySession(pool, projectId, known, sessions.get(known)!), false, "a Session that is not ready");
+  await ready("ready");
+  await run({ type: "role.review", roleId: known, expectedVersion: 5, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
+  assert.deepEqual(await works(known), no, "on its way out");
+  await decide(never, 1, "defer"); assert.deepEqual(await works(never), no, "put off, and nothing accepted before it");
+  await decide(never, 2, "reject"); assert.deepEqual(await works(never), no);
+  assert.equal(await roleMayRun(pool, projectId, "a-role-kept-elsewhere"), true, "a Role that is not registered here is not judged");
 });
 
 test("rejecting a revision of an accepted Role returns it to its last accepted text; deferring keeps the revision pending", async () => {

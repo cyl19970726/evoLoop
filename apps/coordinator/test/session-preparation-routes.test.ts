@@ -53,10 +53,11 @@ test("existing Session requires its actual full profile, open recovery and match
     nativeThreadId:"thread",nativeSessionId:"native",operationId:revisionId,
     executionProfile:null as Record<string,unknown>|null};
   const gate={phase:"open",version:1,causeId:null,decisionOperationId:null};
-  let cliActor="agent";
+  let cliActor="agent",accepted=true;
   let displayName: string | null = "Agent";
   const empty=async()=>[];
   const service={getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,getRole:async()=>role,getRuntimeSession:async()=>current,
+    getLastStandingRoleRevision:async()=>accepted?{state:"active",proposal:role.proposal}:null,
     getSessionRecovery:async()=>({gate,executionProfile:current.executionProfile,partial:false,nextAction:"normal_work"}),
     getRuntimeSessionProfile:async()=>({version:1,displayName,purpose:"Work"}),
     listRoleSessionBindings:async()=>[{sessionId}],listRoleRevisions:empty,listRoleReviews:empty,listRoleHandoffs:empty,
@@ -76,6 +77,13 @@ test("existing Session requires its actual full profile, open recovery and match
   };
   try {
     assert.equal((await read()).readyForTasks,true);
+    // A revision of the Role that nobody has accepted yet leaves it as it was.
+    for(const [state,before,ready] of [["candidate",true,true],["deferred",true,true],["candidate",false,false],["retirement-pending",true,false],["retired",true,false]] as const){
+      role.state=state;accepted=before;
+      const now=await read();
+      assert.deepEqual([now.readyForTasks,now.missing.includes("role_inactive")],[ready,!ready],`${state} ${before}`);
+    }
+    role.state="active";accepted=true;
     displayName=null;
     const identityOnly=await read();
     assert.equal(identityOnly.readyForTasks,false);
