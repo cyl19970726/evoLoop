@@ -110,6 +110,10 @@ before(async () => {
   writeFileSync(join(repository, "README.md"), "一\n");
   git(repository, "add", "-A"); git(repository, "commit", "-m", "start"); git(repository, "push", "origin", "main");
   mkdirSync(join(directory, "trees"), { recursive: true });
+  // After each Turn the branch is asked for a pull request opened by hand. The computer's own `gh` cannot say for this remote, and is asked again
+  // and again: those of the tests before then take all the places of a look. This one says that there is none, which is asked once for each Turn.
+  mkdirSync(join(directory, "bin")); writeFileSync(join(directory, "bin", "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  process.env.PATH = `${join(directory, "bin")}:${process.env.PATH}`;
 });
 after(async () => {
   for (const one of services) await one.stop();
