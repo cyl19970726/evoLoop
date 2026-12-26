@@ -62,7 +62,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: "told" as "told" | "never" | "later", readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: "told" as "told" | "never" | "later", lookupFails: false, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
 const told: Array<{ about: string; words: string }> = [], asks: Array<{ words: string }> = [], said: string[] = [], ran: string[] = [];
 /** What he was to be told at the last look, and what he got of it, then or before. */
 const toldNow: Array<{ now: string; got: string }> = [];
@@ -78,7 +78,7 @@ const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) 
     if (answer.ok) asks.push({ words }); return answer; },
   // As onceToLeader does.
   tellLeader: async (_, about, words) => { if (state.hears === "told" && !told.some(value => value.about === about)) told.push({ about, words }); if (state.hears === "told") toldNow.push({ now: words, got: told.find(value => value.about === about)!.words }); return state.hears; },
-  leaderHas: async (_, about) => told.some(value => value.about === about),
+  leaderHas: async (_, about) => !state.lookupFails && told.some(value => value.about === about),
   onlyMainAdded: async (path, branch, number, from, to, merged) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}${merged ? `@${merged}` : ""}`); } };
 
 const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
@@ -717,6 +717,8 @@ test("nothing was pushed for what was said twice, but the Session is at somethin
     at = await look(one); assert.deepEqual([at.step, told.length], ["leader", 1], about); assert.match(at.why!, /说了两次，没有推新的提交/);
     // He knows by now: what it is at after that takes nothing back.
     const before = await written(one); over = await atSomethingElse(one); assert.deepEqual([await look(one, {}, 3), await written(one)], [at, before], about);
+    // Whether he does cannot be read for once: the work list keeps what it says.
+    state.lookupFails = true; try { await look(one); assert.deepEqual(await written(one), before, about); } finally { state.lookupFails = false; }
     // Nor does a restart meanwhile, or a look at which it is not known how the checks or the main line stand; and he is not told again.
     restart(); let still = await look(one, {}, 4); assert.deepEqual([still.step, still.why, await written(one), told.length], ["leader", at.why, before, 1], about);
     if (about === "conflict") await look(one, { mergeable: null }); if (about === "checks") await look(one, { checks: [check("unit", "pending")] });
