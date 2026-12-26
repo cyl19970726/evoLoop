@@ -281,7 +281,7 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 - `startedAt` 是服务进程启动时间，页面叫“启动时间”，不是发布时间。
 - 发布脚本在 `build` 步骤（构建和 carry-assets 之后）把 `build-info.json` 写进源码目录根（`commit` 是该目录 `HEAD` 的完整哈希，`builtAt` 是写入时的 UTC 时间）；写不出来（取不到提交哈希、目录不可写）这一步失败，此时还没有停服务，什么都没有变。`post-check` 钩子通过后，发布脚本自己再请求配置里的 `versionUrl`（`GET /api/version`），`commit` 必须与本次发布的提交一致（互为前缀，7–40 位）；服务还没起来会按 `versionCheck.retries`（默认 10）、`intervalMs`（默认 3000）重试，最后仍不一致或读不到提交就**判发布失败**，按现有规则停掉并恢复旧服务，发布记录里 `acceptance.versionCheck` 写 `failed` 与原因，成功时写 `passed` 与读到的提交。`versionUrl` 是必填的（私有配置里写服务自己的地址）；确实不检查要显式写 `skipVersionCheck: true`，发布记录会写 `skipped by config` 并打警告。回滚（`rollback`）不做这个检查。私有发布钩子里原来临时补写 `build-info.json` 的部分在这个版本生效后可以去掉（由需求 Session 处理）。
 - 验证阶梯 `/ladder` 读该项目登记的仓库（裸仓库用 `git show`，不联网）里 `refs/remotes/origin/main`（没有则 `refs/heads/main`）的 `docs/roadmap.md`，所以仓库要有 main 分支并随合并同步；没有该文件返回“没有”，没有 main 分支才是 409 `LADDER_UNREADABLE`。
-- 阶段与路线图阶段的关联存在 `stage_phase_key`（迁移 101），用 `stage.phaseKey.set`（Task 决定权）设置；未关联显示“未登记”。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
+- 阶段与路线图阶段的关联记在 `stage_milestone` 的 `ladder_keys`，用 `stage.milestone.set` 设置（见[项目数据](../architecture/project-data.md)）。旧的 `stage.phaseKey.set`（写 `stage_phase_key`，迁移 101）还收得下，但没有页面读它，不要再用。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
 
 ### 迁移 118：阶段里程碑与任务归属旁表
 
@@ -365,7 +365,7 @@ git diff --check
 
 ### 脚本测试要接进 CI 会执行的那组
 
-`scripts/` 下的每个 `*.test.mjs` 都由 `npm run test:unit` 自动发现并运行：命令里先 `files=$(node scripts/lib/script-tests.mjs)` 再把 `$files` 交给 `node --test`，发现脚本递归找出 `scripts/**` 下的测试文件，**新增脚本测试只需把文件放进 `scripts/` 的任何子目录，不要改 `package.json`**。以前是在 `test:unit` 的同一行里逐个列文件，两个 PR 各加一个测试就在这一行冲突，每次都要作者变基、验收者再核“只有变基”。不要把文件重新逐个列回那一行（`ci-test-coverage` 会检查）。
+`scripts/` 下的每个 `*.test.mjs` 都由 `npm run test:unit` 自动发现并运行：命令里先 `files=$(node scripts/lib/script-tests.mjs)`，和写在命令里的那些目录一起交给 `scripts/lib/unit-group.mjs` 挑出这一份，再交给 `node --test`，发现脚本递归找出 `scripts/**` 下的测试文件，**新增脚本测试只需把文件放进 `scripts/` 的任何子目录，不要改 `package.json`**。以前是在 `test:unit` 的同一行里逐个列文件，两个 PR 各加一个测试就在这一行冲突，每次都要作者变基、验收者再核“只有变基”。不要把文件重新逐个列回那一行（`ci-test-coverage` 会检查）。
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
 
@@ -376,7 +376,27 @@ git diff --check
 
 管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
 
+**CI 上单测和集成测试各分 3 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开三台机器，用 `EVOLOOP_TEST_GROUP=1/3`、`2/3`、`3/3` 说跑哪一份；不设就跑全部，本机照旧。
+
+- 单测：`scripts/lib/unit-group.mjs` 按 `unit-test-times.json` 里记下的用时分匀，从最长的开始，每次放进最轻的一份；表里只记 5 秒以上的文件，没记的按 1 秒算。挑不出文件、分组写错时整条命令停下，不会少跑。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 用时表过时只影响分得匀不匀。每份单测日志最后有一行 `unit test file seconds:`，几份差两分钟以上才照抄进表，平时不管。集成测试按库分，没有用时表。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一份，还显示通过。
+- PR 推了新提交，旧提交那一趟自动停。整趟写 cancelled，里面的 `unit`、`app` 等会红，不用管，看新提交那一趟。GitHub 同时最多跑 40 个作业，旧的不停，别人就得等。主线上每个提交都跑完。
+- 同一个提交偶尔会开两趟（比如改了 PR 的底），先开的那趟被停，合并的脚本会说检查没过。跟上主线，或再推一个提交，就好了。
+- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2, 3]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
+
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
+
+### 新写、改过的测试在 CI 里多跑几遍
+
+时红时绿的测试跑一遍多半是绿的，进了主线就红在别人的 PR 上。所以 PR 里新加或改过的测试文件，`app.yml` 的 `new-tests` 会另外各跑最多 12 遍，几份同时跑，红一遍就算红。它和别的作业一起跑，不排在后面；没有动过测试文件时马上结束。
+
+- 单测、浏览器测试各一个作业。集成测试的文件共用测试库，不能和自己同时跑，不在里面。
+- 180 秒以后不再开新的一遍，已经开的跑完。慢的文件跑不满 12 遍；动的文件很多时，有的会写“not run again”，它在平时那份里已经跑过一遍。
+- 一个文件 6 分钟还没退出，算红，写出文件名。
+- 红了怎么办：让测试等它真正要等的那件事，或把时钟、顺序握在测试手里。不要加长等待，不要重跑到绿。先想一想是不是产品真有这个毛病：时红时绿的测试碰出过真毛病。
+- 本机照样跑：先 `npm run build:packages`，再 `node scripts/lib/new-tests.mjs --kind unit`，后面可以直接写文件路径。浏览器测试用 `--kind browser`，要先 `npm run build`，环境变量和 `test:browser` 一样。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业
 
@@ -387,7 +407,7 @@ git diff --check
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
 - **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
-- **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
+- **CI 分 4 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。
 
 ### 集成测试与 PostgreSQL 锁表

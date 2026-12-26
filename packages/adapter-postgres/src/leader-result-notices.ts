@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { DomainError } from "@evoloop/contracts/ports";
+import { relatedTaskChangeScope } from "./task-change-scope.js";
 import type { LeaderNotice, LeaderNoticeKind, LeaderNoticePage, LeaderNoticeState,
   LeaderNoticeRecoveryLink } from "@evoloop/contracts/leader-notices";
 import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
@@ -387,10 +388,7 @@ async function hasCurrentTodoReview(client: import("pg").PoolClient, projectId:s
     WHERE r.project_id=$1 AND r.task_id=$2 AND r.task_revision_id=$3
       AND NOT EXISTS(SELECT 1 FROM leader_work_change c
         WHERE c.project_id=r.project_id AND c.sequence>r.reviewed_change_sequence
-          AND c.entity_kind<>'review' AND (c.task_id=r.task_id OR
-            (c.entity_kind IN ('task','closure','queue') AND EXISTS(
-              SELECT 1 FROM task_dependency d WHERE d.project_id=r.project_id
-                AND d.task_id=r.task_id AND d.depends_on_task_id=c.task_id))))) AS reviewed`,
+          AND c.entity_kind<>'review' AND ${relatedTaskChangeScope("r.project_id","r.task_id","c")})) AS reviewed`,
     [projectId,taskId,revisionId]);
   return result.rows[0]?.reviewed===true;
 }
