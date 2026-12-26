@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { recipientSubjects, WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects, teamMemberSession } from "@evoloop/adapter-postgres";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects, teamMemberSession, unknownMigrations } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
 import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
@@ -40,7 +40,7 @@ import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloo
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
 import { HubIdentityVerifier } from "./hub/identity.js";
 import { logHubIdentityRejected } from "./hub/log.js";
-import { acquireCoordinatorLease, leaseFencedUnitOfWork } from "./lease.js";
+import { acquireCoordinatorLease, leaseFencedUnitOfWork, neverTheWriter, readOnlyUrl } from "./lease.js";
 import { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import { CodexAppServerAdapter, redactSecrets } from "@evoloop/adapter-codex-app-server";
 import { createScene, followRuntimes, seatSessionIn } from "./scene/compose.js";
@@ -222,7 +222,11 @@ const currentStudyReviewer = async (projectId: string, actorId: string) =>
   hasCurrentStudyReviewer(credentials,projectId,actorId);
 const port = Number(process.env.EVOLOOP_PORT ?? "4318");
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid EVOLOOP_PORT.");
-const pool = new pg.Pool({ connectionString: databaseUrl, max: 8, connectionTimeoutMillis: 5000, query_timeout: 15000 });
+// A database that a newer version has changed is only read: what this code would write may no longer be right there (docs/architecture/deployment.md §2).
+const newerMigrations = await unknownMigrations(databaseUrl);
+const databaseIsNewer = newerMigrations.length > 0;
+if (databaseIsNewer) console.error(`数据库比这个服务新，这个服务不认识这几个迁移：${newerMigrations.join("、")}。只能看，不能写，也不开引擎。装上认识它们的那一版，或者恢复升级以前的备份。`);
+const pool = new pg.Pool({ connectionString: databaseIsNewer ? readOnlyUrl(databaseUrl) : databaseUrl, max: 8, connectionTimeoutMillis: 5000, query_timeout: 15000 });
 const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 /** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
 const methodSource = taskMethodSource(skillSourceRoot);
@@ -231,7 +235,7 @@ pool.on("error", () => { /* Requests receive explicit unavailable responses; cre
 pool.on("connect", client => { client.on("error", () => { /* Whoever has it gets the error from the query. */ }); });
 /** Another service became the writer while this one could not write. Until there is something to put in order (see `shutdown`), ending is all there is to do. */
 let endTaken = (): void => { process.exit(1); };
-const lease = await acquireCoordinatorLease(pool, { log: line => console.error(line), taken: () => endTaken() });
+const lease = databaseIsNewer ? neverTheWriter() : await acquireCoordinatorLease(pool, { log: line => console.error(line), taken: () => endTaken() });
 // Drain mode: while held, no new Run or message Turn begins (docs/architecture/deployment.md §2).
 const drain = new DrainControl(pool);
 // Applied team.yml files that carry channels or notices replace those projects' grants, notice target and Role actors
@@ -1458,7 +1462,7 @@ const collaboration = new CollaborationRunner({ store: deliveryStore, workflow: 
     task.task.projectId === projectId,
   ...(feishu?.enabled && feishu.pollEnabled ? { pollIntervalMs: feishu.pollIntervalMs } : {}),
 });
-await collaboration.start();
+if (!databaseIsNewer) await collaboration.start();
 const managed = setupManagedLoops({pool, workflow: service, runtime: runner, integrations, credentials,
   runSessionAvailable,
   referenceDependencies: principal => createReferenceDependencies({uow,gitForPrincipal,
@@ -1646,7 +1650,7 @@ if (directInput) {
   }, 5000);
   itemBackfill.unref();
 }
-if (runner) {
+if (runner && !databaseIsNewer) {
   try { await runner.start(); }
   catch { console.error(`${runtimeConfig?.provider === "claude" ? "Claude" : "Codex"} runtime is unavailable; check the configured CLI, its settings and project directories. No new dispatch was enabled.`); }
 }
@@ -1661,7 +1665,7 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
-const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
+const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
   acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
@@ -1960,7 +1964,7 @@ endTaken = () => {
 };
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); if (!databaseIsNewer) void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

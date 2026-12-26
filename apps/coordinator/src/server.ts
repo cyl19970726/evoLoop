@@ -100,6 +100,7 @@ import { registerProjectConfigurationRoutes, type ProjectConfigurationSource } f
 declare module "fastify" { interface FastifyRequest { principal: Principal | null; workerIdentity: WorkerIdentity | null } }
 const pageSchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: idSchema.optional() });
 const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复，过一会儿再试。";
+const DATABASE_IS_NEWER = "数据库比这个服务新，服务只能看，不能写。等着不会好，要装上新的那一版。";
 const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT_FOUND" ? 404 : 409;
 /**
  * The one answer a browser may keep. The workbench build names every file it writes into assets/ after the file's content (name-<8 characters>.ext),
@@ -160,6 +161,8 @@ async function dispatchOfSessions(judge: BuildServerOptionsUsability | undefined
 export async function buildServer(options: {
   observeAcceptanceIdentity?(challenge: string, principal: Principal): void;
   service: WorkflowService; credentials: AuthConfig; webRoot?: string; canWrite?: () => boolean;
+  /** Migrations the database has and this code does not know: then it only reads, as long as it runs. */
+  newerMigrations?: string[];
   runtime?: RuntimeRunner; allowedRuntimeCwds?: (projectId: string) => string[];
   compaction?: CompactionMaintenance;
   sessionWork?: SessionObservationService;
@@ -316,6 +319,7 @@ export async function buildServer(options: {
 }) {
   const credentials = authConfigSchema.parse(options.credentials);
   const app = Fastify({ logger: false, bodyLimit: 128 * 1024 });
+  const cannotWrite = options.newerMigrations?.length ? DATABASE_IS_NEWER : CANNOT_WRITE_NOW;
   closeConnectionsPromptly(app);
   app.decorateRequest("principal", null);
   app.decorateRequest("workerIdentity", null);
@@ -341,7 +345,7 @@ export async function buildServer(options: {
         return rejected(error instanceof HubIdentityError ? error.reason : "verification failed");
       }
       if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite())
-        return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
+        return reply.code(503).send({ code: "UNAVAILABLE", message: cannotWrite });
       return;
     }
     request.principal = authenticate(request.headers.authorization, credentials);
@@ -351,7 +355,7 @@ export async function buildServer(options: {
     }
     if (!request.principal) return reply.code(401).send({ code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite()) {
-      return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
+      return reply.code(503).send({ code: "UNAVAILABLE", message: cannotWrite });
     }
   });
   // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
@@ -429,6 +433,7 @@ export async function buildServer(options: {
     // By the status: whoever watches from outside reads that, and not the text.
     // Open to everyone: how many Sessions, and never which or with what model.
     return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
+      ...(options.newerMigrations?.length ? { readOnly: { reason: "database_is_newer", migrations: options.newerMigrations } } : {}),
       ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}) });
   });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
