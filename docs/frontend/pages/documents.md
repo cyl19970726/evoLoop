@@ -17,7 +17,7 @@
 | 中间 | 未选文档时照画布自上而下：页头、每天读的、按任务看、不属于任何任务的；选了文档读全文，Markdown 和 HTML 都从首段连续读到末段 |
 | 右栏 | 读文档时：版本（正在读、当前版、已发布版、第 N 版 / 共 M 版）、全部版本、来源、关联任务；可收起 |
 
-页头写总数和三处份数（相加等于总数），右侧是重新读取、按时间查看、保存文档。
+页头写总数和三处份数（相加等于总数），右侧是重新读取、按时间查看、新建文档（收起不丢字）。
 
 常读卡沿用文档标题，显示最新版时间、开头两句、发布状态和全文。仅旧版已发布时另列其修订时间和入口。虚线卡通往今天页。
 
@@ -76,7 +76,7 @@
 - 服务端写的作者和理由（如日程生成的 `schedule:<ID>`、`Initial task content`）改写成中文，原文在“完整标识与哈希”；人写的照原样。
 - 普通文档修订保留读入时的版本和草稿，冲突时先比较；修订、发布、归档、恢复和上传都用共同的[提交表单](../components.md#提交表单)。上传先在浏览器读取并核验文件，再保存回执、发送；新修订按打开时的文档版本提交，版本变了先请人保留或重填。文件不存草稿。
 - 原件缺失、无权限、服务不可达分别说明原因；摘要不代替原件。Markdown 正文只存在原件里时，读取中、读取失败、原件不可用也分别说明。
-- “影响哪些工作”尚未实现：从新版逐项看引用旧版的任务及处理理由，规则见[需求纠正](../../product/core-scenarios.md#需求纠正怎样处理)。
+- 发布前后列出停下等复核的任务。逐项看处理理由尚未实现，见[需求纠正](../../product/core-scenarios.md#需求纠正怎样处理)。
 
 ### 过程文档和仓库正式文档的关系
 
@@ -115,7 +115,7 @@ HTML 报告的其他宽度：[390](../../assets/frontend-pages/document-html-390
 | HTML 原件与资源 | `HtmlReport.tsx`、`useOriginal.ts`（HTML 与只存原件的 Markdown 共用）、`apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`（静态副本，任务页也用）、`apps/workbench/src/shared/ui/imagePreview.ts` | `document-full-html-reading-ci-browser.test.ts`、`document-image-preview.test.ts`、`document-original-reading-browser.test.ts` |
 | 读取与重读 | `apps/workbench/src/shared/ui/rereadOnReturn.ts`、`apps/workbench/src/shared/query.ts`（固定内容不随写入重读；列表逐页读取） | `query.test.ts`、`document-original-reading-browser.test.ts` |
 | 来源与返回 | `DocumentOrigin.tsx`（来源运行写“由一次运行产生 · 开始于 …”，运行、任务版本和输入摘要只在“完整标识”）、`originValidation.ts`、`taskLinks.ts`（打开任务时带上返回）、`apps/workbench/src/shared/ui/returnRoute.ts`、`apps/workbench/src/shared/returnLink.ts`、`apps/workbench/src/shared/ui/ReturnLink.tsx` | `document-origin.test.ts`、`document-origin-refresh-browser.test.ts`、`session-document-return-browser.test.ts`、`return-link.test.ts`、`cross-space-return-browser.test.ts` |
-| 保存与修订 | `DocumentRevise.tsx`、`UploadDocument.tsx`、`uploadCommand.ts` | `upload-command.test.ts`、`document-upload-browser.test.ts`（`EVOLOOP_DOCUMENT_SCREENSHOT_DIR`） |
+| 保存与修订 | `DocumentRevise.tsx`、`PublishStops.tsx`、`UploadDocument.tsx`、`uploadCommand.ts` | `publish-stops.test.ts`、`document-new-keeps-input-ci-browser.test.ts`、`upload-command.test.ts`、`document-upload-browser.test.ts`（`EVOLOOP_DOCUMENT_SCREENSHOT_DIR`） |
 
 ## 相关
 

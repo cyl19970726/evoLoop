@@ -1,6 +1,6 @@
 // CI browser test: 团队 when its Task read is missing, failed, or kept from before (it replaces the 统筹安排 one, inventory B15). With no Tasks read
-// nothing is counted as 出了状况, no one is said to hold nothing, and the duty rows say the Tasks were not read. Once the Tasks are back the counts
-// and the unheld Tasks appear. A reread that fails after an answer keeps the earlier Tasks and says they are from the last read, not that they are missing.
+// nothing is counted as 出了状况, no one is said to hold nothing, and the duty rows say the Tasks were not read. Once the Tasks are back the
+// unheld Tasks appear; who holds nothing, and how many hold something, are said only once the queues are read too. A reread that fails after an answer keeps the earlier Tasks and says they are from the last read, not that they are missing.
 // Serves the built workbench with the arrangement fixture (arrangement-fixture.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -41,10 +41,18 @@ test("团队 does not conclude from a Task read that is missing, failed, or kept
   fail.tasks = false;
   await reread.click();
   await person("前端实现").getByText("新版任务页").waitFor({ timeout: 30000 });
-  assert.match(await team.locator("[data-team-sentence]").innerText(), /个手上有活/);
-  assert.match(await person("文档整理").innerText(), /手上没有任务。/);
+  // The queues are still not read: who has nothing cannot be said, so nobody is said to hold nothing and no number is written.
+  await person("文档整理").getByText("排队的任务没读到，说不准手上有什么。").waitFor({ timeout: 30000 });
+  assert.doesNotMatch(await team.innerText(), /手上没有任务。|手上有活/, "no conclusion from lines that were not read");
+  assert.match(await team.locator("[data-team-duty]").first().innerText(), /任务没读全/);
   assert.match(await team.locator("[data-team-flag]").filter({ hasText: "没人接" }).innerText(), /没人接/, "the Tasks nobody holds come up");
   assert.equal(await team.getByText("任务这次没有读到", { exact: true }).count(), 0);
+
+  // The queues back too: the numbers and the empty hands are said.
+  fail.queues = false;
+  await reread.click();
+  await person("文档整理").getByText("手上没有任务。").waitFor({ timeout: 30000 });
+  assert.match(await team.locator("[data-team-sentence]").innerText(), /个手上有活/);
 
   // A reread that fails keeps the earlier Tasks and says so, without calling them missing.
   fail.tasks = true;
