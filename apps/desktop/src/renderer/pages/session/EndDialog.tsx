@@ -1,6 +1,6 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
@@ -84,7 +84,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
         {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
         {!stands && !unreadable && <p role="status" className="text-text-secondary">正在看还有什么没处理</p>}
         {!stands && unreadable && <>
-          <p role="alert" className="text-label text-warning">{trouble}{unreadable}</p>
+          <NotDone>{trouble}{unreadable}</NotDone>
           <div className="flex flex-col gap-2">
             {reread}
             {keep("开着的终端会关掉")}
@@ -122,7 +122,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
               </div>
             </li>}
           </ul>
-          {(trouble || unreadable) && <p role="alert" className="text-label text-warning">{trouble}{unreadable}</p>}
+          {(trouble || unreadable) && <NotDone>{trouble}{unreadable}</NotDone>}
           <div className="flex flex-col gap-2">
             {/* What is listed is from before: it could not be read since. */}
             {unreadable && reread}
@@ -160,6 +160,16 @@ function Listed({ title, label, names, more }: { title: string; label: string; n
         {!!more && <p className="text-label text-text-secondary">另有 {more} 个</p>}
       </div>
     </li>
+  );
+}
+
+/** What was not done, or could not be read. */
+function NotDone({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="flex items-start gap-2.5">
+      <AlertTriangle size={14} aria-hidden="true" className="h-[1lh] flex-none text-warning" />
+      <span className="min-w-0 flex-1 text-pretty break-keep [overflow-wrap:anywhere]">{children}</span>
+    </p>
   );
 }
 
