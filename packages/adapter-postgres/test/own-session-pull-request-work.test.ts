@@ -56,7 +56,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
   communicationCheck: async () => {}, memberRegistered: async () => true, sessionLineBusinessActor: async () => "receiver", canReceiveHandoff: async () => true,
   requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
-  taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const, parts: ["pull_request" as const] } : null, resultReviewer: () => null },
+  taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const } : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
 const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices" };
