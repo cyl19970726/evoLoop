@@ -4,6 +4,7 @@ import { readRecoveryHold,readUnsettledTurn } from "./session-recovery.js";
 import { randomUUID } from "node:crypto";
 import type { DirectInputCommand, DirectInputRecord, DirectInputGrant } from "@evoloop/contracts/direct-input";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
+import { attachMedia } from "./chat-media.js";
 import { PgSeats } from "./seats.js";
 
 const iso = (v: string | Date): string => v instanceof Date ? v.toISOString() : v;
@@ -129,6 +130,8 @@ export class PgDirectInputs {
       }
       // A caller's own condition and record, committed with the reservation or not at all.
       await claim?.({seats:new PgSeats(client,projectId)});
+      // What the input carries is saved with it, however it ends below: sent now, queued, or read again after a crash.
+      await attachMedia(client,projectId,command.inputId,command.attachmentIds??[]);
       // One ID is one intent, whichever entry saw it first. A message already saved under this input ID (or this operation ID) is that
       // text queued: inserting it as well would send it to the Leader twice (a queue request whose receipt was lost, then an insert
       // with the same ID). The ordinary entry refuses the other order (insertSessionMessage); both run under the project lock.
