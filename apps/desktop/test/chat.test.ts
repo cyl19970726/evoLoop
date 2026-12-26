@@ -357,6 +357,58 @@ test("a refused message keeps its words: they go back into the box, before what 
   await chat.until(() => !outgoing(chat).length);
 });
 
+test("turned away at the door: the words did not go out, and it says what the service said", async t => {
+  const { from, chat, send } = await open(t, 2);
+  for (const [code, words] of [["UNAVAILABLE", "第一句"], ["CONFIGURATION_SECTION_CLOSED", "第二句"]] as const) {
+    from.refuse = { status: 503, code };
+    await send(words, "queue");
+    await chat.until(() => outgoing(chat).some(row => row.content === words && row.state !== "sending"));
+    const row = outgoing(chat).find(item => item.content === words)!;
+    assert.deepEqual([row.state, row.error], ["refused", { code, message: "测试里拒绝它。" }], code);
+  }
+});
+
+test("said before and not confirmed, then turned away at the door: that says nothing about the time before", async t => {
+  const { from, chat, send, request, spaceId } = await open(t, 2);
+  from.loseRequest = true;
+  await send("送过一次的话", "queue");
+  await chat.until(() => outgoing(chat)[0]?.state === "unconfirmed");
+  for (const code of ["UNAVAILABLE", "CONFIGURATION_SECTION_CLOSED"]) {
+    from.refuse = { status: 503, code };
+    await request("chat.retry", { spaceId, operationId: outgoing(chat)[0]!.operationId });
+    await chat.until(() => outgoing(chat)[0]?.error?.code === code);
+    assert.equal(outgoing(chat)[0]!.state, "unconfirmed", code);
+  }
+});
+
+test("a command turned away at the door was not done; one stopped by a closed section of the configuration is not known", async t => {
+  const { from, spaceId, request } = await open(t, 1);
+  const answerIt = async () => (await request("command.run", { spaceId, command: { type: "decision.request.answer", requestId: uuid(301), expectedVersion: 1, answer: "包含" } }) as
+    { ok: true; value: { status: string; error?: { code: string; message: string } } }).value;
+  from.refuse = { status: 503, code: "UNAVAILABLE" };
+  const shut = await answerIt();
+  assert.deepEqual([shut.status, shut.error], ["rejected", { code: "UNAVAILABLE", message: "测试里拒绝它。" }]);
+  from.refuse = { status: 503, code: "CONFIGURATION_SECTION_CLOSED" };
+  assert.equal((await answerIt()).status, "unconfirmed");
+});
+
+test("a use that may still arrive, said again and turned away at the door: still not known", async t => {
+  const { from, spaceId, request, app } = await open(t, 1);
+  const commands = () => app.opened(spaceId)!.store.outgoing("command");
+  const said = () => ({ type: "task.liveUse.record", operationId: randomUUID(), taskId: uuid(710), deliveryId: uuid(711), usedAt: new Date().toISOString(), where: "下一次对账", seen: "三处都对得上", result: "good" });
+  const run = async (command: object) => (await request("command.run", { spaceId, command }) as { ok: true; value: { status: string } }).value.status;
+  from.loseRequest = true;
+  assert.equal(await run(said()), "unconfirmed");
+  await new Promise(done => setTimeout(done, 1500));
+  const now = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => now() + 60_000);
+  const until = now() + 20_000;
+  while (commands().length && now() < until) await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(commands(), [], "let go: it can be said again");
+  from.refuse = { status: 503, code: "UNAVAILABLE" };
+  assert.equal(await run(said()), "unconfirmed", "the first one may still arrive");
+});
+
 test("a command: applied, refused with the version there is now, or not known and then looked up", async t => {
   const { from, app, spaceId, request } = await open(t, 1), pending: unknown[][] = [];
   app.watch({ kind: "operations", spaceId }, message => pending.push(message as unknown[]));
