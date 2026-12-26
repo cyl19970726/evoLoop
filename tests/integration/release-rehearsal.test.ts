@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, connect, type AddressInfo, type Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -62,11 +63,11 @@ const releaseWith = ({ first = "", instead = "", then = "" }) => {
   return root;
 };
 /** Tries it, and looks afterwards: no program of its own is left, its database and its directory are gone, and the process somebody uses is still there. */
-const tryOut = async (options: { from?: string; release?: string; allowLoss?: string[]; url?: string; signal?: AbortSignal; onSay?: (line: string) => void }) => {
+const tryOut = async (options: { from?: string; release?: string; allowLoss?: string[]; url?: string; through?: number; signal?: AbortSignal; onSay?: (line: string) => void }) => {
   const name = `evoloop_try_${hex}_${randomBytes(3).toString("hex")}_test`, lines: string[] = [], called: string[] = [], homes = () => readdirSync(tmpdir()).filter(entry => entry.startsWith("evoloop-rehearsal-")).sort();
   const children = () => execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n").filter(line => Number(line.trim().split(/\s+/)[1]) === process.pid && line.includes("dist/main.js")), had = homes();
   const database = {
-    start: async () => { called.push("start"); if (options.url) return options.url; await query(base, `CREATE DATABASE ${name}`); return at(name); },
+    start: async () => { called.push("start"); if (options.url) return options.url; await query(base, `CREATE DATABASE ${name}`); const url = new URL(at(name)); if (options.through) { url.hostname = "127.0.0.1"; url.port = String(options.through); } return url.href; },
     restore: async () => { called.push("restore"); await query(base, `DROP DATABASE ${name}`); await query(base, `CREATE DATABASE ${name} TEMPLATE ${options.from ?? source}`); },
     stop: async () => { called.push("stop"); await query(base, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); },
   };
@@ -83,7 +84,7 @@ test("a good release passes: every kind was tried, and it says what it did not s
   const tried = await tryOut({});
   assert.deepEqual([tried.code, notPassed(tried.kinds)], [0, []], `${tried.said}\n${JSON.stringify(tried.details)}`);
   assert.deepEqual(Object.keys(tried.kinds), ["恢复备份", "跑迁移", "每张表的行数", "先在空库上认：库比它新，它就只能看", "在拷贝上起来", "只能看，不认识的只有演练加的那一个", "整页的读法", "每件任务", "每个问题"]);
-  assert.match(tried.said, /没看　新版能不能写/); assert.match(tried.said, /没看　capability-trials 这一页/);
+  assert.match(tried.said, /没看　新版能不能写/); assert.match(tried.said, /没看　capability-trials、collaboration、runtime、members 这几页/);
 });
 
 test("a migration that loses rows or a table: it names the tables and no numbers; one that is meant to is let through by name", async () => {
@@ -97,10 +98,10 @@ test("a migration that loses rows or a table: it names the tables and no numbers
 });
 
 test("what cannot be read: which page and which kind are on the screen, which task is in the details", async () => {
-  const release = releaseWith({ first: `import dc from "node:diagnostics_channel";\ndc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRequest", async (request, reply) => { if (/\\/(goals|tasks\\/${taskId})$/.test(request.url)) return reply.code(500).send({ code: "BROKEN" }); }));` });
+  const release = releaseWith({ first: `import dc from "node:diagnostics_channel";\ndc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRequest", async (request, reply) => { if (/\\/(goals|tasks\\/${taskId})$/.test(request.url)) return reply.code(500).send({ code: "BROKEN" }); if (request.url.endsWith("/live-use")) return reply.send({ status: "unavailable", reason: "read_failed" }); }));` });
   const tried = await tryOut({ release });
-  assert.deepEqual([tried.code, notPassed(tried.kinds)], [1, ["整页的读法", "每件任务"]], tried.said); assert.match(tried.said, /没过　整页的读法：goals$/m);
-  assert.deepEqual(tried.details.find(one => one.bad).bad.map((one: any) => [one.of, one.status, one.path.endsWith(`/tasks/${taskId}`)]).sort(), [["任务", 500, true], ["整页 goals", 500, false]]);
+  assert.deepEqual([tried.code, notPassed(tried.kinds)], [1, ["整页的读法", "每件任务"]], tried.said); assert.match(tried.said, /没过　整页的读法：goals、live-use$/m);
+  assert.deepEqual(tried.details.find(one => one.bad).bad.map((one: any) => [one.of, one.status, one.path.endsWith(`/tasks/${taskId}`)]).sort(), [["任务", 500, true], ["整页 goals", 500, false], ["整页 live-use", 200, false]]);
 });
 
 test("a version that would write to a database newer than it is: it is never started on the copy", async () => {
@@ -114,6 +115,19 @@ test("a migration in the database that the new version does not know: more than 
   const from = `evoloop_src_${hex}_more_test`; await query(base, `CREATE DATABASE ${from} TEMPLATE ${source}`); await query(at(from), "INSERT INTO pgmigrations(name,run_on) VALUES('998_from_elsewhere',now())");
   const tried = await tryOut({ from });
   assert.deepEqual([tried.code, notPassed(tried.kinds)], [1, ["只能看，不认识的只有演练加的那一个"]], tried.said);
+});
+
+test("the server goes away while the rows are counted: it ends like any other mistake, and takes everything away", async () => {
+  const target = new URL(base), sockets = new Set<Socket>();
+  const between = createServer(client => {
+    const server = connect(Number(target.port || 5432), target.hostname); sockets.add(client).add(server);
+    for (const [from, to] of [[client, server], [server, client]] as const) { from.on("error", () => to.destroy()); from.on("close", () => to.destroy()); }
+    server.pipe(client); client.on("data", data => { if (data.includes("SELECT count(*) AS n FROM")) for (const socket of sockets) socket.resetAndDestroy(); else server.write(data); });
+  }).listen(0, "127.0.0.1"); await new Promise(done => between.once("listening", done));
+  try {
+    const tried = await tryOut({ through: (between.address() as AddressInfo).port });
+    assert.match(String(tried.error?.message), /ECONNRESET|terminated/); assert.deepEqual([tried.code, tried.called], [2, ["start", "restore", "stop"]]);
+  } finally { between.close(); }
 });
 
 test("a copy without a task, a database that is none for tests, and being stopped half way are not a pass", async () => {

@@ -9,7 +9,7 @@
 // Exit 0: it passed. 1: something did not. 2: it could not be tried. The screen says only which kind did not pass; ids and errors are in the details file.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -22,14 +22,16 @@ import { start as startServer, stop as stopServer } from "../ops/test-pg.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const execute = promisify(execFile), wait = ms => new Promise(done => setTimeout(done, ms));
-/** Read only where the engines are set up, and here they are not: refused for that very reason, it is said to be not looked at. */
-const NEEDS_ENGINES = "capability-trials";
-/** Reads of a whole project, beside each of its tasks and questions. */
-export const PAGES = ["goal-map?timeZone=Asia/Shanghai", "goals", "team", NEEDS_ENGINES, "tasks", "decisions-for-me", "collaboration", "runtime", "members", "live-use", "group-harness/decision-answers"];
+/** Reads of a whole project that come from the database, beside each of its tasks and questions. */
+export const PAGES = ["goal-map?timeZone=Asia/Shanghai", "goals", "team", "tasks", "decisions-for-me", "live-use", "group-harness/decision-answers"];
+/** Without engines and without the private configuration these answer the same whatever is in the database, so a good answer would say nothing: they are not asked, and that is said. */
+export const NOT_SEEN = ["capability-trials", "collaboration", "runtime", "members"];
+/** The details file is this program's own when it says so: any other file under that name stays as it is. */
+const OURS = "evoloop-release-rehearsal";
 /** It could not be tried, which is neither passed nor failed. */
 class NotTried extends Error {}
 
-const connected = async (url, use) => { const client = new pg.Client({ connectionString: url }); await client.connect(); try { return await use(client); } finally { await client.end(); } };
+const connected = async (url, use) => { const client = new pg.Client({ connectionString: url }); client.on("error", () => undefined); await client.connect(); try { return await use(client); } finally { await client.end(); } };
 const query = (url, sql, values = []) => connected(url, async client => (await client.query(sql, values)).rows);
 /** Every table with how many rows it has; one of `public` goes by its bare name. */
 const rowsOf = url => connected(url, async client => {
@@ -70,7 +72,7 @@ async function serve({ release, url, projectIds, home, env, signal, patience }, 
     return await use({ health, get, log: () => log });
   } finally {
     child.kill("SIGTERM");
-    if (await Promise.race([gone.then(() => false), wait(15_000).then(() => true)])) { child.kill("SIGKILL"); await gone; }
+    const late = setTimeout(() => child.kill("SIGKILL"), 15_000); await gone; clearTimeout(late);
   }
 }
 
@@ -126,28 +128,27 @@ export async function rehearse({ dump, release, database, allowLoss = [], say = 
         for (const { task } of await query(url, "SELECT task_id AS task FROM task WHERE project_id=$1", [id])) asks.push({ of: "任务", path: `${at}/tasks/${task}` });
         for (const { request } of await query(url, "SELECT request_id AS request FROM decision_request WHERE project_id=$1", [id])) asks.push({ of: "问题", path: `${at}/decision-requests/${request}` });
       }
-      const bad = [], left = [...asks]; let engines = true;
+      const bad = [], left = [...asks];
       await Promise.all(Array.from({ length: 6 }, async () => { for (let ask; (ask = left.pop());) {
         signal?.throwIfAborted();
         const answer = await get(ask.path).then(async reply => ({ status: reply.status, body: await reply.text(), json: reply.headers.get("content-type")?.includes("json") }), error => ({ status: 0, body: error.message }));
         signal?.throwIfAborted();
-        if (ask.path.endsWith(`/${NEEDS_ENGINES}`) && answer.status !== 200 && answer.body.includes('"code":"CAPABILITY_UNAVAILABLE"')) engines = false;
-        else if (answer.status !== 200 || !answer.json) bad.push({ ...ask, status: answer.status, body: answer.body.slice(0, 600) });
+        // Some pages answer 200 and say in it that they could not be read.
+        if (answer.status !== 200 || !answer.json || JSON.parse(answer.body)?.status === "unavailable") bad.push({ ...ask, status: answer.status, body: answer.body.slice(0, 600) });
       } }));
       if (bad.length) details.push({ kind: "读不出的", bad, log: log().slice(-8000) });
       for (const [name, mine] of [["整页的读法", of => of.startsWith("整页")], ["每件任务", of => of === "任务"], ["每个问题", of => of === "问题"]]) {
-        const wrong = [...new Set(bad.filter(one => mine(one.of)).map(one => one.of.replace("整页 ", "")))];
+        const wrong = [...new Set(bad.filter(one => mine(one.of)).map(one => one.of.replace("整页 ", "")))].sort();
         // Nothing to read is not the same as everything could be read.
         if (!asks.some(one => mine(one.of))) name === "每件任务" ? kind(name, null, "备份里一件任务都没有，读了等于没读") : say(`没有　${name}：备份里一个都没有`);
         else kind(name, !wrong.length, name === "整页的读法" ? wrong.join("、") : "");
       }
-      if (!engines) say(`没看　${NEEDS_ENGINES} 这一页：要开着引擎才读得到，演练不开引擎`);
+      say(`没看　${NOT_SEEN.join("、")} 这几页：没有引擎和私有配置，读不到旧数据`);
       say("没看　新版能不能写：演练里它只能看，写要等装上以后看发布后检查");
     }));
     return { kinds, details };
   } finally {
-    await rm(home, { recursive: true, force: true });
-    await database.stop();
+    try { await database.stop(); } finally { await rm(home, { recursive: true, force: true }); }
   }
 }
 /** 0: passed. 1: something did not. 2: it could not be tried to the end. */
@@ -161,16 +162,22 @@ async function main() {
   const dump = await realpath(values.dump), release = await realpath(values.release), details = resolve(values.details ?? join(root, "rehearsal.json"));
   if (!(await stat(dump)).isFile()) throw new NotTried("--dump 要是一份导出文件");
   for (const name of ["main.js", "migrate.js"]) if (!await stat(join(release, "apps/coordinator/dist", name)).then(found => found.isFile(), () => false)) throw new NotTried(`版本目录里没有 apps/coordinator/dist/${name}，没打好包`);
-  if (details.startsWith(repoRoot + sep)) throw new NotTried("细处有项目里的编号，不能写进仓库目录：用 --details 换个地方");
+  if (details.startsWith(repoRoot + sep)) throw new NotTried("细处里有项目里的内容，不能写进仓库目录：用 --details 换个地方");
+  const there = await stat(details).catch(() => null);
+  if (there && !(there.isFile() && await readFile(details, "utf8").then(text => JSON.parse(text).kind === OURS).catch(() => false))) throw new NotTried(`${details} 已经有了，不是演练写的，没动它：用 --details 换个地方`);
   requireDiskSpace("演练", availableDiskBytes(root), process.env.EVOLOOP_MIN_FREE_GIB);
   const stopped = new AbortController();
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => stopped.abort(new NotTried("中途被停下，临时的库和服务都收掉了")));
   const allowLoss = values["allow-loss"]?.split(",").map(name => name.trim()).filter(Boolean) ?? [];
-  const result = await rehearse({ dump, release, allowLoss, database: ownServer({ root, binDir }), say: line => console.log(line), signal: stopped.signal });
+  const startedAt = new Date().toISOString();
+  const keep = async result => { await rm(details, { force: true }); await writeFile(details, `${JSON.stringify({ kind: OURS, dump, release, startedAt, ...result }, null, 2)}\n`, { mode: 0o600, flag: "wx" }); };
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  // Not left to say of this one what an earlier one came to.
+  await keep({ passed: false, error: "没有走完" });
+  const result = await rehearse({ dump, release, allowLoss, database: ownServer({ root, binDir }), say: line => console.log(line), signal: stopped.signal }).catch(async error => { await keep({ passed: false, error: error.message }); throw error; });
   const code = exitCodeOf(result);
-  await rm(details, { force: true });
-  await writeFile(details, `${JSON.stringify({ passed: code === 0, ...result }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  console.log(`${["演练过了", "演练没过", "演练没做成"][code]}。细处在 ${details}（只有自己读得到，里面有项目里的编号，别发出去）`);
+  await keep({ passed: code === 0, ...result });
+  console.log(`${["演练过了", "演练没过", "演练没做成"][code]}。细处在 ${details}（只有自己读得到，里面有项目里的内容，别发出去）`);
   process.exitCode = code;
 }
 if (import.meta.main === undefined) throw new Error(`Node 24.2 or a later 24 is needed, this is ${process.version}`);
