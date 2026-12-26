@@ -133,7 +133,10 @@ export function lookAtPage({ w, h, small }) {
     if (seen > 3 && under === seen) add("线没了", "这条线整条被一个有底色的框盖住了：把框挪到线的下面，或去掉底色", line);
   }
   // Words half under a filled box of something else, with the other half to be seen: what lies over them was not made to.
-  for (const { el, boxes, text } of texts) {
+  // The lines of one phrase count together: one of them gone and the next to be seen is half of it.
+  const whole = /** @type {Map<HTMLElement, { boxes: DOMRect[], text: string }>} */ (new Map());
+  for (const { el, boxes, text } of texts) { const all = whole.get(el); if (all) { all.boxes.push(...boxes); all.text += text; } else whole.set(el, { boxes: [...boxes], text }); }
+  for (const [el, { boxes, text }] of whole) {
     if (el.closest("svg, [data-scrolled]") || shown(el) < 0.1) continue;
     let under = 0, seen = 0, by = "";
     for (const box of boxes) for (const y of [0.25, 0.5, 0.78]) for (let i = 1; i < 8; i++) {
