@@ -178,7 +178,7 @@ export function workOf(recorded: OwnSessionPullRequest, session: OwnSessionRecor
   if (trouble) return at(trouble.step, `${trouble.why}${trouble.step === "leader" ? told : ""}`);
   if (task.state === "cancelled") return at("leader", "任务取消了，要接着做得由组长重开。");
   if (failures >= TRIES) return at("leader", `${failures} 次没过，要换个做法。${told}`, last!.answeredAt);
-  if (last?.answer === "unseen") return last.unseen > 1 ? at("leader", "看了两次，还有没看成的。", last.answeredAt) : at("trying", "有没看成的，请它再看一次。", last.answeredAt);
+  if (last?.answer === "unseen") return last.unseen > 1 ? at("leader", `看了两次，还有没看成的。${told}`, last.answeredAt) : at("trying", "有没看成的，请它再看一次。", last.answeredAt);
   if (pr?.mergeable === false) return at("conflict", silent || null);
   if (pr && checksOf(pr) === "failed") return at("checks_failed", `没过的：${failedNames(pr)}。${silent}`);
   if (pr && checksOf(pr) === "running") return at("checks_running", pr.checks.length ? null : "PR 上还没有检查。");
