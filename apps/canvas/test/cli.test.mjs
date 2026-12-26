@@ -50,6 +50,24 @@ test("copied out on its own it is whole: opened, every script of the page is the
   } finally { await canvas("stop", dir); }
 });
 
+test("what another version of the program has open is taken over at the same address, what this one has open is left", { timeout: 60_000 }, async () => {
+  const room = await fresh(), dir = join(room, "画布"), copy = async name => { await cp(here, join(room, name), { recursive: true, filter: from => !/node_modules|[/\\]test$|\.canvas/.test(from) }); return async (...args) => (await run(process.execPath, [join(room, name, "bin/canvas.mjs"), ...args], { env })).stdout; };
+  const before = await copy("旧"), now = await copy("新"), pid = async () => JSON.parse(await readFile(join(dir, ".canvas/server.json"), "utf8")).pid;
+  await writeFile(join(room, "新/src/web/index.html"), (await readFile(join(room, "新/src/web/index.html"), "utf8")).replace("</head>", '<meta name="from" content="new"></head>'));
+  await now("new", dir);
+  try {
+    const url = (await before("open", dir)).split("\n")[0], first = await pid();
+    await before("open", dir); assert.equal(await pid(), first);
+    await rm(join(room, "旧"), { recursive: true });
+    assert.equal((await now("open", dir)).split("\n")[0], url); assert.notEqual(await pid(), first);
+    const page = await fetch(url); assert.equal(page.status, 200); assert.match(await page.text(), /name="from"/);
+    const second = await pid(); await now("open", dir); assert.equal(await pid(), second);
+    // One from before programs said which they are.
+    const said = JSON.parse(await readFile(join(dir, ".canvas/server.json"), "utf8")); delete said.program; await writeFile(join(dir, ".canvas/server.json"), JSON.stringify(said));
+    assert.equal((await now("open", dir)).split("\n")[0], url); assert.notEqual(await pid(), second);
+  } finally { await now("stop", dir); }
+});
+
 test("a folder that holds one canvas is that canvas, one that holds several asks which", async () => {
   const room = await fresh(), canvas = (...args) => run(process.execPath, [program, ...args], { env });
   await canvas("new", join(room, "甲")); await canvas("add", room, "A.dc.html", "--title", "甲的一块");
