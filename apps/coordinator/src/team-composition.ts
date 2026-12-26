@@ -3,7 +3,7 @@
 // them keep the file. The private switches (`enabled`, poll intervals, packets) stay in the file: they are the
 // instance's, not a team's.
 import type { Pool } from "pg";
-import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { readTeam, teamChannels, type Team } from "@evoloop/contracts/team-spec";
 
 export interface TeamComposition {
   projectId: string;
@@ -76,7 +76,7 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
       };
       const pairs = new Set<string>();
       const steering: NonNullable<ComposableConfig["directInputs"]>["grants"] = [];
-      for (const c of team.channels) {
+      for (const c of teamChannels(team)) {
         if ("between" in c) {
           for (const a of c.between) for (const b of c.between) if (a !== b) {
             pairs.add(actorOf(a) + "\n" + actorOf(b));
@@ -120,18 +120,22 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
   };
 }
 
+/** A project whose latest team revision this version cannot read: it falls back to the private file, which must be said, not done quietly. */
+export interface UnreadableTeam { projectId: string; version: number; part: string }
+
 /** The latest team revision of every project and its members' Sessions, read in one go for the coordinator's snapshot. */
-export async function readTeamCompositions(pool: Pool): Promise<TeamComposition[]> {
-  const teams = await pool.query<{ project_id: string; spec: unknown }>(`SELECT DISTINCT ON (project_id) project_id, spec FROM team_revision
+export async function readTeamCompositions(pool: Pool, unreadable?: UnreadableTeam[]): Promise<TeamComposition[]> {
+  const teams = await pool.query<{ project_id: string; version: number; spec: unknown }>(`SELECT DISTINCT ON (project_id) project_id, version, spec FROM team_revision
     ORDER BY project_id, version DESC`);
   const out: TeamComposition[] = [];
   for (const row of teams.rows) {
-    const parsed = row.spec === null ? null : teamSchema.safeParse(row.spec);
-    if (!parsed?.success || !composes(parsed.data)) continue;
-    const ids = parsed.data.members.flatMap(m => m.sessionId ? [m.sessionId] : []);
+    const read = readTeam(row.spec), team = read.spec;
+    if (read.unreadable) unreadable?.push({ projectId: row.project_id, version: row.version, part: read.unreadable });
+    if (!team || !composes(team)) continue;
+    const ids = team.members.flatMap(m => m.sessionId ? [m.sessionId] : []);
     const sessions = await pool.query<{ session_id: string; cwd: string; role_id: string }>(`SELECT session_id, cwd, role_id FROM runtime_session
       WHERE project_id=$1 AND session_id=ANY($2::uuid[]) AND state NOT IN ('closed','closing')`, [row.project_id, ids]);
-    out.push({ projectId: row.project_id, team: parsed.data,
+    out.push({ projectId: row.project_id, team,
       sessions: new Map(sessions.rows.map(s => [s.session_id, { cwd: s.cwd, roleId: s.role_id }])) });
   }
   return out;

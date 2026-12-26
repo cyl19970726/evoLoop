@@ -22,6 +22,7 @@ import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { missingGrants } from "../../../apps/coordinator/src/seats/grants.ts";
+import { readTeamCompositions } from "../../../apps/coordinator/src/team-composition.ts";
 import { SessionTimelineService } from "../../../apps/coordinator/src/session-timeline/index.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
@@ -1374,4 +1375,58 @@ test("the owner's words that cannot be delivered to a stopped seat release nothi
   assert.equal((await send(seatId, "cannot go in")).state, "held");
   assert.deepEqual(await releases(a), []);
   noGrant.clear();
+});
+
+test("a team revision written by a newer version: words still go out, and nothing takes the team before it for the team now", async () => {
+  noGrant.clear();
+  const a = await session("reading-agent"), b = await session("reading-agent");
+  const seatId = await register("reading", a);
+  const latest = async () => (await pool.query("SELECT version FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0] as { version: number } | undefined;
+  const member = (sessionId: string) => ({ name: "reading", roleId, actorId: "reading-agent", sessionId });
+  const configure = (expectedVersion: number, spec: object | null) => workflow.execute(owner, { type: "team.configure", projectId, operationId: randomUUID(),
+    expectedVersion, reason: "reading", spec } as never);
+  const start = await latest() ?? { version: 0 };
+  assert.equal((await configure(start.version, { members: [member(a)], routes: [] })).status, "applied");
+  // What a newer version may write: the member moved to another Session, and a section this version has never heard of.
+  const newer = start.version + 2;
+  await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','newer',now())",
+    [projectId, newer, { members: [member(b)], routes: [], future: [{ x: 1 }] }]);
+
+  const said = await send(seatId, "words for an agent", "queue");
+  assert.equal(said.state, "sent");
+  assert.deepEqual(await inSession(a), ["words for an agent:queued"]);
+
+  const unreadable = (error: unknown) => error instanceof DomainError && error.code === "TEAM_UNREADABLE" && error.message.includes(`第 ${newer} 版`) && error.message.includes("future");
+  await assert.rejects(workflow.getTeam(owner, projectId), unreadable);
+  await assert.rejects(seats.plan(owner, projectId), unreadable);
+  // By the team before it this seat's member is on Session a, and by no team at all the seat could be moved by hand: neither may be the answer.
+  await assert.rejects(seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "x" }), unreadable);
+  await assert.rejects(seats.preview(owner, projectId, seatId, b), unreadable);
+  const compositions: Array<{ projectId: string; version: number; part: string }> = [];
+  assert.ok(!(await readTeamCompositions(pool, compositions)).some(c => c.projectId === projectId));
+  assert.deepEqual(compositions, [{ projectId, version: newer, part: "future" }], "the service can say that it fell back");
+
+  // A revision this version can write replaces it; the past keeps the gap and says so.
+  assert.equal((await configure(start.version, { members: [member(b)], routes: [] })).status, "rejected");
+  assert.equal((await configure(newer, { members: [member(b)], routes: [] })).status, "applied");
+  const plan = await seats.plan(owner, projectId);
+  assert.deepEqual([plan.teamVersion, plan.unreadableTeam], [newer + 1, [{ version: newer, part: "future" }]]);
+  assert.deepEqual(plan.seats.map(seat => [seat.name, seat.tenures.map(tenure => tenure.sessionId)]), [["reading", [a, b]]]);
+});
+
+test("squads are stored as written and read back whole; one with a leader is refused until its notices exist, and leaves no revision", async () => {
+  const lead = await session("squad-lead"), one = await session("squad-one");
+  const team = { members: [{ name: "coordinator", roleId, actorId: "coordinator" }, { name: "first", roleId, actorId: "squad-lead", sessionId: lead },
+    { name: "second", roleId, actorId: "squad-one", sessionId: one }], routes: [] };
+  const version = async () => (await workflow.getTeam(owner, projectId))!.version;
+  const configure = async (spec: object) => workflow.execute(owner, { type: "team.configure", projectId, operationId: randomUUID(), expectedVersion: await version(), reason: "squads", spec } as never);
+  const squads = [{ name: "helpers", title: "帮手", members: ["first", "second"] }];
+  assert.equal((await configure({ ...team, squads })).status, "applied");
+  assert.deepEqual((await workflow.getTeam(owner, projectId))!.spec!.squads, squads);
+
+  const before = await version(), channels = [{ between: ["first", "second"], within: "task" }];
+  const refused = await configure({ members: team.members.map(m => m.name === "coordinator" ? { ...m, sessionId: undefined } : m), routes: [], channels,
+    notices: { to: "second", sender: "notice-bot", level: "all" }, squads: [{ name: "helpers", lead: "first", members: ["coordinator"] }] });
+  assert.ok(refused.status === "rejected" && refused.code === "SQUAD_LEAD_TOO_EARLY" && refused.message.includes("helpers"), JSON.stringify(refused));
+  assert.equal(await version(), before);
 });
