@@ -128,14 +128,11 @@ test("the settings of a Role: which section of which Role in which project, and 
   const settings = [setting("r1", { can: ["pr.create"] }), setting("r2", { can: ["pr.create"], needs: [SECRET] }), setting("r2", { can: [GROUP], needs: [GROUP] }, "p2"), setting("r3", {}, "p2"), setting("r4", null, "p2")];
   const older = await built(join(root, "older"), { settings }), newer = await built(join(root, "newer"), knows);
   assert.deepEqual((await look(older, newer, { database })).roles, { said: "unread", starts: true, sections: ["needs of Role r2 in project p1", "needs of Role r2 in project p2", "can of Role r2 in project p2", "all of Role r3 in project p2"] });
-  // The running version cannot read one of them either: going back changes nothing about that one, and the others count.
-  await rm(newer, { recursive: true }); await built(newer, { ...knows, settings: settings.slice(3) });
-  assert.deepEqual((await look(older, newer, { database })).roles.sections, ["needs of Role r2 in project p1", "needs of Role r2 in project p2", "can of Role r2 in project p2"]);
-  await rm(newer, { recursive: true }); await built(newer, { settings });
-  assert.deepEqual((await look(older, newer, { database })).roles, { said: "read", both: ["needs of Role r2 in project p1", "needs of Role r2 in project p2", "can of Role r2 in project p2", "all of Role r3 in project p2"] });
-  // The newer one gives no answer: said, and it still counts. The team files are not held up by it.
+  // The running version cannot read them either, or gives no answer. It may keep back what the older one would let through, so they count all the same.
+  const before = (await look(older, newer, { database })).roles; await rm(newer, { recursive: true }); await built(newer, { settings });
+  assert.deepEqual((await look(older, newer, { database })).roles, before);
   await put(join(newer, "packages/contracts/dist/role-settings.js"), "throw new Error()");
-  const said = await look(older, newer, { database }); assert.equal(said.roles.said, "unread"); assert.equal(said.roles.compared, false); assert.deepEqual(said.teams, { said: "read" });
+  const said = await look(older, newer, { database }); assert.deepEqual(said.roles, before); assert.deepEqual(said.teams, { said: "read" });
 });
 
 test("a version from before there were settings of a Role: nothing is lost where none are kept, and where some are it is not known", async t => {
@@ -233,10 +230,10 @@ test("the team files and the settings of the Roles come out of a real database, 
     const [project, reads, unread, cleared] = [1, 2, 3, 4].map(at => `00000000-0000-4000-8000-00000000000${at}`), odd = { can: ["pr.create"], notASectionYet: SECRET };
     for (const row of [[reads, 1, odd], [reads, 2, { can: ["pr.create"] }], [unread, 1, { can: [] }], [unread, 2, odd], [cleared, 1, odd], [cleared, 2, null]]) await client.query("INSERT INTO role_settings_revision VALUES ($1, $2, $3, $4)", [project, ...row]);
     const there = new URL(url); there.searchParams.set("options", `-csearch_path=${schema}`);
-    // The same version on both sides: neither knows it, so it is no reason not to go back, and it is said.
+    // The same version on both sides: neither knows it, so of a team it is no reason not to go back, and it is said.
     const [, , teams, roles] = await thisTree(root, { integrations: {}, identities: [person()], database: there.href });
     assert.equal(teams.said, "read", teams.why); assert.ok(teams.both.includes("notASectionYet"), JSON.stringify(teams));
-    assert.deepEqual(roles, { what: "roles", said: "read", both: [`notASectionYet of Role ${unread} in project ${project}`] });
+    assert.deepEqual(roles, { what: "roles", said: "unread", starts: true, sections: [`notASectionYet of Role ${unread} in project ${project}`] });
   } finally { await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await client.end(); }
 });
 
@@ -257,7 +254,7 @@ async function installed(t, { squads, settings = [] }) {
 
 test("a rollback to a version that does not know `squads` is refused while the service still runs", async t => {
   const { root, rel, ran, lines, record, options } = await installed(t, { squads: true });
-  await assert.rejects(rollback(options), error => { assert.match(error.message, /^Cannot roll back new: .*team files.*squads/s); assert.match(error.message, /Nothing was stopped/); assert.match(error.message, /--allow-unread/); assert.doesNotMatch(error.message, new RegExp(SECRET)); return true; });
+  await assert.rejects(rollback(options), error => { assert.match(error.message, /^Cannot roll back new: .*team files.*squads/s); assert.match(error.message, /Nothing was stopped/); assert.match(error.message, /--allow-unread/); assert.doesNotMatch(error.message, new RegExp(`${SECRET}|\`can\``)); return true; });
   assert.deepEqual(ran, [], "nothing was run"); assert.equal(await readlink(join(root, "current")), join(rel, "new")); assert.equal((await record("new")).rollbacks, undefined);
   assert.doesNotMatch(lines.join("\n"), new RegExp(SECRET));
   // Whoever knows it and has nothing better goes back all the same; it is in the record.
@@ -269,7 +266,7 @@ test("a rollback to a version that does not know `squads` is refused while the s
 
 test("a rollback to a version that cannot read the settings of a Role is refused as well, and says which", async t => {
   const { ran, lines, record, options } = await installed(t, { squads: false, settings: [setting("r1", { can: ["pr.create"] }), setting("r2", { can: ["pr.create"], needs: [SECRET] })] });
-  await assert.rejects(rollback(options), error => { assert.match(error.message, /^Cannot roll back new: .*the Role settings \(needs of Role r2 in project p1\): it would start .*`can`/s); assert.doesNotMatch(error.message, new RegExp(`${SECRET}|r1|team files \\(`)); return true; });
+  await assert.rejects(rollback(options), error => { assert.match(error.message, /^Cannot roll back new: .*the Role settings \(needs of Role r2 in project p1\): it would start, and fail .*may be let through\. .*Of a `can` take out only the categories it does not know, never the whole of it/s); assert.doesNotMatch(error.message, new RegExp(`${SECRET}|r1|team files \\(`)); return true; });
   assert.deepEqual(ran, []); assert.ok(lines.some(line => /read by the version before: the private configuration, the identity file, the team files$/.test(line)), lines.join("\n"));
   await rollback({ ...options, allowUnread: true }); assert.deepEqual(ran, ["stop", "start", "check"]);
   assert.deepEqual((await record("new")).rollbacks[0].reads.find(({ what }) => what === "roles"), { what: "roles", said: "unread", starts: true, sections: ["needs of Role r2 in project p1"] });

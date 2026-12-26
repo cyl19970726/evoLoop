@@ -8,7 +8,8 @@
 //   starts    with "unread": whether the older version would start all the same, without those sections
 //   sections  which ones, by their outermost name alone: a name further in can be that of a group or a person. Never what stands in them, nor the words
 //             of an error, which can quote it. A Role and its project are named by their identifiers, as the service's own log does.
-//   both      what the newer version cannot read either, so that going back changes nothing about it
+//   both      what the newer version cannot read either, so that going back changes nothing about it. Never said of the settings of a Role: of those it
+//             cannot read, one version keeps back what another lets through, so what the older one cannot read counts whatever the newer one makes of it
 //   roots     that the directories this machine allows were not looked at. A service that belongs to no Hub has none
 //   compared  false: the newer version gave no answer, so what the older one goes without may have been missing all along
 // It reads only, and writes no copy of anything.
@@ -159,5 +160,5 @@ console.log(JSON.stringify([
     ...(process.env.EVOLOOP_MACHINE_DIR?.trim() ? {} : { roots: "not looked at: EVOLOOP_MACHINE_DIR is not set" }) },
   { what: "identities", ...(values.identities ? identities(older("identities")) : notLookedAt("config.identityFile is not set")) },
   { what: "teams", ...(process.env.EVOLOOP_DATABASE_URL ? fromDatabase(older("teams"), newer("teams"), whichTeams) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
-  { what: "roles", ...(process.env.EVOLOOP_DATABASE_URL ? fromDatabase(older("roles"), newer("roles")) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
+  { what: "roles", ...(process.env.EVOLOOP_DATABASE_URL ? fromDatabase(older("roles"), { unread: [] }) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
 ]));

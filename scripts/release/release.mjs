@@ -295,7 +295,9 @@ const saidOfDrain = drain => `The drain ${drain === "on" ? "is on" : "may be on"
 const CAN_READ = join(repoRoot, "scripts/release/can-read.mjs");
 const WHAT = { configuration: "the private configuration", identities: "the identity file", teams: "the team files", roles: "the Role settings" };
 /** What becomes of a version that starts all the same, where that is more than going without the section. */
-const STARTS = { teams: "start, and fail wherever it reads the team", roles: "start and go without all the settings of that Role, and what its `can` holds back may be let through" };
+const STARTS = { teams: "start, and fail wherever it reads the team", roles: "start, and fail wherever it reads the Role settings of that project, also to change them or to start a Session for that Role; what its `can` holds back may be let through" };
+/** Without a `can` nothing is held back: whoever takes it out does at once what the refusal is there to prevent. */
+const TAKE_OUT = { roles: " Of a `can` take out only the categories it does not know, never the whole of it: a Role without a `can` uses every grant its members have, at once." };
 /**
  * Whether the release `older` can read what `newer` runs on, by its own code (can-read.mjs). Never throws: what could not be looked at is said, and is
  * neither read nor unread. `unread` and `unknown` are the words for what it cannot read and what was not looked at, null when there is none of it: the
@@ -594,7 +596,7 @@ async function rollbackRelease({ config, id, execute = false, allowUnread = fals
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
   log(`${execute ? "RUN " : "PLAN"} rollback can-read: whether ${state.previous} can read the configuration, the identity file, the team files and the Role settings as they are now`);
   const asked = execute ? await canRead({ config, older: env.EVOLOOP_RELEASE_SOURCE, newer: config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir, env, processEnv, runner, log }) : null;
-  if (asked?.unread && !allowUnread) throw new Error(`Cannot roll back ${id}: the version before cannot read all that is there now. ${asked.unread}. Nothing was stopped. Take those sections out first; what is in the history of the team files stays there. To go back all the same: --allow-unread.`);
+  if (asked?.unread && !allowUnread) throw new Error(`Cannot roll back ${id}: the version before cannot read all that is there now. ${asked.unread}. Nothing was stopped. Take out first what that version does not know; what is in the history of the team files stays there.${asked.reads.map(({ what, said }) => said === "unread" && TAKE_OUT[what] || "").join("")} To go back all the same: --allow-unread.`);
   if (asked?.unread) log(`WARN rollback can-read: going back all the same (--allow-unread). ${asked.unread}`);
   const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [], ...(asked ? { reads: asked.reads } : {}) };
   // Written before anything is stopped and after every step: one that is broken off half way is in the record too, without `endedAt`. Whole or not at
