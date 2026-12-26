@@ -926,6 +926,8 @@ test("today: what went live today stands in one list, and is ticked only where i
   assert.match(await rows.nth(0).innerText(), /16:20/);
   assert.doesNotMatch(await rows.nth(1).innerText(), /安卓上对/);
   assert.match(await shipped.locator("h2").innerText(), /4 件/);
+  // As the board has it: what went live stands above what is being done.
+  assert.deepEqual(await page.getByRole("main").getByRole("region").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")).filter(name => name === "正在做" || name === "今天上线的")), ["今天上线的", "正在做"]);
   const busy = page.getByRole("region", { name: "正在做" });
   await busy.getByText(titles[doing]!).waitFor();
   assert.equal(await busy.getByText(titles[used]!).count(), 0);
