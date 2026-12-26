@@ -39,3 +39,27 @@ test("a role with a seat chats with the seat, whichever Session moved last and a
   // What the Session before still asks stays with the seat.
   assert.deepEqual(after.members[0]!.sessionIds, ["s2", "s1"]);
 });
+
+// A revision of a Role is a new proposal: the Role reads as a candidate until it is decided, and its agents go on working under the text before it.
+const pending = (id: string, title: string, second: number, state: string, trialStartedAtUtc: string | null, templateKey?: string) =>
+  ({ ...role(id, title, second, templateKey), state, trialStartedAtUtc }) as RoleRecord;
+const names = (roles: RoleRecord[]) => teamOf(roles, [], []).members.map(member => member.name);
+const agreed = "2026-01-01T00:00:00.000Z";
+
+test("the lead with a revision not yet decided stays in the team, still first", () => {
+  assert.deepEqual(names([role("a", "开发", 1), pending("c", "统筹", 5, "candidate", agreed, "lead")]), ["统筹", "开发"]);
+});
+
+test("any other Role with a revision not yet decided stays in the team, with its chat", () => {
+  const { members } = teamOf([pending("a", "开发", 1, "candidate", agreed)], [session("s1", "a", 10)], []);
+  assert.deepEqual(members.map(member => [member.name, member.chat]), [["开发", { sessionKey: "owned:s1" }]]);
+});
+
+test("a revision put aside leaves the Role in the team", () => {
+  assert.deepEqual(names([pending("a", "开发", 1, "deferred", agreed)]), ["开发"]);
+});
+
+test("a Role never agreed to is not in the team, nor one that is leaving, left or refused", () => {
+  assert.deepEqual(names([pending("a", "新提的", 1, "candidate", null), pending("b", "先放着的新职责", 2, "deferred", null),
+    pending("c", "要退的", 3, "retirement-pending", agreed), pending("d", "退了的", 4, "retired", agreed), pending("e", "被拒的", 5, "rejected", null)]), []);
+});
