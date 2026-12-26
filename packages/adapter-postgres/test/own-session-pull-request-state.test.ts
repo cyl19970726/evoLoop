@@ -472,7 +472,7 @@ test("while GitHub does not answer nothing is said to be missing, and it is aske
     assert.equal(await said(), null);
     await press(() => { git(tree, "commit", "--allow-empty", "-m", "没推"); away(true); });
     away(false); await look();
-    assert.equal(await said(), "PR 没更新成：推送没成功，GitHub 上还是旧的一版。", "now it is known");
+    assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。", "now it is known");
   } finally { away(false); down(false); }
 });
 
@@ -518,6 +518,6 @@ test("what was changed after the press is no part of whether the press got there
     git(tree, "add", "-A");
     await press(() => { git(tree, "commit", "-m", "没推"); away(true); });
     away(false); writeFileSync(join(tree, "next.txt"), "又改了\n"); await look();
-    assert.equal(await said(), "PR 没更新成：推送没成功，GitHub 上还是旧的一版。");
+    assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。");
   } finally { away(false); }
 });

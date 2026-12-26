@@ -19,7 +19,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { awaitsAnswer, problemNow, pullRequestProblem, leftUncommitted, ofPullRequest } from "./pull-request-words.js";
+import { awaitsAnswer, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem } from "./pull-request-words.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -843,7 +843,7 @@ export class OwnSessionService {
           return [];
         });
         for (const { record, turn } of unrecorded) {
-          if (record.pullRequest?.state === "open" && !awaitsAnswer(record.problem) && !leftUncommitted(record.problem)) continue;
+          if (record.pullRequest?.state === "open" && !ofPullRequest(record.problem)) continue;
           const key = `${projectId}\u0000${record.id}\u0000branch`, last = this.prAsked.get(key);
           seen.add(key);
           if (this.prAsking.has(key)) continue;
@@ -898,30 +898,39 @@ export class OwnSessionService {
         if (!done && state !== "open") return;
       }
       if (state === recorded.state) return;
-      await this.writeFound(record, key, ({ pullRequest }) =>
-        !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state ? null : { pullRequest: { ...pullRequest, state } });
+      await this.writeFound(record, key, ({ pullRequest, problem }) =>
+        !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state ? null
+          : { pullRequest: { ...pullRequest, state }, ...state !== "open" && ofPullRequest(problem) && !ofNewOne(problem) ? { problem: null } : {} });
     } finally { this.prAsking.delete(key); }
   }
   /** The open pull request of a Session's branch, however it came to be; and what is really missing where that was not known. */
   private async findPullRequest(record: OwnSessionRecord, key: string, now: number, turn: string): Promise<void> {
     const last = this.prAsked.get(key), waits = awaitsAnswer(record.problem), recorded = record.pullRequest?.number ?? null;
+    const askLater = () => this.prAsked.set(key, { at: now, failed: (last?.turn === turn ? last.failed : 0) + 1, turn });
     this.prAsking.add(key);
     this.prAsked.set(key, { at: now, failed: 0, turn });
     try {
       let found: OwnSessionPullRequest | null, problem = record.problem;
       try {
         // Nor is the main line's its own, for one opened there before that was refused.
-        if (record.branch === await this.mainLine(record)) return;
+        if (record.branch === await this.mainLine(record)) { if (waits) askLater(); return; }
         const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
         found = open && open.number !== recorded ? open : null;
         // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
-        if (waits || found && ofPullRequest(problem) || leftUncommitted(problem)) {
-          const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { changedSince: waits, recorded: open?.number ?? null });
-          if (!facts.known) throw new Error(facts.missing!);
-          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open || record.pullRequest?.state === "open");
+        if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+          const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
+          if (!facts.known) {
+            if (!found) throw new Error(facts.missing!);
+            askLater();
+          }
+          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open);
+        } else if (ofPullRequest(problem)) {
+          // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
+          if (record.pullRequest?.state === "open") { askLater(); return; }
+          problem = null;
         }
       } catch (error) {
-        this.prAsked.set(key, { at: now, failed: (last?.turn === turn ? last.failed : 0) + 1, turn });
+        askLater();
         if (!this.stopped && !this.prUnknown.has(key)) console.warn(`Whether an own Session's branch has a pull request could not be asked: ${said(error)}`);
         this.prUnknown.add(key);
         return;

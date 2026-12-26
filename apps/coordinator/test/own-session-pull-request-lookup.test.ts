@@ -131,13 +131,15 @@ test("of the open pull requests of a branch it is the recorded one, and one from
   assert.equal(await found("git@github.com:acme/app.git", [fork]), null, "somebody else's branch of the same name");
   for (const origin of ["git@github.com:sam/app.git", "https://github.com/Sam/app", "ssh://git@github.com/sam/app.git"]) assert.equal(await found(origin, [fork]), 9, origin);
   assert.equal(await found(null, [fork]), null);
+  assert.equal(await found("git@github.com:sam/app.git", [pull(3), fork]), 9, "a branch by that name in the repository the fork was made from");
+  assert.equal(await found("git@github.com:acme-before/app.git", [pull(9)]), 9, "the owner goes by another name now");
 });
 
 test("a repository without a remote is not one that GitHub did not answer for", async () => {
   const cwd = join(home, "alone"); execFileSync("git", ["init", "-q", "-b", "work", cwd]);
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "start"]);
   const { missing, known } = await pullRequestFacts(cwd, "work");
-  assert.deepEqual([missing, known], ["这个仓库没有远端。", true]);
+  assert.deepEqual([missing, known], ["这个仓库没有叫 origin 的远端。", true]);
   execFileSync("git", ["-C", cwd, "remote", "add", "origin", join(home, "nowhere.git")]);
   assert.deepEqual([(await pullRequestFacts(cwd, "work")).missing, (await pullRequestFacts(cwd, "work")).known], ["连不上 GitHub。", false]);
 });

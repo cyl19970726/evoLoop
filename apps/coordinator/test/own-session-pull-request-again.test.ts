@@ -1,0 +1,99 @@
+// What was said of an own Session's pull request, looked into again after each Turn (apps/coordinator/src/own-sessions/service.ts
+// `followPullRequests`): with a real git, a `gh` that says what the test wants, and one Session kept in memory instead of a database.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { OwnSessionService, type OwnSessionServiceDeps } from "../src/own-sessions/service.js";
+
+const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-pr-again-"))), bin = join(home, "bin"), list = join(home, "list.json"), calls = join(home, "calls"), path = process.env.PATH;
+before(() => {
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$1 $2" >> '${calls}'\ncat '${list}'\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${path}`;
+});
+after(() => { process.env.PATH = path; rmSync(home, { recursive: true, force: true }); });
+
+const SCAN = 5_000, MINUTE = 60_000, pull = (number: number, state = "open") => ({ number, url: `https://example.invalid/acme/app/pull/${number}`, state });
+/** The pull requests that are open. */
+const open = (...numbers: number[]) => writeFileSync(list, JSON.stringify(numbers.map(number => ({ ...pull(number, "OPEN"), isCrossRepository: false, headRepositoryOwner: null }))));
+const asked = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0;
+let made = 0, clock = Date.parse("2026-01-02T03:00:00Z");
+function session(problem: string | null, pullRequest: ReturnType<typeof pull> | null) {
+  const place = join(home, `s${++made}`), cwd = join(place, "tree"), origin = join(place, "origin.git"); mkdirSync(cwd, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q", "--bare", "-b", "main", origin); git("init", "-q", "-b", "main"); git("remote", "add", "origin", origin);
+  const commit = (message: string) => { git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message); }, push = () => git("push", "-q", "origin", "work");
+  commit("start"); git("push", "-q", "origin", "main"); git("checkout", "-qb", "work"); commit("work"); push();
+  let row = { projectId: "project", id: `own-${made}`, sessionId: `session-${made}`, mode: "branch_new", repository: { id: "app", name: "app", path: cwd }, branch: "work", cwd, state: "open", removing: false,
+    problem, pullRequest, pullRequestMessageId: null, version: 1, lastAt: new Date(clock).toISOString() }, turn = 0, now = pullRequest?.state ?? "open";
+  // As the two queries of the store choose them.
+  const store = { get: async () => row, following: async () => row.pullRequest?.state === "open" ? [row] : [],
+    unrecorded: async () => row.pullRequest?.state !== "open" || row.problem ? [{ record: row, turn: `turn-${turn}` }] : [],
+    update: async (value: typeof row) => { if (value.version !== row.version + 1) return false; row = value; return true; } };
+  const within = async (_: string, work: (value: unknown) => unknown) => work({ ownSessions: store });
+  const service = new OwnSessionService({ uow: { read: within, transaction: within }, canWrite: () => true, now: () => new Date(clock).toISOString(), pullRequestClock: () => clock,
+    configuration: async () => ({ ownSessions: { projects: [{ projectId: "project", actorId: "actor", repositories: [{ id: "app", path: cwd, defaultBranch: "main" }] }] } }),
+    pullRequestState: async () => ({ state: now }), pullRequestDetails: async () => ({ state: now }) } as unknown as OwnSessionServiceDeps);
+  return { git, commit, push, write: (text: string) => writeFileSync(join(cwd, "next.txt"), text), becomes: (state: string) => { now = state; },
+    away: (yes: boolean) => git("remote", "set-url", "origin", yes ? join(place, "nowhere.git") : origin),
+    look: async (ms = SCAN) => { clock += ms; await service.followPullRequests(); return row.problem; }, turn: () => { turn++; },
+    said: () => row.problem, recorded: () => row.pullRequest && `#${row.pullRequest.number} ${row.pullRequest.state}` };
+}
+const left = "还有没提交的改动。", waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。", unread = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+
+test("once it was merged or closed, nothing is said any more of its not being up to date", async () => {
+  for (const state of ["merged", "closed"]) for (const problem of [`PR 没更新成：${left}`, waits, unread, "推上去了，但 PR 可能已经关了或者合了。"]) {
+    const own = session(problem, pull(5)); own.write("没提交"); open(); own.becomes(state);
+    // Its branch is gone from GitHub with it: that is no push that failed.
+    own.git("push", "-q", "origin", ":work");
+    await own.look(2 * MINUTE); await own.look(2 * MINUTE);
+    assert.deepEqual([own.recorded(), own.said()], [`#5 ${state}`, null], problem);
+  }
+  // One written before that was so, and one that says nothing of a pull request.
+  const old = session(`PR 没更新成：${left}`, pull(5, "merged")); open(); assert.equal(await old.look(), null);
+  const other = session("别的问题。", pull(5)); open(); other.becomes("merged"); await other.look(2 * MINUTE); assert.deepEqual([other.recorded(), other.said()], ["#5 merged", "别的问题。"]);
+});
+
+test("while the recorded one is said to be open and is not among the open ones, nothing new is said, until it is known what became of it", async () => {
+  const own = session(waits, pull(5)); open(); own.git("push", "-q", "origin", ":work");
+  assert.equal(await own.look(), waits);
+  own.becomes("merged"); await own.look(2 * MINUTE);
+  assert.deepEqual([own.recorded(), own.said()], ["#5 merged", null]);
+});
+
+test("one asked for after the last was merged is still said not to be there", async () => {
+  const own = session(`没建成 PR：${left}`, pull(5, "merged")); own.write("没提交"); open();
+  assert.equal(await own.look(), `没建成 PR：${left}`);
+  own.commit("提交了"); own.push(); own.turn();
+  assert.equal(await own.look(), "没建成 PR：这条分支还没有开着的 PR。", "what is missing now");
+  open(6); own.turn(); await own.look();
+  assert.deepEqual([own.recorded(), own.said()], ["#6 open", null]);
+});
+
+test("one that is there is written down also while the remote cannot be asked whether everything is in it", async () => {
+  const own = session("没建成 PR：这条分支还没有开着的 PR。", null); open(5); own.away(true);
+  assert.equal(await own.look(), waits); assert.equal(own.recorded(), "#5 open");
+  const before = asked(); for (let i = 0; i < 6; i++) await own.look();
+  assert.equal(asked(), before, "not at every look");
+  own.away(false); assert.equal(await own.look(10 * MINUTE), null);
+});
+
+test("a commit made after the press does not make it a push that failed", async () => {
+  for (const problem of [waits, unread]) {
+    const own = session(problem, pull(5)); open(5); own.commit("下一件");
+    assert.equal(await own.look(), "PR 没更新成：GitHub 上还是旧的一版。", problem);
+    // Said as it is read: with something uncommitted on top, and gone as soon as it is all there.
+    own.push(); own.turn(); assert.equal(await own.look(), null);
+  }
+});
+
+test("whatever kept it from being brought up to date is looked at again after each Turn", async () => {
+  const own = session("PR 没更新成：工作目录不在分支 work 上。", pull(5)); open(5); own.git("checkout", "-q", "main");
+  assert.equal(await own.look(), "PR 没更新成：工作目录不在分支 work 上。");
+  const before = asked(); await own.look(); assert.equal(asked(), before, "once for a Turn");
+  own.git("checkout", "-q", "work"); own.turn();
+  assert.equal(await own.look(), null);
+});

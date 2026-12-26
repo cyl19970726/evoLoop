@@ -660,29 +660,33 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 }
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
-export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
+export const STILL_OLD = "GitHub 上还是旧的一版。", NOT_PUSHED = "推送没成功，", OLDER = NOT_PUSHED + STILL_OLD;
 /** Why nothing was looked at any further, and why nothing is known though the commits got there. */
 export const UNCOMMITTED = "还有没提交的改动。", UNREAD = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
 /**
- * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name. With more
- * than one it is the one already recorded. Null when there is none; throws when `gh` cannot say, which is not the same.
+ * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name, and so may the
+ * repository the user's own fork was made from. With more than one it is the one already recorded. Null when there is none; throws when `gh` cannot
+ * say, which is not the same.
  */
 export async function openPullRequest(cwd: string, branch: string, recorded: number | null = null, signal?: AbortSignal): Promise<OwnSessionPullRequest | null> {
   const found = JSON.parse(await gh(cwd, ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state,isCrossRepository,headRepositoryOwner", "--limit=20"],
     30_000, signal)) as Array<{ number: number; url: string; isCrossRepository?: boolean; headRepositoryOwner?: { login?: string } | null }>;
   // Where `origin` is the user's own fork, what goes from it to the repository it was forked from is theirs.
-  const owner = found.some(value => value.isCrossRepository) ? /[/:]([^/:]+)\/[^/]+$/.exec(await attempt(cwd, ["remote", "get-url", "origin"]) ?? "")?.[1]?.toLowerCase() : undefined;
-  const ours = found.filter(value => !value.isCrossRepository || !!owner && value.headRepositoryOwner?.login?.toLowerCase() === owner);
+  const owner = found.length ? /[/:]([^/:]+)\/[^/]+$/.exec(await attempt(cwd, ["remote", "get-url", "origin"]) ?? "")?.[1]?.toLowerCase() : undefined;
+  const byName = found.filter(value => !!owner && value.headRepositoryOwner?.login?.toLowerCase() === owner);
+  // None by that name: `origin` may still go by the one its owner had before.
+  const ours = byName.length ? byName : found.filter(value => !value.isCrossRepository);
   const one = ours.find(value => value.number === recorded) ?? ours[0];
   return one ? { number: one.number, url: one.url, state: "open" } : null;
 }
 /**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
  * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
- * GitHub did not answer: then `missing` says why not, and nothing is known to be missing. `changedSince`: everything was committed when it was first
- * asked, so what is not committed now is newer than the question and no part of the answer.
+ * GitHub did not answer: then `missing` says why not, and nothing is known to be missing. `again`: it was asked for some time ago, and what is not on
+ * GitHub now may have been committed since; that is not said to be a push that failed. `changedSince`: everything was committed when it was asked for,
+ * so what is not committed now is newer than the question and no part of the answer.
  */
-export async function pullRequestFacts(cwd: string, branch: string, { changedSince = false, recorded = null }: { changedSince?: boolean; recorded?: number | null } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+export async function pullRequestFacts(cwd: string, branch: string, { again = false, changedSince = false, recorded = null, signal }: { again?: boolean; changedSince?: boolean; recorded?: number | null; signal?: AbortSignal } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
   pushed: "none" | "unread" | null; known: boolean }> {
   const state = await workingState(cwd);
@@ -692,14 +696,14 @@ export async function pullRequestFacts(cwd: string, branch: string, { changedSin
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
-  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing("连不上 GitHub。", null, false) : nothing("这个仓库没有远端。");
+  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing("连不上 GitHub。", null, false) : nothing("这个仓库没有叫 origin 的远端。");
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
+    return nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : "GitHub 上有本地没有的改动。再试一次，它会先合进来。"));
   }
   let pullRequest: OwnSessionPullRequest | null;
-  try { pullRequest = await openPullRequest(cwd, branch, recorded); }
+  try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }
   catch { return nothing(UNREAD, "unread", false); }
   return pullRequest ? { pullRequest, missing: null, mark: state.mark, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
 }

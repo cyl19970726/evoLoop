@@ -210,7 +210,8 @@ test("it is registered with the page 改软件 of this repository, which has to 
 
 test("one that was there before the Session is somebody else's: shown, and nothing is done with it until the owner asks for it here", async () => {
   const one = await opened({ createdAt: "2020-01-01T00:00:00Z", body: "什么都没写", checks: [check("unit", "failure")], mergeable: false });
-  await look(one, {}, 3);
+  const { step, why } = await look(one, {}, 3);
+  assert.equal(step, "not_registered"); assert.match(why!, /会话开始以前就开着/);
   assert.equal((await task(one.taskId)).task, null);
   assert.deepEqual([ran, told, said, await queued(one)], [[], [], [], []]);
   assert.equal(await recordedState(one), "open");
