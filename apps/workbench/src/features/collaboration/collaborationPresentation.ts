@@ -132,6 +132,10 @@ export async function checkReceipt(receipt: Receipt, reads: {
   return { settled, text: settled ? "" : text };
 }
 
+export function offersSettle(receipt: Receipt, incoming: readonly IncomingRecord[], _readUnknown: ReadonlySet<string>): boolean {
+  return receipt.kind === "review" && incoming.some(item => item.id === receipt.id && item.state === "unknown");
+}
+
 /** Merge pages by identity; a later page never duplicates a row. */
 export function mergeById<T>(items: readonly T[], id: (item: T) => string): T[] {
   return [...new Map(items.map(item => [id(item), item])).values()];

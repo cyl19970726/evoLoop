@@ -8,7 +8,7 @@ import { operationNotFoundText } from "../src/shared/submissionOutcome.ts";
 import { OperationCheck } from "../src/app/entry/OperationCheck.tsx";
 import { rememberRecoveryIntent } from "../src/app/recoveryIntent.ts";
 import { ConnectorPage } from "../src/features/connectors/ConnectorPage.tsx";
-import { checkReceipt, type Receipt } from "../src/features/collaboration/collaborationPresentation.ts";
+import { checkReceipt, offersSettle, type Receipt } from "../src/features/collaboration/collaborationPresentation.ts";
 import { reconcileOutcome } from "../src/features/knowledge/knowledgePresentation.ts";
 import { ApiError } from "../src/shared/api.ts";
 import { elements, hookRunner, until, words } from "./hook-runner.ts";
@@ -93,15 +93,27 @@ test("a knowledge write: said when the outside record does not list it", () => {
 test("a collaboration write: said when the object shows nothing of it and it cannot be sent again", async () => {
   const receipt = (kind: Receipt["kind"], operationId?: string): Receipt => ({ projectId, actorId: "reader", kind, id: "e1", ...(operationId ? { operationId } : {}), createdAt: "2026-11-10T00:00:00.000Z" });
   const gone = new ApiError(404, "尚无已确认记录", { code: "OPERATION_NOT_FOUND" }), broken = new ApiError(500, "读不出来", {});
-  const reads = (operationError: ApiError = gone) => ({
-    incoming: async () => ({ id: "e1", state: "unknown" }) as never,
+  const reads = (operationError: ApiError = gone, state = "pending") => ({
+    incoming: async () => ({ id: "e1", state }) as never,
     operation: async () => { throw operationError; },
     verifiedAt: async () => "2026-11-09T00:00:00.000Z",
     delivery: async () => ({ state: "failed" }) as never,
   });
+  // The edit just read back is unknown: 按原任务操作结案 is the way to close the case and it needs this receipt, so nothing says to close the tab.
+  // What was just read decides, not the list on the page, which may be older or not reach this edit.
+  const unknown = await checkReceipt(receipt("review", "op"), reads(gone, "unknown"));
+  assert.notEqual(unknown.text, operationNotFoundText);
+  assert.equal(unknown.unknown, true);
+
   for (const item of [receipt("poll"), receipt("retry"), receipt("review", "op")])
-    assert.deepEqual(await checkReceipt(item, reads(), false), { settled: false, text: operationNotFoundText }, item.kind);
-  assert.notEqual((await checkReceipt(receipt("review", "op"), reads(), true)).text, operationNotFoundText, "按原任务操作结案 is offered");
-  assert.equal((await checkReceipt(receipt("review", "op"), reads(broken), false)).text, "原任务操作还没核实；保留回执，不要重发。");
-  await assert.rejects(checkReceipt(receipt("retry"), { ...reads(), delivery: async () => { throw broken; } }, false), "a read that failed found nothing out");
+    assert.deepEqual(await checkReceipt(item, reads()), { settled: false, text: operationNotFoundText, unknown: false }, item.kind);
+  assert.equal((await checkReceipt(receipt("review", "op"), reads(broken))).text, "原任务操作还没核实；保留回执，不要重发。");
+  await assert.rejects(checkReceipt(receipt("retry"), { ...reads(), delivery: async () => { throw broken; } }), "a read that failed found nothing out");
+
+  const listed = (state: string) => [{ id: "e1", state }] as never;
+  assert.equal(offersSettle(receipt("review", "op"), listed("pending"), new Set()), false);
+  assert.equal(offersSettle(receipt("review", "op"), listed("pending"), new Set(["e1"])), true);
+  assert.equal(offersSettle(receipt("review", "op"), [], new Set(["e1"])), true);
+  assert.equal(offersSettle(receipt("review", "op"), listed("unknown"), new Set()), true);
+  assert.equal(offersSettle(receipt("retry"), listed("unknown"), new Set(["e1"])), false);
 });
