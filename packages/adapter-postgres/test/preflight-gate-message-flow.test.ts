@@ -207,6 +207,8 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
       },
       projects: async () => [p], canStart: async message => message.target.kind === "owned" && message.target.sessionId === sessionId,
       canWrite: () => true, pollIntervalMs: 1000, onError: error => pumpErrors.push(error),
+      // Two minutes on: a Turn just sent is only read again until then, and this is about one that is still missing after it.
+      now: () => Date.now() + 120_000,
     });
     const original = await queueMessage(sessionId, "original private input");
     await messagePump.tick();
