@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,7 +12,7 @@ import pg from "pg";
 import { unknownMigrations } from "@evoloop/adapter-postgres";
 import { ONLY_READS_SQL } from "@evoloop/adapter-postgres/leader-result-notices";
 import { readOnlyUrl } from "../src/lease.ts";
-import { connect, mine, ok, origin, projectId, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
+import { at, connect, mine, ok, origin, projectId, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
 
 const later = "998_what_comes_later", harmless = "999_one_more_column_older_code_runs";
 const applied = (name: string) => rows("INSERT INTO pgmigrations(name,run_on) VALUES($1,now())", [name]);
@@ -29,6 +29,7 @@ const everything = async () => {
   return held;
 };
 const open = (text: string) => mine("/own-sessions", { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+let cut = "";
 /** A seat of the team whose Session stopped a moment ago because the model service had no room, and a message that waits in it. */
 const seatWithoutRoom = async () => {
   const [role] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1 LIMIT 1", [projectId]), sessionId = randomUUID(), messageId = randomUUID(), seatId = randomUUID();
@@ -52,7 +53,7 @@ test("a migration it does not know: everything can be read, nothing is written, 
   await until("an engine", async () => engines().length, count => count > 0);
   const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
   await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
-  let before: Record<string, unknown> = {}, stopped!: Awaited<ReturnType<typeof seatWithoutRoom>>;
+  let before: Record<string, unknown> = {}, stopped!: Awaited<ReturnType<typeof seatWithoutRoom>>; cut = opened.body.id;
   await restart(async () => { stopped = await seatWithoutRoom(); await applied(later); before = await everything(); }, reply => reply.status === 503);
   const said = await health();
   assert.deepEqual([said.status, said.body.status, said.body.readOnly], [503, "unavailable", { reason: "database_is_newer", migrations: [later] }]);
@@ -79,12 +80,16 @@ test("a migration it does not know: everything can be read, nothing is written, 
   assert.equal(service().exitCode, null);
 });
 
-test("one that says of itself that older code runs with it changes nothing, and neither does taking the other one back", async () => {
+test("a service that knows the database again: what was cut off comes to its end by what the engine wrote down, and nothing is said twice", async () => {
   const old = service();
   await restart(async () => { await taken(later); await applied(harmless); });
   assert.deepEqual([old.exitCode, old.signalCode], [0, null], "the one that could only be read did not stop by itself");
   const said = await health();
-  assert.deepEqual([said.status, said.body.status, "readOnly" in said.body], [200, "ok", false]);
+  assert.deepEqual([said.status, said.body.status, "readOnly" in said.body], [200, "ok", false], "one that says of itself that older code runs with it keeps nobody from writing");
+  const turn = () => rows("SELECT m.state,p.state AS turn,p.failure FROM own_session o JOIN session_message m USING(project_id,session_id) JOIN session_message_processing p USING(project_id,message_id) WHERE o.own_session_id=$1", [cut]);
+  assert.deepEqual(await until("the end of what was cut off", turn, found => found.every(one => ["completed", "failed"].includes(one.turn))), [{ state: "failed", turn: "failed", failure: "Native Turn interrupted" }]);
+  const told = (await readFile(at("codex/threads.jsonl"), "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(line => line.row?.item.type === "userMessage" && JSON.stringify(line.row.item.content).includes("慢慢说"));
+  assert.equal(new Set(told.map(line => line.row.turnId)).size, 1, "the engine was told again");
   assert.equal((await open("再开一个")).status, 200);
   await until("an engine", async () => engines().length, count => count > 0);
 });
