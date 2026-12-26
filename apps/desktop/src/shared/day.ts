@@ -1,20 +1,26 @@
 /**
- * Every day and clock time the client shows, and where a day begins. `zone` is the project's: the one all its schedules use.
- * Without one, this computer's.
+ * Every day and clock time the client shows, and where a day begins. The zone is the project's, as the service says it; where none is written
+ * for the project, this computer's.
  */
-export type Zone = string | undefined;
 type At = number | string | Date;
+/** Null: not heard of even once. Then no time is written, rather than one by this computer's clock. */
+export type Zone = string | null;
 
-/** The zone the schedules agree on; null when there are none, they differ, or the name is not one this computer knows. */
-export function projectZone(schedules: ReadonlyArray<{ state: string; revision: { timezone: string } }>): string | null {
-  const zones = new Set(schedules.filter(item => item.state !== "stopped").map(item => item.revision.timezone));
-  const [zone, ...others] = zones;
-  if (!zone || others.length) return null;
-  try { new Intl.DateTimeFormat("en-CA", { timeZone: zone }); return zone; } catch { return null; }
+/** The one place this computer's zone is taken from. */
+export const computerZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** 北美太平洋标准时间: the zone's own name, as the computer's language tables give it. */
+export const zoneName = (zone: string): string =>
+  new Intl.DateTimeFormat("zh-CN", { timeZone: zone, timeZoneName: "long" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value ?? zone;
+
+/** What the service says is written for the project. A name this computer does not know counts as none. */
+export function writtenZone(name: unknown): string | null {
+  if (typeof name !== "string" || !name) return null;
+  try { new Intl.DateTimeFormat("en-CA", { timeZone: name }); return name; } catch { return null; }
 }
 
 /** `YYYY-MM-DD`. */
-export const dayOf = (at: At, zone?: Zone): string => new Date(at).toLocaleDateString("en-CA", { timeZone: zone });
+export const dayOf = (at: At, zone: string): string => new Date(at).toLocaleDateString("en-CA", { timeZone: zone });
 
 /** How far the zone's clock is ahead of UTC at this moment, in milliseconds. */
 function ahead(at: number, zone: string): number {
@@ -24,28 +30,33 @@ function ahead(at: number, zone: string): number {
 }
 
 /** The first moment of the day `at` falls on. */
-export function midnightOf(at: At, zone?: Zone): Date {
-  if (!zone) { const day = new Date(at); day.setHours(0, 0, 0, 0); return day; }
+export function midnightOf(at: At, zone: string): Date {
   const wall = Date.parse(`${dayOf(at, zone)}T00:00:00Z`);
   // Twice: the offset at the first guess is not the offset at midnight when the clocks changed in between.
   return new Date(wall - ahead(wall - ahead(wall, zone), zone));
 }
 
-const monthDay = (at: Date, zone: Zone) => at.toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric" });
+const clock = (at: Date, zone: string) => at.toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const monthDay = (at: Date, zone: string) => at.toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric" });
+
+/** 14:02. */
+export const clockTime = (at: At, zone: Zone): string => zone ? clock(new Date(at), zone) : "";
 
 /** 12月23日周三: the head of 今天. */
-export const headDate = (at: At, zone?: Zone): string => new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric", weekday: "short" });
+export const headDate = (at: At, zone: Zone): string => zone ? new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric", weekday: "short" }) : "";
 
 /** 14:02 today, 12月23日 14:02 otherwise. */
-export function readTime(at: At, zone?: Zone, now: At = new Date()): string {
-  const then = new Date(at), time = then.toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return dayOf(then, zone) === dayOf(now, zone) ? time : `${monthDay(then, zone)} ${time}`;
+export function readTime(at: At, zone: Zone, now: At = new Date()): string {
+  if (!zone) return "";
+  const then = new Date(at);
+  return dayOf(then, zone) === dayOf(now, zone) ? clock(then, zone) : `${monthDay(then, zone)} ${clock(then, zone)}`;
 }
 
 /** Beside a line in a list: 14:02 today, 昨天, 12-21 before that. */
-export function shortDay(at: At, zone?: Zone, now: At = new Date()): string {
+export function shortDay(at: At, zone: Zone, now: At = new Date()): string {
+  if (!zone) return "";
   const then = dayOf(at, zone), today = dayOf(now, zone);
-  if (then === today) return new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (then === today) return clock(new Date(at), zone);
   return then === dayOf(midnightOf(now, zone).getTime() - 1, zone) ? "昨天" : then.slice(5);
 }
 
@@ -55,5 +66,6 @@ export function everyMinute(look: (now: number) => void): () => void {
   return () => clearInterval(timer);
 }
 
-/** What was read for another day says nothing about this one. */
-export const turned = (read: { day: string } | null | undefined, now: At, zone?: Zone): boolean => !!read && read.day !== dayOf(now, zone);
+/** What was read for another day, or counted by another zone, says nothing about this one. */
+export const turned = (read: { day: string; zone?: string } | null | undefined, now: At, zone: Zone): boolean =>
+  !!read && !!zone && (!!read.zone && read.zone !== zone || read.day !== dayOf(now, zone));
