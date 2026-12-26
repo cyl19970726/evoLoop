@@ -13,7 +13,7 @@ const folder = t => { const dir = mkdtempSync(join(tmpdir(), "new-tests-")); t.a
 /** Runs the sources as test files of their own, the way CI does. */
 function run(t, sources, ...options) {
   const dir = folder(t), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  for (const [name, source] of Object.entries(sources)) writeFileSync(join(dir, name), `import assert from "node:assert/strict"; import { mkdirSync } from "node:fs"; import { describe, test } from "node:test";\n${source}\n`);
+  for (const [name, source] of Object.entries(sources)) writeFileSync(join(dir, name), `import assert from "node:assert/strict"; import { mkdirSync } from "node:fs"; import { after, before, describe, test } from "node:test";\n${source}\n`);
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/lib/new-tests.mjs", "--kind", "unit", ...options, ...Object.keys(sources).map(name => join(dir, name))], { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 });
   return { status, out: stdout + stderr, line: name => (stdout.split("\n").find(line => /^[✖✔]/.test(line) && line.includes(`${name}:`)) ?? "").replace(/^(\S+) .*: (\d+ times, \d+ red).*/, "$1 $2") };
 }
@@ -35,14 +35,20 @@ test("a file in which no test runs is red, and says why it did not start", t => 
 });
 
 test("a red that is the file's and not a test's says what stderr said, and one that never exits is ended and named", async t => {
-  const { status, out } = run(t, { "after.test.mjs": 'test("fine", () => {}); setTimeout(() => { console.error("still held: a service"); process.exit(3); }, 100);', "killed.test.mjs": 'test("fine", () => {}); test("dies", () => process.kill(process.pid, "SIGKILL"));' }, "--times", "1");
-  assert.equal(status, 1, out); assert.match(out, /after\.test\.mjs: \(the file itself\)\n.*exit code 3\n.*still held: a service/); assert.match(out, /killed\.test\.mjs: .*\n.*SIGKILL/);
+  const { status, out } = run(t, { "after.test.mjs": 'test("fine", () => {}); setTimeout(() => { console.error("still held: a service"); process.exit(3); }, 100);', "killed.test.mjs": 'test("fine", () => {}); test("dies", () => process.kill(process.pid, "SIGKILL"));', "late.test.mjs": 'test("fine", () => {}); setTimeout(() => { throw new Error("boom, later"); }, 100);' }, "--times", "1");
+  assert.equal(status, 1, out); assert.match(out, /after\.test\.mjs: \(the file itself\)\n.*exit code 3\n.*still held: a service/); assert.match(out, /killed\.test\.mjs: .*\n.*SIGKILL/); assert.match(out, /late\.test\.mjs: \(the file itself\)\n[^]*boom, later/);
   const dir = folder(t), file = join(dir, "stays.test.mjs"), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
   writeFileSync(file, 'import { test } from "node:test"; test("fine", () => {}); setInterval(() => {}, 1000);');
   // A file of its own: what stands after `node -e` is handed on to the test's process, which then runs this once more and not the test.
   writeFileSync(join(dir, "go.mjs"), `import { runManyTimes } from ${JSON.stringify(new URL("./new-tests.mjs", import.meta.url).href)}; console.log("good", await runManyTimes([process.argv[2]], { times: 1, execArgv: [], fileTimeout: 1500 }));`);
   const stays = spawnSync(process.execPath, [join(dir, "go.mjs"), file], { cwd: repoRoot, env, encoding: "utf8", timeout: 20_000 });
   assert.match(stays.stdout, /stays\.test\.mjs: \(the file did not exit\)\n\s+not over after 1\.5 s/, stays.stdout + stays.stderr); assert.match(stays.stdout, /good false/);
+});
+
+test("a hook that fails makes its suite red, though every test in it passed", t => {
+  const { status, out, line } = run(t, { "after.test.mjs": 'describe("around", () => { after(() => { throw new Error("not put away"); }); test("fine", () => {}); });', "before.test.mjs": 'describe("around", () => { before(() => { throw new Error("not set up"); }); test("fine", () => {}); });' }, "--times", "1");
+  assert.equal(status, 1, out); assert.equal(line("after.test.mjs"), "✖ 1 times, 1 red", out); assert.equal(line("before.test.mjs"), "✖ 1 times, 1 red", out);
+  assert.match(out, /around\n.*not put away/); assert.match(out, /not set up/);
 });
 
 test("what the suite does not take for a failure is none here: a file or a suite left out, a test still to be written", t => {

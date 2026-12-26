@@ -39,14 +39,17 @@ const once = async (file, { cwd, execArgv, timeout, fileTimeout }) => {
   tests.on("test:pass", ({ name, details, skip }) => { if (details.type === "suite" ? skip !== undefined : !itself(name)) ran += 1; });
   tests.on("test:fail", ({ name, details, todo }) => {
     if (!itself(name)) ran += 1;
-    if (details.type === "suite" || todo !== undefined || details.error?.failureType === "subtestsFailed") return;
+    // A suite that is red only for a test in it says so; red by itself, a hook of it failed.
+    if (todo !== undefined || details.error?.failureType === "subtestsFailed") return;
     const { cause, exitCode, signal } = details.error ?? {};
     reds.set(name, itself(name) ? `test file failed${signal ? `, ended by ${signal}` : exitCode ? `, exit code ${exitCode}` : ""}` : String(cause?.stack ?? cause ?? details.error));
   });
-  tests.on("test:stderr", ({ message }) => { said = (said + message).slice(-3000); });
+  const hear = message => { said = (said + message).slice(-3000); };
+  tests.on("test:stderr", ({ message }) => hear(message));
+  tests.on("test:diagnostic", ({ message }) => { if (/^(Error|Warning):/.test(message)) hear(`${message}\n`); }); // An error thrown after the last test is told here only.
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
   clearTimeout(clock);
-  // What went wrong with the file itself, rather than in one of its tests, stands only on stderr.
+  // What went wrong with the file itself, rather than in one of its tests, stands beside the tests.
   const own = [...reds.keys()].filter(itself), why = own.map(name => reds.get(name)).join("\n"); for (const name of own) reds.delete(name);
   if (late) reds.set("(the file did not exit)", `not over after ${fileTimeout / 1000} s\n${said.trim()}`);
   else if (!ran) reds.set("(no test ran)", `${why}\n${said.trim() || "nothing on stderr"}`.trim());
