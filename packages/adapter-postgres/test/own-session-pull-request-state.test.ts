@@ -383,19 +383,21 @@ test("open Sessions are looked at before ended ones", async () => {
 
 // ---- pull requests nobody pressed the button for ----
 
-/** The words now waiting reach the Session, `work` is done, and the Turn is over. */
-async function turnOver(sessionId: string, work: () => void = () => {}) {
+/** The words now waiting reach the Session, `work` is done, and the Turn is over; `meanwhile` happens while it still runs. */
+async function turnOver(sessionId: string, work: () => void = () => {}, meanwhile: () => Promise<void> = async () => {}) {
   await seats.deliverHeld(projectId);
   const id = (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, sessionId])).rows[0].message_id;
   work();
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-    native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','completed',$6,$7,1,clock_timestamp(),clock_timestamp())`,
+    native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','running',$6,$7,1,clock_timestamp(),clock_timestamp())`,
     [projectId, randomUUID(), id, sessionId, randomUUID(), `turn-${id}`, "a".repeat(64)]);
+  await meanwhile();
+  await pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=clock_timestamp() WHERE project_id=$1 AND message_id=$2", [projectId, id]);
   await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, id]);
 }
-async function saidAndDone(view: { sessionId: string; seatId: string }) {
+async function saidAndDone(view: { sessionId: string; seatId: string }, work?: () => void, meanwhile?: () => Promise<void>) {
   await seats.send(owner, projectId, view.seatId, { operationId: randomUUID(), messageId: randomUUID(), content: "开个 PR", whenBusy: "queue" });
-  await turnOver(view.sessionId);
+  await turnOver(view.sessionId, work, meanwhile);
 }
 const listed = (branch: string) => (existsSync(join(stand, "gh", "calls.log")) ? readFileSync(join(stand, "gh", "calls.log"), "utf8") : "")
   .split("\n").filter(line => line.includes(`"--head=${branch}"`)).length;
@@ -454,7 +456,7 @@ test("while GitHub does not answer nothing is said to be missing, and it is aske
   let number = 0;
   try {
     await press(() => { push(tree, branch); number = opens(tree, branch); down(true); });
-    assert.equal(await said(), "还不知道 PR 建没建：查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。过几分钟会再查。");
+    assert.equal(await said(), "还不知道 PR 建没建：查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。会再查。");
     const calls = listed(branch);
     await look(); await look(4 * MINUTE);
     assert.equal(listed(branch), calls + 1, "not asked again at every look");
@@ -465,11 +467,57 @@ test("while GitHub does not answer nothing is said to be missing, and it is aske
     assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, null]);
     // The same for one that is open: whether it was brought up to date.
     await press(() => { push(tree, branch); away(true); });
-    assert.equal(await said(), "还不知道 PR 更新没有：连不上 GitHub。过几分钟会再查。");
+    assert.equal(await said(), "还不知道 PR 更新没有：连不上 GitHub。会再查。");
     away(false); await look();
     assert.equal(await said(), null);
     await press(() => { git(tree, "commit", "--allow-empty", "-m", "没推"); away(true); });
     away(false); await look();
     assert.equal(await said(), "PR 没更新成：推送没成功，GitHub 上还是旧的一版。", "now it is known");
   } finally { away(false); down(false); }
+});
+
+test("one that is there with something left out of it is not said to be whole, until a later Turn has put that in too", async () => {
+  const { view, tree } = await started("落下一个文件"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async () => { later(PR_SCAN); await own.followPullRequests(); }, said = async () => (await row(view.id)).problem;
+  let number = 0;
+  await own.pullRequest(owner, projectId, view.id, randomUUID());
+  await turnOver(view.sessionId, () => { push(tree, branch); number = opens(tree, branch); writeFileSync(join(tree, "left.txt"), "落下的\n"); });
+  await own.kick(projectId, view.id);
+  assert.equal(await said(), "没建成 PR：还有没提交的改动。");
+  await look();
+  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, "PR 没更新成：还有没提交的改动。"], "it is there, and that file is not in it");
+  await look(); assert.equal(await said(), "PR 没更新成：还有没提交的改动。");
+  await saidAndDone(view, () => { git(tree, "add", "-A"); push(tree, branch); });
+  await look(); assert.equal(await said(), null, "nobody pressed again");
+  // What was said of the one before is not said of the next.
+  standPr("merged", number); later(MINUTE + 1); await look();
+  await problemOf(view.id, "推上去了，但 PR 可能已经关了或者合了。");
+  await saidAndDone(view, () => { push(tree, branch); number = opens(tree, branch); });
+  await look();
+  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, null]);
+});
+
+test("what was changed after the press is no part of whether the press got there, and nothing is looked into while a Turn is under way", async () => {
+  const { view, tree } = await started("接着改"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async (ms = PR_SCAN) => { later(ms); await own.followPullRequests(); }, said = async () => (await row(view.id)).problem;
+  const origin = git(repository, "remote", "get-url", "origin"), away = (yes: boolean) => git(repository, "remote", "set-url", "origin", yes ? join(directory, "nowhere.git") : origin);
+  const press = async (work: () => void) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, work); await own.kick(projectId, view.id); };
+  const waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。";
+  try {
+    await press(() => { push(tree, branch); opens(tree, branch); });
+    assert.equal(await said(), null);
+    await press(() => { push(tree, branch); away(true); });
+    assert.equal(await said(), waits);
+    away(false);
+    // The next words are being worked on: half of it is written.
+    await saidAndDone(view, () => writeFileSync(join(tree, "next.txt"), "下一件\n"), async () => { await look(); assert.equal(await said(), waits, "a Turn is under way"); });
+    await look();
+    assert.equal(await said(), null, "it got there; the file is what came after");
+    git(tree, "add", "-A");
+    await press(() => { git(tree, "commit", "-m", "没推"); away(true); });
+    away(false); writeFileSync(join(tree, "next.txt"), "又改了\n"); await look();
+    assert.equal(await said(), "PR 没更新成：推送没成功，GitHub 上还是旧的一版。");
+  } finally { away(false); }
 });

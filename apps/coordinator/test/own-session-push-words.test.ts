@@ -83,9 +83,9 @@ test("what was written then, said of the working directory as it is now", async 
 test("how it is written: none was made, one that is open is out of date, or it was pushed and the pull request was not found", () => {
   const missing = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
   // GitHub did not answer: that is not that there is none.
-  assert.equal(pullRequestProblem({ pushed: "unread", missing, known: false }, false), `还不知道 PR 建没建：${missing}过几分钟会再查。`);
-  assert.equal(pullRequestProblem({ pushed: null, missing: "连不上 GitHub。", known: false }, false), "还不知道 PR 建没建：连不上 GitHub。过几分钟会再查。");
-  assert.equal(pullRequestProblem({ pushed: null, missing: "连不上 GitHub。", known: false }, true), "还不知道 PR 更新没有：连不上 GitHub。过几分钟会再查。");
+  assert.equal(pullRequestProblem({ pushed: "unread", missing, known: false }, false), `还不知道 PR 建没建：${missing}会再查。`);
+  assert.equal(pullRequestProblem({ pushed: null, missing: "连不上 GitHub。", known: false }, false), "还不知道 PR 建没建：连不上 GitHub。会再查。");
+  assert.equal(pullRequestProblem({ pushed: null, missing: "连不上 GitHub。", known: false }, true), "还不知道 PR 更新没有：连不上 GitHub。会再查。");
   assert.equal(pullRequestProblem({ pushed: "unread", missing, known: false }, true), `推上去了，但${missing}`);
   assert.equal(pullRequestProblem({ pushed: "none", missing: "这条分支还没有开着的 PR。", known: true }, false), "没建成 PR：这条分支还没有开着的 PR。");
   assert.equal(pullRequestProblem({ pushed: "none", missing: "这条分支还没有开着的 PR。", known: true }, true), "推上去了，但 PR 可能已经关了或者合了。");

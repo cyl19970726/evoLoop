@@ -19,7 +19,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { awaitsAnswer, problemNow, pullRequestProblem, saysNone } from "./pull-request-words.js";
+import { awaitsAnswer, problemNow, pullRequestProblem, leftUncommitted, ofPullRequest } from "./pull-request-words.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -642,9 +642,13 @@ export class OwnSessionService {
   private async mayAsk(record: OwnSessionRecord): Promise<void> {
     if (record.branch && record.prepared && !await this.readable(record))
       fail("INVALID_STATE", `工作目录不在了，或者现在读不到，建不了 PR。提交过的都还在分支 ${record.branch} 上。`);
-    const main = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)
-      ?.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
+    const main = await this.mainLine(record);
     if (record.branch && record.branch === main) fail("INVALID_STATE", `这个会话开在主线 ${main} 上，从这里提会直接推进主线。让它另开一条分支再提 PR。`);
+  }
+
+  private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
+    return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)
+      ?.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
   }
 
   /** The fixed words, said with an ID made from the request, so a repeat says nothing twice. */
@@ -794,7 +798,7 @@ export class OwnSessionService {
       return;
     }
     if (turn === "waiting") return;
-    const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
+    const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { recorded: record.pullRequest?.number ?? null });
     // Ending after it: what was found committed is what may be taken away.
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
@@ -832,8 +836,14 @@ export class OwnSessionService {
           due.push({ record, key, at: last?.at ?? -Infinity });
         }
         // One opened in the conversation, or by hand, is asked for once after each Turn; what GitHub did not answer, again later and later.
-        for (const { record, turn } of await this.read(projectId, store => store.unrecorded()).catch(() => [])) {
-          if (record.pullRequest?.state === "open" && !awaitsAnswer(record.problem)) continue;
+        const unrecorded = await this.read(projectId, store => store.unrecorded()).catch((error: unknown) => {
+          console.warn(`Own Sessions without an open pull request could not be read: ${said(error)}`);
+          // When each was asked last still counts.
+          for (const key of this.prAsked.keys()) if (key.startsWith(`${projectId}\u0000`)) seen.add(key);
+          return [];
+        });
+        for (const { record, turn } of unrecorded) {
+          if (record.pullRequest?.state === "open" && !awaitsAnswer(record.problem) && !leftUncommitted(record.problem)) continue;
           const key = `${projectId}\u0000${record.id}\u0000branch`, last = this.prAsked.get(key);
           seen.add(key);
           if (this.prAsking.has(key)) continue;
@@ -894,19 +904,22 @@ export class OwnSessionService {
   }
   /** The open pull request of a Session's branch, however it came to be; and what is really missing where that was not known. */
   private async findPullRequest(record: OwnSessionRecord, key: string, now: number, turn: string): Promise<void> {
-    const last = this.prAsked.get(key), open = record.pullRequest?.state === "open", waits = awaitsAnswer(record.problem);
+    const last = this.prAsked.get(key), waits = awaitsAnswer(record.problem), recorded = record.pullRequest?.number ?? null;
     this.prAsking.add(key);
     this.prAsked.set(key, { at: now, failed: 0, turn });
     try {
-      let pullRequest: OwnSessionPullRequest | null, problem = record.problem;
+      let found: OwnSessionPullRequest | null, problem = record.problem;
       try {
-        pullRequest = await repo.openPullRequest(record.cwd, record.branch!);
-        if (waits && (open || !pullRequest)) {
-          const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
+        // Nor is the main line's its own, for one opened there before that was refused.
+        if (record.branch === await this.mainLine(record)) return;
+        const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
+        found = open && open.number !== recorded ? open : null;
+        // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
+        if (waits || found && ofPullRequest(problem) || leftUncommitted(problem)) {
+          const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { changedSince: waits, recorded: open?.number ?? null });
           if (!facts.known) throw new Error(facts.missing!);
-          pullRequest = facts.pullRequest;
-          problem = pullRequest ? null : pullRequestProblem(facts, open);
-        } else if (pullRequest && saysNone(problem)) problem = null;
+          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open || record.pullRequest?.state === "open");
+        }
       } catch (error) {
         this.prAsked.set(key, { at: now, failed: (last?.turn === turn ? last.failed : 0) + 1, turn });
         if (!this.stopped && !this.prUnknown.has(key)) console.warn(`Whether an own Session's branch has a pull request could not be asked: ${said(error)}`);
@@ -914,7 +927,6 @@ export class OwnSessionService {
         return;
       }
       this.prUnknown.delete(key);
-      const found = pullRequest && pullRequest.number !== record.pullRequest?.number ? pullRequest : null;
       if (!found && problem === record.problem) return;
       await this.writeFound(record, key, current => (current.state !== "open" && current.state !== "kept") || current.problem !== record.problem
         || current.pullRequest?.number !== record.pullRequest?.number ? null : { problem, ...found ? { pullRequest: found } : {} });

@@ -661,40 +661,46 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
 export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
+/** Why nothing was looked at any further, and why nothing is known though the commits got there. */
+export const UNCOMMITTED = "还有没提交的改动。", UNREAD = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
 /**
- * The open pull request of this branch, in the repository itself: a fork may have a branch of the same name. Null when there is none; throws when
- * `gh` cannot say, which is not the same.
+ * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name. With more
+ * than one it is the one already recorded. Null when there is none; throws when `gh` cannot say, which is not the same.
  */
-export async function openPullRequest(cwd: string, branch: string): Promise<OwnSessionPullRequest | null> {
-  const found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state,isCrossRepository", "--limit=20"],
-    { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) })) as Array<{ number: number; url: string; isCrossRepository?: boolean }>;
-  const first = found.find(value => !value.isCrossRepository);
-  return first ? { number: first.number, url: first.url, state: "open" } : null;
+export async function openPullRequest(cwd: string, branch: string, recorded: number | null = null, signal?: AbortSignal): Promise<OwnSessionPullRequest | null> {
+  const found = JSON.parse(await gh(cwd, ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state,isCrossRepository,headRepositoryOwner", "--limit=20"],
+    30_000, signal)) as Array<{ number: number; url: string; isCrossRepository?: boolean; headRepositoryOwner?: { login?: string } | null }>;
+  // Where `origin` is the user's own fork, what goes from it to the repository it was forked from is theirs.
+  const owner = found.some(value => value.isCrossRepository) ? /[/:]([^/:]+)\/[^/]+$/.exec(await attempt(cwd, ["remote", "get-url", "origin"]) ?? "")?.[1]?.toLowerCase() : undefined;
+  const ours = found.filter(value => !value.isCrossRepository || !!owner && value.headRepositoryOwner?.login?.toLowerCase() === owner);
+  const one = ours.find(value => value.number === recorded) ?? ours[0];
+  return one ? { number: one.number, url: one.url, state: "open" } : null;
 }
 /**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
  * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
- * GitHub did not answer: then `missing` says why not, and nothing is known to be missing.
+ * GitHub did not answer: then `missing` says why not, and nothing is known to be missing. `changedSince`: everything was committed when it was first
+ * asked, so what is not committed now is newer than the question and no part of the answer.
  */
-export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+export async function pullRequestFacts(cwd: string, branch: string, { changedSince = false, recorded = null }: { changedSince?: boolean; recorded?: number | null } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
   pushed: "none" | "unread" | null; known: boolean }> {
   const state = await workingState(cwd);
   const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, missing, mark: state.mark, pushed, known });
-  if (state.dirty) return nothing("还有没提交的改动。");
+  if (state.dirty && !changedSince) return nothing(UNCOMMITTED);
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
-  if (remote === null) return nothing("连不上 GitHub。", null, false);
+  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing("连不上 GitHub。", null, false) : nothing("这个仓库没有远端。");
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
     return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
   }
   let pullRequest: OwnSessionPullRequest | null;
-  try { pullRequest = await openPullRequest(cwd, branch); }
-  catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread", false); }
+  try { pullRequest = await openPullRequest(cwd, branch, recorded); }
+  catch { return nothing(UNREAD, "unread", false); }
   return pullRequest ? { pullRequest, missing: null, mark: state.mark, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
@@ -707,6 +713,7 @@ export interface PullRequestDetails extends PullRequestNow {
   mergeable: boolean | null;
   /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
   mergeCommit: string | null;
+  createdAt: string | null;
   files: string[];
   /** False when there are more files than `gh` names. */
   allFiles: boolean;
@@ -727,26 +734,25 @@ export async function pullRequestState(repository: string, url: string, timeoutM
 }
 export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
   const found = await askPullRequest(repository, url,
-    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup", timeoutMs, signal);
+    "state,createdAt,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup", timeoutMs, signal);
   const text = (value: unknown) => typeof value === "string" ? value : "", list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [];
   const files = list(found.files).map(value => text((value as { path?: unknown } | null)?.path)).filter(Boolean);
   const size = { files: found.changedFiles, added: found.additions, removed: found.deletions };
   return { ...pullRequestNow(found), title: text(found.title), body: text(found.body), base: text(found.baseRefName),
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null,
-    mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
+    createdAt: text(found.createdAt) || null, mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
     files, allFiles: found.changedFiles === files.length, size: Object.values(size).every(Number.isSafeInteger) ? size as OwnSessionChanges : null, checks: list(found.statusCheckRollup).map(checkOf) };
 }
 async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
   const cwd = await directoryExists(repository) ? repository : tmpdir();
-  const said = await new Promise<string>((resolve, reject) => {
-    // Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever.
-    execFile("gh", ["pr", "view", url, `--json=${fields}`], { cwd, timeout: timeoutMs, signal,
-      killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
-      env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
-    (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
-  });
-  return JSON.parse(said) as Record<string, unknown>;
+  return JSON.parse(await gh(cwd, ["pr", "view", url, `--json=${fields}`], timeoutMs, signal)) as Record<string, unknown>;
 }
+/** Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever. */
+const gh = (cwd: string, args: readonly string[], timeoutMs: number, signal: AbortSignal | undefined) => new Promise<string>((resolve, reject) => {
+  execFile("gh", [...args], { cwd, timeout: timeoutMs, signal, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
+    env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
+  (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
+});
 function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;

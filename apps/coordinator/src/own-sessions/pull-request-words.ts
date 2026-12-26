@@ -1,5 +1,5 @@
 import type { AcceptanceItem } from "@evoloop/contracts/live-use";
-import { aheadOfRemote, OLDER, type pullRequestFacts } from "./git.js";
+import { aheadOfRemote, OLDER, UNCOMMITTED, UNREAD, type pullRequestFacts } from "./git.js";
 
 /**
  * What a pull request of an own Session says of itself, in lines of its description. The format is told to the agent as part of the
@@ -69,9 +69,10 @@ export function taskContent(url: string, body: string, where: string | null): st
 const PUSHED = "推上去了，但", NOT_UPDATED = "PR 没更新成：", NOT_MADE = "没建成 PR：";
 /** GitHub did not answer, so neither is known. It is asked again without anybody asking for it (OwnSessionService.followPullRequests). */
 const NOT_KNOWN = "还不知道 PR ";
-/** Whether these words wait for GitHub's answer; and whether an open pull request, once it is found, makes them untrue. */
-export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN);
-export const saysNone = (problem: string | null): boolean => awaitsAnswer(problem) || !!problem?.startsWith(NOT_MADE);
+/** Whether these words wait for GitHub's answer; whether they are about the pull request at all; and whether the next Turn may have done what they miss. */
+export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN) || problem === PUSHED + UNREAD;
+export const ofPullRequest = (problem: string | null): boolean => [NOT_KNOWN, NOT_MADE, NOT_UPDATED, PUSHED].some(words => problem?.startsWith(words));
+export const leftUncommitted = (problem: string | null): boolean => problem === NOT_UPDATED + UNCOMMITTED;
 
 /**
  * What is written down when a pull request was asked for and is not there. Where one is open it was to be brought up to date: it is there, so it is
@@ -79,7 +80,7 @@ export const saysNone = (problem: string | null): boolean => awaitsAnswer(proble
  * The client knows each way of saying it by how it begins.
  */
 export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<ReturnType<typeof pullRequestFacts>>, "pushed" | "missing" | "known">, open: boolean): string =>
-  !known && !(open && pushed) ? `${NOT_KNOWN}${open ? "更新没有" : "建没建"}：${missing}过几分钟会再查。`
+  !known && !(open && pushed) ? `${NOT_KNOWN}${open ? "更新没有" : "建没建"}：${missing}会再查。`
   : !open ? `${NOT_MADE}${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
 
 /**

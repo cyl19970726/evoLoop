@@ -269,6 +269,8 @@ export class PullRequestWork {
       this.standIn(projectId, await this.deps.speaker(projectId), "发话身份")]);
     const no = [leader, author, speaker].find(value => typeof value === "string") ?? null;
     if (!task) {
+      // Found on a branch that was there before the Session: somebody else's, until the owner asks for it here. It is shown, and nothing is done with it.
+      if (pr.createdAt && Date.parse(pr.createdAt) < Date.parse(record.createdAt) && !await this.deps.uow.read(projectId, reader => reader.ownSessions!.askedForPullRequest(record.id))) return true;
       if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "not_registered", why: no ?? (leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。") }; return true; }
       if (!await this.register(look, leader)) return true;
       task = await this.task(projectId, record.pullRequest!);

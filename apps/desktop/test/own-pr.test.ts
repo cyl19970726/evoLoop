@@ -25,7 +25,7 @@ test("a pull request that was asked for and not made can be asked again at once"
     assert.deepEqual(prButton(there(problem), false, undefined), { words: "再试一次", off: false, again: true });
     assert.deepEqual(prButton(there(problem), true, 3), { words: "已经让它去做", off: true, again: false }, "just pressed: not offered twice");
   }
-  assert.equal(prButton(own("还不知道 PR 建没建：连不上 GitHub。过几分钟会再查。"), false, undefined).again, true, "nor known to be there");
+  assert.equal(prButton(own("还不知道 PR 建没建：连不上 GitHub。会再查。"), false, undefined).again, true, "nor known to be there");
 });
 
 test("the files tab keeps the button once it was asked for, though the problem is cleared and nothing is left to commit", () => {

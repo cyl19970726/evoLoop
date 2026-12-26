@@ -94,13 +94,19 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = await this.client.query(`SELECT s.*,t.at AS turn_at FROM own_session s CROSS JOIN LATERAL (SELECT max(started_at) AS at FROM session_message_processing
         WHERE project_id=s.project_id AND session_id=s.session_id AND native_turn_id IS NOT NULL AND state NOT IN ('dispatching','running','unknown')) t
       WHERE s.project_id=$1 AND s.state IN ('open','kept') AND s.branch IS NOT NULL AND s.pull_request_message_id IS NULL AND t.at IS NOT NULL
-        AND (s.pull_request_number IS NULL OR s.pull_request_state<>'open' OR s.problem IS NOT NULL) ORDER BY s.own_session_id`, [this.projectId]);
+        AND (s.pull_request_number IS NULL OR s.pull_request_state<>'open' OR s.problem IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM session_message_processing WHERE project_id=s.project_id AND session_id=s.session_id AND state IN ('dispatching','running'))
+      ORDER BY s.own_session_id`, [this.projectId]);
     return r.rows.map(row => ({ record: record(row), turn: iso(row.turn_at) }));
   }
   openers(ids: readonly string[]) { return ownOpeners(this.client, this.projectId, ids); }
   async operation(operationId: string): Promise<OwnSessionOperation | null> {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
     return r ? { operationId: r.operation_id, ownSessionId: r.own_session_id, action: r.action, requestHash: r.request_hash, createdAt: iso(r.created_at) } : null;
+  }
+  async askedForPullRequest(id: string) {
+    return !!(await this.client.query(`SELECT 1 FROM own_session_operation WHERE project_id=$1 AND own_session_id=$2 AND action='pull_request'
+      UNION ALL SELECT 1 FROM own_session WHERE project_id=$1 AND own_session_id=$2 AND end_how='pull_request' LIMIT 1`, [this.projectId, id])).rowCount;
   }
   async deliveredBy(value: OwnSessionPullRequest) {
     const r = await this.client.query("SELECT task_id,artifact_ref FROM delivery WHERE project_id=$1 AND artifact_ref ~* ('/pull/' || $2::text || '([/?#].*)?$') ORDER BY created_at DESC,delivery_id DESC",
