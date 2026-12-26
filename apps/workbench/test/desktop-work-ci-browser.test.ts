@@ -139,15 +139,21 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("button", { name: "看改动" }).waitFor();
   });
 
-  await t.test("the foot says no number of files or lines: what is read here holds what was never pushed", async t => {
-    // Three files went with the pull request and four more are only on this computer. The read of the changes gives all seven alike.
-    const made = scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] }));
+  await t.test("the foot's numbers are the pull request's, never what is read of the branch; not known, not a word", async t => {
+    // Three files went with the pull request and four more are only on this computer. The read of the branch gives all seven alike.
+    const made = scene(session({ work: work("to_merge", { size: { files: 3, added: 24, removed: 9 } }) }), task({ deliveries: [delivery(1)] }));
     made.sceneReads["changes:branch"].files = Array.from({ length: 7 }, (_, n) => ({ path: `src/f${n}.ts`, change: "modified", added: 1, removed: 0, patch: null, patchTruncated: false }));
     const { page } = await open(t, dist, made);
     const panel = await toTab(page, "任务");
-    await panel.getByRole("button", { name: "看改动" }).waitFor({ timeout: 5_000 });
-    await page.waitForTimeout(300);
-    assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    await panel.getByText("3 个文件").waitFor({ timeout: 5_000 });
+    assert.match(await panel.innerText(), /\+24\s+−9/);
+    assert.doesNotMatch(await panel.innerText(), /7 个文件/);
+    // Not known yet, and a service that does not say: nothing, and no 0.
+    for (const [version, more] of [[2, { size: null }], [3, {}]] as const) {
+      await push(page, "resource:ownSessions", read([session({ work: work("to_merge", more), version })]));
+      await page.waitForTimeout(300);
+      assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    }
   });
 
   await t.test("tried and nothing says whose turn it is: only that it was tried, in grey, and marked as standing there", async t => {
@@ -302,7 +308,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   await t.test("at the smallest window nothing of it is cut off or lies off to the side", async t => {
     const good: Array<[string, string?]> = [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]];
-    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, good)] })));
+    const size = { files: 128, added: 12_345, removed: 6_789 };
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge", { size }) }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, good)] })));
     await page.setViewportSize({ width: 760, height: 480 });
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").first().waitFor({ timeout: 5_000 });
