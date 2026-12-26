@@ -1,4 +1,4 @@
-import { unknownModel } from "@evoloop/adapter-codex-app-server";
+import { redactSecrets, unknownModel } from "@evoloop/adapter-codex-app-server";
 import type { RuntimeEvent, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 
@@ -107,8 +107,9 @@ export class EngineTroubles {
   }
   /** Each round of the runner: what is over is let go, and what could not be told before is told. */
   async pump(projectId: string, sessions: Array<Pick<RuntimeSessionRecord, "id" | "state">>): Promise<void> {
-    for (const { id, state } of sessions) if (state === "closing" || state === "closed") this.sessions.delete(keyOf(projectId, id));
-    this.forgetOld();
+    const connectionId = this.connection();
+    this.forget(watched => watched.connectionId !== connectionId || watched.projectId === projectId
+      && sessions.some(({ id, state }) => id === watched.sessionId && (state === "closing" || state === "closed")));
     await this.tell();
   }
   async drain(): Promise<void> { await this.telling; }
@@ -120,7 +121,7 @@ export class EngineTroubles {
   private observe(event: RuntimeEvent): void {
     if (!heard.has(event.method)) return;
     const params = object(event.params) ?? {}, connectionId = this.connection();
-    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${params.message.slice(0, 1000)}`);
+    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${redactSecrets(params.message).slice(0, 1000)}`);
     if (!connectionId || !event.projectId || !event.sessionId) return;
     this.forgetOld();
     const { projectId, sessionId } = event, key = keyOf(projectId, sessionId);
@@ -132,7 +133,11 @@ export class EngineTroubles {
   }
   private forgetOld(): void {
     const connectionId = this.connection();
-    for (const [key, watched] of this.sessions) if (watched.connectionId !== connectionId) {
+    this.forget(watched => watched.connectionId !== connectionId);
+  }
+  /** Whoever was shown a trouble is told that it is gone. */
+  private forget(over: (watched: Watched) => boolean): void {
+    for (const [key, watched] of this.sessions) if (over(watched)) {
       this.sessions.delete(key);
       if (troublesOf(watched).length) this.changed(watched);
     }

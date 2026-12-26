@@ -253,12 +253,12 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 | `model_unknown` 认不出型号 | 引擎发了 `warning`，开头是 “Model metadata for ”，后面有 “not found”。它不认得这个型号，按默认的设置在跑 | 后来有一轮有人说话、从头到尾没再收到这句。叫停的一轮、只压缩的一轮不算 |
 | `compacting_in_circles` 原地打转 | 同一轮里，连着两次压缩，压完第一次请求都还占窗口 75% 以上 | 有一次压完降到 75% 以下，或者这一轮结束 |
 
-- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数。
+- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。
 - **通知的先后。** 认不出型号的那句，在 `turn/start` 的回答和 `turn/started` 之前就来，所以从上一轮结束算起。压缩用掉的、压之前的旧数，在压缩的 `item/started` 和 `item/completed` 之间来；`item/completed` 之前还有一个 0。所以从 `item/completed` 往后取第一条不是 0 的 `last.inputTokens`，除以 `modelContextWindow`。没有 `item/completed` 的压缩是没压成，不数。
 - **管不到的。** 压缩正常、却一直在重读同样的东西，从这些数里看不出来。
 - **只在内存里。** 引擎换了连接、服务重启，都从头记。只管 Codex，Claude 没有这两样通知。
-- **别的 `warning`** 不上页面，按原话写进服务的日志，十分钟里重复的只记几次。
-- **型号在不在清单里**是另一处：`GET /runtime/models` 的 `inUseNotListed` 是开着的 Codex 会话最近一轮实际用的、清单里又没有的型号。名字要整个对上：清单里有 `codex/x`，不等于引擎认得 `x`。清单没读到时没有这一项。`authorizedModels` 里有，也不等于引擎认得。
+- **别的 `warning`** 不上页面，按原话写进服务的日志（令牌和密码遮掉），十分钟里重复的只记几次。
+- **型号在不在清单里**是另一处：`GET /runtime/models` 的 `inUseNotListed` 是开着的 Codex 会话最近一轮实际用的、清单里又没有的型号。名字要整个对上：清单里有 `codex/x`，不等于引擎认得 `x`。引擎自己藏起来的型号（`model/list` 的 `hidden`）也不在清单里，所以会出现在这里，那不等于引擎不认得；认不认得只看 `troubles`。清单没读到时没有这一项。`authorizedModels` 里有，也不等于引擎认得。
 
 ### Session 工作区的历史与实时读取
 
