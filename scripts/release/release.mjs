@@ -288,7 +288,7 @@ async function drainForRollback({ config, cwd, env, runner, log }) {
     return { completedAt: null, drain: "may be on" };
   }
 }
-const saidOfDrain = drain => `The drain ${drain === "on" ? "is on, and" : "may be on, and then"} stays on: the switch back asked for it before it stopped anything, and no new work starts while it lasts. Once a service that can write runs and is checked, lift it: node scripts/release-drain.mjs release --reason TEXT`;
+const saidOfDrain = drain => `The drain ${drain === "on" ? "is on, and" : "may be on, and then"} stays on: the release or the switch back asked for it, and no new work starts while it lasts. Once a service that can write runs and is checked, lift it: node scripts/release-drain.mjs release --reason TEXT`;
 
 // One owner at a time for release state, the current link, and the rollback directory.
 async function withReleaseLock(config, operation) {
@@ -352,6 +352,8 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
   };
   const counts = async label => { if (config.hooks?.["data-counts"]) { const text = await record(label, config.hooks["data-counts"]); if (text !== null) acceptance[label] = text; } };
   let stopAt = null, waitIdleCompletedAt = null, syncedNow = null, verifiedNow = null;
+  // What the wait for idle has left on. One of an earlier run may have been lifted since, or have turned it on before it failed.
+  let drain = state.steps.some(item => item.step === "wait-idle") ? "may be on" : null;
   for (const step of steps) {
     const argv = commandFor(step, config, ctx);
     const action = step === "prepare" ? `git worktree add --detach ${sourceDir} ${ref}` : step === "switch" ? `link ${config.currentLink} -> ${releaseDir}` : argv ? argv.join(" ") : "(skipped)";
@@ -423,7 +425,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
         if (!state.commit.onRemote && !allowOffMain) throw new Error(`Release commit ${state.commit.sha.slice(0, 8)} is not on ${state.commit.remote} (${state.commit.remoteHead.slice(0, 8)}); merge it first or pass --allow-off-main for a rehearsal`);
       }
       entry.result = argv || step === "prepare" || step === "switch" ? "ok" : "skipped";
-      if (step === "wait-idle" && argv) waitIdleCompletedAt = new Date().toISOString();
+      if (step === "wait-idle" && argv) { waitIdleCompletedAt = new Date().toISOString(); drain = "on"; }
       if (step === "stop" && argv) { stopAt = Date.now(); acceptance.stopCompletedAt = new Date().toISOString(); }
       if (step === "stop" && config.skillSync) {
         acceptance.skillSync = syncedNow = await recordSkills({ config, sourceDir, runner, env, log,
@@ -442,7 +444,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
         log(`FAILED ${step} before anything was stopped: ${step === "wait-idle" ? "the code and the database schema are as they were; the drain may be on and stays on" : "nothing changed"}. Fix the cause and run again (resume with --from ${step}).`);
       } else {
         // Past the stop the service is down: stop whatever is running, bring the old version back automatically.
-        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, fetchHealth, waitIdleCompletedAt, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
+        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, fetchHealth, waitIdleCompletedAt, drain, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
         if (step === "post-check") { acceptance.postCheck = "failed"; if (/^Version check failed/.test(error.message)) acceptance.versionCheck = { result: "failed", error: error.message }; }
         acceptance.dataMayBeChanged = STEPS.indexOf(step) >= STEPS.indexOf("migrate");
         if (state.recovery.result === "restored") {
@@ -502,15 +504,19 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
 // Stop whatever is running first (the new version may be up after a failed post-check or a half-finished start),
 // then point the link back, re-point the CLI wrapper and start the previous version. Never throws:
 // the outcome is recorded so the operator sees whether the old service is really up.
-async function recoverOldService({ config, state, execute, env, log, runner, fetchHealth, switched, waitIdleCompletedAt }) {
+async function recoverOldService({ config, state, execute, env, log, runner, fetchHealth, switched, waitIdleCompletedAt, drain }) {
   if (!execute) return { result: "not attempted (dry run)" };
   if (!state.previous) return { result: "not possible: no previous release was recorded" };
   const prevEnv = { ...env, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous };
   const steps = [];
-  const skills = {}, left = {};
+  const skills = {}, left = drain ? { drain } : {};
   let step = "stop";
   try {
-    if (config.skillSync && !waitIdleCompletedAt) ({ completedAt: waitIdleCompletedAt, drain: left.drain } = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log }));
+    if (config.skillSync && !waitIdleCompletedAt) {
+      const again = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log });
+      waitIdleCompletedAt = again.completedAt;
+      if (left.drain !== "on") left.drain = again.drain;
+    }
     await runner(config.hooks.stop, { cwd: state.previous, env }); steps.push("stop");
     if (config.skillSync) skills.skillSync = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log,
       stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: new Date().toISOString() }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });

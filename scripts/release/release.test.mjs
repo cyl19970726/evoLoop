@@ -370,6 +370,22 @@ test("the automatic restore says the same of an old service that can only be rea
   assert.match(more.find(text => text.startsWith("RECOVERY FAILED")), /new version may still be running/);
 });
 
+test("the old service that is brought back is under the drain the release itself asked for, and the record and the log say so", async () => {
+  const said = async (fail, extra = {}, root) => {
+    const lines = []; root ??= await fresh();
+    await assert.rejects(go(root, { runner: sim({ fail: { [fail]: 1 } }).runner, log: line => lines.push(line), ...extra }), new RegExp(`${fail} failed`));
+    const { recovery } = await stateOf(root, "r1"); assert.equal(recovery.result, "restored");
+    return [recovery.drain, lines.filter(line => line.startsWith("The drain ")).map(line => line.split(",")[0])];
+  };
+  // Without the skill sync the way back never asks for a drain of its own, at whatever step the release failed.
+  // `npm` is the migration, which is the first that can leave a changed database behind.
+  const found = {}; for (const step of ["npm", "start", "check"]) found[step] = await said(step);
+  assert.deepEqual(found, { npm: ["on", ["The drain is on"]], start: ["on", ["The drain is on"]], check: ["on", ["The drain is on"]] });
+  // A wait of an earlier run: it may have been lifted since.
+  const root = await fresh(); await assert.rejects(go(root, { runner: sim({ fail: { wait: 1 } }).runner }), /wait failed/);
+  assert.deepEqual(await said("npm", { only: STEPS.slice(STEPS.indexOf("stop")) }, root), ["may be on", ["The drain may be on"]]);
+});
+
 test("rollback asks for the database the config names, where one is given, before it touches anything", async () => {
   const root = await fresh(); await go(root, { runner: sim().runner });
   for (const execute of [true, false]) {
