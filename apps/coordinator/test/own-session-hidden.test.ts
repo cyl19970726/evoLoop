@@ -16,14 +16,14 @@ type Real = Record<"session" | "seat" | "message" | "word" | "own" | "attachment
 /** One request, read to its end, however long it takes: two answers cut short would pass for the same. A stream has no end and is read for a moment. */
 async function ask(token: string, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
   const stop = new AbortController();
-  let status = 0, text = "", heard = false, timer = setTimeout(() => stop.abort(new Error(`${method} ${path}: no answer within 30 seconds`)), 30_000);
+  let status = 0, text = "", heard = false, timer = setTimeout(() => stop.abort(new Error("no answer within 30 seconds")), 30_000);
   try {
     const reply = await fetch(origin + path, { method, signal: stop.signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) } });
     status = reply.status;
     if (reply.headers.get("content-type")?.startsWith("text/event-stream")) { clearTimeout(timer); timer = setTimeout(() => { heard = true; stop.abort(); }, 700); }
     for await (const chunk of reply.body ?? []) text += Buffer.from(chunk).toString("utf8");
-  } catch (error) { if (!heard) throw error; }
+  } catch (error) { if (!heard) throw new Error(`${method} ${path}: ${error}`, { cause: error }); }
   finally { clearTimeout(timer); }
   return { status, text };
 }
@@ -102,7 +102,7 @@ async function walk(real: Real, state: string): Promise<void> {
       // What is listed under a Role, the own Sessions' Role among them.
       if (method === "GET" && params.length === 1 && /\/roles\/:\w+\//.test(url)) for (const roleId of roles) {
         const answer = await ask(tokens[who], method, fill(url, () => roleId));
-        for (const secret of secrets) if (answer.text.includes(secret)) fail(`${who} ${method} ${url} of role ${roleId === real.role ? "own" : "team"} lists ${secret === SECRET ? "the words" : secret}`);
+        for (const secret of secrets) if (answer.text.includes(secret)) fail(`${state}: ${who} ${method} ${url} of role ${roleId === real.role ? "own" : "team"} lists ${secret === SECRET ? "the words" : secret}`);
       }
       for (const kind of Object.keys(real) as Array<keyof Real>) {
         // The parameter named after it gets this ID; where none is, every parameter does, whatever it is called.
@@ -120,9 +120,9 @@ async function walk(real: Real, state: string): Promise<void> {
       const one = await ask(tokens[who], "POST", "/api/commands", { operationId, projectId, ...command(sent) });
       const other = await ask(tokens[who], "POST", "/api/commands", { operationId: randomUUID(), projectId, ...command(fake) });
       if (one.status !== other.status || steady(one.text.replaceAll(operationId, "op")) !== steady(other.text.replaceAll(fake, sent).replace(/"operationId":"[^"]*"/, '"operationId":"op"')))
-        fail(`${state}: ${who} ${what}\n    real ${one.status} ${one.text.slice(0, 200)}\n    none ${other.status} ${other.text.slice(0, 200)}`);
+        fail(`${state}: ${who} POST /api/commands, ${what}\n    real ${one.status} ${one.text.slice(0, 200)}\n    none ${other.status} ${other.text.slice(0, 200)}`);
     }
-  }));
+  }).map((asked, index) => asked.catch(error => fail(`${state}: ${OTHERS[index]} stopped asking at ${error.message}`))));
   assert.equal(failures.length, 0, failures.join("\n"));
 }
 
