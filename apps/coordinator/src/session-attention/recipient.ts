@@ -44,10 +44,9 @@ export async function standInAttentionRecipient(reader: Reader, config: Configur
   if (leader.sessionId === item.sessionId) return "LEADER_ITSELF_STUCK: 卡住的就是统筹会话，发给它也读不到；项目所有者在今天页能看到";
   if (explained === "PROVIDER_HELD") return "PROVIDER_HELD: 模型服务暂停中，暂停自己有提醒；放行后仍卡住再告诉统筹";
   if (explained === "PROVIDER_JUST_RELEASED") return "PROVIDER_JUST_RELEASED: 模型服务刚放行，会话正在接回排队的事；过了卡住时限仍不动再告诉统筹";
-  // A spent quota and a lost Codex child are the operations on-call's: for half an hour from when the alert got through the outlet (ops-alerts,
-  // `session_quota_block`, `child_loss_block`) the Leader is not told. Before that, without an outlet, and once the half hour is over, the Leader is.
+  // A spent quota is the operations on-call's: for half an hour from when the alert got through the outlet (ops-alerts, `session_quota_block`)
+  // the Leader is not told. Before that, without an outlet, and once the half hour is over, the Leader is.
   if (explained === "QUOTA_ON_CALL") return "QUOTA_ON_CALL: 模型额度用完挡住了会话，告警已经送到运营值守；送到 30 分钟还没好再告诉统筹";
-  if (explained === "LOSS_ON_CALL") return "LOSS_ON_CALL: 引擎断开打断了会话，告警已经送到运营值守；送到 30 分钟还没好再告诉统筹";
   if (explained === "RATE_LIMITED") return "RATE_LIMITED: 模型服务暂时没有容量，原消息到点自动重发；重试用完仍不动再告诉统筹";
   if (explained === "SESSION_ASKING") return "SESSION_ASKING: 会话在等使用者回答它的提问（在要你决定里），不是卡住；到时限没人答会自动让它接着做，不要停掉这一回合";
   if (explained === "SESSION_WORKING") return "SESSION_WORKING: 会话正在做前一件事，消息在正常排队；等太久再告诉统筹";

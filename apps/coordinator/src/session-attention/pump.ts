@@ -6,15 +6,17 @@ import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAtte
   RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
 import type { WorkflowService } from "@evoloop/core";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs, childLossWhyText } from "@evoloop/contracts/provider-hold";
-import { CHILD_LOSS_MIN_AGE_MS, childLossOldChannelSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
+import { CHILD_LOSS_MIN_AGE_MS, childLossMayTellSql, childLossStallTellsSql, childLossWhySql, executionLossNoticeSql } from "@evoloop/adapter-postgres/child-loss";
 import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 
 export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null; causeQueueEntryId?: string | null;
-  /** Execution loss only: why the Codex child connection was lost (`firstLossReason`); absent for one recorded before migration 214. */
+  /** A stuck Session only: the message or Run that a lost Codex child cut off, and that holds this Session now. */
+  heldBy?: string;
+  /** Execution loss, or a Session that one holds: why the Codex child connection was lost (`firstLossReason`); absent for one recorded before migration 214. */
   lossReason?: string;
-  /** Execution loss only: why the system did not get the Session going again by itself (child-loss.ts, childLossWhySql). */
+  /** As above: why the system did not get the Session going again by itself (child-loss.ts, childLossWhySql). */
   lossWhy?: string }
 export interface AttentionRecipient { sessionId: string; actorId: string }
 interface AttentionDelivery {
@@ -27,7 +29,8 @@ interface AttentionDelivery {
 type DeliveryKey = Omit<AttentionDelivery, "state" | "recipientActorId"> & { projectId: string; attentionId: string };
 type IdentifiedDelivery = DeliveryKey & { messageId: string; operationId: string };
 export interface SessionAttentionStore {
-  open(days: number): Promise<Array<AttentionItem & { active: boolean }>>;
+  /** `waits`: the operations on-call has the item to itself for now, and nobody else is told, as the reason says. */
+  open(days: number): Promise<Array<AttentionItem & { active: boolean; waits?: string }>>;
   deliveries(projectId: string, attentionId: string): Promise<AttentionDelivery[]>;
   ensure(projectId: string, attentionId: string, recipient: AttentionRecipient): Promise<void>;
   claim(delivery: IdentifiedDelivery): Promise<boolean>;
@@ -70,7 +73,8 @@ export function attentionText(item: AttentionItem): string {
     return `【Codex 执行连接中断】Session ${item.sessionId} 于 ${item.createdAt} 中断。${lossNote(item)}请从工作台的智能体目录打开该 Session，核对原消息或 Run（${item.originalId}）的原轮次与恢复闸门。`;
   }
   if (item.startedAt) {
-    return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null, item.causeQueueEntryId)}`;
+    const held = item.heldBy ? `会话被 Codex 子进程断开打断（原消息或 Run ${item.heldBy}）。${lossNote(item)}` : "";
+    return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。${held}开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null, item.causeQueueEntryId)}`;
   }
   return `【Session 不可用】Session ${item.sessionId} 连续三次因同一原因（${item.cause}）没能开工（启动前失败或预留被拒）。它在 work board 里标为不可用，向它派活会被拒绝；补齐原因（如绑定业务身份、恢复原生线程）后恢复。最近一次涉及的任务：${item.taskId}。这是系统生成的关注项（${item.attentionId}），同一原因只发一次。`;
 }
@@ -93,9 +97,9 @@ export class SessionAttentionPump {
     const store = this.deps.store;
     for (const item of await store.open(7)) {
       // Resolved incidents can reconcile receipts, but can never discover or post to a recipient.
-      const recipients = item.active ? await this.deps.requirementsSessions(item.projectId) : [];
+      const recipients = item.active && !item.waits ? await this.deps.requirementsSessions(item.projectId) : [];
       if (item.active && !recipients.length) {
-        const found = await this.deps.standIn?.(item) ?? "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
+        const found = item.waits ?? await this.deps.standIn?.(item) ?? "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
         if (typeof found !== "string") recipients.push(found);
         else {
           await store.skipped(item.projectId, item.attentionId, found);
@@ -123,7 +127,7 @@ export class SessionAttentionPump {
           await store.blocked(identified, "ORIGINAL_ATTENTION_POST_REJECTED", true);
           continue;
         }
-        if (!item.active) continue;
+        if (!item.active || item.waits) continue;
         const recipient = recipients.find(value => value.sessionId === delivery.recipientSessionId && value.actorId === delivery.recipientActorId);
         if (!recipient) {
           await store.blocked(identified, "ATTENTION_RECIPIENT_UNAVAILABLE");
@@ -139,6 +143,7 @@ export class SessionAttentionPump {
   }
 }
 
+const LOSS_ON_CALL = "LOSS_ON_CALL: 引擎断开打断了会话，先由运营值守处理；告警送到 30 分钟还没好再告诉";
 /** A resolved incident stays in the scan only while an attempted delivery still needs a receipt. */
 export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> },
   { childLossHoldMs = CHILD_LOSS_ALERT_HOLD_MS, onCallFirstMs = async () => 0, childLossMinAgeMs = CHILD_LOSS_MIN_AGE_MS }: { childLossHoldMs?: number;
@@ -146,6 +151,7 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
     childLossMinAgeMs?: number;
     /** How long the operations on-call gets to have a loss before it is told here instead; 0 when no alert outlet is configured. */
     onCallFirstMs?: () => Promise<number> } = {}): SessionAttentionStore {
+  const tells = { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6", minAge: "$7" };
   return {
     open: async days => (await pool.query(`WITH items AS (
       SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
@@ -156,14 +162,25 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
           WHEN i.attention_id IS NOT NULL THEN session_stall_is_current(i)
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
-            AND ${executionLossNoticeSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", minAge: "$7" })}
+            AND ${executionLossNoticeSql("a", tells)}
             -- For half an hour from when the operations on-call has this loss (the current span's child_loss_block alert got through the outlet), nobody
             -- else is told: the requirements Session or the Leader may run on the same broken runtime. What is not over by then comes here too.
             -- With an outlet configured the on-call is given $6 ms to get the alert; without one ($6 = 0), or while its delivery fails, it comes here.
-            AND ${childLossOldChannelSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6", minAge: "$7" })}
+            AND ${childLossMayTellSql("a", tells)}
+            -- The stuck Session's own notice tells of it then, or has done so: one matter, one notice.
+            AND NOT ${childLossStallTellsSql("a")}
         END AS active,
-        a.loss_reason,CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN ${childLossWhySql("a")} END AS loss_why
+        held.event_id AS held_by,
+        -- That a Session is stuck is no news either before the loss that holds it may be told.
+        held.on_call AND NOT EXISTS (SELECT 1 FROM session_attention_delivery d WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id
+          AND d.state='posted') AS on_call,
+        COALESCE(held.loss_reason,a.loss_reason) AS loss_reason,
+        CASE WHEN held.event_id IS NOT NULL THEN held.loss_why WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN ${childLossWhySql("a")} END AS loss_why
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
+      LEFT JOIN LATERAL (SELECT la.event_id,la.loss_reason,${childLossWhySql("la")} AS loss_why,NOT ${childLossMayTellSql("la", tells)} AS on_call
+        FROM session_attention la JOIN active_execution_loss_attention x ON x.project_id=la.project_id AND x.attention_id=la.attention_id
+        WHERE i.attention_id IS NOT NULL AND i.resolved_at IS NULL AND la.project_id=a.project_id AND la.session_id=a.session_id
+        ORDER BY la.created_at DESC LIMIT 1) held ON true
       -- An own Session's is its opener's to see, in the Session itself; nobody else is told.
       WHERE ${teamSessionSql("a.project_id", "a.session_id")}
     )
@@ -172,10 +189,11 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
         AND d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM $2)
     ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED, RECOVERABLE_CHILD_LOSSES, childLossHoldMs, childLossUndatedHoldMs(childLossHoldMs), Math.max(0, Math.round(await onCallFirstMs())), childLossMinAgeMs])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
-      active: r.active === true,
+      active: r.active === true, ...(r.on_call ? { waits: LOSS_ON_CALL } : {}),
       ...(r.original_id ? { originalId: String(r.original_id) } : {}),
-      ...(r.original_id && r.loss_reason ? { lossReason: String(r.loss_reason) } : {}),
-      ...(r.original_id && r.loss_why ? { lossWhy: String(r.loss_why) } : {}),
+      ...(r.held_by ? { heldBy: String(r.held_by) } : {}),
+      ...((r.original_id || r.held_by) && r.loss_reason ? { lossReason: String(r.loss_reason) } : {}),
+      ...((r.original_id || r.held_by) && r.loss_why ? { lossWhy: String(r.loss_why) } : {}),
       ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null,
         ...(r.cause_queue_entry_id ? { causeQueueEntryId: String(r.cause_queue_entry_id) } : {}) } : {}) })),
     deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,recipient_actor_id,state,message_id,operation_id

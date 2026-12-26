@@ -12,7 +12,7 @@ import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, CHILD_LOSS_UNDATED_
 import type { NativeChildDiagnosticRecord } from "@evoloop/contracts/runtime";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { readRecoveryHold } from "../src/session-recovery.ts";
-import { explainSessionStall, refreshSessionStalls } from "../src/session-attention.ts";
+import { ensureSessionAttentionDelivery, explainSessionStall, refreshSessionStalls } from "../src/session-attention.ts";
 import { SessionMessagePump } from "../../../apps/coordinator/src/session-messages/pump.ts";
 import { ProviderRecoveryPump } from "../../../apps/coordinator/src/provider-recovery/pump.ts";
 import { pgSessionAttentionStore, postAttentionMessage, SessionAttentionPump } from "../../../apps/coordinator/src/session-attention/pump.ts";
@@ -666,31 +666,105 @@ test("a sender that cannot be told is noted once and left; a failed post is trie
   assert.equal(pump.told.filter(t => t.content.includes(refused.original)).length, 1, "the refused one is still left");
 });
 
-test("the closed gate of a loss the on-call has is no stall for the Leader before the half hour is over; then the two notices are one", async () => {
-  const { s } = await interruptedByLoss("protocol_error");
-  const other = await interruptedByLoss("protocol_error");
-  await alerts().tick();
-  // Nobody told the on-call of the second one: its outlet failed.
-  await pool.query("UPDATE ops_alert SET open_delivered_at=NULL WHERE project_id=$1 AND subject=$2 AND kind='child_loss_block'", [p, other.s]);
-  const leader = await newSession(), store = pgSessionAttentionStore(pool, { onCallFirstMs: async () => 60_000 });
-  const told: Array<{ about: string; content: string }> = [], waits: string[] = [];
+/** The attention pump of one Session at a time, with its stalls: who is told is the Leader, or the requirements Session when there is one. */
+async function told(options: { requirements?: boolean; onCallFirstMs?: number } = {}) {
+  const to = { sessionId: await newSession(), actorId: "lead" };
+  const store = pgSessionAttentionStore(pool, { childLossMinAgeMs: 0, onCallFirstMs: async () => options.onCallFirstMs ?? 60_000 });
+  const notices: string[] = [], waits: string[] = [];
   let about = "";
   const pump = new SessionAttentionPump({ store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === about) },
-    canWrite: () => true, requirementsSessions: async () => [],
-    standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? { sessionId: leader, actorId: "lead" },
-    onSkipped: (_item, reason) => waits.push(reason),
-    post: async (_project, _to, content) => { told.push({ about, content }); return { ok: true }; }, onError: error => { throw error; } });
-  const round = async (sessionId: string) => { about = sessionId; await pump.tick(); };
-  // Eleven minutes on, both gates have been closed for longer than the ten a stall takes.
-  await refreshSessionStalls(pool, 10, null, new Date(Date.now() + 11 * 60_000));
-  await onCallFor(s, 29);
-  await round(s);
-  assert.deepEqual([told, waits], [[], ["LOSS_ON_CALL"]]);
-  await round(other.s);
-  assert.deepEqual(told.map(item => item.about), [other.s], "without the on-call the Leader hears at once, and once");
+    canWrite: () => true, requirementsSessions: async () => options.requirements ? [to] : [],
+    standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? to,
+    onSkipped: (_item, reason) => waits.push(reason.split(":")[0]!),
+    post: async (_project, _to, content) => { notices.push(content); return { ok: true }; }, onError: error => { throw error; } });
+  return { notices, waits, to: to.sessionId, round: async (sessionId: string) => { about = sessionId; await pump.tick(); } };
+}
+/** What is looked at when the gate has been closed for so many minutes. */
+const stallsAt = (minutes: number) => refreshSessionStalls(pool, 10, null, new Date(Date.now() + minutes * 60_000));
+const olderBy = (messageId: string, minutes: number) => pool.query("UPDATE session_message SET created_at=created_at-$2::int*interval '1 minute' WHERE message_id=$1", [messageId, minutes]);
+const openStall = async (sessionId: string) => (await pool.query("SELECT attention_id,source_id FROM session_stall_incident WHERE session_id=$1 AND resolved_at IS NULL", [sessionId])).rows[0];
+
+for (const [whom, requirements] of [["the Leader", false], ["the requirements Session", true]] as const)
+  test(`the loss that stopped a Session and the stuck Session are one notice to ${whom}, after the half hour of the on-call, also with a message that has waited longer`, async () => {
+    for (const waited of [0, 3]) {
+      const { s, original, next } = await interruptedByLoss("protocol_error");
+      await olderBy(next, waited);
+      await alerts().tick();
+      const heard = await told({ requirements });
+      // The message comes up first, a minute or two before the gate has been closed for the ten a stall takes.
+      await stallsAt(9);
+      await heard.round(s);
+      await stallsAt(11);
+      assert.equal((await openStall(s)).source_id, waited ? next : original);
+      await onCallFor(s, 29);
+      await heard.round(s);
+      assert.deepEqual([heard.notices, heard.waits], [[], ["LOSS_ON_CALL"]]);
+      await onCallFor(s, 31);
+      await heard.round(s); await heard.round(s); await onCallFor(s, 300); await heard.round(s);
+      assert.equal(heard.notices.length, 1, `one lost child, one notice: ${heard.notices.join("\n")}`);
+      assert.match(heard.notices[0]!, /会话卡住/);
+      assert.ok(heard.notices[0]!.includes(original), "it names what was cut off"); assert.match(heard.notices[0]!, /断开原因是协议错误/);
+    }
+  });
+
+test("a message that waited long before the loss gives the on-call its time first; an outlet that fails has the loss told at once, and once", async () => {
+  const { s, next } = await interruptedByLoss("protocol_error");
+  await olderBy(next, 15);
+  const heard = await told({ requirements: true });
+  await stallsAt(0);
+  assert.equal((await openStall(s)).source_id, next);
+  await heard.round(s);
+  assert.deepEqual([heard.notices, heard.waits], [[], ["LOSS_ON_CALL"]], "no alert has been tried yet");
+  await alerts({ deliver: () => false }).tick();
+  await heard.round(s); await stallsAt(11); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
+});
+
+test("a Turn that is never read back is told by the loss itself, and the queue behind it is no second notice", async () => {
+  const { s, next } = await interruptedByLoss("protocol_error", undefined, { readBack: "none" });
+  await olderBy(next, 15);
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const heard = await told({ requirements: true });
+  await stallsAt(0); await onCallFor(s, 29);
+  await heard.round(s);
+  assert.deepEqual(heard.notices, []);
   await onCallFor(s, 31);
-  await round(s); await round(s); await round(other.s);
-  assert.deepEqual(told.map(item => item.about), [other.s, s]);
+  await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
+});
+
+test("a stuck Session told before the loss was another matter: the loss is still told after the half hour", async () => {
+  const { s, next, blockedSince } = await interruptedByLoss("protocol_error");
+  await olderBy(next, 15);
+  await alerts().tick();
+  const heard = await told({ requirements: true });
+  await stallsAt(0);
+  const { attention_id: stall } = await openStall(s);
+  // The requirements Session heard of the waiting message a minute before the child was lost.
+  await ensureSessionAttentionDelivery(pool, p, stall, heard.to, "lead");
+  await pool.query("UPDATE session_attention_delivery SET state='posted',attempted_at=$2,updated_at=$2 WHERE attention_id=$1", [stall, new Date(blockedSince - 60_000)]);
+  await onCallFor(s, 29); await heard.round(s);
+  assert.deepEqual([heard.notices, heard.waits], [[], []], "that one was told, so there is nothing to explain about it");
+  await onCallFor(s, 31); await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
+});
+
+test("the same original closing the gate again is a new half hour, and is told again", async () => {
+  const { s, original } = await interruptedByLoss("protocol_error");
+  await alerts().tick();
+  const heard = await told();
+  await stallsAt(11); await onCallFor(s, 31); await heard.round(s);
+  assert.equal(heard.notices.length, 1);
+  const g = await gate(s);
+  await apply({ type: "runtime.session.recovery.resume", sessionId: s, expectedVersion: g.version, expectedCauseId: g.cause_id, resumeMessageId: g.resume_message_id,
+    evidenceRef: "test:on-call-checked", reason: "checked by the on-call" });
+  await pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',cause_id=$3,cause_state='failed',resume_message_id=NULL,
+    version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2`, [p, s, original]);
+  await alerts().tick();
+  await stallsAt(11); await onCallFor(s, 29); await heard.round(s);
+  assert.equal(heard.notices.length, 1, "the on-call has the new one to itself first");
+  await onCallFor(s, 31); await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 2);
 });
 
 test("the lists and waits written twice agree: recoverable losses in the code and in migration 214, and the settle wait of an undated Turn", async () => {
