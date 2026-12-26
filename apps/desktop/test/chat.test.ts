@@ -504,6 +504,24 @@ test("pictures: the bytes of one, and a plain no for what is not a picture, is t
   assert.equal((await get(uuid(1))).error!.code, "OFFLINE");
 });
 
+test("away while more than a page was said, a figure among it: every line is there on coming back, in its order", async t => {
+  const { from, chat } = await open(t, 31);
+  const record = from.chats.get(sessionKey)!, line = (n: number) => answer(`a${n}`, `t${Math.floor(n / 10)}`, `第 ${n} 句`);
+  const figure = { id: "page:p1", turnId: "t3", nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "图", state: "completed", origin: null,
+    author: { kind: "session", id: null, label: "Agent" }, occurredAt: minute(3), observedAt: minute(3), freshness: "persisted", truncated: false } as WorkspaceEntry;
+  // As the service gives it where the words have no time of their own: the figure goes at the end of the newest page, however long ago it was drawn.
+  record.native.push(figure);
+  from.drop();
+  await chat.until(item => bodies(item).at(-1) === "图", "drawn while this was at the end");
+  for (let n = 31; n <= 60; n += 1) { record.native.splice(-1, 0, line(n)); from.send({ kind: "chat.item", ...frame, turnId: `t${Math.floor(n / 10)}`, entry: line(n) as never }); }
+  await chat.until(item => bodies(item).at(-1) === "第 60 句", "what was said since comes after it");
+  const said = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, n) => `第 ${first + n} 句`);
+  for (let n = 61; n <= 150; n += 1) record.native.splice(-1, 0, line(n));
+  from.drop();
+  await chat.until(item => bodies(item).includes("第 150 句") && item.freshness === "current", "back again");
+  assert.deepEqual(bodies(chat.last), [...said(0, 30), "图", ...said(31, 150)]);
+});
+
 test("a figure says nothing of where a page goes: it can come long before the words around it", () => {
   const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => answer(`a${from + n}`, "t", `第 ${from + n} 句`));
   const figure = { id: "page:p1", turnId: "t", nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "", state: "completed", origin: null,
