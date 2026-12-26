@@ -80,7 +80,7 @@ test("organization reviews are ordinary fixed Documents with native type, period
   const dailyId = randomUUID();
   await workflow.execute(principal, { type: "document.create", projectId, operationId: randomUUID(), documentId: dailyId, title: "日报", kind: "report", reportDay: "2026-10-30", body: "# 日报" });
   const imported = (kind: "report" | "organization_review", expectedVersion: number) => importDocumentPayload(deps, principal, { projectId, operationId: randomUUID(), documentId: dailyId, revisionId: randomUUID(), mode: "revise", expectedVersion,
-    kind, ...(kind === "report" ? {} : { organizationReview: period }), author: principal.actorId, reason: "改正文", format: "markdown", mediaType: "text/markdown", originalName: "daily.md", source: { storage: "inline", body: `# 日报 ${expectedVersion}` } });
+    ...(kind === "report" ? {} : { kind, organizationReview: period }), author: principal.actorId, reason: "改正文", format: "markdown", mediaType: "text/markdown", originalName: "daily.md", source: { storage: "inline", body: `# 日报 ${expectedVersion}` } });
   assert.equal((await imported("report", 1)).status, "applied");
   assert.equal((await workflow.getDocument(principal, projectId, dailyId)).document.reportDay, "2026-10-30");
   const held = await imported("organization_review", 2) as { status: string; code?: string; message?: string };
