@@ -40,13 +40,14 @@ export function hookRunner<P, R>(hook: (props: P) => R) {
   };
 }
 
-/** Every element of a returned tree, render-prop children included. Components are not entered: only what the caller itself wrote is seen. */
+/** Every element of a returned tree, render-prop children and a notice's `action` included. Components are not entered: only what the caller itself wrote is seen. */
 export function* elements(node: unknown): Generator<React.ReactElement<Record<string, unknown>>> {
   if (Array.isArray(node)) { for (const child of node) yield* elements(child); return; }
   if (!React.isValidElement<Record<string, unknown>>(node)) return;
   yield node;
   const children = node.props.children;
   yield* elements(typeof children === "function" ? (children as (control: object) => unknown)({}) : children);
+  yield* elements(node.props.action);
 }
 
 /** The words in a returned tree, joined in order. */

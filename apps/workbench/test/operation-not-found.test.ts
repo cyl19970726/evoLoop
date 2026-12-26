@@ -69,7 +69,7 @@ test("a message route: said when the service has no record, and the route button
   const context: MutationContext = { token: "", projectId, principal: { actorId: "reader", projectIds: [projectId], permissions: ["management"], decisions: true }, blocked: false,
     onAttempt: () => true, onKnown: () => {}, onChanged: () => {} };
   const check = async () => {
-    stored.clear(); stored.set(`evoloop:connector-pending:${projectId}:reader`, "10000013-0000-4000-8000-000000000013");
+    stored.clear(); stored.set(`connector-operation:${projectId}:reader`, "10000013-0000-4000-8000-000000000013");
     const render = hookRunner(() => ConnectorPage({ context }));
     render(undefined); await settle();
     (button(render(undefined), "按原 ID 查回")!.props.onClick as () => void)();

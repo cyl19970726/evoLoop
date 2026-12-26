@@ -2,6 +2,8 @@
 // reasons in English for agents; the page says them in Chinese and keeps an unknown reason verbatim as diagnostics.
 import type { StatusTone } from "@evoloop/ui";
 import type { DeliveryAttempt, DeliveryRecord, IncomingRecord } from "@evoloop/contracts/delivery";
+import { errorCode } from "../../shared/errorPresentation";
+import { operationNotFoundText } from "../../shared/submissionOutcome";
 
 export const deliveryTag: Record<DeliveryRecord["state"], { label: string; tone: StatusTone; detail: string }> = {
   pending: { label: "待投影", tone: "waiting", detail: "等待协调器把任务写到飞书。" },
@@ -109,18 +111,21 @@ export function receiptSettled(receipt: Receipt, read: { delivery?: DeliveryReco
  * nothing out. `canResend`: the page offers 按原任务操作结案 for this row.
  */
 export async function checkReceipt(receipt: Receipt, reads: {
-  incoming(id: string): Promise<IncomingRecord>; operation(operationId: string): Promise<{ result: { status: string } }>;
-  verifiedAt(): Promise<string | null>; delivery(id: string): Promise<DeliveryRecord>;
+  incoming(id: string): Promise<IncomingRecord | null>; operation(operationId: string): Promise<{ result: { status: string } }>;
+  verifiedAt(): Promise<string | null>; delivery(id: string): Promise<DeliveryRecord | null>;
 }, canResend: boolean): Promise<{ settled: boolean; text: string }> {
-  let text = "结果还没核实，保留原对象与操作 ID，稍后再回读。";
+  let text = operationNotFoundText;
   let settled: boolean;
   if (receipt.kind === "review") {
     settled = receiptSettled(receipt, { incoming: await reads.incoming(receipt.id) });
+    if (canResend) text = "结果还没核实，保留原对象与操作 ID，稍后再回读。";
     if (!settled && receipt.operationId) {
       try {
         const operation = await reads.operation(receipt.operationId);
         text = `原任务操作已记录为${operation.result.status === "applied" ? "已应用" : "被拒绝"}，这条候选还要审阅结案；保留回执。`;
-      } catch { text = "原任务操作还没核实；保留回执，不要重发。"; }
+      } catch (cause) {
+        if (canResend || errorCode(cause) !== "OPERATION_NOT_FOUND") text = "原任务操作还没核实；保留回执，不要重发。";
+      }
     }
   } else if (receipt.kind === "poll") settled = receiptSettled(receipt, { verifiedAt: await reads.verifiedAt() });
   else settled = receiptSettled(receipt, { delivery: await reads.delivery(receipt.id) });
