@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve as resolvePath, sep } from "node:path";
+import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { PullRequestCheck } from "@evoloop/contracts/pull-requests";
@@ -94,6 +94,12 @@ export async function defaultTip(repository: string, defaultBranch: string): Pro
 
 export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
 export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);
+/** A working directory neither there nor removed: its disk may not be connected, or nobody may read it. One that somebody removed leaves the directory around it. */
+export async function outOfReach(directory: string): Promise<boolean> {
+  if (await directoryExists(directory)) return false;
+  const missing = await stat(directory).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+  return !missing || !await directoryExists(dirname(directory));
+}
 
 /** The worktree root, made if absent, by its real path: worktree paths are compared and granted exactly. */
 export async function realRoot(root: string): Promise<string> {
@@ -208,6 +214,8 @@ const WHOLE_INDEX = 512 * 1024 * 1024;
 /** What the index holds only as a pointer to another repository's commit. */
 const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0")
   .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
+/** Whether a repository stands where a pointer is. A link in its place leads to one that is not this worktree's: nothing is written there. */
+const standsIn = async (root: string, path: string) => !!(await lstat(join(root, path)).catch(() => null))?.isDirectory() && existsSync(join(root, path, ".git"));
 /**
  * Submodules checked out in this worktree, nested ones too: a pointer of the index that .gitmodules names. Read one level at a time,
  * since `git submodule status` fails as a whole on an entry of either that the other does not have.
@@ -220,7 +228,7 @@ async function submodules(cwd: string, under = ""): Promise<string[]> {
     .split("\0").flatMap(row => row.includes("\n") ? [row.slice(row.indexOf("\n") + 1)] : []));
   const found: string[] = [];
   for (const path of await pointers(root)) {
-    if (!registered.has(path) || !existsSync(join(root, path, ".git"))) continue;
+    if (!registered.has(path) || !await standsIn(root, path)) continue;
     const full = under ? `${under}/${path}` : path;
     found.push(full, ...await submodules(cwd, full));
   }
@@ -256,7 +264,7 @@ const untrackedRepositories = async (root: string) => (await git(root, ["ls-file
 /** Every directory the index has files in: a `git init` inside one of them shows nowhere in the outer repository. */
 async function trackedDirectories(root: string): Promise<Set<string>> {
   const found = new Set<string>();
-  for (const file of (await git(root, ["ls-files", "-z"])).split("\0"))
+  for (const file of (await git(root, ["ls-files", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0"))
     for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
       const directory = file.slice(0, at);
       if (found.has(directory)) break;
@@ -274,7 +282,7 @@ async function ownRepositories(cwd: string): Promise<string[]> {
     const root = join(cwd, path);
     for (const name of new Set([...await untrackedRepositories(root), ...await pointers(root), ...await trackedDirectories(root)])) {
       const full = path ? `${path}/${name}` : name;
-      if (!modules.includes(full) && existsSync(join(cwd, full, ".git"))) found.push(full);
+      if (!modules.includes(full) && await standsIn(cwd, full)) found.push(full);
     }
   }
   return found.sort();

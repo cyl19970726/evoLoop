@@ -490,7 +490,14 @@ test("2b a Session whose working directory somebody removed can be ended; what o
   try {
     const branch = await started("目录被人删了");
     at.set(branch.view.sessionId, branch.tree);
+    git(branch.tree, "commit", "--allow-empty", "-m", "没推");
     rmSync(branch.tree, { recursive: true, force: true });
+    // What is not pushed is counted, but nobody can push it from there: that would never be found done.
+    const { changes, unpushed } = await service.ending(owner, projectId, branch.view.id);
+    assert.deepEqual({ changes, unpushed }, { changes: null, unpushed: 1 });
+    await assert.rejects(finishWith(branch.view.id, "pull_request"), code("INVALID_STATE"));
+    await assert.rejects(service.pullRequest(owner, projectId, branch.view.id, randomUUID()), code("INVALID_STATE"));
+    assert.equal((await service.get(owner, projectId, branch.view.id)).state, "open");
     await finishWith(branch.view.id, "plain");
     assert.equal((await drive(branch.view.id)).state, "ended");
     assert.ok(git(repository, "branch", "--list", branch.view.branch!));
@@ -534,6 +541,38 @@ test("2c a working directory that is only out of reach is not taken for one some
   } finally { back(); }
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal(git(repository, "show", `refs/evoloop/discarded/${view.id}:README.md`), "没提交");
+
+  // Between the look and the taking away, while what still runs is asked: neither taken for removed nor removed unsaved.
+  const late = await started("查完才掉的"), usual = service, own = async () => (await liveOwnSessions(pool)).find(value => value.id === late.view.id)!;
+  writeFileSync(join(late.tree, "README.md"), "没提交\n");
+  await finishWith(late.view.id, "discard");
+  // From when its Session is closed every round asks what still runs, reads, and takes away.
+  await drive(late.view.id, { beforeClosed: () => {
+    service = new OwnSessionService({ ...deps, hooks: { leftRunning: async () => { if (existsSync(trees)) gone(); return []; } } });
+  } });
+  try {
+    assert.equal(existsSync(trees), false);
+    const { state, removing, problem } = await own();
+    assert.deepEqual({ state, removing }, { state: "ending", removing: false });
+    assert.match(problem!, /什么都没删，会再试。要是外面那层文件夹被删了，把 .*trees 建回来就能结束。$/);
+  } finally { service = usual; back(); }
+  assert.equal((await drive(late.view.id)).state, "ended");
+  assert.equal(git(repository, "show", `refs/evoloop/discarded/${late.view.id}:README.md`), "没提交");
+
+  // Locked, and removed by somebody: it waits without writing itself down anew every round. Put back, it is looked at again.
+  const locked = await started("锁住又被删了");
+  git(repository, "worktree", "lock", locked.tree);
+  renameSync(locked.tree, `${locked.tree}-aside`);
+  await finishWith(locked.view.id, "plain");
+  assert.match((await drive(locked.view.id)).problem!, /工作树没删掉.*locked/s);
+  const { version } = await service.get(owner, projectId, locked.view.id);
+  await service.kick(projectId, locked.view.id); await service.kick(projectId, locked.view.id);
+  assert.equal((await service.get(owner, projectId, locked.view.id)).version, version);
+  writeFileSync(join(`${locked.tree}-aside`, "README.md"), "没给人看过\n");
+  renameSync(`${locked.tree}-aside`, locked.tree); git(repository, "worktree", "unlock", locked.tree);
+  await service.kick(projectId, locked.view.id);
+  assert.match((await service.get(owner, projectId, locked.view.id)).problem!, /又变了，什么都没删/);
+  assert.ok(existsSync(join(locked.tree, "README.md")));
 
   // Shown as removed, then put back: what is in it was never shown.
   const put = await started("删了又放回来");
@@ -1256,6 +1295,16 @@ test("14b files where a submodule was not checked out are named before they go, 
     await finishWith(link.view.id, "discard");
     assert.equal((await drive(link.view.id)).state, "ended");
     assert.ok(existsSync(join(outside, "theirs.txt")));
+    // Nor is anything written there when it is a repository of its own.
+    const another = await started("子模块换成链接，指着别的仓库");
+    rmSync(join(another.tree, "mods/plain"), { recursive: true }); symlinkSync(library, join(another.tree, "mods/plain"));
+    writeFileSync(join(library, "lib.txt"), "别人没提交的\n");
+    const refs = git(library, "for-each-ref"), look = await service.ending(owner, projectId, another.view.id);
+    assert.deepEqual([look.repositories, look.submoduleCommits, look.ignored.names], [[], [], []]);
+    await finishWith(another.view.id, "discard");
+    assert.equal((await drive(another.view.id)).state, "ended");
+    assert.equal(git(library, "for-each-ref"), refs);
+    assert.equal(readFileSync(join(library, "lib.txt"), "utf8"), "别人没提交的\n");
   } finally {
     git(repository, "rm", "-q", "-f", ".gitmodules", "mods/with space", "mods/plain");
     git(repository, "commit", "-m", "drop them"); git(repository, "push", "origin", "main");
