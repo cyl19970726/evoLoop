@@ -80,7 +80,7 @@ export class MediaFiles {
     const part = join(dir, `.${randomUUID()}`);
     try {
       const handle = await open(part, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { await handle.writeFile(bytes); } finally { await handle.close(); }
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
       await rename(part, target);
     } catch (error) { await rm(part, { force: true }).catch(() => undefined); throw error; }
     return target;

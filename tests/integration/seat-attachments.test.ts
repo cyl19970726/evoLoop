@@ -48,7 +48,8 @@ const runtime = {
   isReady: () => true, registerBinding: async () => {},
   capabilitiesFor: (binding: RuntimeBinding) => ({ provider: engine.blind.has(binding.sessionId) ? "claude" : "codex",
     delivery: { midTurnInput: true, idleTurnStart: true, imageInput: !engine.blind.has(binding.sessionId) } }),
-  qualifyConversationThread: async () => ({ available: true, reason: "ready", fingerprint: "a".repeat(64) }),
+  qualifyConversationThread: async (binding: RuntimeBinding) => engine.turns.get(binding.sessionId)?.some(turn => turn.status === "inProgress")
+    ? { available: false, reason: "Owned native Thread is active", fingerprint: null } : { available: true, reason: "ready", fingerprint: "a".repeat(64) },
   startConversationTurn: async (binding: RuntimeBinding, text: string, _operationId: string, ...extra: Array<{ images?: string[] }>) => {
     if (engine.busyStarts > 0) { engine.busyStarts--; throw new RuntimeLocalBusyError("turn/start", "another send is under way"); }
     const turn = { id: `turn-${randomUUID()}`, status: "inProgress", completedAtUtc: null };
@@ -85,9 +86,9 @@ function coordinator() {
       idsOf: media.inputAttachmentIds.bind(media), consumed: media.consumed.bind(media) } });
   const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID },
     grantFor: async (_item: unknown, session: RuntimeSessionRecord) => grantFor(session.id) } as unknown as ConstructorParameters<typeof SessionMessageService>[0]);
-  const failures: unknown[] = [];
+  const failures: Array<{ error: unknown; messageId?: string | undefined }> = [];
   const pump = new SessionMessagePump({ service: messages, runtime: () => runtime as never, projects: async () => [projectId], canStart: async () => true,
-    canWrite: () => true, pollIntervalMs: 1000, onError: error => failures.push(error), attachments: () => media } as ConstructorParameters<typeof SessionMessagePump>[0]);
+    canWrite: () => true, pollIntervalMs: 1000, onError: (error, message) => { failures.push({ error, messageId: message?.id }); }, attachments: () => media } as ConstructorParameters<typeof SessionMessagePump>[0]);
   const seats = new SeatService({ uow, directInput: direct, canWrite: () => true, now, posted: () => {}, authority: async () => null, revision: async () => "same",
     execute: (principal: Principal, command: unknown, guard: unknown) => workflow.execute(principal, command as never, [], undefined, guard as never, true, false),
     grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false, sessionMessages: { grants: [] } }),
@@ -345,12 +346,15 @@ test("a file that cannot be read stops its words and says so, holds up nobody el
   await busy.end();
   await service.deliver().catch(() => undefined);
   assert.deepEqual(engine.of(a).map(handed => /and this one$/.test(handed.text)), [true]);
+  // The Turn of the third runs now, and the others are looked at again: they are not waiting for it.
+  await service.deliver().catch(() => undefined);
   for (const [value, name] of [[first, /log\.txt/], [second, /shot\.png/]] as const) {
     const waiting = (await reading(seatId, value.messageId)).waiting;
     assert.deepEqual([waiting?.code, name.test(waiting!.reason)], ["MEDIA_NOT_STORED", true]);
     assert.doesNotMatch(waiting!.reason, /EACCES|\//);
   }
-  assert.deepEqual(service.failures.map(error => (error as { code?: string }).code), ["EACCES", "EACCES"], "the log has what the file system said, once for each");
+  assert.deepEqual(service.failures.map(({ error, messageId }) => [(error as { code?: string }).code, messageId]), [["EACCES", first.messageId], ["EACCES", second.messageId]],
+    "the log has what the file system said, once for each, and of which message");
   service.failures.length = 0;
   for (const item of [log, shot]) await chmod(join(root, projectId, item.id), 0o600);
   await end(a, plain.messageId, engine.turns.get(a)![0]!.id);
