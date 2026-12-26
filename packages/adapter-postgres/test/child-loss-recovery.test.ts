@@ -409,21 +409,18 @@ const onCallFor = async (sessionId: string, minutes: number) => assert.equal((aw
     opened_at=LEAST(opened_at,now()-$3::int*interval '1 minute')
   WHERE project_id=$1 AND subject=$2 AND kind='child_loss_block' AND state='open' AND open_delivered_at IS NOT NULL`, [p, sessionId, minutes])).rowCount, 1);
 
-for (const [what, readBack] of [["its gate closed", "interrupted"], ["its Turn never read back", "none"]] as const)
-  test(`a loss the on-call has, ${what}, is told once more after half an hour: not at 29 minutes, once at 31`, async () => {
-    const { s } = await interruptedByLoss("protocol_error", undefined, { readBack });
-    await alerts({ childLossMinAgeMs: 0 }).tick();
-    const page = await onCall(s, { childLossMinAgeMs: 0, onCallFirstMs: async () => 60_000 });
-    await onCallFor(s, 29);
-    await page.tick();
-    assert.deepEqual(page.posts, [], "the on-call still has it to itself");
-    await onCallFor(s, 31);
-    await page.tick();
-    assert.equal(page.posts.length, 1);
-    assert.match(page.posts[0]!, /执行连接中断/);
-    await page.tick(); await onCallFor(s, 300); await page.tick();
-    assert.equal(page.posts.length, 1, "one loss is told once");
-  });
+test("a loss whose Turn is never read back, and nothing else tells of, is told half an hour after the on-call had it: not at 29 minutes, once at 31", async () => {
+  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none" });
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const page = await onCall(s, { childLossMinAgeMs: 0, onCallFirstMs: async () => 60_000 });
+  await onCallFor(s, 29); await page.tick();
+  assert.deepEqual(page.posts, [], "the on-call still has it to itself");
+  await onCallFor(s, 31); await page.tick();
+  assert.equal(page.posts.length, 1);
+  assert.match(page.posts[0]!, /执行连接中断/);
+  await page.tick(); await onCallFor(s, 300); await page.tick();
+  assert.equal(page.posts.length, 1, "one loss is told once");
+});
 
 test("a loss that is over within the half hour is told to nobody else", async () => {
   const { s } = await interruptedByLoss("protocol_error");
@@ -676,64 +673,34 @@ test("a sender that cannot be told is noted once and left; a failed post is trie
 async function told(options: { requirements?: boolean; onCallFirstMs?: number } = {}) {
   const to = { sessionId: await newSession(), actorId: "lead" };
   const store = pgSessionAttentionStore(pool, { childLossMinAgeMs: 0, onCallFirstMs: async () => options.onCallFirstMs ?? 60_000 });
-  const notices: string[] = [], waits: string[] = [];
+  const notices: string[] = [];
   let about = "";
   const pump = new SessionAttentionPump({ store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === about) },
     canWrite: () => true, requirementsSessions: async () => options.requirements ? [to] : [],
     standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? to,
-    onSkipped: (_item, reason) => waits.push(reason.split(":")[0]!),
     post: async (_project, _to, content) => { notices.push(content); return { ok: true }; }, onError: error => { throw error; } });
-  return { notices, waits, to: to.sessionId, round: async (sessionId: string) => { about = sessionId; await pump.tick(); } };
+  return { notices, to: to.sessionId, round: async (sessionId: string) => { about = sessionId; await pump.tick(); } };
 }
 /** What is looked at when the gate has been closed for so many minutes. */
 const stallsAt = (minutes: number) => refreshSessionStalls(pool, 10, null, new Date(Date.now() + minutes * 60_000));
 const openStall = async (sessionId: string) => (await pool.query("SELECT attention_id,source_id FROM session_stall_incident WHERE session_id=$1 AND resolved_at IS NULL", [sessionId])).rows[0];
 
 for (const [whom, requirements] of [["the Leader", false], ["the requirements Session", true]] as const)
-  test(`the loss that stopped a Session and the stuck Session are one notice to ${whom}, after the half hour of the on-call, also with a message that has waited longer`, async () => {
+  test(`with its gate closed the stuck Session is told to ${whom} after ten minutes, whoever has the alert, and the loss is no second notice after half an hour`, async () => {
     for (const waited of [0, 3]) {
       const { s, original, next } = await interruptedByLoss("protocol_error", undefined, { nextWaited: waited });
       await alerts().tick();
       const heard = await told({ requirements });
-      // The message comes up first, a minute or two before the gate has been closed for the ten a stall takes.
-      await stallsAt(9);
-      await heard.round(s);
-      await stallsAt(11);
+      // The message behind it comes up first, a minute or two before the gate has been closed for the ten a stall takes.
+      await stallsAt(waited ? 6 : 9); await onCallFor(s, 9); await heard.round(s);
+      assert.deepEqual(heard.notices, []);
+      await stallsAt(waited ? 9 : 11); await onCallFor(s, 11); await heard.round(s);
       assert.equal((await openStall(s)).source_id, waited ? next : original);
-      await onCallFor(s, 29);
-      await heard.round(s);
-      assert.deepEqual([heard.notices, heard.waits], [[], ["LOSS_ON_CALL"]]);
-      await onCallFor(s, 31);
-      await heard.round(s); await heard.round(s); await onCallFor(s, 300); await heard.round(s);
+      assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
+      await onCallFor(s, 31); await heard.round(s); await onCallFor(s, 300); await heard.round(s);
       assert.equal(heard.notices.length, 1, `one lost child, one notice: ${heard.notices.join("\n")}`);
-      assert.match(heard.notices[0]!, /会话卡住/);
-      assert.ok(heard.notices[0]!.includes(original), "it names what was cut off"); assert.match(heard.notices[0]!, /断开原因是协议错误/);
     }
   });
-
-test("a message that waited long before the loss gives the on-call its time first; an outlet that fails has the loss told at once, and once", async () => {
-  const { s, next } = await interruptedByLoss("protocol_error", undefined, { nextWaited: 15 });
-  const heard = await told({ requirements: true });
-  await stallsAt(0);
-  assert.equal((await openStall(s)).source_id, next);
-  await heard.round(s);
-  assert.deepEqual([heard.notices, heard.waits], [[], ["LOSS_ON_CALL"]], "no alert has been tried yet");
-  await alerts({ deliver: () => false }).tick();
-  await heard.round(s); await stallsAt(11); await heard.round(s);
-  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
-});
-
-test("a Turn that is never read back is told by the loss itself, and the queue behind it is no second notice", async () => {
-  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
-  await alerts({ childLossMinAgeMs: 0 }).tick();
-  const heard = await told({ requirements: true });
-  await stallsAt(0); await onCallFor(s, 29);
-  await heard.round(s);
-  assert.deepEqual(heard.notices, []);
-  await onCallFor(s, 31);
-  await heard.round(s); await heard.round(s);
-  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
-});
 
 test("a stuck Session told before the loss was another matter: the loss is still told after the half hour", async () => {
   const { s, blockedSince } = await interruptedByLoss("protocol_error", undefined, { nextWaited: 15 });
@@ -745,27 +712,19 @@ test("a stuck Session told before the loss was another matter: the loss is still
   await ensureSessionAttentionDelivery(pool, p, stall, heard.to, "lead");
   await pool.query("UPDATE session_attention_delivery SET state='posted',attempted_at=$2,updated_at=$2 WHERE attention_id=$1", [stall, new Date(blockedSince - 60_000)]);
   await onCallFor(s, 29); await heard.round(s);
-  assert.deepEqual([heard.notices, heard.waits], [[], []], "that one was told, so there is nothing to explain about it");
+  assert.deepEqual(heard.notices, []);
   await onCallFor(s, 31); await heard.round(s); await heard.round(s);
   assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
 });
 
-test("the same original closing the gate again is a new half hour, and is told again", async () => {
-  const { s, original } = await interruptedByLoss("protocol_error");
-  await alerts().tick();
-  const heard = await told();
-  await stallsAt(11); await onCallFor(s, 31); await heard.round(s);
-  assert.equal(heard.notices.length, 1);
-  const g = await gate(s);
-  await apply({ type: "runtime.session.recovery.resume", sessionId: s, expectedVersion: g.version, expectedCauseId: g.cause_id, resumeMessageId: g.resume_message_id,
-    evidenceRef: "test:on-call-checked", reason: "checked by the on-call" });
-  await pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',cause_id=$3,cause_state='failed',resume_message_id=NULL,
-    version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2`, [p, s, original]);
-  await alerts().tick();
-  await stallsAt(11); await onCallFor(s, 29); await heard.round(s);
-  assert.equal(heard.notices.length, 1, "the on-call has the new one to itself first");
+test("the queue behind a Turn that is never read back, told since the loss, stands for the loss: no second notice", async () => {
+  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const heard = await told({ requirements: true });
+  await stallsAt(0); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
   await onCallFor(s, 31); await heard.round(s); await heard.round(s);
-  assert.equal(heard.notices.length, 2);
+  assert.equal(heard.notices.length, 1);
 });
 
 test("the lists and waits written twice agree: recoverable losses in the code and in migration 214, and the settle wait of an undated Turn", async () => {

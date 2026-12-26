@@ -171,9 +171,8 @@ export class OpsAlertPump {
 
   /**
    * A lost Codex child (migration 214). `child_loss_block`: a Session the system did not get going again, opened exactly when the execution-loss
-   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; for half an hour
-   * from when its opening got through, the requirements Session and the Leader are not told. `child_loss`: one record per lost child listing
-   * every Turn it cut off, sent once.
+   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; for half an hour from when
+   * its opening got through, that notice is not sent to the requirements Session or the Leader. `child_loss`: one record per lost child listing every Turn it cut off, sent once.
    * Both go only to the configured outlet: nothing here writes to a Session, opens a decision request, or asks the owner.
    */
   private async reconcileChildLosses(projectId: string): Promise<void> {

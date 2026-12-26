@@ -1,6 +1,5 @@
 // Writes of the Session attention pump: one delivery row per item and requirements Session (`session_attention_delivery`), and the note that an item
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
-import { childLossToldSql } from "./child-loss.js";
 import { quotaClosedGateSql, quotaOnCallSql } from "./ops-alerts.js";
 import { teamSessionSql } from "./own-sessions.js";
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
@@ -11,7 +10,6 @@ export async function ensureSessionAttentionDelivery(db: Queryable, projectId: s
   recipientSessionId: string, recipientActorId: string): Promise<void> {
   await db.query(`INSERT INTO session_attention_delivery AS d(project_id,attention_id,recipient_session_id,recipient_actor_id)
     SELECT $1,$2,$3,$4 WHERE NOT session_attention_has_paired_delivery($1,$2,$3,$4)
-      AND NOT ${childLossToldSql({ project: "$1", attention: "$2", session: "$3", actor: "$4" })}
     ON CONFLICT (project_id,attention_id,recipient_session_id) DO UPDATE
     SET recipient_actor_id=EXCLUDED.recipient_actor_id
     WHERE d.recipient_actor_id IS NULL AND d.state<>'posted' AND d.attempted_at IS NULL AND d.operation_id IS NOT NULL`,
@@ -74,10 +72,10 @@ export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "QUO
  * question the Session asked the owner: that waits as long as the owner takes, the question is on the owner's list of things to decide,
  * and a Leader told of a "stuck" Session might stop the Turn and lose the question.
  *
- * A gate closed by a Turn that failed on a spent quota is the operations on-call's (`QUOTA_ON_CALL`) for half an hour from when the on-call
- * really has it: an open `session_quota_block` alert of this Session for the current span (same failed Turn, same closing moment) whose
- * opening message got through the outlet. Until then (no outlet, an outlet that fails, a project the alert pump does not watch), and once
- * the half hour is over, the Leader is told. A Turn cut off by a lost Codex child is held back the same way by the pump itself.
+ * A gate closed by a Turn that failed on a spent quota is the operations on-call's (`QUOTA_ON_CALL`), but only for half an hour from when the
+ * on-call really has it: an open `session_quota_block` alert of this Session for the current span (same failed Turn, same closing moment)
+ * whose opening message got through the outlet. Until then (no outlet, an outlet that fails, a project the alert pump does not watch)
+ * and when it is still blocked after that, the Leader is told as before.
  *
  * Nothing could move during a pause, so both clocks start again at its release: `stallMinutes` for the Sessions to take up their queues, and
  * the two hours behind running work.
@@ -94,7 +92,7 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
       i.cause='queue_overdue' AND GREATEST(i.started_at,released.at) > $3::timestamptz - interval '2 hours' AND (
         EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
         OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working,
-      -- Whatever the incident's cause (a queue that waits behind the closed gate too): the gate a quota failure closed, while the on-call has its alert.
+      -- Whatever the incident's cause (a queue that waits behind the closed gate too): the gate a quota failure closed, while the on-call has its alert to itself.
       EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=s.project_id AND g.session_id=s.session_id AND ${quotaClosedGateSql("g")}
         AND ${quotaOnCallSql("g", "$3::timestamptz")}) AS quota_on_call,
       EXISTS(SELECT 1 FROM session_native_input_request q WHERE q.project_id=s.project_id AND q.session_id=s.session_id AND q.state='pending'

@@ -84,11 +84,17 @@ export function childLossWhySql(a: string): string {
     FROM (SELECT 1) one LEFT JOIN session_recovery_gate g ON g.project_id=${a}.project_id AND g.session_id=${a}.session_id)`;
 }
 
-/** SQL: the current span of this loss of `a` is the on-call's alone (onCallAloneSql): its `child_loss_block` alert is open. */
+/**
+ * SQL: the current span of this loss of `a` is not for the old channel: its `child_loss_block` alert is open and the on-call has it to itself
+ * (onCallAloneSql), or got it and the stuck Session has been told since the loss (session_stall_incident, `sessionStallMinutes`), whatever that
+ * notice was opened for: one loss is told once. While the gate stays open nothing else may ever tell of a Turn that is not read back.
+ */
 export function childLossOnCallSql(a: string): string {
   alias(a);
   return `EXISTS (SELECT 1 FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.state='open'
-    AND ca.alert_key=${childLossKeySql(a)} AND ${onCallAloneSql("ca", "now()")})`;
+    AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NOT NULL AND (${onCallAloneSql("ca", "now()")}
+      OR EXISTS (SELECT 1 FROM session_stall_incident si JOIN session_attention_delivery sd ON sd.project_id=si.project_id AND sd.attention_id=si.attention_id
+        WHERE si.project_id=${a}.project_id AND si.session_id=${a}.session_id AND si.resolved_at IS NULL AND sd.state='posted' AND sd.updated_at>=${a}.created_at)))`;
 }
 /** SQL: the on-call alert of the current span was tried and has not got through (a failing outlet): the old channel is used meanwhile. */
 export function childLossAlertFailingSql(a: string): string {
@@ -114,47 +120,18 @@ export function childLossDueAtSql(a: string, p: { recoverable: string; hold: str
 }
 
 /**
- * SQL: the requirements Session or the Leader may be told of the loss record `a`, given that the notice is due: not while the
- * current span is the on-call's alone; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
+ * SQL: the requirements Session or the Leader is told of the loss record `a` (the old channel), given that the notice is due: not while
+ * childLossOnCallSql holds; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
  * has had `$first` ms from the current span's alert. With an outlet and no alert yet the old channel waits for the alert; only if none has
  * opened by `$hold` + `$first` ms after the notice became due (the alert pump is not running, or does not watch this project) is it used.
  */
-export function childLossMayTellSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string; minAge: string }): string {
+export function childLossOldChannelSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string; minAge: string }): string {
   alias(a);
   return `(NOT ${childLossOnCallSql(a)} AND (${p.first}::int = 0 OR ${childLossAlertFailingSql(a)}
     OR COALESCE((SELECT ca.opened_at FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)})
         + ${p.first}::int * interval '1 millisecond',
       ${childLossDueAtSql(a, p)} + (${p.hold}::int + ${p.first}::int) * interval '1 millisecond') <= now()))`;
 }
-
-/**
- * SQL: of the loss record `a`, whose current span the on-call had for its half hour, the notice of the stuck Session tells, and the loss notice
- * does not tell it a second time. With the gate closed by the original that is the current stall incident, whatever message it was opened for:
- * each span has one of its own, while a loss is told only once. With the original still in flight a stall behind it counts as work under way,
- * so only one that was told since the loss stands for it. One told before the gate closed was about something else.
- */
-export function childLossStallTellsSql(a: string): string {
-  alias(a);
-  return `EXISTS (SELECT 1 FROM ops_alert ca JOIN session_stall_incident i ON i.project_id=ca.project_id AND i.session_id=${a}.session_id
-      LEFT JOIN session_recovery_gate ig ON ig.project_id=i.project_id AND ig.session_id=i.session_id AND ig.phase='blocked' AND ig.cause_id=${a}.event_id
-      LEFT JOIN LATERAL (SELECT min(d.updated_at) AS at FROM session_attention_delivery d
-        WHERE d.project_id=i.project_id AND d.attention_id=i.attention_id AND d.state='posted') told ON true
-    WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NOT NULL
-      AND i.resolved_at IS NULL AND session_stall_is_current(i)
-      AND CASE WHEN told.at IS NULL THEN ig.session_id IS NOT NULL ELSE told.at >= COALESCE(ig.blocked_since,${a}.created_at) END)`;
-}
-
-/**
- * SQL, for the stall incident `$attention` and the recipient about to be told of it: that recipient was already told of the loss that holds this
- * Session now, and nobody has released the Session since. Together with the same original (session_attention_has_paired_delivery)
- * this keeps one lost child to one notice.
- */
-export const childLossToldSql = (p: { project: string; attention: string; session: string; actor: string }) =>
-  `EXISTS (SELECT 1 FROM session_stall_incident i JOIN active_execution_loss_attention x ON x.project_id=i.project_id AND x.session_id=i.session_id
-      JOIN session_attention_delivery told ON told.project_id=x.project_id AND told.attention_id=x.attention_id AND told.state='posted'
-        AND (told.recipient_actor_id=${p.actor} OR told.recipient_actor_id IS NULL AND told.recipient_session_id=${p.session})
-    WHERE i.project_id=${p.project} AND i.attention_id=${p.attention} AND NOT EXISTS (SELECT 1 FROM session_recovery_decision r
-      WHERE r.project_id=x.project_id AND r.session_id=x.session_id AND r.created_at>told.updated_at))`;
 
 export interface ChildLossBlock {
   key: string; span: string; attentionId: string; sessionId: string; role: string | null; originalId: string; originalKind: "message" | "run" | null;
