@@ -23,6 +23,8 @@ type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;re
   interruptTurn?(binding:RuntimeBinding,turnId:string):Promise<void>};
 const marker=(operationId:string)=>`[evoloop-message-operation:${operationId}]`;
 const TERMINAL_HISTORY_GRACE_MS=30_000;
+/** A Turn just sent may not be in native history yet: only one still missing this long after it was sent is held for unknown. */
+const JUST_SENT_MS=120_000;
 const object=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 const textOf=(v:unknown):string=>{const x=object(v);if(typeof x?.text==='string')return x.text;
   return Array.isArray(x?.content)?x.content.map(p=>object(p)?.text).filter(p=>typeof p==='string').join('\n'):'';};
@@ -468,6 +470,8 @@ export class SessionMessagePump {
       this.quietTurns.delete(message.id);
       if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))await this.deps.service.noteTurnWait(message,nativeTurnId!,null);
       if(nativeTurnId&&await this.mayDeferMissingBoundTurn(message.projectId,session.id,binding,nativeTurnId))return;
+      // Counted from the saved start, so a restart does not begin the wait anew. Nothing is sent again: it is only read again.
+      if(record.state==='running'&&(this.deps.now?.()??Date.now())-Date.parse(record.nativeStartObservedAt??record.startedAt)<JUST_SENT_MS)return;
       // Task a533cb64: the newest native Turn ended before this dispatch began and the grace has passed, so the bound Turn never
       // started (host down between turn/start and the native record). Fail it instead of holding the Session unknown forever.
       const proof=neverStartedProof({...record,nativeTurnId},first.data,this.deps.now?.()??Date.now(),sessionProvider(session));
