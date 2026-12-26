@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeRoles, readRoleCompositions, type UnreadableRole } from "../src/role-composition.js";
+import { composeRoles, readRoleCompositions, roleSourceLines, type UnreadableRole } from "../src/role-composition.js";
 
 const P = "p", Q = "q";
 const action = (actorId: string, actionType: string, projectId = P) => ({ projectId, actorId, actionType });
@@ -59,18 +59,30 @@ test("a role.yml written by a newer version: its `can` lets nothing through, the
   };
   const whole = { skills: ["evoloop-workflow"], can: ["pr.create", "git.push"], runtime: { models: ["gpt-5.5"] } };
   const all = config().residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}:${g.actionType}`);
-  const said = [{ projectId: P, roleId: "dev", version: 3, part: "future" }];
+  const said = [{ projectId: P, roleId: "dev", version: 3, part: "future", narrows: true }];
 
   // dev-1 and dev-2 hold only this Role; "both" also holds one without a `can`, as ever.
   const narrowed = { unreadable: said, runtime: config().runtime, grants: ["p:both:pr.merge", "p:stranger:deployment", "q:dev-1:git.push"] };
   assert.deepEqual(await read(["dev", { ...whole, future: 1 }]), narrowed);
   assert.deepEqual(await read(["dev", { can: ["pr.create", "release.cut"] }]), { ...narrowed, unreadable: [{ ...said[0], part: "can.1" }] }, "a category it does not know");
-  assert.deepEqual(await read(["dev", { skills: ["evoloop-workflow"], future: 1 }]), { unreadable: said, runtime: config().runtime, grants: all }, "it had no `can`: nothing was narrowed");
+  assert.deepEqual(await read(["dev", { skills: ["evoloop-workflow"], future: 1 }]), { unreadable: [{ ...said[0], narrows: false }], runtime: config().runtime, grants: all }, "it had no `can`: nothing was narrowed");
   assert.deepEqual((await read(["dev", whole])).grants, all.filter(g => g !== "p:dev-2:pr.merge"), "one that can be read is read as ever");
   assert.deepEqual((await read(["dev", whole])).unreadable, []);
   const beside = await read(["dev", { ...whole, future: 1 }], ["other", { skills: ["session-forensics"], can: ["pr.merge"] }]);
   assert.deepEqual([beside.runtime.roleSkills.map(s => [s.roleId, s.paths]), beside.grants], [[["dev", [".agents/skills/old/SKILL.md"]],
     ["other", [".agents/skills/session-forensics/SKILL.md"]]], narrowed.grants], "the Role beside it keeps what it says");
+});
+
+test("the log names a Role whose settings cannot be read, and does not go on to say that it uses the private file's action grants", () => {
+  const dev = { projectId: P, roleId: "dev", version: 3, part: "future", narrows: true }, other = { projectId: P, roleId: "other", settings: { skills: ["x"], can: [] } };
+  const alone = roleSourceLines([{ projectId: P, roleId: "dev", settings: { can: [] } }], [dev]);
+  assert.match(alone.warnings.join(), /project p, Role dev: revision 3 .*\(future\).*its `can` lets no action grant through/);
+  assert.match(alone.summary, /^Role settings: every Role uses the private .*, except those named above/);
+  assert.match(roleSourceLines([other], [{ ...dev, narrows: false }]).warnings.join(), /declares no `can`/);
+  assert.match(roleSourceLines([other], [dev]).summary, /p\/other:can\+skills; other Roles use the private file, except those named above/);
+  // Nothing it cannot read: the words are as they were.
+  assert.deepEqual(roleSourceLines([other], []), { warnings: [], summary: "Role settings from role.yml (project/Role: fields): p/other:can+skills; other Roles use the private file." });
+  assert.equal(roleSourceLines([], []).summary, "Role settings: every Role uses the private integrations file for skills, models and action grants.");
 });
 
 test("a team and a role.yml that cannot be read at once: whoever has no known Role has no action grants either", async () => {
