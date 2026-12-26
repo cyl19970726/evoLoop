@@ -16,7 +16,7 @@ Read the source of the one you picked and keep its measures. Lay your own conten
 ## Settle the grid before you write
 
 1. Make four lists: the parties or layers; the steps; what is handed over at each step; how far each thing has come.
-2. One row for each party or layer, one column for each step. What belongs to one step stands in one column, so that reading down tells who does it, which rule holds and where it is written. A step nobody does yet gets a row of its own named “nobody”, at the column where it is missing; laid across two rows it looks like the job of both.
+2. One row for each party or layer, one column for each step. What belongs to one step stands in one column, so that reading down tells who does it, which rule holds and where it is written. A step nobody does yet gets a row of its own named “nobody”, at the column where it is missing; laid across two rows it looks like the job of both. What leads from one layer up to the next is not a layer: leave it without a band and say what it does on its line, or people count one layer too many.
 3. Write down `left`, `top`, `width` and `height` of every card before the first line of markup. Whole pixels. One size for each kind of card. The middles of a row lie on one level line, the middles of a column on one upright line.
 4. Gaps: 32px or more between cards, 40px or more between rows. Where words sit in a gap, the width of the words plus 16.
 5. If it does not fit, make the board larger, never the letters smaller. Seven columns want 1600px. More than that is two boards: the whole, and one part of it enlarged.
@@ -48,7 +48,7 @@ Read the source of the one you picked and keep its measures. Lay your own conten
 
 ## The one thing to remember
 
-What the title says stands once on the board at a size nothing else has: the missing step, the gate where it sticks. A full-width band, or a card two rows high. If the question is "which one first" and the material does not say, draw the candidates alike and leave the choice to the person. Do not choose for them, and do not fill the place with a count such as "5 to add". Put the candidates side by side in one band at the foot of the board that asks, each with what it brings in a few words. One decision, one band: do not ask the same thing on two boards.
+What the title says stands once on the board at a size nothing else has: the missing step, the gate where it sticks. A full-width band, or a card two rows high. If the question is "which one first" and the material does not say, draw the candidates alike and leave the choice to the person. Do not choose for them, and do not fill the place with a count such as "5 to add". Put the candidates side by side in one band at the foot of the board that asks, each with what it brings in a few words. One decision, one band: do not ask the same thing on two boards. This band is quiet, white cards on the pale ground: the strong colour was spent on the picture above it, and a second heavy field pulls the eye away from there. Only a band that states the finding itself, as in the map sample, is heavy, and then nothing else is.
 
 ## Look at the picture
 
