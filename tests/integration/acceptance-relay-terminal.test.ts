@@ -82,6 +82,18 @@ test("failed or cancelled acceptance is blocked once, reassignable and removable
   await relay.tick([projectId]);
   const linked=(await relay.list(projectId,taskId))[0] as {state:string;version:number};
   assert.equal(linked.state,"linked");
+  // A service that only reads its database: what was saved about the wait does not say there that the Session opens by itself.
+  const waits=(reason:string|null)=>pool.query("UPDATE session_message SET blocked_reason=$3,version=version+1 WHERE project_id=$1 AND message_id=$2",[projectId,input.messageId,reason]);
+  await waits("RECOVERY_BLOCKED: 会话暂停着，会自动恢复。");
+  const reading=new pg.Pool({connectionString:database,options:`-c search_path=${schema} -c default_transaction_read_only=on`});
+  try{
+    const only=new AcceptanceRelayService({pool:reading,workflow,messages,principals:async()=>[reviewer],
+      canWrite:()=>false,leaderSession:async()=>null,qualify:async()=>null,capabilities:async()=>[]});
+    const words=async(from:AcceptanceRelayService)=>((await from.list(projectId,taskId))[0] as {messageBlockedReason:string}).messageBlockedReason;
+    assert.deepEqual([await words(relay),await words(only)],["RECOVERY_BLOCKED: 会话暂停着，会自动恢复。",
+      "RECOVERY_BLOCKED: 先停着。这个服务现在只能看，要等装上新版才会恢复。"]);
+  }finally{await reading.end()}
+  await waits(null);
   await pool.query(`UPDATE session_profile SET version=version+1,tenure='temporary',updated_at=now()
     WHERE project_id=$1 AND target_kind='owned' AND target_id=$2`,[projectId,qaSession]);
   await assert.rejects(relay.approveRetirement(reviewer,{projectId,sessionId:qaSession,decisionId:randomUUID(),
