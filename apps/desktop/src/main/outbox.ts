@@ -58,6 +58,9 @@ const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIREC
 /** No answer, or an answer that does not say whether it was done. */
 const unclear = (error: unknown): boolean => !(error instanceof ServiceError) || error.status >= 500 || error.status === 408 || error.status === 429;
 
+/** The service cannot write for the moment, which it says before it looks at what was sent: this one was not taken. */
+const cannotWrite = (error: unknown): boolean => error instanceof ServiceError && error.status === 503 && error.code === "UNAVAILABLE";
+
 /**
  * What the person sends: chat messages and commands. Each is written down with its IDs before it goes out, so an answer that is lost can be asked for
  * by the same ID, after a restart too. Nothing is ever sent twice as two operations, and nothing is sent again unless the person says so.
@@ -377,6 +380,8 @@ export class Outbox {
       this.remove(row);
       return { ok: true, value: outcome(result) };
     } catch (error) {
+      // As without a connection. Of one that went earlier it says nothing.
+      if (!this.closed && cannotWrite(error)) { this.remove(row); return { ok: false, error: failureOf(error) }; }
       if (!this.closed && !unclear(error)) {
         this.answered(earlier);
         this.remove(row);

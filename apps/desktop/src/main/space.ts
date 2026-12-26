@@ -287,7 +287,7 @@ export class Space {
    * could not. A service from before it said so is taken to be able to.
    */
   private writes = false;
-  /** While a service cannot write, what waits for the person may be told without a question that only then cannot be answered. No event says when it is there again. */
+  /** An older service, while it cannot write, leaves a question out of what waits for the person. No event says when it is there again. */
   private heardWrites(writable: boolean | undefined): void {
     const before = this.writes; this.writes = writable !== false;
     if (before || !this.writes) return;

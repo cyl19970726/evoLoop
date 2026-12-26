@@ -135,17 +135,18 @@ test("what waits for the person is read again once the service can write again, 
   const dir = tempDir(t), from = await service(t), app = client(t, dir), spaceId = await signedIn(app, from);
   const decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" }), waiting = from.decisions, at = new Date().toISOString();
   const asked = () => from.requests.filter(path => path.endsWith("/decisions-for-me")).length, beat = (writable?: boolean) => from.send({ kind: "beat", head: from.head, at, ...writable !== undefined && { writable } });
+  const soon = () => new Promise(done => setTimeout(done, 150));
   const lacks = async () => { from.decisions = []; from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(301), revision: 2, state: "open", sessionId: null, seatId: null });
     await decisions.until(item => item.freshness === "current" && item.data!.items.length === 0); from.decisions = waiting; };
   await decisions.until(item => item.freshness === "current" && item.data!.items.length === waiting.length);
   beat(false); await lacks();
-  beat(false); await quiet(from);
+  await quiet(from); beat(false); await soon();
   assert.equal(asked(), 0, "it cannot yet");
   beat(true);
   await decisions.until(item => item.freshness === "current" && item.data!.items.length === waiting.length);
   await quiet(from);
   // As long as it can, a beat is no reason to ask; nor is one of a service that does not say.
-  beat(true); beat(); await quiet(from); assert.equal(asked(), 0);
+  beat(true); beat(); await soon(); assert.equal(asked(), 0);
   // It could write again while nobody was connected: from one connection to the next, and from one run to the next.
   beat(false); await lacks(); from.drop();
   await decisions.until(item => item.freshness === "current" && item.data!.items.length === waiting.length);

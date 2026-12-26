@@ -119,7 +119,7 @@ export class NativeInputBridge {
   /** The one send attempt of a saved reply: durable intent first, then the wire, then what came of it (`submitted` or `unknown`). */
   private async deliver(runtime: RuntimePort, connectionId: string, record: NativeInputRecord): Promise<void> {
     const projectId = record.projectId;
-    if (!record.response || !runtime.respondToInput) return;
+    if (!record.response || !runtime.respondToInput || !this.deps.canWrite()) return;
     if (!runtime.hasPendingInput?.(record.id, record.connectionId)) {
       await this.deps.service.closed(projectId, record.id, record.connectionId, "request_unavailable", this.deps.now());
       return;
@@ -132,7 +132,7 @@ export class NativeInputBridge {
         return;
       }
     }
-    // It stays saved, and goes out once this service can write again.
+    // Lost meanwhile: it stays saved, and goes out once this service can write again.
     if (!this.deps.canWrite()) return;
     const claimed = await this.deps.service.claimResponse(projectId, record.id, connectionId);
     if (!claimed?.response) return;

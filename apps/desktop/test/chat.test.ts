@@ -290,8 +290,11 @@ test("a use said again after the service had not heard of it is the very command
   assert.deepEqual([refused.status, refused.error.code], ["rejected", "EARLIER_MAY_ARRIVE"]);
   assert.match(refused.error.message, /还要等 2\d 秒/);
   assert.equal(from.written.length, 0);
-  // The same said again, at another moment: it goes as the first one did.
+  // The same said again, at another moment: it goes as the first one did. That the service cannot write just then says nothing of the first.
   const retried = said("三处都对得上");
+  from.refuse = { status: 503, code: "UNAVAILABLE" };
+  const cannot = await call("command.run", { spaceId, command: { ...retried, operationId: randomUUID() } });
+  assert.equal(!cannot.ok && cannot.error.code, "UNAVAILABLE");
   await new Promise(done => setTimeout(done, 5));
   const taken = await call("command.run", { spaceId, command: { ...retried, usedAt: new Date(now() + 9_000).toISOString() } });
   assert.equal(taken.ok && (taken.value as { status: string }).status, "applied");
@@ -366,6 +369,11 @@ test("a command: applied, refused with the version there is now, or not known an
   from.refuse = { status: 409, code: "VERSION_CONFLICT", currentVersion: 3 };
   const refused = await answerIt();
   assert.deepEqual([refused.value.status, refused.value.currentVersion], ["rejected", 3]);
+  // It cannot write just now, and says so before it looks at anything: nothing was taken, so there is nothing to ask about.
+  from.refuse = { status: 503, code: "UNAVAILABLE" };
+  const now = await answerIt() as { ok: boolean; error?: { code: string } };
+  assert.deepEqual([now.ok, now.error?.code, pending.at(-1)!.length], [false, "UNAVAILABLE", 0]);
+  assert.equal((await answerIt()).value.status, "applied", "and it may be said again at once");
   from.loseAnswer = true;
   assert.equal((await answerIt()).value.status, "unconfirmed");
   assert.equal(pending.at(-1)!.length, 1);
