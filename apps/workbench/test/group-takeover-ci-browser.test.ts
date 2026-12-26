@@ -109,7 +109,7 @@ test("a group is said to be quiet only once its assistant got the notice, and th
   assert.equal(fake.posts[2].content, fake.posts[0].content, "the same words are sent again");
 
   fake.messages.get(fake.posts[2].messageId)!.state = "processing";
-  await notice("delivered").getByText("通知已送到群助手：交还之前它不在群里发消息。").waitFor({ timeout: 30000 });
+  await notice("delivered").getByText("通知已送到群助手：叫它交还之前不在群里发消息。").waitFor({ timeout: 30000 });
   // What the page says comes from the service, not from this visit: after a reload it says the same.
   await page.reload(); await login(page);
   await notice("delivered").waitFor({ timeout: 30000 });

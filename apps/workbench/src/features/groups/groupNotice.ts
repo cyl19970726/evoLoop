@@ -38,7 +38,7 @@ export const noticeWords: Record<"hold" | "back", Record<NoticeStatus, string>> 
   hold: {
     none: "没查到发给群助手的通知，它可能仍在群里发消息。",
     waiting: "通知在排队，群助手还没收到；收到以前它仍可能在群里发消息。",
-    delivered: "通知已送到群助手：交还之前它不在群里发消息。",
+    delivered: "通知已送到群助手：叫它交还之前不在群里发消息。",
     lost: "通知没送到群助手，它可能仍在群里发消息。",
     unsure: "通知送没送到还没核清，它可能仍在群里发消息。",
   },
