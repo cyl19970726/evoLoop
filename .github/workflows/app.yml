@@ -13,14 +13,14 @@ permissions:
 # The `app` job below is the only required-check name; it summarises the parallel jobs,
 # so splitting work here never changes what branch protection waits for.
 jobs:
-  # Two halves, each on a machine of its own. The number of groups is the length of the matrix; without EVOLOOP_TEST_GROUP the same command runs every file.
+  # Three groups, each on a machine of its own. The number of groups is the length of the matrix; without EVOLOOP_TEST_GROUP the same command runs every file.
   unit-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2]
+        group: [1, 2, 3]
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2]
+        group: [1, 2, 3]
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -376,11 +376,11 @@ git diff --check
 
 管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
 
-**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+**CI 上单测和集成测试各分 3 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开三台机器，用 `EVOLOOP_TEST_GROUP=1/3`、`2/3`、`3/3` 说跑哪一份；不设就跑全部，本机照旧。
 
 - 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
-- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
-- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
+- 不按用时分，所以没有用时表要维护。几份不会一样长；加了测试文件，单测的分法会变。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一份，还显示通过。
 - 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
 - 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
 
@@ -395,7 +395,7 @@ git diff --check
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
 - **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
-- **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
+- **CI 分 4 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。
 
 ### 集成测试与 PostgreSQL 锁表
