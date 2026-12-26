@@ -5,6 +5,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
 import { atNow, flowOf, LEAD, longWait, standsAt, type Known, type Stopped } from "../src/shared/steps";
+import { withPast } from "../src/shared/team-day";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 
@@ -148,7 +149,7 @@ test("being made is what a Turn of who has it says; the map, read before, does n
   const seen = (more: Partial<Known>) => { const { long, fine } = flowOf([item], [], { ...known, ...more }, now); return [long.length, [...long, ...fine][0]!.going]; };
   assert.deepEqual(seen({ made: new Set(["a"]) }), [0, true]);
   assert.deepEqual(seen({ map: stale }), [0, true], "nothing says otherwise");
-  assert.deepEqual(seen({ map: stale, idle: id => id === "s-dev" }), [1, false], "that Session rests");
+  assert.deepEqual(seen({ map: stale, away: id => id === "s-dev" }), [1, false], "that Session rests");
   // The map has a Run whose end is not known down as at work: it is not said that somebody is at it.
   const unsure = flowOf([task("a", row("unknown", { since: ago(60) }))], [], { ...known, map: stale }, now).fine[0]!;
   assert.deepEqual([unsure.going, waitWords(unsure, "它", () => undefined, false)], [false, "说不准做没做完"]);
@@ -194,7 +195,7 @@ test("a Task in a Flow is sent back by the step that sent it back, whoever else 
   assert.deepEqual([waits("agent-arch"), waits("me")], ["s-arch", "me"]);
 });
 
-const known: Known = { map: new Map(), carded: new Set(), tried: new Set(), made: new Set(), idle: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
+const known: Known = { map: new Map(), carded: new Set(), tried: new Set(), made: new Set(), away: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
 const task = (id: string, item: LeaderWorkTask) => ({ id, title: id, at: standsAt(item) });
 const place = (id: string, more: Partial<GoalMapTask>): [string, GoalMapTask] => [id, { id, place: "doing", since: null, waitingOn: null, waitingTaskId: null, forYou: false, ...more } as GoalMapTask];
 
@@ -290,8 +291,24 @@ test("who is at it, by the Turns of the day: made by who has it, tried by somebo
   assert.equal(atNow([task("a", nobody)], [turn("a", "s-try")], two).tried.has("a"), true, "with another seat of that role as well");
   const makes = (sessionId: string, item = row("rework", { delivery: sentBack })) => atNow([task("a", item)], [turn("a", sessionId)], team).made.has("a");
   assert.deepEqual([makes("s-dev"), makes("s-try"), makes("s-dev", row("rework", { assignment: null, responsible: { kind: "role", id: "role-dev", label: "" } }))], [true, false, true]);
-  const { idle } = atNow([], [], team);
-  assert.deepEqual(["s-dev", "s-idle", "s-new", "s-own", LEAD].map(idle), [false, true, false, false, false], "not read what it is at: not said to rest");
+  const { away } = atNow([], [], team);
+  assert.deepEqual(["s-dev", "s-idle", "s-new", "s-own", LEAD].map(away), [false, true, false, false, false], "not read what it is at: not said to rest");
+  // At another Task by now, listed or not, whatever the map said when this one last changed; a Turn only asked for, one that ended, or one about nobody knows what does not tell that.
+  const sent = task("a", row("rework", { since: ago(60), delivery: sentBack })), working = new Map([place("a", { working: true })]);
+  const going = (...turns: ReturnType<typeof turn>[]) => flowOf([sent], [], { ...known, map: working, ...atNow([sent], turns, team) }, now).fine.length === 1;
+  assert.deepEqual([going(), going(turn("b", "s-dev")), going(turn("b", "s-dev", { waits: true })), going(turn("b", "s-dev", { to: ago(1) })), going(turn("b", "s-dev", { taskId: null })), going(turn("b", "s-try")), going(turn("b", "s-dev"), turn("a", "s-dev"))],
+    [true, false, true, true, true, true, true]);
+});
+
+test("who changed the Session they are talked to in is known by the one before, too, where the day still tells whose it was", () => {
+  const seat = (id: string, sessionIds: string[]) => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: sessionIds.at(-1)!, sessionIds, state: "working" }) as unknown as TeamMember;
+  const team = [seat("dev", ["s-new"]), seat("try", ["s-try"])], known = withPast(team, { "s-dev": "dev", "s-try": "dev", "s-gone": null });
+  assert.deepEqual(known.map(member => member.sessionIds), [["s-new", "s-dev"], ["s-try"]], "where the team lists it, that counts");
+  assert.deepEqual(withPast(team, undefined), team, "the day was not read");
+  // It handed the Task over from the Session before, and speaks of it in this one: that is not trying it.
+  const handedOver = row("awaiting_acceptance", { delivery: handed({ consumer: "agent-tester" }), responsible: { kind: "consumer", id: "agent-tester", label: "" } });
+  const tried = (members: readonly TeamMember[]) => atNow([task("a", handedOver)], [{ id: "x", sessionId: "s-new", taskId: "a", title: null, from: ago(5), to: null, last: ago(5) }], members).tried.has("a");
+  assert.deepEqual([tried(team), tried(known)], [true, false]);
 });
 
 test("a line says what is waited for, in words", () => {

@@ -8,7 +8,7 @@ import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, turned } from "../../../shared/day";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { atNow, flowOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
-import { seenTo } from "../../../shared/team-day";
+import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded } from "../../../shared/waiting";
 import { useLink, useResource, useResources, useSpace, useZone } from "../../data/hooks";
@@ -146,7 +146,7 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
   const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
   const settled = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = settled && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
-  const places = new Map(map?.tasks.map(task => [task.id, task])), members = team?.members ?? [], lead = members.find(member => member.lead);
+  const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
   const flow = flowOf(work?.tasks ?? [], stops.map(({ id, member, since, taskId }) => ({ id, memberId: member.id, since, ...taskId !== undefined && { taskId } })),
     { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(work?.tasks ?? [], turns ?? [], members), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
