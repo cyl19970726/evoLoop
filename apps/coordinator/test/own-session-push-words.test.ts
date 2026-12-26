@@ -56,9 +56,13 @@ test("what was written then, said of the working directory as it is now", async 
   assert.deepEqual([await now(closed), await now(unread)], [closed, unread]);
   write("第二版"); write("多一个", "extra.js");
   assert.equal(await now(closed), "推上去了，但后来又改了 2 个文件，还没推。"); assert.equal(await now(unread), "推上去了，但后来又改了 2 个文件，还没推。");
-  assert.equal(await now(older), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 2 个文件。");
+  // All that is committed got there, so the push went through since: what is there is not the older version.
+  assert.equal(await now(older), "推上去了，但后来又改了 2 个文件，还没推。");
   for (const problem of others) assert.equal(await now(problem), problem);
   save(); assert.equal(await now(older), older, "committed and not there");
+  write("第三版"); assert.equal(await now(older), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。", "changed on top of a commit that is not there");
+  assert.equal(await now(closed), "推上去了，但后来又改了 1 个文件，还没推。");
+  git(cwd, "checkout", "-q", "money.js"); assert.equal(await now(older), older);
   for (const problem of [closed, unread]) assert.equal(await now(problem), "推上去了，但后来又有新的提交，还没推。");
   for (const problem of others) assert.equal(await now(problem), problem);
   // An older commit is looked at: that says nothing of the branch.
@@ -69,8 +73,9 @@ test("what was written then, said of the working directory as it is now", async 
   const single = join(home, "single"); execFileSync("git", ["clone", "-q", "--single-branch", "-b", "work", `file://${remote}`, single], { stdio: "ignore" });
   git(single, "config", "user.name", "试验"); git(single, "config", "user.email", "test@example.test"); git(single, "checkout", "-q", "-b", "other");
   writeFileSync(join(single, "money.js"), "另一条分支\n"); git(single, "commit", "-q", "-a", "-m", "改"); git(single, "push", "-q", "origin", "other");
-  const refs = git(single, "for-each-ref"), files = 0;
-  for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { cwd: single, branch: "other", files }), problem);
+  const refs = git(single, "for-each-ref"), there = { cwd: single, branch: "other" };
+  for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { ...there, files: 0 }), problem);
+  assert.equal(await problemNow(older, { ...there, files: 1 }), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。");
   assert.equal(git(single, "for-each-ref"), refs);
 });
 

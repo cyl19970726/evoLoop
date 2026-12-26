@@ -16,10 +16,10 @@ export const pullRequestProblem = ({ pushed, missing }: Pick<Awaited<ReturnType<
  */
 export async function problemNow(problem: string | null, { cwd, branch, files }: { cwd: string; branch: string | null; files: number }): Promise<string | null> {
   const pushed = problem?.startsWith(PUSHED), older = problem === NOT_UPDATED + OLDER;
-  if (files && pushed) return `${PUSHED}后来又改了 ${files} 个文件，还没推。`;
-  if (files && older) return `${NOT_UPDATED}GitHub 上还是旧的一版，后来又改了 ${files} 个文件。`;
-  const ahead = (pushed || older) && branch ? await aheadOfRemote(cwd, branch) : null;
-  if (ahead && pushed) return `${PUSHED}后来又有新的提交，还没推。`;
-  // It got there since without being asked for again.
-  return ahead === 0 && older ? null : problem;
+  if (!pushed && !older) return problem;
+  const ahead = branch ? await aheadOfRemote(cwd, branch) : null;
+  // None ahead: it got there since, without being asked for again.
+  if (files) return pushed || ahead === 0 ? `${PUSHED}后来又改了 ${files} 个文件，还没推。` : `${NOT_UPDATED}GitHub 上还是旧的一版，后来又改了 ${files} 个文件。`;
+  if (pushed) return ahead ? `${PUSHED}后来又有新的提交，还没推。` : problem;
+  return ahead === 0 ? null : problem;
 }
