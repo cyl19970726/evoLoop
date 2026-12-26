@@ -400,9 +400,10 @@ export class Space {
     item.reading = false; item.error = failure;
     if (!live()) return;
     const partial = !failure && source.partial?.(item.held!.data as never) === true;
-    if (partial) this.schedule(item, item.retry.next(), true);
-    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
-    else if (!final) this.schedule(item, item.retry.next(), true);
+    if (partial || failure && !final) this.schedule(item, item.retry.next(), true);
+    else if (!failure) item.retry.reset();
+    // Something came while it was read: sooner than the next try, which may be a minute away.
+    if (!failure && item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100);
     this.emit(item);
   }
 

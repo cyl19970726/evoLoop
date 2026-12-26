@@ -59,6 +59,12 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await inTask(null); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
     await inTask(uuid(499)); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
     await inTask(uuid(408)); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    // Only a copy from before it stopped is here, and it could not be read now: whoever took it up since is not in it. While it is read once more nothing changes.
+    const before = { data: { followUp: null }, readAt: at("12:00"), error: { code: "UNREACHABLE", message: "连不上" } }, follow = (more: object) => push(page, `resource:taskFollowUp:${uuid(408)}`, { ...before, ...more });
+    await follow({ freshness: "failed" }); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 1);
+    await follow({ freshness: "current", error: null }); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));

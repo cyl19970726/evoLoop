@@ -62,6 +62,23 @@ test("the Task it stopped in could not be read: not read is not none, and it is 
   await again.until(item => item.data?.causeTaskId === uuid(7), "read by the one opened later");
 });
 
+test("released while what is known of the stop was being read: read again at once, and not when the Task that is missing is asked for next", async t => {
+  const from = await service(t), sessionId = uuid(200), run = `/runtime/runs/${uuid(1)}`, app = client(t, tempDir(t), undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, againMs: 4000, link: { firstWaitMs: 20 } } });
+  let phase = "blocked", asked = 0, release = () => undefined as void;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase, causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === run ? (asked += 1, { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } }) : null;
+  const changed = (state: string) => from.emit({ kind: "session.state", sessionId, seatId: null, state } as never);
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate && item.freshness === "current");
+  from.hold.set(run, new Promise(done => { release = done; }));
+  changed("blocked"); await read.until(item => item.freshness === "checking", "being read once more");
+  await new Promise(done => setTimeout(done, 200));
+  phase = "open"; changed("idle"); await new Promise(done => setTimeout(done, 200));
+  from.hold.clear(); release();
+  await read.until(item => item.data?.gate?.phase === "open", "what came while it was read");
+  assert.equal(asked, 2);
+});
+
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   let code = "PROVIDER_HELD", busy = 2, canRelease: boolean | undefined;
