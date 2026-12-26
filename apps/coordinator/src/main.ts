@@ -68,6 +68,7 @@ import { NativeInputService } from "@evoloop/core/native-input";
 import { NativeObservationService } from "@evoloop/core/native-observation";
 import { UsageService, usageDay } from "@evoloop/core/usage";
 import { contextPressure } from "@evoloop/core/context-budget";
+import { EngineTroubles } from "./runtime/engine-troubles.js";
 import { NativeObservationBridge } from "./runtime/native-observation.js";
 import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
@@ -99,7 +100,7 @@ import { readWorkStatuses } from "./orchestration/work-status.js";
 import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
-import { projectEventHead, purgeProjectEvents, readProjectEvents, seatSessions } from "@evoloop/adapter-postgres/project-events";
+import { projectEventHead, purgeProjectEvents, readProjectEvents, repeatSessionState, seatSessions } from "@evoloop/adapter-postgres/project-events";
 import { projectEventRetentionDays } from "@evoloop/contracts/project-events";
 import { ProjectEventHub } from "./project-events/hub.js";
 import { LiveChatFeed } from "./project-events/live.js";
@@ -547,6 +548,8 @@ const nativeObservation = new NativeObservationBridge({ service: new NativeObser
   session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
 });
+const engineTroubles = new EngineTroubles({ canWrite: lease.canWrite, now: clock.now, log: throttledLog(line => console.warn(line), 600_000),
+  announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId) });
 const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWrite: lease.canWrite, whenWritable: lease.whenWritable,
   now: clock.now,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
@@ -678,7 +681,7 @@ const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
 } : null;
 let managedCliBroker: WorkerCredentialBroker | null = null;
 const sessionSteerLock = new SessionSteerLock();
-const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover: { enabled: process.env.EVOLOOP_RUNTIME_AUTO_RECOVER !== "off" }, workflow: service, trusted: trustedRuntime, whenWritable: lease.whenWritable, nativeInputs, nativeObservation, logProfileActivation: profileActivationLog,
+const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover: { enabled: process.env.EVOLOOP_RUNTIME_AUTO_RECOVER !== "off" }, workflow: service, trusted: trustedRuntime, whenWritable: lease.whenWritable, nativeInputs, nativeObservation, engineTroubles, logProfileActivation: profileActivationLog,
   steerLock: sessionSteerLock,
   profileForSession: (_principal, session) => uow.read(session.projectId, async reader => {
     if (!reader.sessionAssignments) throw new Error("Session profile storage unavailable");
@@ -1573,7 +1576,7 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
   execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true, false),
   authority: messageSendAuthority,
   revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
-  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
+  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor, troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
   grants: async projectId => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return { sessionMessages: current.sessionMessages, directInputs: current.directInputs, leaderResultNotices: current.leaderResultNotices,
@@ -1592,6 +1595,7 @@ const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: 
   identities: currentIdentity,
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
   say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
+  troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
   unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
   refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
   providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],
@@ -1752,7 +1756,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   chatMedia: { media: sessionMedia, diffs: turnDiffs, pullRequests, pages: publishedPages },
   pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
-  sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation,
+  sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation, ...(runner ? { engineTroubles } : {}),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
   ...(runner ? {manualStop: {

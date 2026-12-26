@@ -4,7 +4,9 @@ import Fastify from "fastify";
 import { z } from "zod";
 import type { SessionObservationService } from "@evoloop/core/session-observation";
 import { registerSessionWorkRoutes } from "../src/session-work/routes.ts";
-import type { ObservedSession } from "@evoloop/contracts/session-observation";
+import type { ObservedSession, SessionTrouble } from "@evoloop/contracts/session-observation";
+import type { WorkflowService } from "@evoloop/core";
+import { buildServer } from "../src/server.ts";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
 const taskId = "00000000-0000-4000-8000-000000000002";
@@ -67,5 +69,35 @@ test("execution projection is awaited for the selected snapshot and never probed
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().session.capabilities.ordinaryExecution.state, "disabled");
     assert.equal(executionReads, 1);
+  } finally { await app.close(); }
+});
+
+test("a Session in the directory and in its snapshot carries what is wrong with the engine, and /health only how many", async () => {
+  const bad = "00000000-0000-4000-8000-0000000000b1", good = "00000000-0000-4000-8000-0000000000b2";
+  const owned = (sessionId: string) => ({ key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, capabilities: {} }) as unknown as ObservedSession;
+  const external = { key: sessionKey, target: { kind: "external", linkId: bad }, capabilities: {} } as unknown as ObservedSession;
+  const troubles: SessionTrouble[] = [{ kind: "model_unknown", since: "2026-12-25T00:00:00.000Z", words: "a sentence", model: "a-model" }];
+  const token = "session-work-token-1234567890-session-work";
+  let writable = true;
+  const none = async () => [];
+  const app = await buildServer({
+    service: { getProject: async () => ({ id: projectId }), listRoles: async () => ({ items: [], nextCursor: null }), listRoleRevisions: none, listRoleReviews: none,
+      listRoleHandoffs: none, listRoleSessionBindings: none, listSchedules: none, listScheduleRevisions: none, listScheduleOccurrences: none } as unknown as WorkflowService,
+    credentials: [{ token, actorId: "reader", projectIds: [projectId], permissions: [] }], canWrite: () => writable,
+    sessionWork: { directory: async () => ({ items: [bad, good].map(owned).concat(external), nextCursor: null }),
+      snapshot: async (_principal: unknown, _project: string, key: string) => ({ session: owned(key.slice("owned:".length)), resources: {} }) } as unknown as SessionObservationService,
+    engineTroubles: { of: (project, sessionId) => project === projectId && sessionId === bad ? troubles : [], counts: () => ({ model_unknown: 1, compacting_in_circles: 0 }) },
+  });
+  const read = async (path: string) => (await app.inject({ url: `${base}${path}`, headers: { authorization: `Bearer ${token}` } })).json();
+  try {
+    const items = (await read("/session-work")).items as ObservedSession[];
+    assert.deepEqual(items.map(item => item.troubles), [troubles, undefined, undefined], "a Session outside evoLoop is never the engine's");
+    assert.equal("troubles" in items[1]!, false);
+    assert.deepEqual([(await read(`/session-work/owned:${bad}`)).session.troubles, "troubles" in (await read(`/session-work/owned:${good}`)).session], [troubles, false]);
+    for (writable of [true, false]) {
+      const health = await app.inject({ url: "/health" });
+      assert.deepEqual([health.statusCode, health.json().status, health.json().sessionTroubles], [writable ? 200 : 503, writable ? "ok" : "unavailable", { model_unknown: 1, compacting_in_circles: 0 }]);
+      assert.ok(!health.body.includes(bad) && !health.body.includes("a-model"));
+    }
   } finally { await app.close(); }
 });

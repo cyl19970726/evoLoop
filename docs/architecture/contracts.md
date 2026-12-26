@@ -992,7 +992,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **命令与查询。**
 
-- `session-work` 提供目录、单会话快照、变化和分页活动，分别返回生成时间、来源观察时间、部分结果及缺项，区分项目记录、Session 自述与独立使用。
+- `session-work` 提供目录、单会话快照、变化和分页活动，分别返回生成时间、来源观察时间、部分结果及缺项，区分项目记录、Session 自述与独立使用。引擎认不出型号、在原地打转时，会话多一个 `troubles`，见[引擎跑歪了](codex-integration.md#引擎跑歪了)。
 - 单 Session 恢复读取返回配置档案、当前 gate、最多 20 条正式决定、关联队列的版本与累计预算，以及可解释的下一动作。
 - `session.message.receipt` 由持久处理记录中的实际接收 actor 自署：同项目、原消息及原 Session 一致且已绑定原生 Turn 后，可在 message=processing、processing=running 时登记，不必等 Turn 结束；原有终态消息仍可补记。
 - 目录与活动默认每页 50，变化最多 100；服务端限制 UTF-8 响应字节，超限显式分页或标注遗漏及详情入口。项目 attention 聚合独立于当前目录页。

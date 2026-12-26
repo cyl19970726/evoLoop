@@ -28,6 +28,7 @@ import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection"
 import type { RuntimeRunner } from "./runtime/runner.js";
 import { runInputPage } from "./runtime/input-read.js";
 import type { NativeInputBridge } from "./runtime/native-input.js";
+import type { EngineTroubles } from "./runtime/engine-troubles.js";
 import { publicNativeObservationView, type NativeObservationBridge } from "./runtime/native-observation.js";
 import type { UsageService } from "@evoloop/core/usage";
 import type { ContextBudgetConfig, UsageBudgetConfig } from "@evoloop/contracts";
@@ -182,6 +183,7 @@ export async function buildServer(options: {
   sessionTimeline?: SessionTimelineService;
   nativeInputs?: NativeInputBridge;
   nativeObservation?: NativeObservationBridge;
+  engineTroubles?: Pick<EngineTroubles, "of" | "counts">;
   usage?: UsageService;
   usageBudget?: () => Promise<UsageBudgetConfig | null>;
   contextBudget?: () => Promise<ContextBudgetConfig | null>;
@@ -425,7 +427,9 @@ export async function buildServer(options: {
   app.get("/health", async (_request, reply) => {
     const writable = options.canWrite?.() !== false;
     // By the status: whoever watches from outside reads that, and not the text.
-    return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities() });
+    // Open to everyone: how many Sessions, and never which or with what model.
+    return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
+      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}) });
   });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
     const principal = who(request.principal);
@@ -842,7 +846,15 @@ export async function buildServer(options: {
     const fullGrants=callerGrants(projectId,principal.actorId).filter(g=>g.sandbox==="danger-full-access"&&
       (g.approvalPolicy??"never")==="never"&&g.networkAccess!==false);
     const allowed=new Set(fullGrants.flatMap(grantModels));
-    return {...current,provider,models:current.status==="available"?current.models:[],
+    // The engine goes by the exact name: with `codex/x` in its catalog it does not know `x`. Without a catalog nobody can say.
+    let inUseNotListed:string[]|null=null;
+    if(provider==="codex"&&current.status==="available"){
+      const using=(await options.service.listRuntimeSessions(principal,projectId)).filter(s=>
+        s.state==="ready"&&sessionProvider(s)===provider&&s.actualModel&&!current.models.includes(s.actualModel));
+      const hidden=new Set(using.length?await ownSessions?.hidden(projectId,using.map(s=>s.id),principal.actorId):[]);
+      inUseNotListed=[...new Set(using.filter(s=>!hidden.has(s.id)).map(s=>s.actualModel!))].sort();
+    }
+    return {...current,...(inUseNotListed?{inUseNotListed}:{}),provider,models:current.status==="available"?current.models:[],
       options:current.status==="available"?current.options?.filter(option=>allowed.has(option.model))??[]:[],
       authorizedModels:[...allowed],
       modelStatus:current.status==="available"?current.models.map(model=>({model,authorized:allowed.has(model)})):[],
@@ -934,8 +946,12 @@ export async function buildServer(options: {
     return options.compaction.reconcile(who(request.principal),p.projectId,p.id);
   });
   if (options.allocationRelations) registerAllocationRelationRoutes(app, options.allocationRelations);
+  const troublesOf = (projectId: string, target: ObservedSession["target"]): Pick<ObservedSession, "troubles"> => {
+    const troubles = target.kind === "owned" ? options.engineTroubles?.of(projectId, target.sessionId) : null;
+    return troubles?.length ? { troubles } : {};
+  };
   if (options.sessionWork) registerSessionWorkRoutes(app, options.sessionWork, (principal, projectId, session) => ({
-    ...session, capabilities: { ...session.capabilities,
+    ...session, ...troublesOf(projectId, session.target), capabilities: { ...session.capabilities,
       send: options.sessionMessages && session.target.kind === "owned" &&
         mayAccessSession(principal, projectId, session.target.sessionId) ? session.capabilities.send : {
         available: false, mode: "unavailable", reason: session.target.kind === "owned" &&
