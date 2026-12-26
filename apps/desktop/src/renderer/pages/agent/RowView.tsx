@@ -50,7 +50,7 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
-    case "day": return <DayLine at={row.at} />;
+    case "day": return <DayLine date={row.date} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
@@ -158,7 +158,7 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 /** `day`: a day begins beside this line, and it says the date: before its own time, or ahead of it when the day is of what follows. */
 function Handover({ at, by, reason, day }: { at: string; by: string; reason: string; day: string | null }) {
   const zone = useZone(), { me } = useChatActions(), now = useMinute();
-  const said = day && zone ? dayLabel(day, zone, now) : "", own = !!said && dayOf(day!, zone!) === dayOf(at, zone!);
+  const said = day && zone ? dayLabel(day, zone, now) : "", own = !!said && day === dayOf(at, zone!);
   const words = !said ? `${readTime(at, zone)} 从这里起换了一段对话` : own ? `${said} ${clockTime(at, zone)} 从这里起换了一段对话` : `${said} · 从这里起换了一段对话（${readTime(at, zone)}）`;
   return (
     <div role="separator" aria-label={said || undefined} className="flex items-center gap-3 py-3 text-caption text-muted-foreground">

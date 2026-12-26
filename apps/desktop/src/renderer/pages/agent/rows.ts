@@ -6,7 +6,7 @@ import { serviceWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
-import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { dayOf, type Zone } from "../../../shared/day";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -138,8 +138,8 @@ export function waitReason(code: string | null | undefined, reason: string | nul
 export type Row =
   /** `day`: the line between two days falls here, so this line says the date: a time of the day that begins. */
   | { kind: "handover"; id: string; at: string; by: string; reason: string; day: string | null }
-  /** The line between two days. `at`: the first moment of the day that begins. */
-  | { kind: "day"; id: string; at: string }
+  /** The line between two days: the date that begins (`YYYY-MM-DD`). What it is called, 今天 or 昨天, is found when it is drawn. */
+  | { kind: "day"; id: string; date: string }
   | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
   /** `waits`: a saved message known to be queued, not merely not picked up yet. */
@@ -285,11 +285,11 @@ export function rowBuilder() {
       if (zone && typeof time === "number" && Number.isFinite(time) && row.kind !== "step" && row.kind !== "failure") {
         const here = dayOf(time, zone);
         if (day === null ? !more : here > day) {
-          const at = new Date(time).toISOString(), before = lined.at(-1);
+          const before = lined.at(-1);
           // Where a change of session stands next to it, one line says both.
-          if (row.kind === "handover") drawn = { ...row, day: at };
-          else if (before?.kind === "handover") lined[lined.length - 1] = { ...before, day: at };
-          else lined.push({ kind: "day", id: `day:${here}`, at: midnightOf(time, zone).toISOString() });
+          if (row.kind === "handover") drawn = { ...row, day: here };
+          else if (before?.kind === "handover") lined[lined.length - 1] = { ...before, day: here };
+          else lined.push({ kind: "day", id: `day:${here}`, date: here });
         }
         if (day === null || here > day) day = here;
       }

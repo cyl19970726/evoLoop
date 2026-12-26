@@ -9,12 +9,12 @@ export function useMinute(): number {
   return now;
 }
 
-export function DayLine({ at }: { at: string }) {
-  const zone = useZone(), words = dayLabel(at, zone, useMinute());
+export function DayLine({ date }: { date: string }) {
+  const zone = useZone(), words = dayLabel(date, zone, useMinute());
   return (
     <div role="separator" aria-label={words} className="flex items-center gap-3 py-3 text-label font-semibold text-text-secondary">
       <span className="h-px flex-1 bg-border" />
-      <time dateTime={at}>{words}</time>
+      <time dateTime={date}>{words}</time>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

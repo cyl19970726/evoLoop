@@ -209,7 +209,6 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
-      <Picked />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
@@ -232,6 +231,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
           <ArrowDown size={13} aria-hidden="true" />回到最新
         </button>}
+        <Picked />
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}

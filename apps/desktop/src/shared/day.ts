@@ -45,12 +45,12 @@ export const clockTime = (at: At, zone: Zone): string => zone ? clock(new Date(a
 /** 12月23日周三: the head of 今天. */
 export const headDate = (at: At, zone: Zone): string => zone ? new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric", weekday: "short" }) : "";
 
-/** The line between two days of a conversation: 今天, 昨天, or 12月23日周三. */
-export function dayLabel(at: At, zone: Zone, now: At = new Date()): string {
+/** The line between two days of a conversation: 今天, 昨天, or 12月23日周三. `day`: `YYYY-MM-DD` as counted in the project's zone. */
+export function dayLabel(day: string, zone: Zone, now: At = new Date()): string {
   if (!zone) return "";
-  const then = dayOf(at, zone);
-  if (then === dayOf(now, zone)) return "今天";
-  return then === dayOf(midnightOf(now, zone).getTime() - 1, zone) ? "昨天" : headDate(at, zone);
+  if (day === dayOf(now, zone)) return "今天";
+  // Noon of that date read by UTC is that date, whatever the zone.
+  return day === dayOf(midnightOf(now, zone).getTime() - 1, zone) ? "昨天" : headDate(`${day}T12:00:00Z`, "UTC");
 }
 
 /** 14:02 today, 12月23日 14:02 otherwise. */

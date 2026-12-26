@@ -146,6 +146,8 @@ test("reading older ones in keeps the names of the lines and of the rows under t
   const after = build([segment([...older, ...read])], closed, [], false, true, zone);
   assert.deepEqual(ids(after), ["a", "b", "day:2026-12-25", "c", "day:2026-12-26", "d"]);
   for (const id of ["c", "day:2026-12-26", "d"]) assert.equal(after.find(row => row.id === id), first.find(row => row.id === id), `${id} is the same object`);
+  // The date and no more: nothing in the row says 今天 or 昨天, which midnight would make wrong.
+  assert.deepEqual(after.find(row => row.id === "day:2026-12-26"), { kind: "day", id: "day:2026-12-26", date: "2026-12-26" });
 });
 
 test("a change of session next to a new day is one line, which writes the date", () => {
@@ -154,7 +156,7 @@ test("a change of session next to a new day is one line, which writes the date",
     const rows = rowBuilder()(at(minute), closed, [], false, true, zone);
     assert.deepEqual(days(rows), [], `the change at ${minute}`);
     const handover = rows.find(row => row.kind === "handover")!;
-    assert.equal(handover.kind === "handover" && handover.day, night(minute === 1 ? 1 : 5));
+    assert.equal(handover.kind === "handover" && handover.day, "2026-12-25");
   }
   // Within one day the change stands as it did.
   const same = rowBuilder()([segment([when("a", 1)]), segment([when("s", 5, "input", "t2")], [turn("t2")], { sessionKey: "owned:s2", handover: { at: night(2), by: "使用者", reason: "换人" } } as Partial<ChatSegment>)], closed, [], false, true, zone);

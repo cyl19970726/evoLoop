@@ -1,9 +1,9 @@
 /**
  * Words marked in the conversation get a small bar beside them: 复制, and where they are within one sentence, 问这句 with only those words. It comes
  * when the marking is done, and goes with a press elsewhere, a scroll, Esc or typing. The marking itself is left as it is.
+ * Mounted in the block the conversation scrolls in, and placed within it, so it never lies over the box below.
  */
 import { useEffect, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
 import { Quote } from "lucide-react";
 import { barButton, barFrame, CopyButton } from "./Bar";
 import { useChatActions } from "./context";
@@ -42,9 +42,11 @@ function look(): Marked | null {
   const plain = !!one && one.element.hasAttribute("data-plain");
   const text = plain ? one!.part.toString() : asText(cleaned(partsOf(marked.cloneContents())));
   const rects = marked.getClientRects(), first = rects[0] ?? marked.getBoundingClientRect(), last = rects[rects.length - 1] ?? first;
-  const above = first.top - region.getBoundingClientRect().top >= 40;
+  // Above the first marked line while that leaves it in sight, else under the last; never out of the block.
+  const frame = region.parentElement!.getBoundingClientRect(), above = first.top - region.getBoundingClientRect().top >= 40;
+  const top = above ? first.top - frame.top - 38 : last.bottom - frame.top + 6;
   return {
-    place: { top: above ? first.top - 38 : last.bottom + 6, left: Math.max(8, Math.min(first.left, window.innerWidth - 190)) },
+    place: { top: Math.max(0, Math.min(top, frame.height - 32)), left: Math.max(8, Math.min(first.left - frame.left, frame.width - 190)) },
     ask: one ? { who: one.element.getAttribute("data-who")!, at: one.element.getAttribute("data-at") || null, quote: text } : null,
     html: plain ? null : asHtml(cleaned(partsOfMarked(marked, one?.element ?? region))),
     text,
@@ -78,12 +80,13 @@ export function Picked() {
     };
   }, []);
   if (!marked) return null;
-  return createPortal(
-    <div data-picked="" role="group" aria-label="选中的字" style={marked.place} className={`${barFrame} fixed`}>
+  return (
+    <div data-picked="" role="group" aria-label="选中的字" style={marked.place} className={`${barFrame} absolute`}>
       {boxed && marked.ask && <button type="button" onMouseDown={event => event.preventDefault()} className={barButton}
         onClick={() => { askAbout(saidPointed(marked.ask!.who, marked.ask!.at, marked.ask!.quote)); setMarked(null); }}>
         <Quote size={13} aria-hidden="true" />问这句
       </button>}
       <CopyButton read={() => ({ html: marked.html, text: marked.text })} />
-    </div>, document.body);
+    </div>
+  );
 }
