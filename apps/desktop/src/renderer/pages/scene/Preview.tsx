@@ -225,7 +225,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container flex min-h-0 flex-1 flex-col">
       <div className="relative flex h-11 flex-none items-center gap-1.5 border-b border-border px-2.5">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
@@ -261,7 +261,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-              {width === null ? "跟着窗口" : shownPort !== null && size.height ? `${width} × ${size.height}` : width}<ChevronDown size={12} aria-hidden="true" />
+              <span>{width ?? "跟着窗口"}{width !== null && shownPort !== null && size.height > 0 && <span className="@max-[400px]:hidden"> × {size.height}</span>}</span><ChevronDown size={12} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[160px]">
@@ -272,7 +272,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-pressed={picking} disabled={shownPort === null} onClick={() => void pick()}><MousePointer2 aria-hidden="true" />选取元素</Button>
+        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
             className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-[1.6] shadow-[var(--shadow-overlay)]">

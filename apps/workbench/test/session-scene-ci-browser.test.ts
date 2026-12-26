@@ -1211,6 +1211,12 @@ test("preview: a server that is not on this computer is said above the frame, un
   const above = await line.boundingBox(), frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
   assert.ok(above.y + above.height <= frame.y, "the line lies under the view");
   await say({ path: "/next" });
+  // A narrow half has room for one button more: none is cut off at the edge.
+  const pick = page.getByRole("button", { name: "选取元素" }), wide = (await pick.boundingBox()).width;
+  await page.setViewportSize({ width: 420 + 331, height: 640 });
+  await until(async () => (await pick.boundingBox()).width < wide, "the button kept its words");
+  const last = await pick.boundingBox();
+  assert.ok(last.x + last.width <= 420 + 331, "the last button is cut off");
   await line.waitFor({ state: "detached" });
   const away = await open(t, scene({ tab: "preview", elsewhere: true }));
   await until(async () => (await calls(away, "show")).length > 0, "never shown");
