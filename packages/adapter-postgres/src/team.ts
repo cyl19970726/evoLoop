@@ -1,5 +1,5 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { teamSchema } from "@evoloop/contracts/team-spec";
+import { readTeam, teamUnreadable } from "@evoloop/contracts/team-spec";
 import type { TeamTransaction, TeamRevision, Handoff } from "@evoloop/contracts/team";
 
 // Both leader reads use t for the Task and personal for its latest handoff.
@@ -27,8 +27,14 @@ export class PgTeam implements TeamTransaction {
   async current(): Promise<TeamRevision | null> {
     const { rows: [r] } = await this.client.query(
       "SELECT * FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [this.projectId]);
-    return r ? { projectId: this.projectId, version: r.version, spec: r.spec === null ? null : teamSchema.parse(r.spec),
-      actorId: r.actor_id, reason: r.reason, at: r.at.toISOString() } : null;
+    if (!r) return null;
+    const { spec, unreadable } = readTeam(r.spec);
+    if (unreadable) throw teamUnreadable(r.version, unreadable);
+    return { projectId: this.projectId, version: r.version, spec, actorId: r.actor_id, reason: r.reason, at: r.at.toISOString() };
+  }
+  async version(): Promise<number | null> {
+    const { rows: [r] } = await this.client.query("SELECT max(version) AS version FROM team_revision WHERE project_id=$1", [this.projectId]);
+    return r?.version ?? null;
   }
   async configure(r: TeamRevision) {
     await this.client.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES ($1,$2,$3,$4,$5,$6)",

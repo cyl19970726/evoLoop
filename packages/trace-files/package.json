@@ -1,0 +1,8 @@
+{
+  "name": "@evoloop/trace-files",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "scripts": { "build": "tsc -b", "test": "node --import tsx --test test/*.test.ts" }
+}
