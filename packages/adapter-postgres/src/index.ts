@@ -20,6 +20,7 @@ import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
 import { PgFlows } from "./flow.js";
 import { PgRoleSettings } from "./role-settings.js";
+import { PgGoalMeasures } from "./goal-measure.js";
 import { cancelAssignmentNotices, NOTICE_WITHDRAWN_TASK } from "./assignment-notices.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
@@ -201,6 +202,7 @@ export class PgReader implements Reader {
   readonly team: PgTeam;
   readonly flows: PgFlows;
   readonly roleSettings: PgRoleSettings;
+  readonly goalMeasures: PgGoalMeasures;
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
@@ -233,6 +235,7 @@ export class PgReader implements Reader {
     this.team = new PgTeam(client, projectId);
     this.flows = new PgFlows(client, projectId);
     this.roleSettings = new PgRoleSettings(client, projectId);
+    this.goalMeasures = new PgGoalMeasures(client, projectId);
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);

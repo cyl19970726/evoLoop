@@ -62,8 +62,43 @@ export interface GoalMapGoal {
   id: string;
   /** 目标全文。页面取第一行当标题。 */
   outcome: string;
-  /** 目标要看的业务数；现在没有地方登记，一律 null。 */
-  measure: null;
+  /** 这个目标看哪个数；没登记是 null。旧版服务一律是 null。 */
+  measure: GoalMeasure | null;
+}
+
+/** 看哪个数、要到多少、读到过多少。都是人写的，服务不算。 */
+export interface GoalMeasure {
+  /** 现在算数的那条登记的编号，记读数时要填它。 */
+  id: string;
+  /** 看哪个数，一句话。 */
+  what: string;
+  unit: string | null;
+  /** 要到多少。 */
+  target: number;
+  /** 越大越好（`higher`）还是越小越好（`lower`）。 */
+  better: "higher" | "lower";
+  /** 哪天前（YYYY-MM-DD）；没写是 null。 */
+  dueOn: string | null;
+  /** 谁登记的，给人看的名字。 */
+  setBy: string;
+  setAt: string;
+  /** 读到的，按哪天读的从旧到新，最后一条就是“现在”。写错改过的只有改后的；换过看哪个数的，没有以前那个数的。最多最近 100 次。 */
+  readings: GoalReading[];
+  /** 更早的还有，这里没给全。 */
+  more: boolean;
+  /** 最近一次到今天满三天了是几天，页面写“N 天没读了”；没满三天，或者一次都没读过，是 null。 */
+  unreadDays: number | null;
+}
+
+export interface GoalReading {
+  id: string;
+  value: number;
+  /** 哪天读的（YYYY-MM-DD）。 */
+  readOn: string;
+  /** 从哪读的：一句话或一个链接。 */
+  source: string;
+  /** 谁写的，给人看的名字。 */
+  by: string;
 }
 
 export interface GoalMap {

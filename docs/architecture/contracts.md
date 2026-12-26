@@ -83,6 +83,8 @@
 | `discussion.receipt.record` | `task` | 否 |
 | `goal.create` | `task` | 否 |
 | `goal.revise` | `task` | 否 |
+| `goal.measure.set` | `task` | 是 |
+| `goal.reading.record` | `task` | 是 |
 | `observation.record` | `task` | 否 |
 | `stage.propose` | `task` | 否 |
 | `stage.milestone.set` | `task` | 否（改已接受阶段的到期日、检查办法另需 Task 决定权） |

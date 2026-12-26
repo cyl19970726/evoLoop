@@ -4,7 +4,7 @@
 
 `GET /api/projects/:projectId/goal-map?timeZone=<IANA 时区，可省>` 一次给全：目标、阶段、每个任务归哪、停在哪、等谁、从什么时候起。
 不带 `timeZone` 时按[项目的时区](../development/runtime-operations.md#项目的时区)算今天，项目没写就按 UTC。
-类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读，不加迁移。
+类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读。
 CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份 JSON。
 
 ## 停在哪
@@ -44,6 +44,33 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 | `handed_over` | 交了的时间；没有交接记录的取关闭时间 | 约定去用的人；已关闭或没约人是 null |
 | `cancelled` | null | null |
 | 其余 | 任务时间线当前这一段的开始时间；说不出就 null（受阻就说不出）。只因为提问才在等人时，取提问时间 | 列表接口的负责方（能查到成员显示名或职责名就用名字）；因提问在等时是被问的人；受阻时是没满足的前置任务 |
+
+## 目标看哪个数
+
+每个目标的 `measure` 说三样：看哪个数、要到多少（`target`、`better`、`dueOn`），读到过多少（`readings`）。都是人写的，服务不去算，也不去别的平台取。没登记是 null；旧版服务一律是 null。
+
+两条命令写它，都要任务的决定权，都只加不改：
+
+| 命令 | 写什么 | 不收的 |
+| --- | --- | --- |
+| `goal.measure.set` | `goalId`、`measureId`、`what`（一句话）、`unit`（可省）、`target`、`better`（`higher` 或 `lower`）、`dueOn`（可省） | 跟现在登记的一字不差 |
+| `goal.reading.record` | `goalId`、`readingId`、`measureId`、`value`、`readOn`（哪天读的）、`source`（从哪读的，一句话或一个链接）、`corrects`（可省） | 哪天读的还没到；对着的不是现在这条登记 |
+
+- **要改就再写一条。** 登记以最新一条为准。读数写错了，再写一条，`corrects` 填写错那条的编号；`readings` 里只剩改后的，写错的留在库里。一条只能改一次，再要改就改后写的那条。
+- **换了数，线就重新开始。** 看的还是同一个数（`what` 和 `unit` 都没变），只改了要到多少、哪天前，以前读到的接着用。换成另一个数，以前的不混进来；换回去，原来那条线还在。
+- **`readings` 按哪天读的从旧到新**，最后一条就是“现在”。最多最近 100 次，更早的还有时 `more` 为真。
+- **久了没读要说。** 最近一次到今天满三天，`unreadDays` 是几天，页面写“N 天没读了”。今天按这份答复的 `timeZone` 算。
+
+登记和记读数都报成这个目标变了（`object.changed`，不带版本）。
+
+```bash
+evoloop command run reading.json
+```
+
+```json
+{ "type": "goal.reading.record", "projectId": "…", "operationId": "…", "goalId": "…", "readingId": "…", "measureId": "…",
+  "value": 38, "readOn": "2026-12-26", "source": "运营后台首页" }
+```
 
 ## 目标落后（桌面端“目标与任务”）
 
