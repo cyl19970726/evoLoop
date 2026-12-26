@@ -3,7 +3,8 @@
  * has a record of real use and nothing left unlooked at since it was out. A row opens its Task.
  *
  * The rows share their columns: the names are given what the longest of them needs, up to half, and both texts run to two lines before being cut.
- * Where there is no room for two columns, the name stands over what was seen.
+ * In a list narrower than 900 the name stands over what was seen: side by side, a name that takes its half would leave too little for a long
+ * sentence to be whole in two lines.
  */
 import { useEffect } from "react";
 import { Check } from "lucide-react";
@@ -57,10 +58,10 @@ function Row({ item, detail, now, onSeen, onOpen }: { item: ShippedItem; detail:
     <li className="col-span-4 grid grid-cols-subgrid border-t border-border first:border-t-0">
       <button type="button" data-shipped={item.id} onClick={event => onOpen(item.id, event.detail === 0)}
         className="col-span-4 grid min-h-[45px] grid-cols-subgrid items-center px-3.5 py-2 text-left transition-colors duration-150 hover:bg-selected">
-        <span className="flex @max-[480px]:row-span-2"><Mark mark={mark} /></span>
-        <span className="line-clamp-2 min-w-0 pr-2 font-semibold [overflow-wrap:anywhere] @max-[480px]:col-span-2">{item.title}</span>
-        <span className={`line-clamp-2 min-w-0 text-label [overflow-wrap:anywhere] @max-[480px]:col-span-2 @max-[480px]:col-start-2 ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
-        <span className="w-[44px] text-right text-caption tabular-nums text-muted-foreground @max-[480px]:col-start-4 @max-[480px]:row-start-1">{when}</span>
+        <span className="flex @max-[900px]:row-span-2"><Mark mark={mark} /></span>
+        <span className="line-clamp-2 min-w-0 pr-2 font-semibold [overflow-wrap:anywhere] @max-[900px]:col-span-2">{item.title}</span>
+        <span className={`line-clamp-2 min-w-0 text-label [overflow-wrap:anywhere] @max-[900px]:col-span-2 @max-[900px]:col-start-2 ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
+        <span className="w-[44px] text-right text-caption tabular-nums text-muted-foreground @max-[900px]:col-start-4 @max-[900px]:row-start-1">{when}</span>
       </button>
     </li>
   );
