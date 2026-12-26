@@ -190,11 +190,18 @@ test("attached to an app that is open: the same commands act on it, and close le
   const home = await mkdtemp(join(tmpdir(), "seat-app-")), env = { ...process.env, SEAT_BROWSER_HOME: join(home, "seat"), ...(process.platform === "linux" ? { SEAT_BROWSER_NO_SANDBOX: "1" } : {}) };
   const seat = async (...args) => (await run(process.execPath, [cli, ...args], { env, timeout: 60_000 })).stdout;
   // An app that falls over as soon as somebody signs in.
-  const server = createServer((request, response) => { if (request.url === "/quit") apps.at(-1).kill("SIGKILL"); response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
+  const server = createServer((request, response) => { if (request.url.startsWith("/quit")) apps.at(-1).kill("SIGKILL"); if (request.url === "/quit-waited-for") return; response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
   await new Promise(ok => server.listen(0, "127.0.0.1", ok));
   const inside = `http://127.0.0.1:${server.address().port}/`;
   await writeFile(join(home, "app.html"), `<!doctype html><title>The app</title><form onsubmit="event.preventDefault(); if (this.t.value === 'quit') { new Image().src = INSIDE + 'quit'; return; } this.remove(); document.getElementById('out').textContent = 'in at ' + this.a.value + ' with ' + this.t.value.length">
-    <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>const INSIDE = "INSIDE"; console.error("said by the app")</script>`.replace('"INSIDE"', JSON.stringify(inside)));
+    <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>const INSIDE = "INSIDE";
+    // Nothing else is answered while the page waits, and it is never answered: the app is gone in the middle of what was asked of the page.
+    const quitNow = () => { const asked = new XMLHttpRequest(); asked.open('GET', INSIDE + 'quit-waited-for', false); asked.send(); };
+    document.querySelector('[type=password]').addEventListener('keydown', event => {
+      if (event.target.value === 'quit at Enter') quitNow();
+      // Gone when it is first looked for, there again after that; then the app quits when it is asked what the page says.
+      if (event.target.value === 'quit when asked why') { event.preventDefault(); let looked = 0; const all = document.querySelectorAll.bind(document); document.querySelectorAll = what => { if (what === '[role=alert]') quitNow(); return looked++ ? all(what) : []; }; }
+    }); console.error("said by the app")</script>`.replace('"INSIDE"', JSON.stringify(inside)));
   await writeFile(join(home, "token"), "a-token\n"); await writeFile(join(home, "quit"), "quit\n");
   // A Chrome that says it is an Electron app stands in for one. Each start has another id on its port.
   const apps = [], open = async (port, dir) => {
@@ -233,6 +240,12 @@ test("attached to an app that is open: the same commands act on it, and close le
     await assert.rejects(seat("shot"), /another one answers there now/);
     await seat("close"); await seat("attach", String(other.port));
     const before = Date.now(); await assert.rejects(seat("login", inside, "--token-file", join(home, "quit")), /cannot tell whether it is signed in[^]*closed/); await ended(other.app); assert.ok(Date.now() - before < 30_000, "waited for one that is gone");
+    // It falls over in the middle of Enter itself, or of the last question: the token is handed over all the same.
+    for (const when of ["quit at Enter", "quit when asked why"]) {
+      const { app: falls, port: at } = await open(0, when.replaceAll(" ", "-")); await writeFile(join(home, "token"), when);
+      await seat("close"); await seat("attach", String(at));
+      await assert.rejects(seat("login", inside, "--token-file", join(home, "token")), /cannot tell whether it is signed in[^]*closed/, when); await ended(falls);
+    }
     const third = await open(0, "three");
     await seat("reset"); assert.ok(await appOn(third.port), "reset ends its own browser only"); assert.match(await seat("status"), /not running/);
   } finally {
