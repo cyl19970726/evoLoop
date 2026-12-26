@@ -57,6 +57,14 @@ async function legacySnapshot(): Promise<Record<string, unknown[]>> {
         }
       }
     }
+    if (table === "process_document") {
+      for (const { row } of rows.rows) {
+        if ("report_day" in row) {
+          assert.equal(row.report_day, null, "no day is guessed for a legacy document");
+          delete row.report_day;
+        }
+      }
+    }
     if (table === "task_revision") {
       for (const { row } of rows.rows) {
         if ("visual_evidence" in row) {
