@@ -11,7 +11,7 @@ import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
-import { dayOf } from "../../shared/day";
+import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
@@ -102,7 +102,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
 
   /** Who an identity or a role is, as the sidebar calls it. */
   const name = (id: string): string => id === me ? "你" : members.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
-  const day = (at: string) => dayOf(at, zone) === dayOf(now, zone) ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+  const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? clockTime(at, zone)
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
   // One put under a goal after it was written says so only in the goal map, which the list goes by too.

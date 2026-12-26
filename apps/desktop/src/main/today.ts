@@ -4,8 +4,8 @@
  */
 import type { SchedEventsPage } from "@evoloop/contracts/work-board";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import type { ScheduleDefinition } from "@evoloop/contracts/scheduling";
-import { dayOf, midnightOf, projectZone, type Zone } from "../shared/day";
+import type { ProjectReading } from "@evoloop/contracts";
+import { computerZone, dayOf, midnightOf, writtenZone } from "../shared/day";
 import type { DayClosings, OpenWork } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 
@@ -35,9 +35,9 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
   }
 }
 
-/** The zone every schedule of the project uses, if they agree. A service that will not say leaves this computer's. */
+/** The zone written for the project; null when none is, or the service will not say. Not read at all, this throws: nothing is put in its place. */
 export async function readZone(api: Api, projectId: string): Promise<string | null> {
-  try { return projectZone(await api.read<ScheduleDefinition[]>(projectPath(projectId, "/schedules"))); }
+  try { return writtenZone((await api.read<ProjectReading>(projectPath(projectId))).timeZone); }
   catch (error) {
     if (error instanceof ServiceError && error.status !== 401) return null;
     throw error;
@@ -47,8 +47,8 @@ export async function readZone(api: Api, projectId: string): Promise<string | nu
 const states = new Set(["todo", "in_progress", "done", "cancelled"]);
 
 /** The Tasks that are done now and became so today. A Task that was done, sent back and done again is one, by where it stands last. */
-export async function readClosings(api: Api, projectId: string, zone: string | null, now = new Date()): Promise<DayClosings> {
-  const at: Zone = zone ?? undefined, from = encodeURIComponent(midnightOf(now, at).toISOString());
+export async function readClosings(api: Api, projectId: string, written: string | null, now = new Date()): Promise<DayClosings> {
+  const zone = written ?? computerZone(), from = encodeURIComponent(midnightOf(now, zone).toISOString());
   const last = new Map<string, { state: string; title: string; at: string }>();
   let after = "", more = false;
   for (let page = 1; ; page += 1) {
@@ -62,5 +62,5 @@ export async function readClosings(api: Api, projectId: string, zone: string | n
     after = `&after=${answer.cursor}`;
   }
   const tasks = [...last].filter(([, seen]) => seen.state === "done").map(([id, seen]) => ({ id, title: seen.title, at: seen.at }));
-  return { day: dayOf(now, at), tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
+  return { day: dayOf(now, zone), zone, tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
 }

@@ -72,8 +72,10 @@ test("only the goal map says it was used: a good record on the Task, with no map
 
 test("real use whose day has not come says when and where, not that it waits for the person", () => {
   const detail = facts({ completion: { boundary: "used", handedOver: { handedOverAt: at(5) }, liveUse: { plan: { by: "me", dueAt: "2026-03-09T08:00:00.000Z", where: "订单页" }, records: [] } } });
-  const note = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never).at(-1)!.note;
+  const note = (forYou: boolean, zone: string | null = "Asia/Shanghai") => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never, null, zone).at(-1)!.note;
   assert.equal(note(false), "约了 03-09 去订单页用一次");
+  // With no zone heard of, the day agreed is not written by this computer's calendar.
+  assert.equal(note(false, null), "到订单页用一次");
   assert.equal(note(true), "到订单页用一次");
   // Not the person's turn yet: no colour of 等你, and nothing has been waiting.
   const step = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never).at(-1)!;

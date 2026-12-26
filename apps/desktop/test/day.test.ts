@@ -1,20 +1,69 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import type { Api } from "../src/main/api";
+import { ServiceError, UnreachableError, type Api } from "../src/main/api";
+import { sources } from "../src/main/resources";
 import { readClosings, readZone } from "../src/main/today";
-import { dayOf, everyMinute, headDate, midnightOf, projectZone, readTime, shortDay, turned } from "../src/shared/day";
+import { clockTime, dayOf, everyMinute, headDate, midnightOf, readTime, shortDay, turned } from "../src/shared/day";
+
+// This computer is somewhere else than the project: whatever is by its clock shows.
+process.env.TZ = "America/Los_Angeles";
 
 const zone = "Asia/Shanghai";
-const schedule = (timezone: string, state = "active") => ({ state, revision: { timezone } });
+const says = (answer: unknown) => ({ read: async (path: string) => {
+  assert.match(path, /^\/api\/projects\/[^/]+$/, "the zone is the project's to say, nothing else's");
+  if (answer instanceof Error) throw answer;
+  return answer;
+} }) as unknown as Api;
 
-test("the project's zone is the one its schedules agree on; otherwise this computer's", async () => {
-  assert.equal(projectZone([schedule(zone), schedule(zone, "paused"), schedule("Europe/Paris", "stopped")]), zone);
-  assert.equal(projectZone([schedule(zone), schedule("Europe/Paris")]), null, "they differ");
-  assert.equal(projectZone([]), null);
-  assert.equal(projectZone([schedule("Nowhere/Else")]), null, "a name this computer does not know");
-  const api = { read: async () => [schedule(zone)] } as unknown as Api;
-  assert.equal(await readZone(api, randomUUID()), zone);
+test("the zone is the one written for the project; none written and a refusal say none; not read is not read", async () => {
+  assert.equal(await readZone(says({ id: "p", timeZone: zone }), randomUUID()), zone);
+  assert.equal(await readZone(says({ id: "p", timeZone: null }), randomUUID()), null);
+  assert.equal(await readZone(says({ id: "p" }), randomUUID()), null, "a service from before it");
+  assert.equal(await readZone(says({ id: "p", timeZone: "Nowhere/Else" }), randomUUID()), null, "a name this computer does not know");
+  assert.equal(await readZone(says(new ServiceError(403, "FORBIDDEN", "不许。")), randomUUID()), null);
+  await assert.rejects(readZone(says(new ServiceError(401, "UNAUTHENTICATED", "令牌不对。")), randomUUID()), ServiceError);
+  await assert.rejects(readZone(says(new UnreachableError("no answer")), randomUUID()), UnreachableError);
+});
+
+test("the goal map is asked for in the project's zone, this computer's only where none is written, and not at all with the project unread", async () => {
+  const asked: string[] = [];
+  const api = (timeZone: string | null | Error) => ({ read: async (path: string) => {
+    if (/^\/api\/projects\/[^/]+$/.test(path)) { if (timeZone instanceof Error) throw timeZone; return { timeZone }; }
+    asked.push(path);
+    return {};
+  } }) as unknown as Api;
+  for (const name of ["goalMap", "milestones"] as const) {
+    await sources[name].read(api(zone), randomUUID(), "");
+    await sources[name].read(api(null), randomUUID(), "");
+    await assert.rejects(sources[name].read(api(new UnreachableError("no answer")), randomUUID(), ""), UnreachableError);
+  }
+  assert.deepEqual(asked.map(path => path.split("timeZone=")[1]), ["Asia%2FShanghai", "America%2FLos_Angeles", "Asia%2FShanghai", "America%2FLos_Angeles"]);
+});
+
+test("what was closed today says by which zone it was counted, and is old when that is no longer the zone", async () => {
+  const api = { read: async () => ({ items: [], cursor: 0, more: false }) } as unknown as Api, now = new Date("2026-12-23T08:00:00Z");
+  const read = await readClosings(api, randomUUID(), zone, now);
+  assert.deepEqual([read.day, read.zone], ["2026-12-23", zone]);
+  assert.equal(turned(read, now, zone), false);
+  // The same date in both places at that moment, but not the same day.
+  assert.equal(dayOf(now, "Europe/Paris"), "2026-12-23");
+  assert.equal(turned(read, now, "Europe/Paris"), true);
+  assert.equal(turned(read, now, null), false, "with no zone heard of, nothing is made of it");
+});
+
+test("the day turns at the project's midnight: not at this computer's, and over the new year", () => {
+  const read = { day: "2026-12-25", zone };
+  // 15:59 and 16:01 in the project's zone: midnight passes here, and nothing changes.
+  assert.deepEqual(["2026-12-25T07:59:00Z", "2026-12-25T08:01:00Z"].map(at => turned(read, at, zone)), [false, false]);
+  assert.deepEqual(["2026-12-25T15:59:00Z", "2026-12-25T16:01:00Z"].map(at => turned(read, at, zone)), [false, true]);
+  assert.deepEqual(["2026-12-31T15:59:00Z", "2026-12-31T16:01:00Z"].map(at => dayOf(at, zone)), ["2026-12-31", "2027-01-01"]);
+  assert.match(headDate("2026-12-31T16:01:00Z", zone), /^1月1日/);
+});
+
+test("with the zone not heard of even once, no time is written by this computer's clock", () => {
+  const at = "2026-12-23T16:30:00Z";
+  assert.deepEqual([headDate(at, null), readTime(at, null, at), shortDay(at, null, at), clockTime(at, null)], ["", "", "", ""]);
 });
 
 test("beside a line in a list: the time today, 昨天, the day before that", () => {

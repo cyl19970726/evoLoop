@@ -27,8 +27,9 @@ export interface OpenWork {
   more: boolean;
 }
 export interface DayClosings {
-  /** The day it was read for, in the project's zone, `YYYY-MM-DD`. On another day it says nothing. */
+  /** The day it was read for, `YYYY-MM-DD`, and the zone that day was counted in. On another day, or in another zone, it says nothing. */
   day: string;
+  zone: string;
   /** Done now and done today, newest first. */
   tasks: Array<{ id: string; title: string; at: string }>;
   /** The day has more events than are read (20000): the list is not the whole day. */
@@ -92,6 +93,7 @@ export interface ResourceTypes {
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */
+  /** Written for the project by the service's owner; null when none is. */
   zone: { timeZone: string | null };
   /** Whether this identity may open sessions of its own here, and from what. A service from before them has no such path: `HTTP_404`. */
   ownOptions: OwnSessionOptions;

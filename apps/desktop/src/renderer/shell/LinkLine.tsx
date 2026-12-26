@@ -21,7 +21,7 @@ export function LinkLine({ link }: { link: LinkView }) {
   }, [since]);
   if (link.state === "online" || link.state === "connecting") return null;
   const words = link.state === "stopped" ? link.error.message
-    : Date.now() - since! < blipMs ? "正在重新连接" : link.heardAt ? `离线，内容截至 ${readTime(link.heardAt, zone)}` : "离线";
+    : Date.now() - since! < blipMs ? "正在重新连接" : link.heardAt && zone ? `离线，内容截至 ${readTime(link.heardAt, zone)}` : "离线";
   return (
     <div role="status" className="mx-2.5 mb-2 flex items-start gap-2 text-label text-text-secondary">
       <span aria-hidden="true" className="mt-[7px] size-1.5 flex-none rounded-full bg-warning" />
