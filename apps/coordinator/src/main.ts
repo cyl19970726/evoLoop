@@ -26,7 +26,7 @@ import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
-import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, parseAuthConfig, personsWhereReadable } from "./auth.js";
+import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
@@ -219,7 +219,7 @@ const databaseUrl = process.env.EVOLOOP_DATABASE_URL;
 const authFile = process.env.EVOLOOP_AUTH_FILE;
 if (!databaseUrl || !authFile) throw new Error("Set EVOLOOP_DATABASE_URL and EVOLOOP_AUTH_FILE. Run migrations separately before starting.");
 let credentials: ReturnType<typeof authConfigSchema.parse>;
-try { credentials = parseAuthConfig(JSON.parse(await readFile(authFile, "utf8"))); }
+try { credentials = readIdentities(await readFile(authFile, "utf8")); }
 catch (error) { throw new Error(`Invalid identity file: ${error instanceof Error ? error.message : "check its JSON and credential schema"}; values are not logged.`); }
 const currentStudyReviewer = async (projectId: string, actorId: string) =>
   hasCurrentStudyReviewer(credentials,projectId,actorId);
@@ -286,7 +286,7 @@ const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolea
   return atStart || own && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
 };
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
-const currentIdentity = async () => parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
+const currentIdentity = async () => readIdentities(await readFile(authFile,"utf8"));
 const personsOf = personsWhereReadable(currentIdentity, error => console.warn(`identity file not read, no member is known for a person until it is: ${error instanceof Error ? error.name : "unknown error"}`));
 const currentProjectWriter = async (projectId:string,actorId:string) =>
   isProjectWriter(await currentIdentity(),projectId,actorId);
@@ -489,7 +489,7 @@ const browserRead = runtimeConfig?.enabled && runtimeConfig.browserRead ? new Br
       if (!currentIntegrations.runtime?.enabled ||
         currentIntegrations.runtime.browserRead?.scopePath!==runtimeConfig.browserRead?.scopePath ||
         currentIntegrations.runtime.browserRead?.playwrightModulePath!==runtimeConfig.browserRead?.playwrightModulePath) return null;
-      const currentAuth=parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
+      const currentAuth=await currentIdentity();
       const readerToken=readerTokenForScope(scope,currentAuth);
       if (!readerToken) return null;
       const reader={actorId:scope.readerActorId,projectIds:[scope.projectId],permissions:[]};

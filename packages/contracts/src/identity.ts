@@ -31,8 +31,12 @@ export interface Principal {
   origin?: "hub" | undefined;
 }
 
+/** A token's fingerprint is sha256(prefix + token) in hex. What was asked of a person is addressed to it, so another prefix makes every open decision request nobody's. */
+export const tokenFingerprintPrefix = "decision-recipient-v1\0";
+/** An entry holds its token, or only the token's fingerprint: who reads the file then cannot come in as it. */
 export const authConfigSchema = z.array(z.strictObject({
-  token: z.string().min(32),
+  token: z.string().min(32).optional(),
+  tokenFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   actorId: z.string().min(1).max(100),
   projectIds: z.array(z.uuid()).min(1),
   permissions: z.array(z.enum(permissionNames)).default([]),
@@ -41,7 +45,8 @@ export const authConfigSchema = z.array(z.strictObject({
   extraCommands: z.array(z.enum(extraCommandNames)).optional(),
   identityKind: z.enum(["agent", "human"]).optional(),
   senderClass: z.enum(["requirements", "leader", "session"]).optional(),
-})).min(1).refine(items => new Set(items.map(x => x.token)).size === items.length, "Tokens must be unique")
+}).refine(x => !x.token !== !x.tokenFingerprint, "Write exactly one of token and tokenFingerprint")).min(1)
+  .refine(items => new Set(items.map(x => x.token ?? x.tokenFingerprint)).size === items.length, "Tokens must be unique")
   .refine(items => {
     const kinds = new Map<string, string>();
     for (const item of items) for (const projectId of item.projectIds) {
