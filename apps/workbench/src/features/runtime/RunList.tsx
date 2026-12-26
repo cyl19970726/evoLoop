@@ -142,7 +142,7 @@ export function Receipts({ label, load }: { label: string; load(): Promise<Runti
 }
 
 /** Re-read the same native turn page by page; a partial read changes nothing and keeps the reason and cursor. */
-function Reconcile({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
+export function Reconcile({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
   const [reason, setReason] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [partial, setPartial] = useState<RuntimeReconcilePartial | null>(null);

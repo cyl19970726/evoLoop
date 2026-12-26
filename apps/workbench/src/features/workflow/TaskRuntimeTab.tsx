@@ -348,7 +348,7 @@ function RunRecord({ context, run, taskTitle, anchor, readOnlyAgent }: {
 }
 
 /** Rereads one bound native turn's final state; a partial page keeps the same version, reason and cursor. */
-function ReconcileRun({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
+export function ReconcileRun({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
   const [reason, setReason] = React.useState("");
   const [attempted, setAttempted] = React.useState(false);
   const [partial, setPartial] = React.useState<RuntimeReconcilePartial | null>(null);
