@@ -109,7 +109,37 @@ test("native question stays bound to its Session and one exact operation, then d
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH
     ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) }); t.after(() => browser.close());
+  const watch = () => {
+    const log: unknown[][] = (window as unknown as { __log: unknown[][] }).__log = [];
+    const at = () => Math.round(performance.now());
+    const name = (node: unknown) => {
+      const element = node as Element | null, control = element?.closest?.("button,[role=menuitem]");
+      return control ? (control.textContent ?? "").slice(0, 8) : `<${element?.tagName?.toLowerCase()} ${element?.closest?.("section[aria-label]")?.getAttribute("aria-label") ?? ""}>`;
+    };
+    for (const type of ["mousedown", "mouseup", "click"])
+      document.addEventListener(type, event => log.push([at(), type, name(event.target), Math.round((event as MouseEvent).clientY)]), true);
+    new MutationObserver(list => {
+      for (const change of list) {
+        const element = change.target as Element, text = (element.textContent ?? "").slice(0, 8);
+        if (/记录|运行环境/.test(text)) log.push([at(), "expanded", text, element.getAttribute("aria-expanded")]);
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    let last = "";
+    const frame = () => {
+      const button = [...document.querySelectorAll("button")].filter(node => node.textContent?.includes("记录、来源")).at(-1);
+      if (button) {
+        const card = document.querySelector(".session-usable-materials")?.getBoundingClientRect(), body = document.querySelector("[data-panel-body]");
+        // button top, materials card top and height, the column's scroll, the column's top (the drawer sliding in)
+        const now = [Math.round(button.getBoundingClientRect().top), card ? Math.round(card.top) : -1, card ? Math.round(card.height) : -1,
+          body ? Math.round(body.scrollTop) : -1, body ? Math.round(body.getBoundingClientRect().top) : -1];
+        if (now.join() !== last) { last = now.join(); log.push([at(), "at", now.join(" ")]); }
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  };
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  await page.addInitScript(watch);
   await page.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
@@ -125,7 +155,11 @@ test("native question stays bound to its Session and one exact operation, then d
   };
   await question.getByText("请选择处理方式").waitFor();
   await openDetails();
-  await page.locator(".native-question-history").waitFor();
+  await page.locator(".native-question-history").waitFor().catch(async (error: Error) => {
+    const log = await page.evaluate(() => (window as unknown as { __log: unknown[][] }).__log.slice(-70));
+    const open = await page.getByRole("button", { name: "记录、来源与原始标识" }).last().getAttribute("aria-expanded", { timeout: 1000 }).catch(() => "gone");
+    throw new Error(`PROBE open=${open} ${JSON.stringify(log)}`.slice(0, 5000) + "\n" + error.message);
+  });
   assert.equal(await page.locator(".native-question-history").count(), 1,
     "an unsupported zero-question record remains visible without hiding the replyable question");
   await page.keyboard.press("Escape");
