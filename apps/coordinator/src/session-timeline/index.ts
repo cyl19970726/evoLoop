@@ -8,12 +8,12 @@ import { waitCodeOf, type SessionMessageRecord, type SessionMessageProcessing } 
 import type { SessionTarget } from '@evoloop/contracts/session-work';
 import type { NativeWorkspacePage, SessionTimelinePage, SessionTurnChanges, WorkspaceFileChange, WorkspaceEntry, WorkspaceLiveRead,
   WorkspaceMessage, WorkspaceOrigin, WorkspaceRuntimeUpdate, WorkspaceTurn, NativeWorkspaceReadOptions } from '@evoloop/contracts/session-timeline';
-import type { RuntimeBinding, RuntimePort } from '@evoloop/contracts/runtime';
+import { nativeFailureClass, type RuntimeBinding, type RuntimePort } from '@evoloop/contracts/runtime';
 import type { DirectInputRecord } from '@evoloop/contracts/direct-input';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import { turnUsageOf } from '@evoloop/core/native-observation';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
-import type { TimelineEnricher } from '../chat-media/enrich.js';
+import type { GivenPages, TimelineEnricher } from '../chat-media/enrich.js';
 
 /** A started runner or a separately opened read-only adapter can own these exact reads. */
 export interface WorkspaceHistoryOwner {
@@ -58,6 +58,10 @@ const decode=(value:string):Record<string,unknown>=>{
     throw new DomainError('INVALID_CURSOR','读取位置无效或不属于当前会话。');
   return parsed as Record<string,unknown>;
 };
+const givenPages=(value:unknown):GivenPages|undefined=>{
+  const {from,at}=(value??{}) as Partial<GivenPages>;
+  return Number.isFinite(from)&&Number.isFinite(at)?{from:from!,at:at!}:undefined;
+};
 const bounded=(text:string,max=16000)=>text.length>max?text.slice(0,max):text;
 /** Saved words keep their own time; everything else of a Turn follows the latest words it answers. */
 const sentIn=<T extends {sentAt?:string}>(times:ReadonlyMap<string,string>,value:T,turnId:string|null):T=>{
@@ -74,7 +78,8 @@ const outcomeOf=(m:SessionMessageRecord):WorkspaceMessage['outcome']=>
   m.state==='replied'||m.state==='completed_without_reply'||m.state==='failed'?m.state:undefined;
 const failureText=(p:SessionMessageProcessing|undefined):string|null=>{
   if(!p||p.state!=='failed')return null;
-  const text=[p.failureCategory,p.failure].filter((part):part is string=>!!part).join('：');
+  // A category that is not a native error is our own code: no reader knows it, and the words already say what happened.
+  const text=[nativeFailureClass(p.failureCategory)?p.failureCategory:null,p.failure].filter((part):part is string=>!!part).join('：');
   return text?text.slice(0,300):null;
 };
 export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:SessionMessageProcessing):WorkspaceMessage=>({
@@ -376,7 +381,8 @@ export class SessionTimelineService {
       throw new DomainError('INVALID_CURSOR','读取位置与当前身份、项目、会话或读取范围不符。');
     return parsed.position;
   }
-  private token(position:string|null,fence:string){return position?encode({v:1,fence,position}):null}
+  /** `given`: what the pages read so far have of the published pages, for the next older one (TimelineEnricher). A place given out without it is still good. */
+  private token(position:string|null,fence:string,given?:GivenPages){return position?encode({v:1,fence,position,...(given?{given}:{})}):null}
   private mayReadFullNative(principal:Principal,projectId:string,sessionId:string|null):boolean{
     return mayReadNative(principal,projectId,sessionId);
   }
@@ -603,15 +609,17 @@ export class SessionTimelineService {
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
         current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during read');
-    let outEntries=entries,outTurns=turns;
+    // Until it is woven in, the newest page has given none.
+    let outEntries=entries,outTurns=turns,given=nativeCursor===undefined?{from:Date.parse(now),at:Date.parse(now)}:givenPages(decode(query.cursor!).given);
     if(this.deps.enrich&&fullNative&&scope.sessionId){
       const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,
-        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest'}).catch(()=>null);
-      if(more){outEntries=more.entries;outTurns=more.turns}
+        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest',
+        given,last:!!native&&!native.nextCursor}).catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns;given=more.given}
     }
     return {sessionKey:key,sessionTitle:scope.title,entries:outEntries.map(entry=>sentIn(times,entry,entry.turnId)),pending,
       turns:outTurns.map(turn=>sentIn(times,turn,turn.id)),
-      nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence):null,
+      nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence,given):null,
       messagesCursor:readMessages?this.token(page.messages.nextCursor,messageFence):null,
       observedAt:native?.observedAt??now,partial:(readNative&&(!native||native.partial||!!native.nextCursor))||
         (readMessages&&!!page.messages.nextCursor)||(readNative&&inputReading.limitations.size>0),
