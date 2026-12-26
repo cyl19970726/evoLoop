@@ -12,7 +12,7 @@ import type { UnitOfWork } from "@evoloop/contracts/ports";
 import type { SessionObservationService } from "@evoloop/core/session-observation";
 import { RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/adapter-codex-app-server";
 import { DomainError } from "@evoloop/contracts/ports";
-import { RuntimeRunner, type ManagedRuntime } from "../src/runtime/runner.js";
+import { RuntimeRunner, type ManagedRuntime, type UnfitEngine } from "../src/runtime/runner.js";
 import { ProviderRoutedRuntime } from "../src/runtime/routed.js";
 import { SessionTimelineService } from "../src/session-timeline/index.js";
 import { currentSessionGrant } from "../src/orchestration/dynamic-admission.js";
@@ -963,6 +963,38 @@ test("requested Run waits without native start or state mutation, then uses its 
     assert.equal(beginCalls, 1);
     assert.equal(bindCalls, 1);
     assert.deepEqual(seenOperations, [requested.operationId]);
+  } finally { await runner.stop(); }
+});
+
+test("an engine nothing may be started on leaves the Session and the Run as they were, says why, and both go on by themselves once it is another one", async () => {
+  const reserved: RuntimeSessionRecord = { ...session, id: randomUUID(), state: "reserved", nativeThreadId: null, nativeSessionId: null };
+  const requested: RuntimeRunRecord = { ...run, state: "requested", nativeTurnId: null };
+  const reviewed: RuntimeRunRecord = { ...run, id: randomUUID(), state: "unknown", nativeTurnId: null, preTurnProof: { threadId: session.nativeThreadId!, operationId: run.operationId, requestId: 7, code: -32600,
+    inputHash: "a".repeat(64), observedAtUtc: new Date().toISOString(), status: "approved", decisionOperationId: randomUUID(), reviewerActorId: "reviewer", evidenceRef: "handoff:1" } };
+  const wrote: string[] = [], runtime = Object.assign(new FakeRuntime(), { unfitEngine: async (): Promise<UnfitEngine | null> => wrong });
+  let wrong: UnfitEngine | null = { name: "Claude Code", version: "2.1.318", needs: "2.1.319" };
+  runtime.startTurn = async () => { runtime.starts++; return { id: "turn-managed", status: "inProgress" }; };
+  runtime.listTurns = async () => ({ data: [{ id: "turn-managed", status: "inProgress" }], nextCursor: null });
+  const all = [requested, reviewed], running = (runId: string) => Object.assign(all.find(item => item.id === runId)!, { state: "running", nativeTurnId: "turn-managed" });
+  const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [session, reserved], listRuntimeRuns: async () => all, getRuntimeSession: async () => session } as unknown as WorkflowService;
+  const trusted = new Proxy({ recoverDispatching: async () => ({ sessions: [], runs: [] }), canStartRecoveredRun: async () => true, claimPreTurnContinuation: async () => reviewed, bindTurn: async (_project: string, runId: string) => running(runId),
+    bindSession: async () => { reserved.state = "ready"; } } as Record<string, (...args: string[]) => Promise<unknown>>, { get: (known, name: string) => async (...args: string[]) => {
+    if (!["recoverDispatching", "recentNativeChildDiagnostics", "canStartRecoveredRun"].includes(name)) wrote.push(name); return known[name]?.(...args); } }) as unknown as RuntimeWorkflowService;
+  const runner = new RuntimeRunner({ runtimeFactory: () => runtime as unknown as RuntimePort & FakeRuntime, workflow, trusted, canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true,
+    principals: [{ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }] });
+  Object.assign(runner, { lightweightInput: async () => ({ input: "fixed task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16 }) });
+  const said = () => runner.status(projectId).faults.map(fault => [fault.sessionId, fault.runId, fault.phase, fault.category, fault.message]);
+  try {
+    await runner.start(); await runner.pump();
+    assert.deepEqual([wrote, runtime.creates, runtime.starts, reserved.state, requested.state, reviewed.state], [[], 0, 0, "reserved", "requested", "unknown"], "nothing was written down, so nothing has to be looked into later");
+    const why = "Claude Code 2.1.318 太旧，要 2.1.319 或更新。还没开始，换好以后自动接着做。";
+    assert.deepEqual(said(), [[reserved.id, null, "session_create", "unavailable", why], [session.id, requested.id, "run_start", "unavailable", why], [session.id, reviewed.id, "run_start", "unavailable", why]]);
+    assert.deepEqual([runner.notCreatedYet(projectId, reserved.id), runner.notCreatedYet(projectId, session.id)], [why, null], "whoever asked for the Session can be told");
+    wrong = { ...wrong, version: null }; await runner.pump();
+    assert.ok(said().length === 3 && said().every(fault => fault[4] === "读不出 Claude Code 的版本，不知道能不能用。还没开始，读得出来以后自动接着做。"));
+    wrong = null; await runner.pump(); await runner.pump();
+    assert.deepEqual([runtime.creates, runtime.starts, reserved.state, requested.state, reviewed.state, said()], [1, 2, "ready", "running", "running", []]);
+    assert.equal(runner.notCreatedYet(projectId, reserved.id), null);
   } finally { await runner.stop(); }
 });
 

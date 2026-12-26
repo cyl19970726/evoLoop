@@ -158,6 +158,8 @@
 
 每一步的操作 ID 由“队伍项 + 第几次尝试 + 重试次数”决定，重放安全。动手前先查已发生的事实：分派已是当前修订就不再分派，确认请求消息已在就不再发，确定的 Run ID 已存在就只补记 `line.started`，所以崩溃或丢回复后不会开第二个 Run。Run 结束时写一次 `entry.runEnded`（带 `runState`），下一项才会开始；需要等验收的前后依赖用 `task_dependency` 表达，不是队伍规则。调度程序每轮只读未结束的项（排队、挂起、进行中，以及已开始但还没记 Run 结束的项），历史项不再每 2 秒全部读一遍。
 
+**递给 Claude 的话照原文。** 递过去的话跟写的一样。每个 Claude 进程都从 `startClaude()` 起，由它打开 `verbatimPrompts`。Claude Code 太旧（下限写在 `OLDEST_CLAUDE_CODE`）或报不出版本的，不开始：建 Session、派 Run 以前先问一遍（`unfitEngine`），不行就什么都不记，Session 留在 `reserved`、Run 照原样留着，执行状态的 `faults` 写明是哪一版、要哪一版，换好以后自动接着做；消息留在队列里，写明原因。席位有哪些 skill、工作目录的 `CLAUDE.md` 照旧随话带到，`scripts/claude-conformance.mjs` 里有必过的检查守着，换 Claude Code 版本以前先跑它。
+
 **发给 Session 的文字。** 执行确认请求和 Run 指令由 `apps/coordinator/src/session-line/dispatch-text.ts` 生成，Claude 与 Codex 共用。两段文字都不写 Task 修订号：开 Run 时派发会生成一个新修订，Run 绑定的是它；确认请求让执行者读当前修订（`revision.id`）填 `expectedRevisionId`，Run 指令写“以本 Run 交接信息里的 `taskRevisionId` 为准”。**返工项**（`source=rework`）的两段文字都写明“返工”、针对的交付编号、观察编号、观察者与结果，并引用观察的 `evidence` 与 `reason` 原文；放不下时截断（Run 指令总长不超过 `runtime.run.reserve` 的 4000 字上限），并给出读全文的命令（`evoloop task TASK --project PROJECT`，在 `observations` 里找编号）；观察读不到时仍写“返工”和读法。普通项不出现返工字样。
 
 **直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，对方已经确认的，免“分派版本是不是通知那一版”这一条（确认会让版本加一），别的照查；没确认、版本又变了，说明中间重派过，由新的那条去问，旧的不送。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
@@ -555,6 +557,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 关闭了没有 evoLoop 对应入口、或效果会超出单个 Turn 进程的工具：`AskUserQuestion`、`CronCreate`／`CronDelete`／`CronList`、`ScheduleWakeup`、`RemoteTrigger`、`PushNotification`、`SendMessage`、`ListAgents` | `DEFAULT_DISALLOWED_TOOLS` |
 | 关闭账号连接器，拒绝跨 Session 的原生消息；Session 之间只能经 evoLoop 的授权消息通信 | `CHILD_SETTINGS`（`crossSessionInbound: "refuse"`、`disableClaudeAiConnectors: true`），子进程环境另设 `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
 | 自动记忆关闭 | 子进程环境 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
+| 递过去的话跟写的一样 | `startClaude()` 中 `verbatimPrompts: true` |
 | 使用协调服务专用的配置目录，不读用户个人的设置、MCP、插件和记忆；需要在该目录单独登录，或由服务环境提供凭据 | `runtime.claude.configRoot` 作为 `CLAUDE_CONFIG_DIR`；子进程只接收白名单内的环境变量 |
 | Role 选中的 skill 以本地插件加载，并关闭插件的 MCP 发现，插件不能借此加入 MCP 服务 | `turnOptions()` 中 `skipMcpDiscovery: true` |
 | 权限模式固定为跳过确认（DEC-033） | `permissionMode: "bypassPermissions"` |
