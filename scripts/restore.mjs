@@ -76,7 +76,15 @@ export async function restore({ databaseUrl, from, blobRoot, wikiSnapshotOut = n
       await rename(join(wikiStage, "payload"), wiki);
       await rm(wikiStage, { recursive: true, force: true }); wikiStage = null;
     }
-    return { database: pgEnvironment(databaseUrl).PGDATABASE, blobRoot: blobs,
+    // The restored numbers stand behind the places clients hold and would later pass them; this makes every such place read again (docs/architecture/project-events.md).
+    let positionsAfterMigrating = false;
+    try {
+      positionsAfterMigrating = (await client.query("SELECT to_regprocedure('project_event_invalidate_positions()') IS NULL AS missing")).rows[0].missing;
+      if (!positionsAfterMigrating) await client.query("SELECT project_event_invalidate_positions()");
+    } catch (error) {
+      throw new Error(`The database and the files are back, but the restore is not finished: ${error.message}. Before starting the service, run SELECT project_event_invalidate_positions(); on this database`);
+    }
+    return { database: pgEnvironment(databaseUrl).PGDATABASE, blobRoot: blobs, positionsAfterMigrating,
       wikiSnapshotOut: wiki, wikiRemoteImportRequired: manifest.wiki.mode === "external-snapshot", copies };
   } finally {
     if (blobStage) await rm(blobStage, { recursive: true, force: true });
@@ -101,6 +109,7 @@ if (import.meta.main) {
   try {
     const result = await restore({ ...argumentsFrom(process.argv.slice(2)), databaseUrl: process.env.EVOLOOP_DATABASE_URL });
     console.log(`Restored empty database ${result.database} and blobs at ${result.blobRoot}. ${copied(result.copies)}`);
+    if (result.positionsAfterMigrating) console.log("This backup is older than project events: run the migrations, then SELECT project_event_invalidate_positions(); before starting the service.");
     if (result.wikiRemoteImportRequired) console.log(`Wiki export unpacked at ${result.wikiSnapshotOut}; import and validate it in OpenViking before enabling Wiki writes.`);
   } catch (error) { console.error(`Restore failed: ${safeErrorMessage(error, process.env.EVOLOOP_DATABASE_URL)}`); process.exitCode = 1; }
 }

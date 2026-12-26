@@ -372,8 +372,9 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 | 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |
 | 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 | false |
-| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复 | false |
-| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟 | false |
+| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复；服务因为库比它新只能看，就说还没恢复好，要等装上新版才会接着恢复 | false |
+| 上面写“自动恢复”的那几种，服务因为库比它新只能看 | `RECOVERY_BLOCKED` | 要等装上新版才会恢复；“做完了”和“没有跑起来”的，停满一天就改说要放行，新版也不会自己开 | false |
+| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟；服务因为库比它新只能看，就说还没核对完，要等装上新版才会接着核对 | false |
 
 最后一种这时会话仍算有轮次在跑，插话同样给不出去；能力答复答 `TURN_UNSETTLED`。核对规则不变：线程连续 10 分钟没有新事件才按失败结掉（`session-messages/pump.ts` 的 `reconcileUndatedFailure`）。
 
@@ -383,7 +384,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
 
-`session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
+`session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。服务因为库比它新只能看时，`DRAINING` 那句读出来不带代码：没送出去的缘故已经不是排空，要等装上新版才会送。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
 

@@ -7,21 +7,13 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, mine, ok, origin, projectId, restart, service, serviceLog, tokens, until } from "./own-session-harness.js";
+import { at, connect, mine, ok, origin, projectId, restart, service, serviceLog, tell, tokens, until, working } from "./own-session-harness.js";
 
 const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
 const put = (content: unknown) => writeFileSync(at("integrations.json"), JSON.stringify(content), { mode: 0o600 });
 const configuration = async () => { const reply = await fetch(`${origin}/health`); assert.equal(reply.status, 200); return (await reply.json() as { configuration: unknown }).configuration; };
-let words = 0;
 /** One own Session from its first word to the end of its Turn. */
-const own = async () => {
-  const id = randomUUID();
-  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "听开关的", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const { sessionId } = await until("at work", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "working" && !!view.sessionId);
-  writeFileSync(at("switch/turn"), `完 ${words += 1}`);
-  await until("over", () => ok(`/own-sessions/${id}`), view => view.activity === "idle");
-  return sessionId as string;
-};
+const own = async () => { const { id } = await working(); tell("完"); await until("over", () => ok(`/own-sessions/${id}`), view => view.activity === "idle"); };
 const wrong = () => ({ ...right(), repositories: "not this", runtime: { ...right().runtime, grants: "not this" } });
 const closed = (repositories: string, grants = repositories) => ({ state: "partly", sections: [{ section: "runtime.grants", state: grants }, { section: "repositories", state: repositories }] });
 /** Reads a file of the registered repository, through the section that names it. */
@@ -58,6 +50,14 @@ test("wrong at the start: the service starts all the same, own Sessions work, it
   assert.equal((await ok("/runtime")).available, true);
   const models = await mine("/runtime/models"); assert.equal(models.status, 503); assert.equal(models.body.code, "CONFIGURATION_SECTION_CLOSED"); assert.match(models.body.message, /runtime\.grants/);
   const read = await reads(); assert.deepEqual([read.status, read.body.code], [503, "CONFIGURATION_SECTION_CLOSED"]); assert.match(read.body.message, /repositories/);
+  // A pull request some delivery names: not "nothing is registered", which would send its reader to the wrong place.
+  const client = await connect();
+  try {
+    await client.query("SET session_replication_role=replica"); // the delivery alone, without the task it is of
+    await client.query("INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'https://github.com/example/app/pull/12','1',$5,'passed','t','t','t',now())",
+      [projectId, randomUUID(), randomUUID(), randomUUID(), "a".repeat(64)]);
+  } finally { await client.end(); }
+  assert.match((await ok("/pull-requests/12")).error, /repositories 这一段写错了.*重启/);
   put(right()); assert.deepEqual(await configuration(), closed("restart"));
   await restart(); assert.deepEqual(await configuration(), { state: "ok", sections: [] }); assert.equal((await mine("/runtime/models")).status, 200);
 });

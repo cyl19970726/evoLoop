@@ -68,12 +68,12 @@ before(async () => {
 import { appendFileSync } from "node:fs";
 dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute", route => { for (const method of [route.method].flat()) appendFileSync(${JSON.stringify(at("routes.jsonl"))}, JSON.stringify({ method, url: route.url }) + "\\n"); }));
 `);
-  boot = async () => {
+  boot = async (up = reply => reply.ok) => {
     server = spawn(process.execPath, ["--import", at("routes.mjs"), join(repository, "apps/coordinator/dist/main.js")], { cwd: at("work"), stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: `${at("bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
         EVOLOOP_DATABASE_URL: url.href, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"), EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(port) } });
     server.stdout!.on("data", chunk => { log += chunk; }); server.stderr!.on("data", chunk => { log += chunk; });
-    for (let tries = 0; !await fetch(`${origin}/health`).then(reply => reply.ok, () => false); tries += 1) {
+    for (let tries = 0; !await fetch(`${origin}/health`).then(up, () => false); tries += 1) {
       assert.ok(server.exitCode === null && tries < 300, `the service did not start:\n${log.slice(-2000)}`);
       await wait(100);
     }
@@ -95,7 +95,7 @@ dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute
     baseline: "无", expectedEffect: "有人承接。", costLimit: "无", trialDays: 14, reviewAtUtc: new Date(Date.now() + 14 * 864e5).toISOString(), exitCriteria: "两周后看。" } });
 });
 
-let boot: () => Promise<void>;
+let boot: (up?: (health: Response) => boolean) => Promise<void>;
 const halt = async () => {
   if (!server || server.exitCode !== null) return;
   const gone = new Promise(done => server!.once("exit", done));
@@ -117,7 +117,7 @@ export const service = () => server!;
 /** A connection of the test's own to the database the service runs on; whoever asks for it ends it. */
 export const connect = async () => { const client = new pg.Client({ connectionString: databaseUrl }); await client.connect(); return client; };
 /** The same service started again on what it has written so far, as after an upgrade. */
-export const restart = async () => { await halt(); await boot(); };
+export const restart = async (meanwhile: () => Promise<unknown> = async () => {}, up?: (health: Response) => boolean) => { await halt(); await meanwhile(); await boot(up); };
 
 after(async () => {
   await halt();
@@ -146,3 +146,21 @@ export async function rows<T = Record<string, any>>(sql: string, values: unknown
 }
 export const routes = (): Array<{ method: string; url: string }> => [...new Set(readFileSync(at("routes.jsonl"), "utf8").trim().split("\n"))].map(line => JSON.parse(line));
 export const serviceLog = () => log;
+/** What was counted for this Session. */
+export const used = async (sessionId: string) => Number((await rows<{ n: string }>("SELECT coalesce(sum(input_tokens),0) AS n FROM session_usage_daily WHERE session_id=$1", [sessionId]))[0]!.n);
+/** What the engine itself says the newest Session used: more at each word it hears. */
+export const says = (): number => readFileSync(at("codex/threads.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).findLast(line => line.kind === "used")?.used ?? 0;
+let words = 0;
+/** What the engine does next, once it listens: `用` it says it used more, `完` and its Turn ends, `断` and the engine itself ends. */
+export const tell = (word: "用" | "完" | "断") => writeFileSync(at("switch/turn"), `${word} ${words += 1}`);
+/**
+ * An own Session with a Turn that goes on until it is told otherwise. It is shown at work a moment before the engine listens, and a word written in between is an old one
+ * to it: it would wait for ever. The engine says its first use after it has looked at what stands there, so that is waited for.
+ */
+export const working = async () => {
+  const id = randomUUID();
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "听开关的", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  const view = await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "working" && !!value.sessionId);
+  await until("its first use is counted", () => used(view.sessionId), n => n === 1000);
+  return { id, sessionId: view.sessionId as string };
+};

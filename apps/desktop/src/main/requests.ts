@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
+import { previewOpener } from "./preview-outside";
 
 type Parsed<N extends RequestName> = z.output<(typeof requestSchemas)[N]>;
 type Handlers = { [N in RequestName]: (input: Parsed<N>) => Reply<RequestValues[N]> | Promise<Reply<RequestValues[N]>> };
@@ -19,8 +20,9 @@ export function externalAddress(value: string): string | null {
 
 const placeOf = ({ page, id }: { page: string; id?: string | undefined }) => id ? `${page}:${id}` : page;
 
-/** Every request a page can make, checked before anything is done with it. */
-export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>) {
+/** Every request a page can make, checked before anything is done with it. `openPreview`: what the preview shows, whose address only this side knows. */
+export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void> = async () => undefined) {
+  const outside = previewOpener(client, openPreview);
   const inSpace = <T>(spaceId: string, work: (space: NonNullable<ReturnType<Client["opened"]>>) => T): Reply<T> => {
     const space = client.opened(spaceId);
     return space ? { ok: true, value: work(space) } : { ok: false, error: gone };
@@ -67,7 +69,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
     "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
-    "turn.stop": ({ spaceId, sessionId, runId, turnId }) => flat(spaceId, space => space.engine.stop(sessionId, runId, turnId)),
+    "turn.stop": ({ spaceId, sessionId, runId, turnId, current }) => flat(spaceId, space => space.engine.stop(sessionId, { runId, seen: turnId, current })),
     "scene.read": input => flat(input.spaceId, space => space.engine.readScene(input.sessionId, input.read)),
     "scene.undo": ({ spaceId, sessionId, ...body }) => flat(spaceId, space => space.engine.act<SceneUndone>(`/sessions/${sessionId}/scene/undo`, body)),
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
@@ -94,6 +96,11 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "preview.live": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.live(spaceId, sessionId); return null; }),
     "preview.still": async ({ spaceId, sessionId }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.still(spaceId, sessionId) ?? null } : { ok: false, error: gone },
     "preview.at": async ({ spaceId, sessionId, ...point }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.at(spaceId, sessionId, point) ?? null } : { ok: false, error: gone },
+    "webdoc.show": ({ spaceId, rect, zoom, ...of }) => inSpace(spaceId, space => { client.webdoc?.show({ spaceId, ...of }, { rect, zoom }, () => space.engine.webdoc(of.documentId, of.revisionId)); return null; }),
+    "webdoc.hide": input => inSpace(input.spaceId, () => { client.webdoc?.hide(input); return null; }),
+    "webdoc.retry": input => inSpace(input.spaceId, () => { client.webdoc?.retry(input); return null; }),
+    "webdoc.still": async input => client.opened(input.spaceId) ? { ok: true, value: await client.webdoc?.still(input) ?? null } : { ok: false, error: gone },
+    "preview.outside": ({ spaceId, sessionId, agreed }) => outside(spaceId, sessionId, agreed),
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {

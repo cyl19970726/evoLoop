@@ -53,7 +53,8 @@
 
 - 跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在各自的链接表（任务投影的 `collaboration_binding`、消息 Connector 的 `connector_message_link`），不能把可变化的标题或会话窗口名当唯一身份。
 - 每条可追溯变更至少记录行为者与承载 Session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
-- 身份文件在服务启动时读取，改了要重启服务才生效。
+- 服务启动时读一次身份文件，普通请求按那一份认，改了要重启服务才生效。开终端、实时更新、核对发送人这些地方每次现读：改了马上生效，写成这一版不认得的样子，也马上出错。
+- 身份文件的一条，`token` 和 `tokenFingerprint` 正好写一个，都写、都不写，整份拒绝。指纹是 `sha256("decision-recipient-v1\0" + 钥匙)` 的 64 位小写十六进制，和“要你决定”记收件人用的是同一个数，所以同一把钥匙从原文换成指纹，开着的问题照样认得他；换一把新钥匙就不认得了。同一把钥匙不能给两条用，一条写原文、一条写它的指纹也不行。报错和日志里不带钥匙，也不带指纹。换法见[本机运行](../development/local-run.md#环境与启动)。
 - 服务启动时只接受新格式；含 `read`/`write`/`review` 的旧文件被明确拒绝并给出迁移提示，不会静默解释。`evoloop identity migrate` 先输出逐身份的转换前后表，再写新的 0600 文件：`read` 变为项目成员读取（不再出现在 `permissions`），`write` 变为 `task`、`document`、`session`，`review` 只有在显式 `--confirm-review-as-management` 后才变为 `management` 加决定权。因此旧的 `review` 不会静默扩大成项目管理，旧 `read` + `write` 的身份也不会自动获得开工、关闭或阶段决定。逐条规则和私有配置步骤见[本机运行](../development/local-run.md#环境与启动)。
 
 **代码位置。** 类型 `packages/contracts/src/identity.ts`；逐命令策略 `packages/core/src/command-policy.ts`。
@@ -341,8 +342,8 @@
 **命令与查询。**
 
 - `task.create` 接收 title、content、acceptance（或 `acceptanceItems`）、owner 和按需元数据，一次创建 Task 与主 DocumentRevision。验收相关字段（`acceptanceTarget`、`acceptancePurpose`、`acceptancePrecondition`、`completionBoundary`）和界面申报见[验收](#验收声明接力与关闭条件)。
-- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。
-- 申报改变界面（`affectsInterface: true`）的任务必须用方法 `method-prototype-ui`（照原型改界面）：创建、把任务改成界面任务、改方法这三种时候检查，缺了或写别的时拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
+- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`；没写方法、有画稿的界面任务，这里的 `method` 是 `method-prototype-ui`。
+- 申报改变界面（`affectsInterface: true`）的任务，要么方法是 `method-prototype-ui`（照原型改界面），要么[要交的几样](#一件任务交几样)里有画稿。改前截图和目标图两种都要。创建、把任务改成界面任务、改方法、改 `parts` 这四种时候检查，两样都没有就拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
 - `delivery.record` 登记后 Task 仍是 `in_progress`。`delivery.record.runId` 可显式关联同项目、同 Task 的确定终态 Run；登记前核对当前完整业务输入与该 Run 的固定执行修订一致（不一致为 `DELIVERY_INPUT_CHANGED`）。约定了验收的 Task 还要核来源：提交者取自该 Run 已封存的签名提交（`ordinary.submit` 或受管 `worker.submit`）；Run 已 `completed`、没被叫停、不是受管 Run、也没有任何签名提交时，只认这个 Run 的固定接收者本人登记，提交者记为他；其余一律 `DELIVERY_ORIGIN_UNVERIFIED`。这样“Run 已完成、还没有交付记录”的 Task 由原承担者自己补记，不用开新 Run。
@@ -446,7 +447,7 @@
 
 后两列是写给人和智能体看的，系统不照着动。要不要问使用者，看的是改动碰了什么，不看有没有写哪一样零件。
 
-**任务上写要哪几样。** `task.create`、`task.update` 的 `parts` 是 `[{kind, name?, without?}]`，最多 8 样。`name` 不写就用这一种的中文名，不能重名；`without` 写“为什么不要这一样”，留在约定里读得到，交的时候不要它。它存在任务的约定里（`proposal.parts`），不进任务输入签名。`task.update` 不写就不动，写了就是全部，写空数组等于不要零件。
+**任务上写要哪几样。** `task.create`、`task.update` 的 `parts` 是 `[{kind, name?, without?}]`，最多 8 样。`name` 不写就用这一种的中文名，不能重名；`without` 写“为什么不要这一样”，留在约定里读得到，交的时候不要它。它存在任务的约定里（`proposal.parts`），不进任务输入签名。`task.update` 不写就不动，写了就是全部，写空数组等于不要零件；方法页默认要的除外：那几样要同时换掉方法，或者写上 `without`。
 
 ```json
 "parts": [{ "kind": "pull_request" }, { "kind": "document", "name": "装法说明" }]
@@ -476,7 +477,17 @@
 
 改界面的任务，画稿那一样不能写 `without`（`TASK_PARTS_INVALID`）。
 
-**还没有的。** 方法页写默认要哪几样；改界面的任务凭“画稿”这一样换别的方法；按另外几样反查任务。
+**默认要哪几样，写在方法页里。** 方法 skill 头部的 `metadata.parts` 写零件的中文名，几个用顿号隔开，例如 `parts: PR`。有这一行的：
+
+- 登记时没写 `parts`，照这一行带上；改界面的任务再带上画稿。流转接走的和只做决定的不带。
+- 自己写了 `parts`，写的就是全部。默认的哪一样不要，也要写上并带 `without`，不然拒（`TASK_PARTS_INVALID`），提示里有能照抄的写法。
+- 从方法页来的那一样，服务记 `fromMethod: true`，每一种最多记一样：原来记着的那一样还在就还是它，不然是这一种里头一个不是以前自己写的。方法页还没要的时候就自己写好的那一样，一直算自己写的，换掉方法也留着；换方法时连着重写 `parts` 的，照新登记算。命令里不收这个字段；自己写的、方法页没要的，没有这个记号。不改界面的任务，画稿不记。
+- **只有换方法、改 `parts`、“是不是改界面”变了，才重算。** 别的改动原样照抄，老任务改个标题不会多出一样；改了方法页，已经登记的任务也不跟着变。换方法时，旧方法带来的去掉，自己写的留着。从改界面改成不改，自动带的画稿去掉。
+- 写了不认得的名字，用这一页登记就拒（`TASK_METHOD_PARTS_UNKNOWN`），说明是哪个词。仓库里有一条测试核每一页都认得。
+
+有画稿、方法又不是 `method-prototype-ui` 的界面任务（没写方法的也算），做的人的任务输入里多一段“改页面照的那一页”，试的人的方法说明里也有这一句，指到同一份 `method-prototype-ui` 的固定版本。知道试的人是哪个职责时，给的是能直接读的命令；不知道时，写明 skill 名、提交和哈希。
+
+**还没有的。** 按另外几样反查任务。
 
 ### 真用过和验收条目
 

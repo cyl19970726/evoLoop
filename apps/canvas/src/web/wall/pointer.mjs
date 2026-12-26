@@ -3,13 +3,13 @@ import { blankBoard, bounds } from "../../board/format.mjs";
 import { S, commit, emit, on, select, shownBoards, shownNotes } from "../base/store.mjs";
 import { fit, fitBoard, moveTo, pan, stageBox, toStage, toWorld, zoomAt } from "./camera.mjs";
 import { boxOf, docOf, elOf, hit, isGround, markOf, owner } from "./frames.mjs";
-import { PLACE, addBoard, addNote, addToBoard, askInstead, chosenLoose, duplicate, free, putInto, reach, setWords, shift, shiftEls, style, textOf, workedOut } from "../edit/edit.mjs";
+import { PLACE, addBoard, addNote, addToBoard, askInstead, chosenLoose, duplicate, free, putInto, reach, setWords, shift, shiftEls, style, textOf, workedOut, tallBy } from "../edit/edit.mjs";
 import { escapeText, parse } from "../../board/parse.mjs";
 import { outer } from "../../board/change.mjs";
 import { refind } from "../../board/merge.mjs";
 import { anew, areaOf, kindOf } from "./notes.mjs";
 import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
-import { holder, stopWriting, writeEl, writeNote } from "../edit/typing.mjs";
+import { canWrite, holder, stopWriting, writeEl, writeNote } from "../edit/typing.mjs";
 import { clamp, closeMenu, h, writing } from "../base/ui.mjs";
 
 /** @type {HTMLElement} */ let stage;
@@ -35,6 +35,8 @@ function noteAt(/** @type {number} */ wx, /** @type {number} */ wy, sections = f
   }
   return null;
 }
+/** Too far off to read: the board is one thing then. */
+const small = (/** @type {{ w: number }} */ board) => S.cam.z < 0.2 && board.w * S.cam.z < 480;
 /** A group is one thing until something in it is chosen. @param {string} file @param {HTMLElement} el @returns {HTMLElement} */
 function grouped(file, el) {
   const inside = S.sel.board === file ? S.sel.els.map(mark => elOf(file, mark)) : [];
@@ -47,7 +49,7 @@ export function under(/** @type {number} */ sx, /** @type {number} */ sy, deep =
   const { x, y } = toWorld(sx, sy), note = noteAt(x, y);
   if (note && !S.index.notes[note].behind) return { note, x, y };
   const file = boardAt(x, y);
-  if (file) { const at = S.index.boards[file], el = hit(file, x - at.x, y - at.y); return { file, el: el && !isGround(file, el) ? deep ? el : grouped(file, el) : null, x, y }; }
+  if (file) { const at = S.index.boards[file], el = small(at) ? null : hit(file, x - at.x, y - at.y); return { file, el: el && !isGround(file, el) ? deep ? el : grouped(file, el) : null, x, y }; }
   if (note) return { note, x, y };
   const section = noteAt(x, y, true);
   return section ? { section, x, y } : { x, y };
@@ -60,7 +62,7 @@ export function startPointer(/** @type {HTMLElement} */ stageEl) {
   stage.addEventListener("pointermove", move);
   stage.addEventListener("pointerleave", () => { clearTimeout(later); setHover(null); });
   stage.addEventListener("dblclick", twice);
-  stage.addEventListener("contextmenu", event => { event.preventDefault(); if (writingAt(event)) return; const at = under(event.clientX, event.clientY); chooseFor(at, event); acts.menu(event); });
+  stage.addEventListener("contextmenu", event => { event.preventDefault(); if (writingAt(event)) return; const at = under(event.clientX, event.clientY); if (!at.note && !at.file && !at.section) at.section = areaRound(at) ?? undefined; chooseFor(at, event); acts.menu(event); });
   // Safari and the trackpad's pinch, where they come as gestures.
   let from = 1;
   stage.addEventListener("gesturestart", event => { event.preventDefault(); from = S.cam.z; }); stage.addEventListener("gesturechange", event => { event.preventDefault(); const pinch = /** @type {any} */ (event); zoomAt(pinch.clientX, pinch.clientY, from * pinch.scale); });
@@ -69,9 +71,13 @@ export function startPointer(/** @type {HTMLElement} */ stageEl) {
 const writingAt = (/** @type {Event} */ event) => event.target instanceof HTMLElement && !!event.target.closest("[contenteditable], .say, input, textarea");
 function look() { stage.className = `stage${S.tool === "hand" || spaceDown ? " hand" : S.tool === "say" ? " pointing" : S.tool === "text" ? " text" : S.tool !== "select" ? " draw" : ""}`; }
 /** A right press on something not chosen chooses it first. */
+/** The smallest area a point of the bare wall lies in. @param {{ x: number, y: number }} at */
+function areaRound({ x, y }) { return shownNotes().filter(id => kindOf(S.index.notes[id]) === "section").map(id => ({ id, ...areaOf(id) })).filter(one => x >= one.x && y >= one.y && x <= one.x + one.w && y <= one.y + one.h).sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id ?? null; }
 function chooseFor(/** @type {ReturnType<typeof under>} */ at, /** @type {MouseEvent} */ event) {
   const name = event.target instanceof HTMLElement ? event.target.closest(".name") : null;
   if (name instanceof HTMLElement) { const file = name.dataset.file ?? ""; if (!S.sel.boards.has(file)) select({ boards: [file] }); return; }
+  const called = event.target instanceof HTMLElement ? event.target.closest(".sect") : null;
+  if (called instanceof HTMLElement) { const id = called.dataset.section ?? ""; if (!S.sel.notes.has(id)) select({ notes: [id] }); return; }
   if (at.note) { if (!S.sel.notes.has(at.note)) select({ notes: [at.note] }); } else if (at.file) { if (at.el) { const mark = markOf(at.el); if (!(S.sel.board === at.file && S.sel.els.includes(mark))) select({ board: at.file, els: [mark] }); } else if (!S.sel.boards.has(at.file)) select({ boards: [at.file] }); } else if (at.section) { if (!S.sel.notes.has(at.section)) select({ notes: [at.section] }); } else select();
 }
 
@@ -150,7 +156,7 @@ function press(/** @type {PointerEvent} */ event, /** @type {ReturnType<typeof u
     const file = at.file, mark = markOf(at.el), was = S.sel.board === file && S.sel.els.includes(mark), inside = !was && S.sel.board === file && S.sel.els.length === 1 && S.sel.els[0] !== mark ? elOf(file, S.sel.els[0]) : null;
     if (more) { select({ board: file, els: S.sel.board === file ? was ? S.sel.els.filter(one => one !== mark) : [...S.sel.els, mark] : [mark] }); return; }
     // What is chosen is moved by a pull on anything in it; a pull on what is not chosen moves the wall, so that looking around changes nothing.
-    if (was || inside?.contains(at.el)) return follow(event, { ...moveEl(event, file, was ? mark : S.sel.els[0]), ...finishing(file, was ? mark : S.sel.els[0], () => { if (!was) select({ board: file, els: [mark] }); else if (S.sel.els.length > 1) select({ board: file, els: [mark] }); }) });
+    if (was || inside?.contains(at.el)) return follow(event, { ...moveEl(event, file, was ? mark : S.sel.els[0]), ...finishing(file, was ? mark : S.sel.els[0], () => { if (!was) select({ board: file, els: [mark] }); else if (S.sel.els.length > 1) select({ board: file, els: [mark] }); else again(file, at); }) });
     if (S.sel.boards.has(file)) return moveLoose(event, () => select({ board: file, els: [mark] }));
     // Chosen by a click, not by the pull: the next pull then does not tear out what the last one came upon.
     return look_(event, () => select({ board: file, els: [mark] }));
@@ -177,6 +183,11 @@ function press(/** @type {PointerEvent} */ event, /** @type {ReturnType<typeof u
   lasso(event, more);
 }
 
+/** A click on words that are chosen already goes into them, as a double-click does. @param {string} file @param {ReturnType<typeof under>} at */
+function again(file, at) {
+  const board = S.index.boards[file];
+  if (at.el && board && canWrite(file, at.el)) writeEl(file, markOf(at.el), { x: at.x - board.x, y: at.y - board.y });
+}
 /** A pull on what is not chosen looks around. @param {PointerEvent} event @param {() => void} click */
 function look_(event, click) {
   const from = { ...S.cam };
@@ -363,13 +374,13 @@ function resize(/** @type {PointerEvent} */ event, /** @type {string} */ corner)
       w = Math.max(least, Math.round(w)); tall = Math.max(least, Math.round(tall));
       if (one.kind === "board") { w = Math.min(8000, w); tall = Math.min(8000, tall); }
       next = { w, h: tall, x: now.altKey ? from.x + (from.w - w) / 2 : west ? from.x + from.w - w : from.x, y: now.altKey ? from.y + (from.h - tall) / 2 : north ? from.y + from.h - tall : from.y };
-      if (el && was) { if (east || west) el.style.width = `${w}px`; if (north || south) el.style.height = `${tall}px`; if (loose) { if (west) el.style.left = `${was.left + from.w - w}px`; if (north) el.style.top = `${was.top + from.h - tall}px`; } emit("hover"); }
+      if (el && was) { if (east || west) el.style.width = `${w}px`; if (north || south) for (const [prop, value] of Object.entries(tallBy(el, tall, old ?? ""))) el.style.setProperty(prop, value); if (loose) { if (west) el.style.left = `${was.left + from.w - w}px`; if (north) el.style.top = `${was.top + from.h - tall}px`; } emit("hover"); }
       else if (box instanceof HTMLElement) { Object.assign(box.style, { left: `${next.x}px`, top: `${next.y}px`, width: `${w}px`, height: kind === "sticky" ? "" : `${tall}px` }); if (one.kind === "board") { const frame = box.querySelector("iframe"); if (frame) Object.assign(frame.style, { width: `${w}px`, height: `${tall}px` }); } help(...snap.lines, h("div.pick", { style: { transform: `translate(${toStage(next.x, next.y).x}px, ${toStage(next.x, next.y).y}px)`, width: `${w * S.cam.z}px`, height: `${tall * S.cam.z}px` } }, h("div.size", null, `${w} × ${tall}`))); }
     },
     up: moved => {
       help();
       if (!moved) return;
-      if (one.kind === "el" && was) { if (!style({ ...east || west ? { width: `${next.w}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...north || south ? { height: `${next.h}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...loose && west ? { left: `${was.left + from.w - next.w}px` } : {}, ...loose && north ? { top: `${was.top + from.h - next.h}px` } : {} }, "改大小") && el && old !== undefined) el.style.cssText = old; return; }
+      if (one.kind === "el" && was) { if (!style({ ...east || west ? { width: `${next.w}px`, ...look?.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} } : {}, ...north || south && el ? tallBy(/** @type {HTMLElement} */ (el), next.h, old ?? "") : {}, ...loose && west ? { left: `${was.left + from.w - next.w}px` } : {}, ...loose && north ? { top: `${was.top + from.h - next.h}px` } : {} }, "改大小") && el && old !== undefined) el.style.cssText = old; return; }
       commit("改大小", { index: draft => { const at = one.kind === "board" ? draft.boards[one.id] : draft.notes[one.id]; if (!at) return; at.x = Math.round(next.x); at.y = Math.round(next.y); at.w = next.w; if (kind !== "sticky" || north || south) at.h = next.h; if (kind === "link") at.h = Math.max(40, next.h - 44); } });
     },
     stop: () => { if (el && old !== undefined) el.style.cssText = old; else anew(one.id); },
@@ -386,7 +397,11 @@ function turn(/** @type {PointerEvent} */ event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Making new things
 
-function point(/** @type {PointerEvent} */ event) { const at = under(event.clientX, event.clientY); follow(event, { up: moved => { if (!moved) acts.say(at); } }); }
+function point(/** @type {PointerEvent} */ event) {
+  // The name over a board means the board, that of an area the area.
+  const on_ = event.target instanceof Element ? event.target : null, file = /** @type {HTMLElement | null} */ (on_?.closest(".name"))?.dataset.file, section = /** @type {HTMLElement | null} */ (on_?.closest(".sect"))?.dataset.section, at = file || section ? { ...file ? { file, el: null } : { section }, ...toWorld(event.clientX, event.clientY) } : under(event.clientX, event.clientY);
+  follow(event, { up: moved => { if (!moved) acts.say(at); } });
+}
 
 function draw(/** @type {PointerEvent} */ event) {
   const tool = S.tool, shape = S.shape, start = toWorld(event.clientX, event.clientY), file = tool === "frame" || tool === "note" || shape === "section" && tool === "shape" ? null : boardAt(start.x, start.y);
@@ -500,7 +515,7 @@ function twice(/** @type {MouseEvent} */ event) {
   // The press was held by the wall, which the event then names: what lies there is asked for anew.
   const target = document.elementFromPoint(event.clientX, event.clientY) ?? stage, name = target.closest(".name"), section = target.closest(".sect");
   if (target.closest("button")) return;
-  if (name instanceof HTMLElement) return target.closest(".what") ? rename(name.dataset.file ?? "") : fitBoard(name.dataset.file ?? "");
+  if (name instanceof HTMLElement) return target.closest(".what") && !name.classList.contains("chip") ? rename(name.dataset.file ?? "") : fitBoard(name.dataset.file ?? "");
   if (section instanceof HTMLElement) return void emit("name-section", section.dataset.section);
   // Through every group, to the very thing.
   const at = under(event.clientX, event.clientY, true);

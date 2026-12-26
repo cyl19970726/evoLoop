@@ -1,10 +1,11 @@
 import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
-import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
-import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
+import { whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { acceptorMethodGuidance, acceptorPrototypeGuidance, readsPrototypePage, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { flowVerdictResult } from "@evoloop/contracts/flow";
+import { ONLY_READS_SQL } from "@evoloop/adapter-postgres/leader-result-notices";
 import { readLeaderWorkTask, readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
 import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcceptanceMessage, cancelReassignedAcceptanceMessage,
   cancelReleasedAcceptanceMessage, cancelSupersededAcceptanceMessage, insertAcceptanceHumanRead, insertAcceptanceObservationLink,
@@ -17,7 +18,7 @@ import { acceptanceConditions, hasDecisionAuthority, hasPermission, isProjectMem
   type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { lateRecordAcceptanceNote, type AcceptanceArrangeInput, type AcceptanceCapacityView, type AcceptanceReleaseInput } from "@evoloop/contracts/acceptance-relay";
-import type { WorkflowService } from "@evoloop/core";
+import { INTERFACE_TASK_METHOD, type WorkflowService } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { deliveredPieces } from "@evoloop/core/task-parts";
 import { partTitle } from "@evoloop/contracts/task-parts";
@@ -96,11 +97,15 @@ export class AcceptanceRelayService {
   /** What the acceptor is told about the Task's method: the same fixed skill the executor was given, read through the acceptor's own Role. */
   private async methodGuidance(projectId: string, taskId: string, taskRevisionId: string, roleId: string | null): Promise<{ name: string; guidance: string } | null> {
     if (!this.deps.taskMethodForHandoff) return null;
-    const name = (await this.deps.pool.query(`SELECT method FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3`,
-      [projectId, taskId, taskRevisionId])).rows[0]?.method as string | null | undefined;
-    const method = await this.deps.taskMethodForHandoff(name);
-    if (!name || !method) return null;
-    return { name, guidance: acceptorMethodGuidance(method, projectId, roleId) };
+    const row = (await this.deps.pool.query(`SELECT r.method,r.visual_evidence,
+        (SELECT p.parts FROM task_proposal p JOIN task_revision pr ON pr.project_id=p.project_id AND pr.task_id=p.task_id AND pr.revision_id=p.task_revision_id
+          WHERE p.project_id=r.project_id AND p.task_id=r.task_id AND pr.version<=r.version ORDER BY pr.version DESC LIMIT 1) AS wanted
+      FROM task_revision r WHERE r.project_id=$1 AND r.task_id=$2 AND r.revision_id=$3`, [projectId, taskId, taskRevisionId])).rows[0];
+    const name = row?.method as string | null | undefined, method = name ? await this.deps.taskMethodForHandoff(name) : null;
+    // A Task may name no method and still ask for a drawing: whoever made it was given this page, and whoever tries it needs the same.
+    const page = readsPrototypePage(name, row?.visual_evidence?.affectsInterface, row?.wanted) ? await this.deps.taskMethodForHandoff(INTERFACE_TASK_METHOD) : null;
+    if (!method && !page) return null;
+    return { name: method ? name! : INTERFACE_TASK_METHOD, guidance: [method && acceptorMethodGuidance(method, projectId, roleId), page && acceptorPrototypeGuidance(page, projectId, roleId)].filter(Boolean).join("\n") };
   }
 
   async arrange(principal: Principal, input: AcceptanceArrangeInput): Promise<AcceptanceRelayRecord> {
@@ -219,7 +224,7 @@ export class AcceptanceRelayService {
   }
 
   async list(projectId: string, taskId: string): Promise<unknown[]> {
-    const result = await this.deps.pool.query(`SELECT a.*,m.state AS message_state,m.blocked_reason AS message_blocked_reason,
+    const result = await this.deps.pool.query(`SELECT a.*,m.state AS message_state,m.blocked_reason AS message_blocked_reason,${ONLY_READS_SQL} AS only_reads,
       p.state AS processing_state,p.native_turn_id,rr.actor_id AS read_actor_id,
       hr.read_at AS human_read_at,l.evidence_level,
       o.result AS observation_result,o.observer AS observation_actor_id,o.observation_id,l.operation_id AS observation_operation_id,
@@ -235,7 +240,7 @@ export class AcceptanceRelayService {
       LEFT JOIN task_acceptance_observation_link l ON l.project_id=a.project_id AND l.relay_id=a.relay_id
       LEFT JOIN consumer_observation o ON o.project_id=l.project_id AND o.observation_id=l.observation_id
       WHERE a.project_id=$1 AND a.task_id=$2 ORDER BY a.created_at DESC,a.relay_id DESC LIMIT 50`, [projectId,taskId]);
-    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:r.message_blocked_reason ?? null,
+    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:whileReadOnly(r.message_blocked_reason as string | null, r.only_reads === true) ?? null,
       processingState:r.processing_state ?? null, nativeTurnId:r.native_turn_id ?? null,
       readActorId:r.read_actor_id ?? null, humanReadAt:r.human_read_at ? new Date(r.human_read_at).toISOString() : null,
       observationId:r.observation_id ?? null, observationOperationId:r.observation_operation_id ?? null,

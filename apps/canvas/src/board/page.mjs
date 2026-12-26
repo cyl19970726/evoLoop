@@ -64,20 +64,21 @@ export function stillPage(html, { base, title = "" } = {}) {
 const inScript = (/** @type {unknown} */ value) => JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, " ");
 /**
  * A board that runs. `sources` holds it and every board it takes in. `mode`: "play" (links and controls work) or "still" (it runs once and sends
- * what came out). @param {{ file: string, sources: Record<string, string>, runtime: string, base: string, mode: "play" | "still", values?: Record<string, unknown> }} given
+ * what came out). @param {{ file: string, sources: Record<string, string>, runtime: string, base: string, mode: "play" | "still", values?: Record<string, unknown>, rings?: string[] }} given
  */
-export function runPage({ file, sources, runtime, base, mode, values = {} }) {
+export function runPage({ file, sources, runtime, base, mode, values = {}, rings = [] }) {
+  const ringed = rings.length ? `<style>${rings.map(id => `[data-cv="${id}"]`).join(",")}{outline:max(3px,calc(100vw / 240)) solid #e8590c!important;outline-offset:max(2px,calc(100vw / 480))!important}</style>` : "";
   const html = sources[file], doc = parse(html);
   if (doc.scope.tag !== "x-dc") {
     // A page of its own making: as it is, with our ear in front of its scripts.
     const marked = apply(html, [...walk(doc.scope)].filter(el => el.tag !== "script").map(el => ({ start: el.start + 1 + el.name.length, end: el.start + 1 + el.name.length, text: ` data-cv="${el.id}"` })));
-    const ear = `<base href="${base}">${START}<script>${runtime}\ncanvasPage(${inScript({ mode, file })});</script>`;
+    const ear = `<base href="${base}">${START}${ringed}<script>${runtime}\ncanvasPage(${inScript({ mode, file })});</script>`;
     return /<head[^>]*>/i.test(marked) ? marked.replace(/<head[^>]*>/i, whole => whole + ear) : /<html[^>]*>/i.test(marked) ? marked.replace(/<html[^>]*>/i, whole => `${whole}<head>${ear}</head>`) : ear + marked;
   }
   const parts = Object.fromEntries(Object.entries(sources).map(([path, text]) => [path, { html: text, props: props(text) }]));
   const classes = Object.entries(sources).map(([path, text]) => `<script>canvasLogic(${inScript(path)}, function () { ${logic(text) || "class Component extends DCLogic {}"}\nreturn typeof Component === "undefined" ? null : Component; });</script>`).join("\n");
   const heads = Object.values(sources).map(headOf).join("\n"), root = find(doc.root, el => el.tag === "html");
-  return `<!doctype html>\n<html lang="${root && attr(root, "lang")?.value || "zh-CN"}">\n<head>\n<meta charset="utf-8">\n<base href="${base}">\n${START}\n${heads}\n<script>${runtime}</script>\n</head>\n<body>\n${classes}\n<script>canvasRun(${inScript({ file, parts, mode, values })});</script>\n</body>\n</html>\n`;
+  return `<!doctype html>\n<html lang="${root && attr(root, "lang")?.value || "zh-CN"}">\n<head>\n<meta charset="utf-8">\n<base href="${base}">\n${START}\n${heads}\n${ringed}<script>${runtime}</script>\n</head>\n<body>\n${classes}\n<script>canvasRun(${inScript({ file, parts, mode, values })});</script>\n</body>\n</html>\n`;
 }
 /** The script of a running board: the reader of the files, then the runtime, closed off from the board's own names. @param {string} source src/board/parse.mjs @param {string} runtime src/board/runtime.js */
 export const joinRuntime = (source, runtime) => `(() => {\n${source.replace(/^export (?=(const|function\*?|async|class|let) ?)/gm, "")}\nconst resolvePath = ${resolve.toString()};\n${runtime}\n})();`.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "\\u003c!--");

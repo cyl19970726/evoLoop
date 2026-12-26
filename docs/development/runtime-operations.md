@@ -218,7 +218,7 @@ Leader 读到交付后，按 Task 声明的验收方式，用 `acceptance.assign
 
 **运行时限制。** Codex 的 `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 和 `0.170.0` 支持运行中补入；所有现代 Codex 协议支持空闲直启。Claude 不支持即时输入。`thread/settings/update` 只属于执行配置切换：原生改强度目前只在 alpha.6 启用，只换模型在各版本的已加载 Thread 上都用它；不要再把补入与配置切换绑成一个开关。
 
-**发送给 Leader 的两条路与 `TURN_CHANGED`。** 工作台和 CLI 都可以选“插入当前这一轮”或“排队”。插入时若人看到的那一轮已经换了、主回合还没绑定 Turn，或人以为空闲而 Session 已在运行，输入自动转为一条排队消息（原输入 ID 和操作 ID，只有一条），回执 `state=rejected`、`queuedMessageId` 非空、原因以 `TURN_CHANGED:` 或 `NOT_BOUND:` 开头；重复提交同一输入 ID 返回同一份回执，仍只有一条；`session.message.post` 不接受已是即时输入的消息 ID。迁移 096 放宽 `session_direct_input` 的检查约束，允许“被转排队的直启”这一行。缺授权时能力查询在 `detail` 里写出缺哪一项，提交的 `DIRECT_GRANT_MISSING` 也一样（只写项目名称，不回显授权内容）。CLI：`session input send SESSION --project P --mode insert|queue --content TEXT`、`session input show SESSION INPUT --project P`，说明见 [CLI 指南](agent-cli.md)。
+**发送给 Leader 的两条路与 `TURN_CHANGED`。** 工作台和 CLI 都可以选“插入当前这一轮”或“排队”。插入时若人看到的那一轮已经换了、主回合还没绑定 Turn，或人以为空闲而 Session 已在运行，输入自动转为一条排队消息（原输入 ID 和操作 ID，只有一条），回执 `state=rejected`、`queuedMessageId` 非空、原因以 `TURN_CHANGED:` 或 `NOT_BOUND:` 开头；重复提交同一输入 ID 返回同一份回执，仍只有一条；`session.message.post` 不接受已是即时输入的消息 ID。迁移 096 放宽 `session_direct_input` 的检查约束，允许“被转排队的直启”这一行。缺授权时能力查询在 `detail` 里写出缺哪一项，提交的 `DIRECT_GRANT_MISSING` 也一样（只写项目名称，不回显授权内容）。私有配置写错、说不出有没有授权时，能力查询不答缺授权，答 `CONFIGURATION_SECTION_CLOSED`（`detail` 写出是哪一段）或 `CONFIGURATION_REFUSED`（整份读不了）。CLI：`session input send SESSION --project P --mode insert|queue --content TEXT`、`session input show SESSION INPUT --project P`，说明见 [CLI 指南](agent-cli.md)。
 
 **并发与不可补入回合。** 业务 Run 或普通消息开新一轮、用户即时输入和后续通知包送入共用每 Session 一把短锁。锁前撞车返回 409 `SESSION_INPUT_BUSY`，没有预占输入；适配器在途检查在已持久化意图后拒绝时，也证明没有写入原生传输，服务保留同一输入编号与操作编号供重试。两种情况都不关闭恢复门；业务 Run 保持 `requested` 等下一轮，普通消息留下待处理原因后下一轮重试同一操作，工作台保留草稿和原输入编号。只有结构化 `codexErrorInfo.activeTurnNotSteerable`（`turnKind` 为 `review` 或 `compact`）或 0.167 的精确文字才把 direct input 记为 `rejected`，并把同一内容写成一条普通排队消息；`TurnError.misalignment.steer` 是失败回合的继续指令，不是补入拒绝。补入已被接受、回合随后失败且没有对应输入 Item 时，该输入保持未读，不因送达回执算作已读。
 
@@ -227,7 +227,7 @@ Leader 读到交付后，按 Task 声明的验收方式，用 `acceptance.assign
 - **一个 Session 同时只有一个槽位。** 直启在 PostgreSQL 事务里锁定原 Session，并检查业务 Run、消息处理和排队消息。处于 `requested`、`dispatching`、`running` 或 `unknown` 的占用，都不会因为“原生看起来空闲”而被越过；重复点击也只会得到一条处理记录。
 - **先存意图，再调用运行时。** 回执丢失、数据库提交结果不明或历史尚未物化时，记为 `unknown` 并保留槽位，不换 ID 重发。
 - **对账只读原输入。** 恢复只读取原 `inputId` 的原生 Turn 和 Item 历史，或由现有 owner 泵对账原 operation 标记。零 Turn、方法不可用、多个候选或读取不完整，都继续保持 `unknown`；“查不到”不等于被拒绝。
-- **什么才算拒绝。** 只有明确的原生拒绝，或发送前授权发生变化，才记为 `rejected`。终态按原处理记录、operation、原生 Turn 和版本做 CAS 释放；迟到的旧终态不能清掉后来建立的槽位。
+- **什么才算拒绝。** 只有明确的原生拒绝，或发送前授权发生变化、私有配置读不到，才记为 `rejected`；读不到配置的，原因写明这句话没有送出去，是配置里哪一段写错了。终态按原处理记录、operation、原生 Turn 和版本做 CAS 释放；迟到的旧终态不能清掉后来建立的槽位。
 - **撤权之后。** sender 撤权后不能再建立新补充；受信的 owner 仍可完成原 Turn 和原处理记录的对账与结算。
 
 预占之前的明确拒绝不是 `unknown`。例如提交得到 409 `DIRECT_GRANT_MISSING`，再读原输入得到 404：工作台按可信回执显示“明确未接收”，清除待决状态，只保留可展开的 input 和 operation ID 作审计，不把它恢复成未知草稿，用户修正后可以重新发送。
@@ -403,7 +403,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 **引擎跑歪了（迁移 217）。** 团队会话的引擎认不出型号（`model_unknown`）、在一轮里原地打转（`compacting_in_circles`），各发一条，好了再发一条；什么算、什么时候算好，见[引擎跑歪了](../architecture/codex-integration.md#引擎跑歪了)。键是 `engine:<种类>:<会话>:<开始的毫秒>`，同一会话同一种同时至多一条打开的。只报，不替人停，只给运营值守。
 - 这两样只记在服务的内存里。引擎断开过、服务重新开过，以前的那条就到此结束，消息里写明“以前的不算了”，不说成好了，也不等于引擎已经接上；还有的话，听到了另发一条。
 - 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
-- 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：会话的读取里带着 `troubles`，页面还没显示。
+- 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：客户端在它那一页和侧栏写着。
 
 **不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
 

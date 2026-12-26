@@ -72,6 +72,28 @@ test("authenticated document route uploads fixed bytes and reports damaged origi
   const read = await app.inject({ method: "GET", url: originalUrl, headers: { authorization: `Bearer ${token}` } });
   assert.equal(read.statusCode, 200, read.body);
   assert.equal(read.json().body, bytes.toString("utf8"));
+  // The same resources once more, as another document: refused in so many words, as often as it is asked, and nothing of it is there.
+  const again = { command: { ...command, operationId: randomUUID(), documentId: randomUUID(), revisionId: randomUUID() }, uploads: [{ blobId: mainId, base64: bytes.toString("base64") }] };
+  const import_ = (payload: unknown) => app.inject({ method: "POST", url: endpoint, headers: { authorization: `Bearer ${token}` }, payload: payload as object });
+  const used = await import_(again);
+  assert.deepEqual([used.statusCode, used.json().status, used.json().code], [409, "rejected", "ALREADY_EXISTS"], used.body);
+  assert.match(used.json().message, /编号已经用过.*没有写入.*operationId、.*blobId/); assert.doesNotMatch(used.json().message, /SQLSTATE|document_/);
+  assert.deepEqual((await import_(again)).json(), used.json());
+  await assert.rejects(workflow.getDocument(principal, projectId, again.command.documentId), { code: "NOT_FOUND" });
+  // Changed since, and under the same resource number: the store of files refuses that before the database is asked, and it is the same answer.
+  const edited = Buffer.from(`${bytes.toString("utf8")}\n改过`), changed = { command: { ...again.command, operationId: randomUUID(), source: { ...command.source, contentHash: hash(edited), size: edited.length } }, uploads: [{ blobId: mainId, base64: edited.toString("base64") }] };
+  const other = await import_(changed); assert.deepEqual([other.statusCode, other.json().code, other.json().message], [409, "ALREADY_EXISTS", used.json().message], other.body); assert.deepEqual((await import_(changed)).json(), other.json());
+  const freshId = randomUUID(), renumbered = await import_({ command: { ...again.command, operationId: randomUUID(), source: { ...command.source, payloadRef: freshId } }, uploads: [{ blobId: freshId, base64: bytes.toString("base64") }] });
+  assert.equal(renumbered.statusCode, 200, renumbered.body);
+  // Numbers in capitals are the same numbers: what is imported under them is found again, whichever way it is asked for, and once.
+  const page = Buffer.from("<html><body><img src='a.svg'></body></html>"), picture = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), [pageId, pictureId] = [randomUUID(), randomUUID()].map(id => id.toUpperCase()) as [string, string];
+  const shouted = { command: { ...command, operationId: randomUUID(), documentId: randomUUID(), revisionId: randomUUID(), format: "html", mediaType: "text/html", originalName: "index.html",
+    source: { storage: "blob", payloadRef: pageId, contentHash: hash(page), size: page.length, entrypoint: "index.html", assets: [{ path: "a.svg", blobId: pictureId, contentHash: hash(picture), size: picture.length, mediaType: "image/svg+xml" }] } },
+    uploads: [{ blobId: pageId, base64: page.toString("base64") }, { blobId: pictureId, base64: picture.toString("base64") }] };
+  const taken = await import_(shouted); assert.equal(taken.statusCode, 200, taken.body); assert.deepEqual((await import_({ ...shouted, uploads: [] })).json(), taken.json());
+  const get = (path: string) => app.inject({ method: "GET", url: `/api/projects/${projectId}/documents/${shouted.command.documentId}/revisions/${shouted.command.revisionId}/${path}`, headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await get("original")).json().body, page.toString("utf8"));
+  for (const id of [pictureId, pictureId.toLowerCase()]) assert.equal((await get(`assets/${id}`)).json().base64, picture.toString("base64"));
   await writeFile(join(root, "objects", hash(bytes)), "corrupted");
   const damaged = await app.inject({ method: "GET", url: originalUrl, headers: { authorization: `Bearer ${token}` } });
   assert.equal(damaged.statusCode, 200);

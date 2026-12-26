@@ -141,7 +141,7 @@ export function finder(was, now) {
 }
 const tagOf = (/** @type {string} */ token) => /^<([a-z][\w-]*)/i.exec(token)?.[1].toLowerCase() ?? "";
 /** @typedef {{ start: number, end: number, text: string }} Hunk */
-const tokens = (/** @type {string} */ html) => html.match(/<[^>]*>|[^<]+|</g) ?? [];
+export const tokens = (/** @type {string} */ html) => html.match(/<[^>]*>|[^<]+|</g) ?? [];
 /** Both on the same tokens, or one put in right where the other changed something. */
 const touch = (/** @type {Hunk} */ a, /** @type {Hunk} */ b) => a.start < b.end && b.start < a.end || a.start === b.start && a.end === b.end || (a.start === a.end || b.start === b.end) && a.start <= b.end && b.start <= a.end;
 /** Within one tag or text. @param {string} base @param {string} mine @param {string} theirs */

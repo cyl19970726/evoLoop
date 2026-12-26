@@ -3,6 +3,8 @@
 import { boardsOn, joinEntry, joinList, onPage } from "../../board/format.mjs";
 import { merge, refind } from "../../board/merge.mjs";
 import { net } from "./net.mjs";
+import { differences } from "../../board/differ.mjs";
+import { words } from "../../board/parse.mjs";
 import { clearToast, toast } from "./ui.mjs";
 
 /** @typedef {import("../../board/format.mjs").Index} Index */
@@ -18,7 +20,10 @@ export const S = {
   sel: /** @type {{ boards: Set<string>, notes: Set<string>, board: string | null, els: string[] }} */ ({ boards: new Set(), notes: new Set(), board: null, els: [] }),
   cam: { x: 0, y: 0, z: 0.5 },
   tool: "select", shape: "rect",
+  /** Since when the changes on a board could be read. */ looked: new Map(/** @type {Array<[string, number]>} */ ([])),
   /** Boards an agent changed that have not been looked at since. */ fresh: new Set(/** @type {string[]} */ ([])),
+  /** Their texts as they were looked at last. */ before: new Map(/** @type {Array<[string, string]>} */ ([])),
+  /** Words written about a place and not sent: where that is. @type {Map<string, any>} */ drafts: new Map(),
   /** Boards that run where they stand. */ live: new Set(/** @type {string[]} */ ([])),
   /** @type {null | { kind: "el" | "note", id: string, board?: string }} */ writing: null,
   showPins: true, saving: false, away: false,
@@ -74,6 +79,8 @@ const gone = new Map();
 /** @type {Set<string>} */ const dirtyFiles = new Set();
 /** @type {Set<string>} */ const dirtyIndex = new Set();
 
+/** So long in sight, and a change has been seen. */
+const SEEN = 15_000;
 /**
  * One change with a way back. `files` gives new texts (null: away with it), `index` changes a copy of the index. Changes with the same `merge` made one
  * right after another count as one. `drawn`: the page already shows it, so the board need not be put in anew.
@@ -91,6 +98,8 @@ export function commit(label, change, how = {}) {
     for (const key of new Set([...Object.keys(S.index), ...Object.keys(draft)])) if (key !== "boards" && key !== "notes" && !same(S.index[key], draft[key])) steps.push({ key, before: copy(S.index[key]), after: draft[key] });
   }
   if (!steps.length) return false;
+  // The person's own is not marked as what an agent changed.
+  for (const { key, before, after } of steps) if (key.startsWith("file:")) { const path = key.slice(5), had = S.before.get(path); if (had !== undefined && S.fresh.has(path) && typeof before === "string" && typeof after === "string") S.before.set(path, merge(before, had, after) ?? had); }
   const last = done.at(-1), now = Date.now();
   // Joined only when nobody else changed it in between: their change is not to be taken back with these.
   if (how.merge && last?.merge === how.merge && now - last.at < 1200 && !undone.length && steps.every(step => { const had = last.steps.find(item => item.key === step.key); return !had || same(had.after, step.before); })) {
@@ -256,7 +265,9 @@ function giveWay(/** @type {string} */ path, /** @type {string} */ base, /** @ty
 /** @type {HTMLElement | null} */
 let offer = null;
 function offerMine() {
-  offer = toast(gaveWay.size > 1 ? `智能体刚改了同一处，${gaveWay.size} 块，留下的是它的` : "智能体刚改了同一处，留下的是它的", { label: "用我的", run: () => {
+  // The words themselves are said: whoever wrote them is to see what is about to be gone.
+  const [only] = gaveWay.values(), mine = only && !only.whole ? differences(only.left, only.want).map(one => one.now ? words(one.now).replace(/\s+/g, " ").trim() : "").find(Boolean) : "";
+  offer = toast(`同一处刚有人改过，留下的是那边的${gaveWay.size > 1 ? `，一共 ${gaveWay.size} 块` : mine ? `。你写的是“${[...mine].slice(0, 30).join("")}”` : ""}`, { label: "用我的", run: () => {
     // What either did on the board since stays, where it can be told apart. What does not is said, and comes back with one press.
     const files = /** @type {Record<string, string>} */ ({}); let all = false, own = false, gone = 0;
     for (const [path, { left, want, whole, since }] of gaveWay) {
@@ -273,7 +284,7 @@ function offerMine() {
     if (!commit("用我的", { files })) return;
     const one = lastDone(), lost = `${own ? "你后来改的和" : ""}智能体${all ? "这次" : "在同一处"}改的没有留下`;
     toast(`${all ? "整块" : ""}换回了你${own ? "先前写" : ""}的，${lost}`, { label: "退回来", run: () => takeBack(one) }, 30_000, "mine");
-  } }, 30_000, "mine");
+  } }, 60_000, "mine");
 }
 /** Everything the folder has now, put together with what is here. */
 export async function refresh() {
@@ -371,7 +382,9 @@ export function take(news) {
   if (news.trouble) S.trouble = news.trouble;
   if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken"); }
   if (kept.length) toast(`智能体拿掉了 ${kept.join("、")}，你刚改过，先留着`, null, 9000);
-  for (const path of changed) if (S.files.has(path)) S.fresh.add(path); else S.fresh.delete(path);
+  // What was there to be read for a while has been seen: the marks are for what came since.
+  if (changed.length) for (const [path, since] of S.looked) if (Date.now() - since > SEEN) { S.looked.delete(path); S.fresh.delete(path); }
+  for (const path of changed) if (S.files.has(path)) { if (!S.fresh.has(path)) { const had = was.get(path); if (had === undefined) S.before.delete(path); else S.before.set(path, had); } S.fresh.add(path); } else S.fresh.delete(path);
   if (moved) emit("index");
   if (turned) emit("page");
   if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });

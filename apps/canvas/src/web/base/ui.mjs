@@ -49,6 +49,8 @@ export function menu(at, items, how = {}) {
   if (at instanceof HTMLElement) { at.dataset.menu ||= String(Math.random()).slice(2); box.dataset.for = at.dataset.menu; }
   document.body.append(box);
   const spot = at instanceof HTMLElement ? at.getBoundingClientRect() : new DOMRect(at.x, at.y, 0, 0), size = box.getBoundingClientRect();
+  // Opened further inside, it grows upwards when there is no more room below.
+  box.addEventListener("grown", () => { const now = box.getBoundingClientRect(); box.style.top = `${Math.max(8, Math.min(now.top, innerHeight - now.height - 8))}px`; });
   let x = how.right ? spot.right - size.width : spot.left, y = how.up ? spot.top - size.height - 8 : spot.bottom + (at instanceof HTMLElement ? 8 : 2);
   if (y + size.height > innerHeight - 8) y = Math.max(8, how.up || at instanceof HTMLElement ? spot.top - size.height - 8 : innerHeight - size.height - 8);
   x = Math.max(8, Math.min(x, innerWidth - size.width - 8));
@@ -72,7 +74,7 @@ function itemOf(item) {
   if (item.el) return item.el;
   if (item.sub) {
     const kids = h("div.menu-sub", null, item.sub.map(itemOf));
-    return h("div.menu-more", null, h("button.menu-item", { type: "button", onclick: (/** @type {Event} */ event) => /** @type {HTMLElement} */ (event.currentTarget).parentElement?.classList.toggle("open") }, h("span.menu-tick"), h("span.menu-label", null, item.label), icon("right", 14)), kids);
+    return h("div.menu-more", null, h("button.menu-item", { type: "button", onclick: (/** @type {Event} */ event) => { const own = /** @type {HTMLElement} */ (event.currentTarget).parentElement; own?.classList.toggle("open"); own?.closest(".menu")?.dispatchEvent(new Event("grown")); own?.scrollIntoView({ block: "nearest" }); } }, h("span.menu-tick"), h("span.menu-label", null, item.label), icon("right", 14)), kids);
   }
   return h("button.menu-item", { type: "button", role: "menuitem", disabled: item.off, class: item.danger ? "danger" : "", onclick: () => { closeMenu(); item.run?.(); } },
     h("span.menu-tick", null, item.on ? icon("check", 14) : item.icon ? icon(item.icon, 15) : null), h("span.menu-label", null, item.label), item.keys ? h("kbd", null, keysSaid(item.keys)) : null);
@@ -86,7 +88,9 @@ export function toast(text, act = null, ms = act ? 9000 : 3600, kind = act ? act
   made.dataset.kind = kind;
   if (!lines.isConnected) document.body.append(lines);
   lines.append(made); while (lines.children.length > 3) lines.firstElementChild?.remove();
-  setTimeout(() => made.remove(), ms);
+  // Whoever is writing is not looking: what offers something stays till they are done.
+  const leave = () => { const at = document.activeElement; if (act && made.isConnected && (writing(at) || at?.localName === "iframe")) setTimeout(leave, 1500); else made.remove(); };
+  setTimeout(leave, ms);
   return made;
 }
 export const clearToast = (/** @type {string} */ kind) => { for (const one of [...lines.children]) if (/** @type {HTMLElement} */ (one).dataset.kind === kind) one.remove(); };

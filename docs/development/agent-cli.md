@@ -53,7 +53,8 @@ D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作
 node $C new $D --title "退款改版"
 node $C add $D Main.dc.html --title "退款要走三步"
 node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
-node $C check $D          # 裁掉、叠住、太小、看不清
+node $C check $D          # 裁掉、叠住、太小、看不清、被盖住的线
+node $C list $D 退款      # 有哪几片、哪几块；给了字，就说在哪几块里
 node $C said $D           # 人在墙上说的话
 ```
 
@@ -137,7 +138,7 @@ npm run --silent cli -- command schema task.create
 
 当前 todo Task 尚无 basis 时，`context` 另列 `observedPlanningCandidates`：关联过程文档当时已发布、已采纳的修订、hash、来源 Task 修订与固定原件路径。`planningObservedAtUtc` 记录观察时间；这些指针尚未封存，也不表示本次命令读过候选正文。按指针读取精确 `original`；采纳版改变后旧候选可能失效，应重新观察并说明变化。未发布、归档、超限或不可发现的关联材料会明确列为 partial。历史 `--revision` 与已封存 context 沿用自己的依据，不混入当前候选。此只读发现不启动 Task，也不要求启用自动执行；受管 worker 中仅认知职责可在已授权 Goal/Stage 范围查询。
 
-创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 只能写 `method-prototype-ui`：创建时、把任务改成界面任务时、改方法时都会检查，没写或写别的返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
+创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 写 `method-prototype-ui`；写别的方法，`parts` 里要有画稿（`method-change-software` 会自动带上，由流转接走的任务除外，那种只能写 `method-prototype-ui`）。创建时、把任务改成界面任务时、改方法或 `parts` 时都会检查，两样都没有返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
 
 ## 试一试会不会
 

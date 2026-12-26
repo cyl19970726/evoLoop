@@ -69,6 +69,8 @@ const deps = { uow, execute: post,
   identities: async () => identities, posted: () => {}, canWrite: () => true, now,
   signer: async (_project: string, sessionId: string) => signs.get(sessionId) ?? null } as unknown as SeatServiceDeps;
 const seats = new SeatService(deps);
+/** The same seats behind a service that can only be read, for its database is newer than it. */
+const readingSeats = () => new SeatService({ ...deps, canWrite: () => false, readOnly: true });
 
 async function session(actorId = "agent") {
   const id = randomUUID();
@@ -246,6 +248,9 @@ test("while the agent is busy the words are interjected, or queued and said to b
   assert.equal(interjected.length, 1);
   capability = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: now() };
   assert.equal((await send(seatId, "and this")).waiting?.code, "STEER_NOT_GRANTED");
+  // Whether there is a grant is not known while its section is wrong: only that the agent is busy is said.
+  capability = { ...capability, reasonCode: "CONFIGURATION_SECTION_CLOSED" };
+  assert.equal((await send(seatId, "and that")).waiting?.code, "SESSION_BUSY");
 });
 
 test("interjecting goes through the real direct input service, and a refused one is queued once", async () => {
@@ -1052,20 +1057,28 @@ test("words a running recovery Turn cannot take wait at the seat and say it is r
   const kept = await send(seatId, "for later");
   assert.deepEqual([kept.state, kept.held?.code], ["held", "RECOVERY_IN_PROGRESS"]);
   assert.match(kept.held!.reason, /已经放行，正在恢复/);
+  assert.match((await readingSeats().message(owner, projectId, seatId, kept.messageId)).held!.reason, /^已经让它接着做了，还没恢复好。这个服务现在只能看，要等装上新版才会接着恢复。/);
 });
 
 test("a stopped Session says what stopped it: nobody is told to release what releasing would not help", async () => {
   noGrant.clear();
-  const failed = async (sessionId: string, category: string) => {
-    const messageId = await running(sessionId, "will fail");
+  const failed = async (sessionId: string, category: string, meanwhile = async () => {}) => {
+    const messageId = await running(sessionId, "will fail"); await meanwhile();
     await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',failure_category=$2,version=version+1,updated_at=now() WHERE message_id=$1", [messageId, category]);
     await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
   };
   const limited = await session(), limitedSeat = await register("rate limited", limited);
-  await failed(limited, "rate_limited");
+  let behind = ""; await failed(limited, "rate_limited", async () => { behind = (await send(limitedSeat, "behind it", "queue")).messageId; });
   const soon = await send(limitedSeat, "whenever it can");
   assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
   assert.match(soon.held!.reason, /会自动恢复/);
+  // A service that can only be read says at the seat, and of what waits in the Session, that another version has to come first.
+  const reading = readingSeats(), waits = /只能看，要等装上新版才会恢复/;
+  const shown = (await reading.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason;
+  assert.match(shown, waits); assert.doesNotMatch(shown, /自动恢复/); assert.match((await seats.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason, /会自动恢复/);
+  assert.match((await reading.message(owner, projectId, limitedSeat, behind)).waiting!.reason, waits);
+  // What was kept at the seat while the service could still write has the words of then.
+  const keptWords = (await reading.message(owner, projectId, limitedSeat, soon.messageId)).held!; assert.match(keptWords.reason, waits); assert.doesNotMatch(keptWords.reason, /自动恢复/); assert.deepEqual({ ...keptWords, reason: "" }, { ...soon.held, reason: "" });
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
   const spent = await session(), spentSeat = await register("out of quota", spent);
@@ -1264,6 +1277,7 @@ test("words behind a message waiting to be sent again say the model service had 
     assert.match(view.waiting!.reason, /没有容量，会自动再试/);
     assert.match(view.waiting!.reason, PLAIN);
   }
+  assert.equal((await readingSeats().message(owner, projectId, seatId, first.messageId)).waiting!.reason, "模型服务一时没有容量。这个服务现在只能看，要等装上新版才会再试。话已经排队，轮到时读。");
 });
 
 test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {
@@ -1278,6 +1292,9 @@ test("an interrupted Turn still being checked is said as that, not as the agent 
   const said = await send(seatId, "during the check", "queue");
   assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease], ["sent", "TURN_UNSETTLED", false]);
   assert.match(said.waiting!.reason, /上一轮中断了/);
+  const later = "上一轮中断了，还没核对完。这个服务现在只能看，要等装上新版才会接着核对。", reading = readingSeats();
+  assert.equal((await reading.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked!.reason, later);
+  assert.equal((await reading.message(owner, projectId, seatId, said.messageId)).waiting!.reason, `${later}话已经排队，按先后顺序读。`);
   const direct = steering(a, primary, async () => ({ turnId: "t", itemId: null }));
   const capability = await direct.capability(owner, projectId, a);
   assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "TURN_UNSETTLED", false]);
