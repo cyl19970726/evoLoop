@@ -7,7 +7,7 @@ import { ArrowUpRight, Check, ChevronRight, CircleAlert, ExternalLink, FileDiff,
 import { Button, IconButton, cn } from "@evoloop/ui";
 import type { WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { PullRequestCheck, PullRequestStatus } from "@evoloop/contracts/pull-requests";
-import type { PublishedPageRef } from "@evoloop/contracts/published-pages";
+import { PAGE_SCROLLING, type PublishedPageRef } from "@evoloop/contracts/published-pages";
 import { ApiError } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { useReader, type ReaderItem } from "../../shared/ui/readerContext";
@@ -248,6 +248,19 @@ export function PageCard({ projectId, sessionId, page }: { projectId: string; se
   const reader = useReader();
   const link = usePageLink(projectId, sessionId, page, true);
   const [loaded, setLoaded] = useState(false);
+  // A drag that starts on the figure is the frame's own: the conversation would take the move for one the page made itself. The frame says it,
+  // and it is said again here as a wheel on the frame, which everything that listens for the reader's hand already hears.
+  const figure = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const heard = (event: MessageEvent) => {
+      const frame = figure.current;
+      // This card's frame and no other; a sandboxed frame's origin is "null".
+      if (!frame || event.source !== frame.contentWindow || event.origin !== "null") return;
+      if ((event.data as { type?: unknown } | null)?.type === PAGE_SCROLLING) frame.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    };
+    window.addEventListener("message", heard);
+    return () => window.removeEventListener("message", heard);
+  }, []);
   const height = shownHeight(page.height);
   const gone = page.state === "withdrawn" ? "这张图已经撤回" : page.state === "expired" ? "这张图已经过期（发布 7 天后收回）" : null;
   const key = `page:${page.id}`;
@@ -257,7 +270,7 @@ export function PageCard({ projectId, sessionId, page }: { projectId: string; se
     : link.data && !link.data.url ? <p className="px-3.5 py-3 text-small text-text-secondary">实例没有配置显示页面的地址，这张图现在看不了。</p>
     : <div className="relative" style={{ height }}>
       {(!link.data || !loaded) && <div role="status" aria-label="正在打开这张图" className="absolute inset-3 rounded-md border border-dashed border-line-strong bg-field/40 animate-pulse motion-reduce:animate-none" />}
-      {link.data?.url && <iframe title={`它画的图：${page.title}`} src={link.data.url} sandbox="allow-scripts" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)}
+      {link.data?.url && <iframe ref={figure} title={`它画的图：${page.title}`} src={link.data.url} sandbox="allow-scripts" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)}
         className={cn("block size-full border-0 transition-opacity duration-(--duration-base) motion-reduce:transition-none", loaded ? "opacity-100" : "opacity-0")} data-page-frame={page.id} />}
     </div>;
   return <section aria-label={`它画的图：${page.title}`} data-page-card={page.id} data-page-state={page.state ?? "available"}
