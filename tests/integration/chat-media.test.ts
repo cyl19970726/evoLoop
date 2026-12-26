@@ -294,7 +294,7 @@ test("PR status: fresh reads come from the cache, old ones are read again once, 
   let calls = 0, fail = false;
   const age = (seconds: number) => f.pool.query("UPDATE pull_request_status SET fetched_at=now()-make_interval(secs => $1::int)", [seconds]);
   const source: PullRequestSource = { read: async (_root, n) => { calls++; await new Promise(r => setTimeout(r, 20)); if (fail) throw new Error("gh: rate limited"); return snapshot(n, calls > 4 ? "merged" : "open"); } };
-  const prs = new PullRequestService({ store: new PgPullRequests(f.pool), source, roots: () => ["/repo"], mayReadTask: async () => undefined });
+  const prs = new PullRequestService({ store: new PgPullRequests(f.pool), source, canWrite: () => true, roots: () => ["/repo"], mayReadTask: async () => undefined });
   const [a, b] = await Promise.all([prs.status(f.projectId, 12), prs.status(f.projectId, 12)]);
   assert.equal(calls, 1, "simultaneous reads share one host call");
   assert.deepEqual(a.snapshot, b.snapshot);
@@ -310,15 +310,25 @@ test("PR status: fresh reads come from the cache, old ones are read again once, 
   assert.equal(stale.snapshot!.title, "PR 12", "the previous snapshot is kept");
   fail = false; await age(16);
   assert.equal((await prs.status(f.projectId, 12)).stale, false);
+  // A service that may not write gives what was read last, says that it is old, and neither asks the host nor writes.
+  await age(16);
+  const kept = (await f.pool.query("SELECT * FROM pull_request_status")).rows, askedBefore = calls;
+  const reading = new PullRequestService({ store: new PgPullRequests(f.pool), source, canWrite: () => false, roots: () => ["/repo"], mayReadTask: async () => undefined });
+  const old = await reading.status(f.projectId, 12), never = await reading.status(f.projectId, 13);
+  assert.deepEqual([old.snapshot!.title, old.stale, never.snapshot, never.stale], ["PR 12", true, null, true]); assert.match(old.error!, /不能写/);
+  assert.equal(calls, askedBefore); assert.deepEqual((await f.pool.query("SELECT * FROM pull_request_status")).rows, kept);
   // A repository that is not registered says so.
-  const none = new PullRequestService({ store: new PgPullRequests(f.pool), source, roots: () => [], mayReadTask: async () => undefined });
+  const none = new PullRequestService({ store: new PgPullRequests(f.pool), source, canWrite: () => true, roots: () => [], mayReadTask: async () => undefined });
   const missing = await none.status(f.projectId, 99);
   assert.equal(missing.snapshot, null);
   assert.match(missing.error!, /没有登记仓库/);
+  // With that section wrong when the service started, nobody knows what is registered.
+  const closed = await new PullRequestService({ store: new PgPullRequests(f.pool), source, canWrite: () => true, roots: () => [], repositoriesClosed: true, mayReadTask: async () => undefined }).status(f.projectId, 99);
+  assert.equal(closed.snapshot, null); assert.match(closed.error!, /repositories 这一段写错了.*重启/); assert.doesNotMatch(closed.error!, /没有登记/);
   await assert.rejects(prs.one(f.taskOnly.permissions.length ? { ...f.taskOnly, permissions: [] } : f.taskOnly, f.projectId, 12), refused("FORBIDDEN"));
   // Only numbers some delivery names can be looked up: any other number never reaches the host and leaves no row.
   const before = calls;
-  const known = new PullRequestService({ store: Object.assign(new PgPullRequests(f.pool), { refsForProject: async () => ["https://github.com/o/r/pull/12"] }), source, roots: () => ["/repo"], mayReadTask: async () => undefined });
+  const known = new PullRequestService({ store: Object.assign(new PgPullRequests(f.pool), { refsForProject: async () => ["https://github.com/o/r/pull/12"] }), source, canWrite: () => true, roots: () => ["/repo"], mayReadTask: async () => undefined });
   await assert.rejects(known.one(f.taskOnly, f.projectId, 777), refused("NOT_FOUND"));
   await assert.rejects(known.one(f.principal, f.projectId, 12), refused("FORBIDDEN"), "a Session-only reader has no Task permission");
   assert.equal(calls, before, "no host call for an unknown number");

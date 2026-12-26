@@ -3,6 +3,8 @@ import { PgStaffing } from "./staffing.js";
 import { PgReferenceStore } from "./references.js";
 import { readTaskStageFacts } from "./work-index.js";
 import type { FormalSourceDecision, TaskExternalReferenceRecord, TaskExternalReferenceHead } from "@evoloop/contracts/references";
+import { readdir } from "node:fs/promises";
+import { parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
@@ -1162,10 +1164,25 @@ export class PostgresUnitOfWork implements UnitOfWork {
 
 export { heldSeatProjects, seatMainSession } from "./seats.js";
 export function createPool(connectionString: string): pg.Pool { return new Pool({ connectionString }); }
+const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
+/** A migration that ends its name so says of itself that code from before it still runs on the database: the name is all that such code can read of it. */
+const OLDER_CODE_RUNS = /_older_code_runs$/;
+/** The migrations this database has and this code does not know, without those that say older code runs with them. A database that was never migrated has none. */
+export async function unknownMigrations(connectionString: string, directory = migrationsDirectory): Promise<string[]> {
+  const known = new Set((await readdir(directory)).map(name => parse(name).name));
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 5000, query_timeout: 15_000 });
+  client.on("error", () => { /* The query says so. */ });
+  try {
+    await client.connect();
+    if (!(await client.query("SELECT to_regclass('pgmigrations') AS there")).rows[0].there) return [];
+    const { rows } = await client.query<{ name: string }>("SELECT name FROM pgmigrations ORDER BY id");
+    return rows.map(row => row.name).filter(name => !known.has(name) && !OLDER_CODE_RUNS.test(name));
+  } finally { await client.end().catch(() => undefined); }
+}
 export async function migrate(connectionString: string, schema = "public"): Promise<void> {
   await runner({
     databaseUrl: connectionString,
-    dir: fileURLToPath(new URL("../migrations/", import.meta.url)),
+    dir: migrationsDirectory,
     migrationsTable: "pgmigrations",
     schema,
     createSchema: schema !== "public",

@@ -29,7 +29,7 @@ async function pack(dir, flags) {
   try {
     const from = join(room, "out");
     await promisify(execFile)(process.execPath, [CANVAS, "export", dir, "--format", "folder", "--out", from]).catch(error => { throw new Refused(String(error.stderr || error.message).trim()); });
-    const paths = (await readdir(from, { recursive: true, withFileTypes: true })).filter(one => one.isFile()).map(one => join(one.parentPath, one.name).slice(from.length + 1).split("\\").join("/")).sort();
+    const paths = (await readdir(from, { recursive: true, withFileTypes: true })).filter(one => one.isFile()).map(one => join(one.parentPath, one.name).slice(from.length + 1).split("\\").join("/")).filter(path => !path.startsWith("canvas/.canvas/")).sort();
     // The entry is called target.html: that is what a task takes for the drawing to work from.
     const files = await Promise.all(paths.map(async path => ({ path: path === "index.html" ? "target.html" : path.replace(/^canvas\//, "target/"), body: await readFile(join(from, path)) })));
     const entry = files.find(one => one.path === "target.html"), assets = files.filter(one => one !== entry), all = files.reduce((sum, one) => sum + one.body.length, 0);

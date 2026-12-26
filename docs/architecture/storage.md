@@ -286,7 +286,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 1. **事务外。** 校验命令结构和调用者的授权；身份或结构不合格直接拒绝，不写操作记录。算出命令 hash（actor 与命令的规范化 JSON）。
 2. **开事务。** `PostgresUnitOfWork.transaction` 借出一个连接，`BEGIN` 后按项目取事务级咨询锁，同一项目的命令依次执行。一次事务只用这一个连接，不能用独立的 `pool.query` 拼事务。
 3. **幂等键检查。** 按 `(project_id, operation_id)` 读 `operation_journal`。已有记录时：命令 hash 和 actor 都一致就原样返回首次结果；不一致就拒绝 `OPERATION_REUSED`，不能把旧结果当作新命令的成功。
-4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
+4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。文档导入也一样；拿用过的 `revisionId`、`payloadRef` 或 `blobId` 再导一次，记作 `ALREADY_EXISTS`，写明编号用过、要换新的；这次拒绝记了账，`operationId` 也要换。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
 5. **记账并提交。** 写一条 `operation_journal`（结果是成功结果或拒绝），成功时为每个效果写一条 `outbox_event`，然后 `COMMIT`。拒绝的命令不留对象变更，也不产生 outbox。
 6. **提交回执丢失。** 连接、事务状态或 `COMMIT` 回执不明时，是未知结果，不伪造 `rejected`；按 operation ID 回读。
 7. **事务外的副作用。** 提交之后才向运行时或外部系统发请求。回执丢失时记 `unknown`，按操作 ID、外部绑定和远端回读对账，不盲目重发。
@@ -345,6 +345,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 | 执行 | `npm run db:migrate`（`apps/coordinator/src/migrate.ts`），所有待执行迁移在一个事务里按编号顺序执行，记录在 `pgmigrations` 表；发布脚本在停写备份之后执行这一步，协调服务启动时不自动改 schema |
 | 编号 | 现在的最大号看 `schema/` 目录里编号最大的那个文件。中间有没用上的空号。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
 | 不回退 | 迁移不提供自动回退（`down = false` 或不定义 `down`）。要撤销就写一个新的向前迁移；`packages/adapter-postgres/rollback/` 放事先写好的撤销语句（例如 118），用时复制到下一个编号 |
+| 旧代码能不能跑 | 名字以 `_older_code_runs` 结尾的，是说上一版代码在它跑过的库上照样能读能写；别的迁移跑过以后，切回去的旧版本只能看（[部署 · 发布脚本的边界](deployment.md#发布脚本的边界)） |
 | 已执行的不改 | 已经执行过的迁移文件不编辑，变更追加新文件；数据不可逆时用向前修复或备份恢复 |
 | 就地打补丁的函数 | 部分触发器函数由后来的迁移读出现行定义、替换片段再执行（例如 078、079、083、128 改恢复门和消息保护函数）。要知道现在实际运行的是什么，用 `pg_get_functiondef` 读库里的定义，不要只读最初那个文件 |
 | 验证 | 约束和迁移用真实 PostgreSQL 测试（CI 的 `.github/actions/test-postgres`），不用 SQLite 等替身；空库建立、旧版升级都要能跑通 |

@@ -284,9 +284,11 @@ export const requestSchemas = {
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes), operationId: z.uuid().optional() }) }),
   /**
    * Stops what the Session is doing now (`session.message.interrupt`; `runId`: the Task's run). Pressed before the Turn has begun, it is stopped as soon
-   * as it has. `turnId`: the Turn asked to stop, null when none could be told (a run, or nothing was being answered).
+   * as it has. `turnId`: the Turn asked to stop, null when none could be told (a run, which `runId` then names, or nothing was being answered).
+   * `current`: from a page that does not have the conversation: whatever the Session is at now, and nothing that has not begun. `since` is when what
+   * the person saw of it was so already: what began later is something else, and is not stopped.
    */
-  "turn.stop": z.strictObject({ spaceId, sessionId: z.uuid(), runId: z.uuid().optional(), /** The Turn the page saw running; none when the words just sent have no Turn yet. */ turnId: z.string().max(200).optional() }),
+  "turn.stop": z.strictObject({ spaceId, sessionId: z.uuid(), runId: z.uuid().optional(), /** The Turn the page saw running; none when the words just sent have no Turn yet. */ turnId: z.string().max(200).optional(), current: z.strictObject({ since: z.iso.datetime() }).optional() }),
   /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
   "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
   /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
@@ -412,7 +414,7 @@ export interface RequestValues {
   "chat.edit": { text: string };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
-  "turn.stop": { turnId: string | null };
+  "turn.stop": { turnId: string | null; runId?: string };
   "operation.look": OperationStanding;
   "draft.read": { text: string };
   "draft.under": { drafts: Array<{ key: string; text: string }> };

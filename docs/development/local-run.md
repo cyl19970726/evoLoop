@@ -287,7 +287,7 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 
 迁移 118（`schema/118_stage_milestone_task_stage.sql`）新建 `stage_milestone`、`stage_milestone_history`、`task_stage`、`task_stage_history` 四张表，并在同一个迁移里回填（见[项目数据](../architecture/project-data.md)）；不改任何已有表的行。运行前照常停写备份。回填计数可以先后各数一遍：`stage_milestone` 行数等于 `stage_phase_key` 行数，`task_stage` 行数等于最新提议带阶段的任务数（含已关闭），两张历史表各自同数；`project_stage`、`stage_revision`、`stage_review`、`stage_phase_key`、任务与任务修订各表的行和内容不变。
 
-**回退用前向迁移**（项目迁移 `down=false`）：先发布上一版代码（它从不读这四张表，`stage.phaseKey.set` 照常），再把 `packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql` 的四条 `DROP TABLE` 抄进下一个编号的迁移执行。它只删这四张表，原有各表不变；删掉的是迁移后新写的里程碑字段和归属，回填的内容可由迁移重新产生。`tests/integration/stage-milestone.test.ts` 在真实 PostgreSQL 上演练了迁移、回填计数、各表内容哈希不变和这条回退。
+**回退用前向迁移**（项目迁移 `down=false`）：先发布上一版代码（它从不读这四张表，`stage.phaseKey.set` 照常；那一版要是已经会认迁移，切回去就[只能看](../architecture/deployment.md#发布脚本的边界)，这时改用新版带上下面这个迁移），再把 `packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql` 的四条 `DROP TABLE` 抄进下一个编号的迁移执行。它只删这四张表，原有各表不变；删掉的是迁移后新写的里程碑字段和归属，回填的内容可由迁移重新产生。`tests/integration/stage-milestone.test.ts` 在真实 PostgreSQL 上演练了迁移、回填计数、各表内容哈希不变和这条回退。
 
 ### 拉取请求的迁移编号
 
@@ -338,7 +338,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 | 钩子 | 必须做到 | 失败时 |
 | --- | --- | --- |
-| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲 | 尚未停服，什么都没改 |
+| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲。服务[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)的时候，`release-drain.mjs start` 不等：排空没开就在库里替它开（要给 `EVOLOOP_DATABASE_URL`），还有在途的就停下，列出是哪几件 | 尚未停服；排空可能已经开了，会留着，别的没改 |
 | `stop`（必填） | 协调服务已停止、其他写者已暂停后才退出 0；**退出前**对外端口已释放、协调服务持有的数据库租约（advisory lock）已释放，可以重试到超时再失败；已经停了再调用也要退出 0。自动恢复和回滚也先调用它，以停掉可能还在跑的新版本 | 服务状态不明，自动恢复旧版本 |
 | `repoint-cli`（可选） | 把**每个身份**的 CLI 包装指向 `EVOLOOP_RELEASE_CURRENT_LINK`，退出 0 前逐个调用一次只读命令确认可用 | 自动恢复旧版本 |
 | `start`（必填） | 启动 `EVOLOOP_RELEASE_CURRENT_LINK` 指向的版本，**端口开始监听且协调服务拿到租约**后才退出 0；回滚和恢复时用来启动旧版本 | 自动恢复旧版本 |
@@ -346,9 +346,25 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 | `post-migrate`（可选） | 迁移之后、切换之前（服务仍停着）运行的项目专项核对，例如 069 迁移的修订链查询与 `VACUUM`；约定先写在这里，由私有钩子实现 | 视为迁移步骤失败，自动恢复旧版本 |
 | `data-counts`（可选） | 向标准输出打印稳定的数据计数文本（相同数据输出相同文本）；**在服务停止期间**取：停服完成后一次，迁移完成后一次，两次文本相同记为 `countsEqual`。服务运行时取的计数会混入正常写入，不能用 | 只记录，不触发任何恢复或回滚 |
 
-**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败不改任何东西，修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
+**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动；等空闲那步没过，排空可能已经开了，会留着。修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。切回的旧版本[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)，也算恢复失败，记录和日志会写明是这一种，列出它不认识的迁移。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
 
-**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在，然后才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+
+### 装之前演练一遍
+
+拿一份库的导出文件和一个打好包的版本目录，在临时库上把升级走一遍，看新版本能不能把旧数据读全。发布脚本不会替你跑它。
+
+```bash
+EVOLOOP_TEST_PG_ROOT=/私有/临时库 EVOLOOP_PG_BIN_DIR=/PostgreSQL18/bin \
+  node scripts/release/rehearse.mjs --dump /备份/db.dump --release /版本目录/源码
+```
+
+- **不碰正在用的库。** 它只收导出文件，没有填库地址的地方；`scripts/backup.mjs` 备份目录里的 `db.dump` 就能用。临时库自己起，目标不是测试库就拒绝；调用者环境里的库地址和令牌不会传给新版本。
+- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务、问题等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
+- **新版本在拷贝上起来，只能看。** 能写的服务一起来，会照库里记的进程号收拾上次没关好的终端；拷贝里记的，就是这台电脑上真开着的那些。所以演练往拷贝里加一个谁都不认识的迁移名，让新版本[只能看](../architecture/deployment.md#发布脚本的边界)。它认不认这一条，先在一个空库上试：不认的，不拿拷贝起，写没过。起来以后，它说不认识的必须正好只有加的那一个；多出来的，是库里有、新版本没有的迁移。
+- **有两样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么。读得出也只说明没报错，内容对不对它不管。
+- **屏幕上只有过没过。** 哪一件、报什么错，写在 `--details` 指的文件里（默认是 `EVOLOOP_TEST_PG_ROOT` 里的 `rehearsal.json`，每次换掉上一次的，权限 600；已经有的别的文件不动）。里面有项目里的编号，也会有接口答的话和服务日志，别发出去。
+- 退出码：0 过了，1 有没过的，2 没做成。备份里一件任务都没有，读了等于没读，算没做成。中途被停下，临时的库、目录和服务都收掉；被 `kill -9` 或者断电的收不掉，自己去看 `EVOLOOP_TEST_PG_ROOT` 下的 `rehearse-*`，那是一整份数据的拷贝。
 
 ## 验证边界
 

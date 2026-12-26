@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>一台坏电脑怎么走完</title>
+<style>
+body{margin:0}
+.lane{position:absolute;left:64px;width:1472px;box-sizing:border-box;border:1px solid #c6cedb;border-radius:12px;background:#fbfcfe}
+.name{position:absolute;left:84px;width:132px;font-size:19px;line-height:26px;font-weight:700}
+.name span{display:block;font-size:15px;line-height:22px;font-weight:400;color:#465062}
+.card{position:absolute;width:156px;box-sizing:border-box;border:1.5px solid;border-radius:9px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:15px;line-height:21px}
+.card b{display:flex;align-items:center;gap:7px;font-size:18px;line-height:26px}
+.who{background:#eceff4;border-color:#5b6980} .do{background:#dcf3e8;border-color:#0b7a55} .sys{background:#fdeadb;border-color:#c2500a} .check{background:#e1ebfb;border-color:#2b5fb8} .kept{background:#ece7fb;border-color:#6a3ccf} .miss{background:#c02645;border-color:#c02645;color:#fff}
+.on,.ready,.none{flex:none;width:12px;height:12px;box-sizing:border-box;border-radius:50%;display:inline-block}
+.on{background:#141a24} .ready{border:3px solid #141a24} .none{border:2px dashed #141a24} .miss .none{border-color:#fff}
+.pill{position:absolute;height:30px;box-sizing:border-box;border:1px solid #c6cedb;border-radius:15px;background:#fff;font-size:15px;line-height:28px;text-align:center;white-space:nowrap}
+.pill.kept{background:#ece7fb;border-color:#6a3ccf}
+.rule{position:absolute;width:176px;font-size:15px;line-height:22px;text-align:center}
+.key{display:flex;align-items:center;gap:7px} .key i{width:16px;height:16px;box-sizing:border-box;border-width:1.5px;border-style:solid;border-radius:4px}
+</style></head><body>
+<div style="position:relative;width:1600px;height:884px;overflow:hidden;background:#f3f5f9;color:#141a24;font-family:Inter,'PingFang SC','Noto Sans SC',sans-serif">
+<h1 style="position:absolute;left:64px;top:32px;margin:0;font-size:32px;line-height:44px;font-weight:700">一台坏电脑，从进门到真的修好</h1>
+<div style="position:absolute;right:64px;top:40px;display:flex;gap:18px;font-size:15px;line-height:28px"><span class="key"><i class="who"></i>客人</span><span class="key"><i class="do"></i>师傅</span><span class="key"><i class="sys"></i>系统</span><span class="key"><i class="check"></i>把关</span><span class="key"><i class="kept"></i>记下来的</span><span class="key" style="margin-left:14px"><span class="on"></span>天天在用</span><span class="key"><span class="ready"></span>做好了，没用过</span><span class="key"><span class="none"></span>还没有</span></div>
+
+<!-- 1 泳道在最下面 -->
+<div class="lane" style="top:112px;height:112px"></div>
+<div class="lane" style="top:272px;height:128px"></div>
+<div class="lane" style="top:496px;height:96px"></div>
+<div class="lane" style="top:608px;height:88px"></div>
+
+<!-- 2 线在中间：一根线一个 svg，框和 viewBox 是同样四个数，路径用整块板的坐标 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6980"/></marker><marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c02645"/></marker></defs></svg>
+<svg role="img" aria-label="登记以后查" viewBox="388 328 46 16" style="position:absolute;left:388px;top:328px;width:46px;height:16px"><path d="M396 336 L426 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="查以后报价" viewBox="576 328 46 16" style="position:absolute;left:576px;top:328px;width:46px;height:16px"><path d="M584 336 L614 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="报价以后修" viewBox="764 328 46 16" style="position:absolute;left:764px;top:328px;width:46px;height:16px"><path d="M772 336 L802 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="修以后试" viewBox="952 328 46 16" style="position:absolute;left:952px;top:328px;width:46px;height:16px"><path d="M960 336 L990 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="试以后交还" viewBox="1140 328 46 16" style="position:absolute;left:1140px;top:328px;width:46px;height:16px"><path d="M1148 336 L1178 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="交还以后回头问" viewBox="1328 328 46 16" style="position:absolute;left:1328px;top:328px;width:46px;height:16px"><path d="M1336 336 L1366 336" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="客人把电脑和电话交给登记" viewBox="310 200 16 94" style="position:absolute;left:310px;top:200px;width:16px;height:94px"><path d="M318 208 L318 286" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="把多少钱告诉客人" viewBox="660 202 16 94" style="position:absolute;left:660px;top:202px;width:16px;height:94px"><path d="M668 288 L668 210" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="客人点头，回到报价" viewBox="712 200 16 94" style="position:absolute;left:712px;top:200px;width:16px;height:94px"><path d="M720 208 L720 286" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="修好的电脑交给客人" viewBox="1250 202 16 94" style="position:absolute;left:1250px;top:202px;width:16px;height:94px"><path d="M1258 288 L1258 210" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="没试过，回去再修" viewBox="900 376 178 56" style="position:absolute;left:900px;top:376px;width:178px;height:56px"><path d="M1070 384 L1070 412 Q1070 424 1058 424 L920 424 Q908 424 908 412 L908 386" fill="none" stroke="#5b6980" stroke-width="2" marker-end="url(#a)"/></svg>
+<svg role="img" aria-label="又坏了，回去重新查" viewBox="498 376 956 92" style="position:absolute;left:498px;top:376px;width:956px;height:92px"><path d="M1446 384 L1446 448 Q1446 460 1434 460 L518 460 Q506 460 506 448 L506 386" fill="none" stroke="#c02645" stroke-width="2" marker-end="url(#b)" stroke-dasharray="7 6"/></svg>
+
+<!-- 3 卡片在最上面：一类一个大小，同一步上下对齐 -->
+<div class="name" style="top:143px">客人<span>只管三件事</span></div>
+<div class="card who" style="left:240px;top:128px;height:80px"><b>说毛病</b>屏幕不亮</div>
+<div class="card who" style="left:616px;top:128px;height:80px"><b>点个头</b>修，还是不修</div>
+<div class="card who" style="left:1180px;top:128px;height:80px"><b>拿走</b>当面开一次机</div>
+<div class="name" style="top:311px">店里<span>从左走到右</span></div>
+<div class="card sys" style="left:240px;top:288px;height:96px"><b><span class="on"></span>登记</b>哪台、什么毛病</div>
+<div class="card do" style="left:428px;top:288px;height:96px"><b><span class="on"></span>查</b>拆开找，拍照留底</div>
+<div class="card sys" style="left:616px;top:288px;height:96px"><b><span class="ready"></span>报价</b>零件加工钱</div>
+<div class="card do" style="left:804px;top:288px;height:96px"><b><span class="on"></span>修</b>换下的件装袋</div>
+<div class="card check" style="left:992px;top:288px;height:96px"><b><span class="ready"></span>试</b>换一个人来试</div>
+<div class="card do" style="left:1180px;top:288px;height:96px"><b><span class="on"></span>交还</b>连旧件一起</div>
+<div class="card miss" style="left:1368px;top:288px;height:96px"><b><span class="none"></span>回头问</b>过一周还好吗</div>
+<div class="name" style="top:519px">规矩<span>少一样就不往下</span></div>
+<div class="rule" style="left:230px;top:522px">没登记，<br>不开机</div>
+<div class="rule" style="left:418px;top:522px">没照片，<br>不报价</div>
+<div class="rule" style="left:606px;top:522px">客人没点头，<br>不动手</div>
+<div class="rule" style="left:794px;top:522px">旧件不扔，<br>还给客人</div>
+<div class="rule" style="left:982px;top:522px">修的人<br>不能自己试</div>
+<div class="rule" style="left:1170px;top:522px">没开过机，<br>不算交还</div>
+<div class="rule" style="left:1358px;top:522px">没问过，<br>不算修好</div>
+<div class="name" style="top:627px">记在哪<span>一件事一处</span></div>
+<div class="pill kept" style="left:258px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="on"></span>登记单</div>
+<div class="pill kept" style="left:446px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="on"></span>照片</div>
+<div class="pill kept" style="left:634px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="ready"></span>报价单</div>
+<div class="pill kept" style="left:822px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="on"></span>用件表</div>
+<div class="pill kept" style="left:1010px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="ready"></span>试机单</div>
+<div class="pill kept" style="left:1198px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="on"></span>签收</div>
+<div class="pill kept" style="left:1386px;top:637px;width:120px;display:flex;align-items:center;justify-content:center;gap:7px"><span class="none"></span>回访本</div>
+
+<!-- 4 线上写递过去的是什么 -->
+<div class="pill" style="left:266px;top:233px;width:104px">电脑和电话</div>
+<div class="pill" style="left:582px;top:233px;width:76px">多少钱</div>
+<div class="pill" style="left:730px;top:233px;width:50px">行</div>
+<div class="pill" style="left:1206px;top:233px;width:104px">修好的电脑</div>
+<div class="pill" style="left:937px;top:409px;width:104px">没过，再修</div>
+<div class="pill" style="left:648px;top:445px;width:132px;border-color:#c02645;color:#a81c39">又坏了，重新查</div>
+
+<!-- 5 要人记住的一处，红色只说这一件事：那张卡片、那根线、这一条 -->
+<div style="position:absolute;left:64px;top:720px;width:1472px;height:124px;box-sizing:border-box;padding:0 40px;border-radius:12px;background:#c02645;color:#fff;display:flex;align-items:center;gap:40px"><b style="font-size:40px;line-height:1.2;white-space:nowrap">最缺的是“回头问”</b><span style="font-size:20px;line-height:30px">没人问过客人，又坏了几台现在不知道。<br>先补这一步，再谈修得好不好。</span></div>
+</div>
+</body></html>

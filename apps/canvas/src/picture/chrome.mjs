@@ -40,10 +40,11 @@ class Line {
   /** @param {string} method @param {object} [params] @param {string} [sessionId] @returns {Promise<any>} */
   send(method, params = {}, sessionId) {
     if (this.over) return Promise.reject(new Error("Chrome 关了"));
-    const id = ++this.next;
+    // Made here, not when the time is up: by then nobody knows any more who asked.
+    const id = ++this.next, what = /** @type {any} */ (params), silent = new Error(`这一块一直没有画完，三十秒了（没有回话的是 ${[method, what.type, what.url?.split("?")[0], what.expression?.slice(0, 80).replace(/\s+/g, " ")].filter(Boolean).join(" ")}）`);
     return new Promise((done, failed) => {
       // A board whose script never comes to an end is not waited for.
-      const late = setTimeout(() => { this.waiting.delete(id); failed(new Error("这一块一直没有画完，三十秒了")); }, 30_000);
+      const late = setTimeout(() => { this.waiting.delete(id); failed(silent); }, 30_000);
       this.waiting.set(id, { done: value => { clearTimeout(late); done(value); }, failed: error => { clearTimeout(late); failed(error); } });
       this.out.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });

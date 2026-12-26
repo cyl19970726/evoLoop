@@ -1,35 +1,54 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<title>现在</title>
-<style></style>
-</head>
+<head><meta charset="utf-8"><title>现在和改完</title><style>body{margin:0}</style></head>
 <body>
-<div style="position:relative;width:960px;height:600px;box-sizing:border-box;background:#ffffff;color:#1a1d24;font-family:system-ui,'PingFang SC',sans-serif;font-size:16px;line-height:1.6;overflow:hidden">
-  <header style="display:flex;align-items:center;height:64px;padding:0 40px;border-bottom:1px solid #dfe3ea">
-    <b style="font-size:18px">示例店铺</b>
-    <span style="margin-left:32px;color:#5b6270">我的订单</span>
-  </header>
-  <main style="padding:36px 40px">
-    <h1 style="margin:0 0 24px;font-size:28px;line-height:1.3">订单 1024</h1>
-    <div style="width:520px">
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">年卡</span>
-        <span style="font-weight:400;color:#1a1d24">¥120</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">付款时间</span>
-        <span style="font-weight:400;color:#1a1d24">12 月 3 日</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">状态</span>
-        <span style="font-weight:400;color:#1a1d24">已付款</span>
-      </div>
-    </div>
-    <p style="margin:28px 0 0;color:#1f5fd6">要退款请联系客服</p>
-    <p style="position:absolute;right:40px;bottom:36px;margin:0;padding:12px 18px;border-radius:8px;background:#fdf1e3;color:#a35a00;font-weight:600">上个月 38 人来问，平均等 2 天</p>
-  </main>
+<div style="position:relative;width:1280px;height:844px;box-sizing:border-box;background:#0b3b8c;color:#ffffff;font:18px/1.5 Inter,'PingFang SC','Noto Sans SC',sans-serif;overflow:hidden">
+  <h1 style="position:absolute;left:56px;top:52px;margin:0;font-size:48px;line-height:1.22;font-weight:800">退款不用再找客服，<br>买的人自己就能退</h1>
+
+  <!-- 现在 -->
+  <b style="position:absolute;left:56px;top:228px;font-size:26px;line-height:1.4">现在找客服，平均</b>
+  <b style="position:absolute;left:56px;top:264px;font-size:92px;line-height:1.3;font-weight:800">等 2 天</b>
+
+  <!-- 一人一个，19 个一排 -->
+  <b style="position:absolute;left:56px;top:412px;font-size:26px;line-height:1.4">上个月 38 人来问</b>
+  <svg style="position:absolute;left:56px;top:456px" width="722" height="136" viewBox="0 0 722 136" role="img" aria-label="38 个人">
+    <defs>
+      <pattern id="person" width="38" height="72" patternUnits="userSpaceOnUse">
+        <circle cx="17" cy="13" r="10" fill="#8fb2ee"/>
+        <path d="M3 62 V42 a14 14 0 0 1 28 0 V62 Z" fill="#8fb2ee"/>
+      </pattern>
+    </defs>
+    <rect width="722" height="136" fill="url(#person)"/>
+  </svg>
+
+  <!-- 等的两天：画成空的，一格一天，太阳落下、月亮上来 -->
+  <svg style="position:absolute;left:56px;top:628px" width="722" height="160" viewBox="0 0 722 160" role="img" aria-label="空等的两天">
+    <defs>
+      <g id="day" fill="#8fb2ee">
+        <circle cx="112" cy="80" r="24"/>
+        <path d="M112 32 V46 M112 114 V128 M64 80 H78 M146 80 H160 M78 46 L88 56 M136 104 L146 114 M146 46 L136 56 M88 104 L78 114" stroke="#8fb2ee" stroke-width="5"/>
+        <path d="M262 47 a34 34 0 1 0 22 49 a28 28 0 0 1 -22 -49 Z"/>
+      </g>
+    </defs>
+    <path d="M2 2 H720 V158 H2 Z M361 2 V158" fill="none" stroke="#8fb2ee" stroke-width="3" stroke-dasharray="12 9"/>
+    <use href="#day" x="34"/>
+    <use href="#day" x="393"/>
+    <g font-size="20" font-weight="700" fill="#ffffff"><text x="20" y="36">第一天</text><text x="379" y="36">第二天</text></g>
+  </svg>
+
+  <!-- 改完 -->
+  <div style="position:absolute;left:840px;top:0;width:440px;height:844px;background:#ffd23f"></div>
+  <b style="position:absolute;left:896px;top:228px;font-size:26px;line-height:1.4;color:#12151c">改完，在订单里</b>
+  <b style="position:absolute;left:896px;top:264px;font-size:92px;line-height:1.3;font-weight:800;color:#12151c">点一下</b>
+  <svg style="position:absolute;left:896px;top:424px" width="328" height="420" viewBox="0 0 328 420" role="img" aria-label="手机上的退款按钮">
+    <path d="M4 424 V48 a44 44 0 0 1 44 -44 H280 a44 44 0 0 1 44 44 V424" fill="#ffffff" stroke="#12151c" stroke-width="8"/>
+    <rect x="122" y="22" width="84" height="18" rx="9" fill="#12151c"/>
+    <text x="40" y="112" font-size="26" font-weight="700" fill="#12151c">能退</text>
+    <text x="38" y="186" font-size="72" font-weight="800" fill="#12151c">¥108</text>
+    <rect x="40" y="246" width="248" height="88" rx="10" fill="#0b3b8c"/>
+    <text x="148" y="301" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle">退款</text>
+    <path d="M222 288 V372 L243 354 L258 387 L276 379 L261 347 H289 Z" fill="#12151c" stroke="#ffffff" stroke-width="4"/>
+  </svg>
 </div>
 </body>
 </html>

@@ -188,13 +188,11 @@ CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
 
 **保留。** 7 天，每 6 小时清一次，和调度事件一起。清到哪里记在 `project_event_floor`，比它旧的位置收到 `reset`。
 
-**恢复备份之后**，启动服务之前执行一次：
+**恢复备份之后**，客户端手里的旧位置要全部作废：恢复的库里序号倒退了，之后又会涨过那些位置，单看大小认不出来。`scripts/restore.mjs` 恢复完自己做这一步，把序号往前跳一段，让所有旧位置都收到 `reset`。做不成，它就说恢复没做完，并写出还差哪一句。用别的办法恢复的，启动服务之前自己执行一次：
 
 ```sql
 SELECT project_event_invalidate_positions();
 ```
-
-恢复的库里序号倒退了，之后又会涨过客户端手里的位置，单看大小认不出来。这一句把序号往前跳一段，让所有旧位置都收到 `reset`。
 
 **读库次数。** 每个项目只有一个循环在读，没人连就停。实测：
 

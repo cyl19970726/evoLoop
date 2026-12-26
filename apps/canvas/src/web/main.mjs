@@ -1,22 +1,22 @@
 // The page: the wall, the bars round it, the keyboard. Everything that is done is done in the other files; here it is put together.
 import { boardsOn, nameOf, numbers, reading } from "../board/format.mjs";
 import { S, commit, emit, flush, load, nothing, on, pageId, redo, refresh, select, shownBoards, shownNotes, take, undo } from "./base/store.mjs";
-import { everything, fit, fitAll, fitBoard, moveTo, seen, setCamera, zoomMiddle } from "./wall/camera.mjs";
-import { callIt, elOf, markOf, startFrames, wordsOf } from "./wall/frames.mjs";
+import { canGoBack, everything, fit, fitAll, fitBoard, moveTo, seeAll, seen, setCamera, zoomMiddle } from "./wall/camera.mjs";
+import { callIt, elOf, hit, markOf, startFrames, wordsOf } from "./wall/frames.mjs";
 import { startNotes } from "./wall/notes.mjs";
 import { chosen, help, rename, setHover, startOverlay, whenPressed } from "./wall/overlay.mjs";
 import { addNote, addPage, align, duplicate, duplicatePage, flip, group, lock, movePage, nudge, removeChosen, removePage, renamePage, step, tidyUp, toPage, ungroup } from "./edit/edit.mjs";
 import { holdSpace, measure, paper, startPointer, whenPointed } from "./wall/pointer.mjs";
 import { markedWords, stopWriting, writeEl, writeNote } from "./edit/typing.mjs";
-import { sayAt, sayChosen, saying, showThread, shut, startComments, unsent } from "./side/comments.mjs";
-import { closePanel, isOpen, openTab, startPanel, togglePanel } from "./side/panel.mjs";
+import { openDraft, sayAt, sayChosen, saying, showThread, shut, startComments, unsent, takeUp } from "./side/comments.mjs";
+import { closePanel, isOpen, openPanel, openTab, startPanel, togglePanel } from "./side/panel.mjs";
 import { isPlaying, leave, play, runHere } from "./side/play.mjs";
 import { closeFind, finding, openFind } from "./side/find.mjs";
 import { canLook, canSwap, copy, copyAs, copyLook, copyNow, dropFiles, paste, pasteLook, pasteNow, save, swap } from "./edit/clip.mjs";
-import { keep } from "./side/compare.mjs";
+import { compare, keep } from "./side/compare.mjs";
 import { crop, cropping, endCrop } from "./edit/crop.mjs";
 import { net } from "./base/net.mjs";
-import { askLine, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, writing } from "./base/ui.mjs";
+import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, writing } from "./base/ui.mjs";
 import { bounds } from "../board/format.mjs";
 import { kindOf } from "./wall/notes.mjs";
 
@@ -24,6 +24,8 @@ const app = /** @type {HTMLElement} */ (document.getElementById("app"));
 /** Only the wall, for a picture of it: nobody is looking, so nobody is told what is looked at. */
 const plain = location.search === "?plain";
 document.body.classList.toggle("plain", plain);
+/** Only this much of it. */
+const piece = (() => { const said = plain && new URLSearchParams(location.hash.slice(1)).get("area")?.split(",").map(Number); if (!said || said.length !== 4 || !said.every(Number.isFinite)) return null; const [x, y, w, h] = said; return { x, y, w, h }; })();
 const world = h("div.world"), stage = h("div.stage", { tabIndex: 0, role: "application", "aria-label": "画布" }, world);
 app.append(stage);
 setCamera(stage, world); startFrames(world); startNotes(world); startOverlay(stage); startComments(stage); startPointer(stage);
@@ -31,6 +33,10 @@ setCamera(stage, world); startFrames(world); startNotes(world); startOverlay(sta
 // ---------------------------------------------------------------------------------------------------------------------
 // Bars
 
+/** All of it at once; pressed there, back to where one was. */
+const allOrBack = h("button.tb.all", { type: "button", onclick: () => seeAll(true) });
+const whichWay = () => { const back = canGoBack(); allOrBack.textContent = back ? "回刚才那里" : "看全部"; allOrBack.title = back ? "回到看全部之前的地方" : `把这一页一眼看全 ${keysSaid("⇧1")}`; };
+whichWay(); on("still", whichWay);
 const pageName = h("b"), zoomNum = h("span.num"), bars = { left: h("div.bar.left"), right: h("div.bar.right"), tools: h("div.bar.tools", { role: "toolbar", "aria-label": "工具" }), corner: h("div.bar.corner") };
 app.append(bars.left, bars.right, bars.tools, bars.corner);
 startPanel(app, () => drawBars());
@@ -43,12 +49,11 @@ function drawBars() {
   bars.left.replaceChildren(h("button.tb", { type: "button", title: "哪一页", onclick: (/** @type {Event} */ event) => pagesMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, pageName, icon("down", 14)));
   const page = S.index.pages.find(item => item.id === pageId())?.name;
   pageName.replaceChildren(S.name, ...page ? [h("span.page", null, page)] : []);
-  const plays = playable();
   bars.right.replaceChildren(
-    iconButton("play", `演示 ${keysSaid("⌘⏎")}`, () => { const [file] = plays; if (file) void play(file, { still: true }); else toast("这一页还空着"); }),
+    iconButton("play", `演示 ${keysSaid("⌘⏎")}`, present),
     iconButton("sliders", "样子、图层、代码", () => togglePanel("look"), { class: isOpen() && !["said", "versions"].includes(openTab()) ? "on" : "" }),
     iconButton("history", "留下的版本", () => togglePanel("versions"), { data: { tab: "versions" }, class: openTab() === "versions" ? "on" : "" }),
-    h("span.sep"), h("button.tb.all", { type: "button", title: `把这一页一眼看全 ${keysSaid("⇧1")}`, onclick: () => fitAll() }, "看全部"), h("button.tb", { type: "button", title: "看多大", onclick: (/** @type {Event} */ event) => zoomMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, zoomNum, icon("down", 14)));
+    h("span.sep"), allOrBack, h("button.tb", { type: "button", title: "看多大", onclick: (/** @type {Event} */ event) => zoomMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, zoomNum, icon("down", 14)));
   const tool = (/** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ label) => iconButton(name, label, () => setTool(id), { class: S.tool === id ? "on" : "", "aria-pressed": String(S.tool === id) }), shape = SHAPES.find(([id]) => id === S.shape) ?? SHAPES[0];
   bars.tools.replaceChildren(tool("select", "pointer", "选 V"), tool("hand", "hand", "拖着看 H"), h("span.sep"), tool("text", "text", "写字 T"), tool("frame", "frame", "加一块 F"), tool("note", "note", "便签 N"), tool("pen", "pen", "手画 P"),
     iconButton(shape[1], shape[2], () => setTool("shape", S.shape), { class: S.tool === "shape" ? "on" : "" }), iconButton("down", "别的形状", event => menu(event.currentTarget, SHAPES.map(([id, name, label]) => ({ label, icon: name, keys: { rect: "R", oval: "O", line: "L", arrow: "A" }[id], run: () => setTool("shape", id) })), { up: true }), { size: 12, class: "thin" }),
@@ -60,7 +65,12 @@ function drawBars() {
 }
 const zoomSaid = () => { zoomNum.textContent = `${Math.round(S.cam.z * 100)}%`; };
 const stood = () => { document.title = `${S.saving ? "… " : ""}${S.name || "画布"}`; };
-const playable = () => { const picked = [...S.sel.boards][0] ?? S.sel.board; return picked ? [picked] : shownBoards().filter(file => S.index.boards[file].is_interactive).concat([...numbers(S.index).keys()].filter(file => shownBoards().includes(file))); };
+/** What is shown one after another: the boards of the areas that are chosen, or the chosen ones; else the whole page, from the one that is chosen or from the first. */
+function present() {
+  const all = reading(S.index, S.page), areas = [...S.sel.notes].filter(id => kindOf(S.index.notes[id]) === "section").map(id => S.index.notes[id]), inside = (/** @type {string} */ file) => { const at = S.index.boards[file], x = at.x + at.w / 2, y = at.y + at.h / 2; return areas.some(area => x > area.x && y > area.y && x < area.x + (area.w ?? 0) && y < area.y + (area.h ?? 0)); };
+  const files = areas.length || S.sel.boards.size > 1 ? all.filter(file => S.sel.boards.has(file) || inside(file)) : undefined, first = files ? files[0] : [...S.sel.boards][0] ?? S.sel.board ?? all[0];
+  if (first) void play(first, { still: true, files }); else toast(files ? "这一片里还没有画" : "这一页还空着");
+}
 
 function pagesMenu(/** @type {HTMLElement} */ at) {
   const now = pageId(), all = S.index.pages.length ? S.index.pages : [{ id: "", name: S.name }];
@@ -71,7 +81,7 @@ function pagesMenu(/** @type {HTMLElement} */ at) {
     { label: "改画布的名字", icon: "text", run: () => void nameCanvas() },
     { label: "找和换", icon: "search", keys: "⌘F", run: () => openFind(stage) },
     { label: "排整齐", icon: "grid", run: tidyUp },
-    { label: "留一版", icon: "history", run: () => void keep() },
+    { label: "留一版", icon: "history", run: () => void keep() }, { label: "留下的版本", run: () => openPanel("versions") },
     { label: "存出去", icon: "download", sub: saveItems(shownBoards(), true) },
     { label: "快捷键", icon: "keyboard", keys: "⌘/", run: shortcuts },
   ], { width: 260 });
@@ -83,10 +93,10 @@ const saveItems = (/** @type {string[]} */ files, whole = false) => [
   { label: "PNG 两倍大", run: () => void save({ format: "png", scale: 2, files }) }, { label: "PNG 原大", run: () => void save({ format: "png", scale: 1, files }) }, { label: "PDF", run: () => void save({ format: "pdf", files }) }, { label: "HTML 网页", run: () => void save({ format: "html", files }) },
   ...whole ? [{ label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }] : []];
 function zoomMenu(/** @type {HTMLElement} */ at) {
-  menu(at, [{ label: "放大", icon: "plus", keys: "⌘+", run: () => zoomMiddle(S.cam.z * 1.5) }, { label: "缩小", icon: "minus", keys: "⌘−", run: () => zoomMiddle(S.cam.z / 1.5) }, { line: true }, { label: "看全部", icon: "expand", keys: "⇧1", run: () => fitAll() }, { label: "看选中的", keys: "⇧2", off: nothing(), run: seeChosen }, { label: "50%", run: () => zoomMiddle(0.5) }, { label: "100%", keys: "⇧0", run: () => zoomMiddle(1) }, { label: "200%", run: () => zoomMiddle(2) }, { line: true }, { label: "显示说过的话", on: S.showPins, run: () => { S.showPins = !S.showPins; emit("said"); } }], { right: true, width: 220 });
+  menu(at, [{ label: "放大", icon: "plus", keys: "⌘+", run: () => zoomMiddle(S.cam.z * 1.5) }, { label: "缩小", icon: "minus", keys: "⌘−", run: () => zoomMiddle(S.cam.z / 1.5) }, { line: true }, { label: "看全部", icon: "expand", keys: "⇧1", run: () => seeAll() }, { label: "看选中的", keys: "⇧2", off: nothing(), run: seeChosen }, { label: "50%", run: () => zoomMiddle(0.5) }, { label: "100%", keys: "⇧0", run: () => zoomMiddle(1) }, { label: "200%", run: () => zoomMiddle(2) }, { line: true }, { label: "显示说过的话", on: S.showPins, run: () => { S.showPins = !S.showPins; emit("said"); } }], { right: true, width: 220 });
 }
 const seeChosen = () => { const area = bounds(chosen().map(one => one.area)); if (area) fit(area, { most: 2, pad: 90 }); };
-async function address(/** @type {{ page?: string, file?: string }} */ to) { const url = `${net.origin}/#${to.file ? `board=${encodeURIComponent(to.file)}` : `page=${encodeURIComponent(to.page ?? "")}`}`; if (await toClipboard(url)) toast("地址已复制"); else toast(url); }
+async function address(/** @type {{ page?: string, file?: string }} */ to) { const url = `${net.origin}/#${to.file ? `board=${encodeURIComponent(to.file)}` : `page=${encodeURIComponent(to.page ?? "")}`}`; if (await toClipboard(url)) toast(/^(127\.|localhost)/.test(location.hostname) ? "地址已复制，只有这台电脑打得开" : "地址已复制", to.file ? { label: "要发给别人，复制图片", run: () => { select({ boards: [/** @type {string} */ (to.file)] }); void copyAs("png"); } } : null, 9000); else toast(url); }
 
 function chosenMenu(/** @type {MouseEvent} */ event) {
   const at = { x: event.clientX, y: event.clientY }, els = S.sel.els.length > 0, boards = [...S.sel.boards], one = boards.length === 1 && !S.sel.notes.size ? boards[0] : null, locked = chosen().some(item => item.locked);
@@ -102,6 +112,7 @@ function chosenMenu(/** @type {MouseEvent} */ event) {
     { label: "放到最前", keys: "⌘]", run: () => step(1, true) }, { label: "放到最后", keys: "⌘[", run: () => step(-1, true) },
     els && { label: "合到一起", keys: "⌘G", run: () => group() }, els && S.sel.els.length === 1 && { label: "拆开", keys: "⇧⌘G", run: ungroup }, els && { label: "左右翻", icon: "flipV", run: () => flip("x") }, els && { label: "上下翻", icon: "flipH", run: () => flip("y") },
     chosen().length > 1 && { label: "对齐", sub: /** @type {any[]} */ ([["左边", "left"], ["左右居中", "center"], ["右边", "right"], ["上边", "top"], ["上下居中", "middle"], ["下边", "bottom"], ["横着匀开", "across"], ["竖着匀开", "down"]].map(([label, how]) => ({ label, run: () => align(/** @type {any} */ (how)) }))) },
+    (boards.length > 1 || [...S.sel.notes].some(id => kindOf(S.index.notes[id]) === "section")) && { label: "只演示这些", icon: "play", keys: "⌘⏎", run: present },
     boards.length > 1 && { label: "排整齐", icon: "grid", run: tidyUp },
     !els && pages.length > 0 && { label: "挪到别的页", sub: pages.map(page => ({ label: page.name, run: () => toPage(page.id) })) },
     { label: locked ? "解开" : "锁住", icon: locked ? "unlock" : "lock", keys: "⇧⌘L", run: () => lock(!locked) },
@@ -144,7 +155,7 @@ function keydown(/** @type {KeyboardEvent} */ event) {
     if (event.code === "KeyC" && event.altKey) { stop(); return copyLook(); }
     if (event.code === "KeyV" && event.altKey) { stop(); return pasteLook(); }
     if (key === "]" || key === "[") { stop(); return step(key === "]" ? 1 : -1, !event.altKey); }
-    if (event.key === "Enter") { stop(); const [file] = playable(); if (file) void play(file, { still: true }); return; }
+    if (event.key === "Enter") { stop(); return present(); }
     if (key === "/") { stop(); return shortcuts(); }
     if (key === "\\") { stop(); return togglePanel("look"); }
     if (key === "=" || key === "+") { stop(); return zoomMiddle(S.cam.z * 1.25); }
@@ -152,7 +163,7 @@ function keydown(/** @type {KeyboardEvent} */ event) {
     if (key === "0") { stop(); return zoomMiddle(1); }
     return;
   }
-  if (event.shiftKey && event.code === "Digit1") { stop(); return fitAll(); }
+  if (event.shiftKey && event.code === "Digit1") { stop(); return seeAll(); }
   if (event.shiftKey && event.code === "Digit2") { stop(); return seeChosen(); }
   if (event.shiftKey && event.code === "Digit0") { stop(); return zoomMiddle(1); }
   if (event.key === " ") { stop(); return holdSpace(true); }
@@ -202,7 +213,7 @@ stage.addEventListener("drop", event => { event.preventDefault(); const files = 
 // ---------------------------------------------------------------------------------------------------------------------
 // What the parts tell each other
 
-whenPressed({ play: file => { runHere(file); }, open: file => void play(file, { still: true }), take: (at, file) => menu(at, [...saveItems([file]), { line: true }, { label: "这一页全部", sub: saveItems(shownBoards()) }, S.sel.boards.size > 1 && { label: `选中的 ${S.sel.boards.size} 块`, sub: saveItems([...S.sel.boards]) }, { label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }]), pin: id => showThread(id) });
+whenPressed({ play: file => { runHere(file); }, open: file => void play(file, { still: true }), take: (at, file) => menu(at, [...saveItems([file]), { line: true }, { label: "这一页全部", sub: saveItems(shownBoards()) }, S.sel.boards.size > 1 && { label: `选中的 ${S.sel.boards.size} 块`, sub: saveItems([...S.sel.boards]) }, { label: "整个画布（能再打开）", run: () => void save({ format: "zip" }) }]), pin: id => showThread(id), draft: openDraft });
 whenPointed({ say: at => { sayAt(at); setTool("select"); }, menu: chosenMenu, tool: (tool, shape) => setTool(tool, shape), picture: at => { void crop(at).then(done => { if (!done) replacePicture(at); }); return true; } });
 function replacePicture(/** @type {any} */ _at) {
   // On a board a picture is one kind of element and a film another; on the wall one may take the other's place.
@@ -214,12 +225,26 @@ function replacePicture(/** @type {any} */ _at) {
 on("replace-picture", () => replacePicture(null));
 on("say-words", ({ words }) => { const said = words || markedWords(); stopWriting(); sayChosen(said); });
 on("name-section", (/** @type {string} */ id) => nameSection(id));
+/** From looking at a board big, to the wall where it can be spoken of and written on. */
+on("on-wall", (/** @type {{ file: string, say?: boolean, at?: { x: number, y: number } }} */ { file, say, at }) => {
+  if (S.index.boards[file].page && S.index.boards[file].page !== pageId()) goPage(S.index.boards[file].page);
+  select({ boards: [file] }); fitBoard(file, 0);
+  if (say) { setTool("say"); return toast("点一处，就能说"); }
+  const el = at && hit(file, at.x, at.y); if (el) writeEl(file, markOf(el), at);
+});
+/** What the person did by hand and an agent's new drawing had no place for: said once, with the way to how it was. */
+let lostTill = new Date().toISOString();
+function tellLost(/** @type {Array<{ words: string, version: number, at: string, gone?: boolean }>} */ all) {
+  const fresh = all.filter(one => one.at > lostTill), last = fresh.at(-1);
+  if (!last) return;
+  lostTill = last.at; toast(last.gone ? `智能体删掉了“${last.words}”，里面有你改过的` : `智能体重画了这一块，你改的没有地方放：${last.words}`, { label: "看那时的", run: () => void compare(last.version) }, 60_000, "lost");
+}
 function nameSection(/** @type {string} */ id) { const note = S.index.notes[id], at = stage.getBoundingClientRect(); if (note) void askLine({ x: note.x * S.cam.z + S.cam.x + at.left, y: note.y * S.cam.z + S.cam.y + at.top - 38 }, String(note.name ?? ""), "这一片叫什么").then(name => { if (name !== null && name.trim() !== note.name) commit("改名", { index: draft => { if (draft.notes[id]) draft.notes[id].name = name.trim(); } }); }); }
 on("pressed", () => endCrop());
 on("open-link", (/** @type {string} */ href) => { if (/^https?:/.test(href)) window.open(href, "_blank", "noopener"); });
 on("live", said => { if (said.type === "open") leave(said.href); if (said.type === "go" && S.index.boards[said.file]) fitBoard(said.file); if (said.type === "key" && said.key === "Escape") { S.live.delete(said.file); emit("page"); stage.focus(); } });
 on("moving", now => { for (const box of document.querySelectorAll(".over .name, .over .sect")) /** @type {HTMLElement} */ (box).style.translate = now && (now.what.boards.includes(/** @type {HTMLElement} */ (box).dataset.file) || now.what.notes.includes(/** @type {HTMLElement} */ (box).dataset.section)) ? `${now.by.x * S.cam.z}px ${now.by.y * S.cam.z}px` : ""; });
-on("camera", zoomSaid); on("saving", stood); on("side", drawBars); on("said", drawBars); on("index", () => { S.name = S.index.title || S.name; drawBars(); }); on("page", () => drawBars());
+on("camera", zoomSaid); on("index", () => whichWay()); on("saving", stood); on("side", drawBars); on("said", drawBars); on("index", () => { S.name = S.index.title || S.name; drawBars(); }); on("page", () => drawBars());
 on("camera", () => stage.style.setProperty("--z", String(S.cam.z)));
 
 /** What is in front of the person, for the agent: “this one here” then means something. */
@@ -263,24 +288,30 @@ function asItStood() {
     moveTo(cam); return true;
   } catch { return false; }
 }
-addEventListener("beforeunload", event => { if (S.saving) { void flush(); event.preventDefault(); } });
+addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); event.preventDefault(); } });
 
 addEventListener("unhandledrejection", event => { const said = event.reason instanceof Error ? event.reason.message : String(event.reason); if (said && !S.away) toast(said, null, 9000); });
 
+/** The folder of this canvas is no longer where it was. */
+let moved = false;
 /** @type {Set<string>} */ const drawnOnce = new Set();
 on("drawn", (/** @type {string} */ file) => drawnOnce.add(file));
 try {
   await load();
   emit("index"); emit("page"); drawBars();
   if (!asItStood() && !goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
+  if (!plain) takeUp();
+  if (piece) fit(piece, { ms: 0, most: 2 });
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");
   net.listen((kind, data) => {
     if (kind === "files") take(data);
-    else if (kind === "side") { const before = S.threads; S.threads = data.threads; S.versions = data.versions; emit("side"); emit("said"); for (const thread of S.threads) { const had = before.find(one => one.id === thread.id), last = thread.replies.at(-1); if (last && last.by !== "使用者" && last.at !== had?.replies.at(-1)?.at) toast(`${last.by} 回了第 ${thread.id} 条：${last.text.slice(0, 40)}`, { label: "看", run: () => showThread(thread.id, true) }); } }
-    else if (kind === "away") { S.away = true; toast("画布的服务停了，这里先记着", null, 600_000); }
-    else { S.away = false; toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
+    else if (kind === "side") { const before = S.threads; S.threads = data.threads; S.versions = data.versions; emit("side"); emit("said"); for (const thread of S.threads) { const had = before.find(one => one.id === thread.id), last = thread.replies.at(-1); if (last && last.by !== "使用者" && last.at !== had?.replies.at(-1)?.at) toast(`${last.by} 回了第 ${thread.id} 条：${last.text.length > 120 ? `${last.text.slice(0, 120)}…` : last.text}`, { label: "看", run: () => showThread(thread.id, true) }); } }
+    else if (kind === "lost") tellLost(data.lost);
+    else if (kind === "moved") { S.away = moved = true; toast("画布的文件夹挪走了，或改了名。跟智能体说“把画布再打开”，这一页自己会接上", null, 600_000, "away"); }
+    else if (kind === "away") { S.away = true; if (!moved) toast("画布关了。跟智能体说“把画布再打开”，这一页自己会接上", null, 600_000, "away"); }
+    else { S.away = moved = false; clearToast("away"); toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
   });
   stage.focus({ preventScroll: true });
   /** @type {any} */ (window).canvasReady = allDrawn();
@@ -290,6 +321,6 @@ async function allDrawn() {
   await new Promise(done => setTimeout(done, 200));
   for (let i = 0; i < 80; i++) { if (shownBoards().every(file => drawnOnce.has(file))) break; await new Promise(done => setTimeout(done, 80)); }
   await new Promise(done => setTimeout(done, 200));
-  const all = everything();
+  const all = piece ?? everything();
   return all ? { x: all.x * S.cam.z + S.cam.x, y: all.y * S.cam.z + S.cam.y, w: all.w * S.cam.z, h: all.h * S.cam.z } : { x: 0, y: 0, w: innerWidth, h: innerHeight };
 }
