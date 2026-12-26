@@ -253,6 +253,12 @@ test("团队页: nothing is concluded from a read that is not whole", () => {
     .find(flag => flag.kind === "stopped")!;
   assert.doesNotMatch(stopped.rest, /手上 0 项/u);
   assert.match(stopped.rest, /没读全/u);
+
+  // Nor is an idle agent with one task read said to have just that one.
+  const partly = flags([duty("dev", "功能开发", [teamPerson("甲", [openTask("a", "awaiting_acceptance", 4 * dayMs, "dev")], { idleMs: 2 * dayMs, unread: "任务没读全，说不准手上有什么。" })])], [], [], Date.now(), false)
+    .find(flag => flag.kind === "idle")!;
+  assert.match(partly.lead, /^手上的任务没读全，读到的最久已等 /u);
+  assert.equal(partly.link.label, "看它");
 });
 
 test("团队页: a task in line that is held does not read as next", () => {
