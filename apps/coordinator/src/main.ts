@@ -187,6 +187,8 @@ import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
 import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { answersWith, openQuestions, questionAsks } from "@evoloop/adapter-postgres/own-session-questions";
+import { answersText, OwnSessionQuestionService } from "./own-sessions/questions.js";
 import { SupersededMessagesPump } from "./superseded-messages/pump.js";
 import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, openOwnerSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
@@ -1161,7 +1163,12 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   lock: sessionSteerLock,
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
     remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
-  senderClass: message => senderClassOf(senderFromMessage(message)),
+  senderClass: async message => {
+    const asks = await questionAsks(pool, message.projectId, message.id);
+    return { ...await senderClassOf(senderFromMessage(message)), ...asks ? { asks } : {} };
+  },
+  answers: async (message, fresh) => message.target.kind === "owned" ? answersText(await answersWith(pool,
+    { projectId: message.projectId, sessionId: message.target.sessionId, actorId: message.senderActorId, messageId: message.id }, fresh)) : "",
   // The Role context, then the group harness part for a group assistant (open takeovers, a send around the gate, order reminders, practice book), within the stored limit.
   roleContext: async message => groupHarnessWiring.roleContext(message, await ordinaryRoleContextOf(message), projectId => new PgGroupTakeovers(pool, projectId),
     (projectId, sessionId) => async (_entry, group) => [...bypassLines(await new PgGroupLedger(pool, projectId).lastBypass(sessionId)),
@@ -1565,6 +1572,7 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   holdNewStarts: () => drain.holdNewStarts(),
   senderClass: (principal, projectId, sessionId) => senderClassOf({ projectId, actorId: principal.actorId, origin: principal.origin ?? null, sessionId: sessionId ?? null }),
   currentProjectWriter, currentSessionExecutionAuthority,
+  answers: async (projectId, sessionId, actorId, messageId) => answersText(await answersWith(pool, { projectId, sessionId, actorId, messageId }, true)),
   attachments: { check: (projectId, sessionId, ids, supportsImages, label) => sessionMedia.checkInputs(projectId, sessionId, ids, supportsImages, label),
     place: (projectId, sessionId, ids) => sessionMedia.placeInputs(projectId, sessionId, ids),
     idsOf: (projectId, inputId) => sessionMedia.inputAttachmentIds(projectId, inputId),
@@ -1642,7 +1650,7 @@ const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyM
     id: ownPullRequestWordId, note: words => console.error(`Own session pull requests: ${words}`) }),
   leaderHas: leaderHas({ target: leaderNoticeSession.target, id: ownPullRequestWordId, message: (projectId, messageId) => uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId)) }) });
 // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-const ownSessions = new OwnSessionService({ uow, work: pullRequestWork, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
   configuration: async () => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
@@ -1662,6 +1670,9 @@ const ownSessions = new OwnSessionService({ uow, work: pullRequestWork, canWrite
     latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
     leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId),
     warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
+const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
+  own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record),
+  now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;
@@ -1698,7 +1709,7 @@ loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAtt
 loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
 loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
 loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
-const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
+const app = await buildServer({ service, seats: seatService, ownSessions, ownSessionQuestions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
   acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },

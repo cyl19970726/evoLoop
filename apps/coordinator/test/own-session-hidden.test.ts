@@ -11,7 +11,7 @@ import { as, ok, origin, projectId, rows, routes, serviceLog, tokens, until, wai
 /** Words nobody else in this service says. */
 const SECRET = "暗号蓝鲸";
 const OTHERS = ["leader", "other", "requirements", "seat"] as const;
-type Real = Record<"session" | "seat" | "message" | "word" | "own" | "attachment" | "role", string> & { question?: string };
+type Real = Record<"session" | "seat" | "message" | "word" | "own" | "attachment" | "role" | "asked", string> & { question?: string };
 
 /**
  * One request, read to its end: two answers cut short, or a service that could answer neither, would pass for the same. So no answer within 30 seconds, and
@@ -52,7 +52,7 @@ const forms = (id: string) => [id, id.slice(0, 8), id.replaceAll("-", "")];
 /** Every address the service registers, asked by everybody else about the own Session and about IDs nothing has: all of them at once, each one question after the other. */
 async function walk(real: Real, state: string): Promise<void> {
   const failures: string[] = [], fail = (what: string) => { if (failures.length < 60) failures.push(what); };
-  const secrets = [SECRET, real.session, real.seat, real.message, real.word, real.own, ...real.question ? [real.question, "设置页的搜索框"] : []];
+  const secrets = [SECRET, real.session, real.seat, real.message, real.word, real.own, real.asked, ...real.question ? [real.question, "设置页的搜索框"] : []];
   // Every address. Some lists only answer with a window of days.
   const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
   const needs: Record<string, string> = { "/api/projects/:projectId/runtime/usage": `?from=${day(-2)}&to=${day(1)}` };
@@ -146,10 +146,17 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   const attachment = await ok(`/sessions/${sessionId}/attachments`, { name: "note.txt", mediaType: "text/plain", dataBase64: Buffer.from(SECRET).toString("base64") }).catch(() => null);
   const [message] = await rows<{ message_id: string }>("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND message_id<>$3 LIMIT 1", [projectId, sessionId, word]);
   const [role] = await rows<{ role_id: string }>("SELECT role_id FROM own_session_role WHERE project_id=$1", [projectId]);
+  // It has asked somebody of the team too, who has no Session to answer in yet: what lies at that seat is theirs to read, and says nothing of where it came from.
+  const [lead] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1 AND role_id<>$2", [projectId, role!.role_id]);
+  const colleague = randomUUID(), askedId = randomUUID();
+  await ok("/seats", { operationId: randomUUID(), seatId: colleague, roleId: lead!.role_id, name: "同事", reason: "试验" });
+  const put = await ok(`/own-sessions/${id}/questions`, { operationId: randomUUID(), id: askedId, seatId: colleague, text: "改到哪了？" });
+  assert.deepEqual([put.state, put.team.withdraw?.at], ["held", "seat"]);
+  assert.deepEqual((await ok(`/own-sessions/${id}/questions`)).questions.map((value: any) => value.id), [askedId]);
   const real: Real = { session: sessionId, seat: seatId, message: message!.message_id, word, own: id, attachment: attachment?.id ?? randomUUID(),
-    role: role!.role_id };
+    role: role!.role_id, asked: askedId };
   /** What gives it away: any of these in an answer. The Role is every own Session's and names none of them. */
-  const secrets = [SECRET, real.session, real.seat, real.message, real.word, real.own];
+  const secrets = [SECRET, real.session, real.seat, real.message, real.word, real.own, real.asked];
 
   // The streams: the owner is sent the whole of it, everybody else nothing but the beat.
   await until("the owner's frames", async () => own.text(), text => text.includes(sessionId) && text.includes("event: chat."));
@@ -202,5 +209,6 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   const view = await ok(`/own-sessions/${id}`);
   assert.equal(view.state, "open");
   assert.equal((await ok(`/seats/${seatId}/messages?state=held`)).items?.length ?? 0, 0);
+  assert.deepEqual((await ok(`/own-sessions/${id}/questions`)).questions.map((value: any) => [value.id, value.state]), [[askedId, "held"]]);
   assert.equal((await rows("SELECT 1 FROM session_media WHERE project_id=$1 AND session_id=$2 AND actor_id<>'项目所有者' AND actor_id IS NOT NULL", [projectId, sessionId]).catch(() => [])).length, 0, serviceLog().slice(-500));
 });

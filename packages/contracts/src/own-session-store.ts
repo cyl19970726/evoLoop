@@ -1,4 +1,5 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
+import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
@@ -32,7 +33,7 @@ export interface OwnSessionRecord {
   attempts: number;
   version: number; createdAt: string; lastAt: string;
 }
-export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request";
+export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request" | "ask";
 export interface OwnSessionOperation { operationId: string; ownSessionId: string; action: OwnSessionAction; requestHash: string; createdAt: string }
 
 /** Put aside or ending, an own Session takes up no words that wait; before its pull request they still go to the agent. */
@@ -53,6 +54,26 @@ export interface OwnSessionWord {
   sessionMessageId: string | null;
   version: number;
 }
+/** A question put to the team from an own Session (./own-session-questions.ts is what clients see of it). */
+export interface OwnSessionQuestionRecord {
+  projectId: string; id: string; ownSessionId: string; seatId: string;
+  /** The words at the seat. */
+  teamMessageId: string; toGroup: boolean; text: string; documents: OwnSessionQuestionDocument[]; askedAt: string;
+  outcome: OwnSessionQuestionOutcome | null; answer: string | null; answeredBy: string | null; answeredAt: string | null; mixed: boolean;
+}
+/** A question and where its words are now. `outcome` and what goes with it are read from the Turn as long as they are not written down. */
+export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
+  /** The seat's name now. */
+  name: string;
+  sessionId: string | null; seatVersion: number;
+  /** The queued or sent Session message, by whatever ID it has in the seat's Session now. */
+  sessionMessageId: string | null; sessionMessageVersion: number | null;
+  held: boolean; answering: boolean; alsoWaiting: number; withCustomer: boolean;
+  /** Changes whenever a client would be shown something else. */
+  mark: string;
+}
+/** An answer on its way to the agent of the own Session. */
+export interface OwnSessionAnswer { askedAt: string; text: string; answeredAt: string; by: string; outcome: "answered" | "too_long"; answer: string | null; mixed: boolean }
 export interface OwnSessionReader {
   get(id: string): Promise<OwnSessionRecord | null>;
   list(): Promise<OwnSessionRecord[]>;
@@ -74,6 +95,15 @@ export interface OwnSessionReader {
   lastSaid(seatId: string): Promise<string | null>;
   /** A question of this Session waits for the owner. */
   waiting(sessionId: string): Promise<boolean>;
+  /** Oldest first; the newest 200. */
+  questions(id: string): Promise<OwnSessionQuestionNow[]>;
+  /**
+   * Whether these words are such a question, by their ID at the seat or in the Session; to a group assistant or anybody else. The one
+   * place that knows: what opens the Turn, what releases a stop, and what may be put into a running Turn all go by it.
+   */
+  asks(messageId: string): Promise<"team" | "group" | null>;
+  /** Whether a seat's Session answers a chat group. */
+  answersGroup(sessionId: string): Promise<boolean>;
 }
 export interface OwnSessionStore extends OwnSessionReader {
   unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]>;
@@ -89,4 +119,7 @@ export interface OwnSessionStore extends OwnSessionReader {
   announce(id: string): Promise<void>;
   addOperation(value: OwnSessionOperation): Promise<void>;
   addRole(runtime: RuntimeProvider, roleId: string, createdAt: string): Promise<void>;
+  addQuestion(value: OwnSessionQuestionRecord): Promise<void>;
+  /** Writes down how a question ended, once; false when it was written already. */
+  settleQuestion(value: OwnSessionQuestionNow): Promise<boolean>;
 }

@@ -204,6 +204,8 @@ export async function releaseForWordsSaidWhileStopping(tx: Transaction, principa
   for (const item of waiting) {
     // Assigning work is not saying "go on": an assignment notice never releases a stop.
     if (await isAssignmentNotice(tx, item)) continue;
+    // Neither is asking it one thing from an own Session: it answers when it is let go on, and not before.
+    if (await tx.ownSessions?.asks(item.id)) continue;
     const saidAt = (await tx.seats?.message(item.id))?.createdAt ?? item.createdAt;
     if (Date.parse(saidAt) > Date.parse(pressedAt)) return releaseOwnStop(tx, principal, projectId, sessionId, now, nextId);
   }

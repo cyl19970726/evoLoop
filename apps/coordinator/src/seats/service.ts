@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, principalFromAuthEntry, type AuthConfig,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import type { OwnSessionAskable } from "@evoloop/contracts/own-session-questions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
@@ -325,7 +326,28 @@ export class SeatService {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));
   }
 
-  async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage> {
+  /**
+   * The seats this person can put a question to now: a Session that takes messages, and every grant it needs. One of a team member who is only
+   * stopped or busy is among them; the words wait there.
+   */
+  async askable(principal: Principal, projectId: string): Promise<OwnSessionAskable[]> {
+    this.requireMember(principal, projectId);
+    const { messagesEnabled } = await this.deps.grants(projectId);
+    const found = await this.deps.uow.read(projectId, async reader => {
+      const result: Array<OwnSessionAskable & { sessionId: string }> = [];
+      for (const seat of await seats(reader).list()) if (!seat.kind && seat.currentSessionId && !await this.sessionBlock(reader, seat, messagesEnabled))
+        result.push({ seatId: seat.seatId, name: seat.name, roleName: (await reader.getRole(seat.roleId))?.proposal.title ?? "", sessionId: seat.currentSessionId });
+      return result;
+    });
+    const result: OwnSessionAskable[] = [];
+    for (const { sessionId, ...seat } of found)
+      if (mayAccessSession(principal, projectId, sessionId) && !await this.deps.authority(principal, projectId, sessionId)) result.push(seat);
+    return result;
+  }
+
+  /** `asked` makes the words a question from an own Session: it writes what it keeps in the transaction that saves them, and they release no stop. */
+  async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest,
+    asked?: (tx: Transaction, seat: SeatRecord) => Promise<void>): Promise<SeatMessage> {
     this.requireWrite();
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
@@ -333,6 +355,7 @@ export class SeatService {
     const mediaIds = [...new Set(request.attachmentIds?.map(id => id.toLowerCase()))];
     const saved = await this.transaction(projectId, async (tx, store) => {
       const seat = await store.get(seatId) ?? notFound("这个席位");
+      if (asked && seat.kind) notFound("这个席位");
       if (seat.kind && seat.createdBy !== principal.actorId) throw new DomainError("FORBIDDEN", "这是别人自己开的会话，只有开的人能在里面说话。");
       if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
         throw new DomainError("FORBIDDEN", "这个身份无权给该会话发消息。");
@@ -363,6 +386,7 @@ export class SeatService {
         waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at };
       await store.insertMessage(row);
       await store.attach(row.messageId, mediaIds);
+      if (asked) { await asked(tx, seat); return { row, fresh: true }; }
       // Their own next words to a Session they stopped release that stop, with the saving of them. Words kept from before and
       // sent by the pump release nothing, and neither does a repeat.
       // Words that cannot be handed to the Session release nothing: the same check delivery makes, asked only where a gate is closed.
