@@ -4,6 +4,7 @@ import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/session-line";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
+import { assertImprovementAgreed } from "../improvement-gate.js";
 import { ATTEMPT_SUPERSEDED, cancelQueuedRequest, ENTRY_WITHDRAWN } from "./request.js";
 
 type Effect = { kind: string; entityId: string; version: number };
@@ -60,6 +61,8 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "a finished Task cannot wait in a line; reopen it first");
     if (task.owner !== session.roleId) fail("ROLE_MISMATCH", "Task owner must match the Session's Role");
     await assertTaskDispatchAvailable(tx, task, command.operationId, command.source === "task_timing" ? "always" : true);
+    // One the clock puts in joins the line and stops when its turn comes, which tells the Leader once.
+    if (command.source === "leader") await assertImprovementAgreed(tx, task, command.operationId);
     if ((await tx.listRuntimeRuns(task.id)).some(run => !TERMINAL_RUN.has(run.state))) fail("TASK_BUSY", "resolve the Task's current Run before queueing it");
     if (command.source === "schedule" && !command.scheduleId) fail("SCHEDULE_REQUIRED", "a scheduled entry names its schedule");
     if (await lines.getLiveSessionLineEntryForTask(task.id)) fail("TASK_ALREADY_QUEUED", "This Task is already waiting in a Session line");

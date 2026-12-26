@@ -7,6 +7,7 @@ import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import { fallbackSessionIdentity } from "@evoloop/contracts/session-identity";
 import { canonicalTaskInputJson, taskInputSignature } from "../task-input.js";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
+import { assertImprovementAgreed } from "../improvement-gate.js";
 
 type AssignmentTx = Transaction & { sessionAssignments?: SessionAssignmentTransaction };
 export interface SessionAssignmentContext {
@@ -103,6 +104,7 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
     if (["retirement-pending", "retired", "rejected", "deferred"].includes(role.state))
       fail("ROLE_UNAVAILABLE", "Target Role cannot receive an assignment");
     await assertTaskDispatchAvailable(tx, task, command.operationId);
+    await assertImprovementAgreed(tx, task, command.operationId);
     await tx.sessionLines?.assertNotQueuedInLine(task.id, command.operationId);
     await store.assertTaskAssignmentMovable(task.id);
     const record: TaskSessionAssignment = { projectId: command.projectId, taskId: task.id,

@@ -2,7 +2,7 @@ import type { RecoveryHold } from '@evoloop/contracts/session-messages';
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
 import { REFUSED_AT_START_FAILURE_CATEGORY, WAIT_FOR_UNDATED_TURN, sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
-import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
+import { sessionProvider, type RuntimeBinding, type RuntimeCapabilities, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
 import type { SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from '@evoloop/contracts/session-messages';
 import { SessionMessageService, QUIET_FAILURE_GRACE_MS, nativeTurnEndedBeforeDispatch, neverStartedProof } from '@evoloop/core/session-messages';
@@ -10,12 +10,14 @@ import { DomainError } from '@evoloop/contracts/ports';
 import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from '@evoloop/adapter-codex-app-server';
 import { bindingOf, finalMessages } from '../runtime/runner.js';
 import type { SessionSteerLock } from '../runtime/session-steer-lock.js';
+import type { PreparedAttachments, SessionMediaService } from '../chat-media/media.js';
 
 type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;registerBinding(binding:RuntimeBinding):Promise<void>;
   inspect?(binding:RuntimeBinding):Promise<unknown>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   qualifyConnectorReceiver?(binding:RuntimeBinding,connectorBindingId:string):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
-  startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
+  capabilities?():RuntimeCapabilities;capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
+  startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string,extra?:{images?:string[]}):Promise<RuntimeTurn>;
   startConnectorTurn?(binding:RuntimeBinding,input:string,operationId:string,
     connectorBindingId:string,fingerprint:string):Promise<RuntimeTurn>;
   listTurns(binding:RuntimeBinding,cursor?:string):Promise<RuntimePage<RuntimeTurn>>;
@@ -158,6 +160,8 @@ export interface SessionMessagePumpDeps {
   connectorSource?(message:SessionMessageRecord):Promise<boolean>;
   /** Drain mode: true while no new message Turn may begin. Queued messages wait untouched; Turns already begun finish. */
   holdNewStarts?():Promise<boolean>;
+  /** What goes with a message, by its ID (chat-media/media.ts). Asked when a message is due: the service is made after the pump. */
+  attachments?():Pick<SessionMediaService,'inputAttachmentIds'|'checkInputs'|'placeInputs'|'consumed'>;
   /** Must honor original Task answer first and one ready business turn after an ordinary turn. */
   canStart(message:SessionMessageRecord):Promise<boolean>;
   /** Shared in-process admission with direct input; absent only in isolated tests and callers. */
@@ -314,6 +318,22 @@ export class SessionMessagePump {
         : !runtime.startConversationTurn||!runtime.qualifyConversationThread){
         await this.note(message,'EXECUTION_PROFILE_UNVERIFIED: Native Session execution profile verification is unavailable');return;
       }
+      // Looked at before the engine is asked whether it is free: "busy, it will read them" is not true of words that cannot go.
+      const media=this.deps.attachments?.(),carried=await media?.inputAttachmentIds(message.projectId,message.id)??[];
+      const withhold=async(error:unknown)=>{
+        if(!(error instanceof DomainError))throw error;
+        // The queue lets the words behind such a message pass (see listPendingSessionMessages); its sender withdraws it or sends it anew.
+        const reason=`${error.code==='IMAGE_INPUT_UNSUPPORTED'?error.code:'MEDIA_NOT_STORED'}: ${error.message}`;
+        if(error.cause&&message.blockedReason!==reason)this.deps.onError(error.cause,message);
+        // One already reserved for a retry cannot go back to waiting: it never went, and it fails with what is missing.
+        if(localBusyRetry)await this.deps.service.failBeforeStart(message.projectId,message.id,error.message,undefined,undefined,REFUSED_AT_START_FAILURE_CATEGORY);
+        else await this.note(message,reason);
+      };
+      if(media&&carried.length)try{
+        const declared=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
+        // The start for a Connector receiver has no place for pictures.
+        await media.checkInputs(message.projectId,session.id,carried,!connectorBindingId&&declared?.delivery.imageInput===true,declared?.provider??'');
+      }catch(error){await withhold(error);return;}
       let qualification:{available:boolean;reason:string;fingerprint:string|null};
       try{qualification=connectorBindingId
         ? await runtime.qualifyConnectorReceiver!(binding,connectorBindingId)
@@ -325,7 +345,9 @@ export class SessionMessagePump {
         throw error;
       }
       if(!qualification.available||!qualification.fingerprint){
-        await this.deps.service.noteBlocked(message.projectId,message.id,qualification.reason);return;
+        // A file that cannot be read is found out only below: "busy, it will read them" must not take the place of that in the meantime.
+        if(waitCodeOf(message.blockedReason)!=='MEDIA_NOT_STORED')await this.deps.service.noteBlocked(message.projectId,message.id,qualification.reason);
+        return;
       }
       // Persist before any native resume or Turn start. A lost response is never a retry signal.
       if((continuation||localBusyRetry)&&qualification.fingerprint!==record!.readOnlyPolicyFingerprint){
@@ -333,6 +355,10 @@ export class SessionMessagePump {
           'Session execution profile changed before the retried dispatch; nothing was sent');
         return;
       }
+      // Made ready while nothing is reserved yet: words never go without what they carry, and nothing of them is lost by waiting.
+      let prepared:PreparedAttachments|null=null;
+      if(media&&carried.length)try{prepared=await media.placeInputs(message.projectId,session.id,carried);}
+      catch(error){await withhold(error);return;}
       const release=this.deps.lock?.tryAcquire(message.projectId,session.id);
       if(this.deps.lock&&!release){
         await this.note(message,'SESSION_INPUT_BUSY: 另一路输入正在占用此会话，结束后按顺序送达。');
@@ -365,7 +391,8 @@ export class SessionMessagePump {
           :await this.deps.senderClass?.(message)??{kind:'unknown',actorId:message.senderActorId};
         const compose=(opening:string,withContext:boolean)=>{
           const base=`${marker(record!.operationId)}\n${opening} A reply does not by itself record Task delivery or acceptance.\n${message.retryAt?RETRIED_TEXT:''}${message.context?`Fixed Task context: ${message.context.taskId}@${message.context.taskRevisionId}\n`:''}`;
-          return {withRole:`${base}${withContext&&roleContext?`${roleContext}\n`:''}${message.content}`,legacy:`${base}${message.content}`};
+          const words=message.content+(prepared?.note??'');
+          return {withRole:`${base}${withContext&&roleContext?`${roleContext}\n`:''}${words}`,legacy:`${base}${words}`};
         };
         const current=compose(connector?connectorText:senderPreamble(sender),true);
         // A reviewed continuation is bound to its original input hash: a message refused before this change was sent under the old
@@ -383,9 +410,11 @@ export class SessionMessagePump {
         const claimReason=localBusyRetry ? 'Retry dispatched; reconcile attempt '+(priorAttempts+1)+' '+randomUUID() : null;
         if(claimReason&&!await this.deps.service.noteDispatchRetry(message.projectId,message.id,record.operationId,
           claimReason,retryReason,true))return;
+        // Before the start: an answer that never comes must not leave them looking unused, and be swept from a Turn that has them.
+        if(prepared)await media!.consumed(message.projectId,prepared.ids,message.id).catch(()=>undefined);
         try{const turn=connectorBindingId
           ? await runtime.startConnectorTurn!(binding,input,record.operationId,connectorBindingId,qualification.fingerprint)
-          : await runtime.startConversationTurn!(binding,input,record.operationId);
+          : await runtime.startConversationTurn!(binding,input,record.operationId,...prepared?.imagePaths.length?[{images:prepared.imagePaths}]:[]);
           await this.deps.service.bindTurn(message.projectId,message.id,turn,binding.resumeProfile?.reasoningEffort??null);
         }
         catch(error){
