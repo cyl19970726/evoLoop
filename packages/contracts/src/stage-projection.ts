@@ -67,6 +67,16 @@ export function taskBucket(task: Pick<StageProjectionTask, "phase" | "state">): 
   return "inProgress";
 }
 
+/**
+ * Whether a stage waits for somebody to look back on it (等你回看): its day is over, or all there was to do under it is done, before its day too.
+ * Cancelled Tasks do not count: a stage with nothing but those has nothing to look back on.
+ */
+export function stageAwaitsReview(stage: Pick<StageProjectionStage, "state" | "status" | "latestReview" | "tasks">): boolean {
+  if (stage.status === "overdue_awaiting_review") return true;
+  const { inProgress, blocked, notStarted, closed, cancelled = 0 } = stage.tasks;
+  return stage.state === "active" && !stage.latestReview && inProgress + blocked + notStarted === 0 && closed > cancelled;
+}
+
 /** The newest review that no later review corrects (`supersedesReviewId`). */
 export function latestReviewOf(reviews: StageReview[]): StageReview | null {
   const corrected = new Set(reviews.map(review => review.supersedesReviewId).filter((id): id is string => !!id));

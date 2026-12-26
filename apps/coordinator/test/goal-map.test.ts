@@ -1,9 +1,9 @@
 // The goal map's "等你" must not claim a delivery whose use is not due: one case per reason `judgeMyDelivery` gives for it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GoalMapTaskFacts } from "@evoloop/adapter-postgres/goal-map";
+import type { GoalMapFacts, GoalMapTaskFacts } from "@evoloop/adapter-postgres/goal-map";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { goalMapTask } from "../src/goal-map/build.ts";
+import { buildGoalMap, goalMapTask } from "../src/goal-map/build.ts";
 
 const consumer = "person", other = "lead", revision = "r2";
 const lookup = { name: (id: string) => `名字 ${id}`, role: (id: string) => `职责 ${id}`, session: () => null, title: (id: string) => `任务 ${id}`,
@@ -17,7 +17,7 @@ function facts(change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFa
     delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "passed", consumer, useRequired: true, observationResult: null, observationActorId: null, observationKind: null },
     timing: { current: { startedAt: "2026-12-01T00:00:00.000Z" } }, dates: { completedAt: null }, ...change,
   } as unknown as LeaderWorkTask;
-  return { task, usedForReal: false, usedAt: null, handedAt: null, useBy: null, useDueAt: null, artifactRef: null, myResult: null, ask: null, ...rest };
+  return { task, usedForReal: false, usedAt: null, handedAt: null, useBy: null, useDueAt: null, artifactRef: null, myResult: null, ask: null, hasTurn: false, ownSessionHasIt: false, checkedAt: null, ...rest };
 }
 const read = (item: GoalMapTaskFacts, actorId: string) => goalMapTask(item, reader(actorId), lookup, "2026-12-02T00:00:00.000Z");
 
@@ -125,4 +125,67 @@ test("a question, an opinion or a closing that waits for me is neither", () => {
     accepted("human_required", { reader: { kind: "opinion", consumer } as never }),
     accepted("human_required", { phase: "awaiting_close", responsible: { kind: "user", id: consumer, label: "关闭的人" } } as never)])
     assert.deepEqual([read(item, consumer).forYou, read(item, consumer).forYouTo], [true, null], item.task.phase);
+});
+
+test("a Task that waits to be closed, with nobody named for it, waits for the lead by the name the pages use", () => {
+  const closing = (id: string | null) => read(accepted("human_required", { phase: "awaiting_close", responsible: { kind: "leader", id, label: "负责关闭的 Leader" } } as never), consumer);
+  assert.deepEqual([closing(null).place, closing(null).waitingOn], ["waiting_other", "统筹"]);
+  // One who is named goes by their own name.
+  assert.equal(closing(other).waitingOn, `名字 ${other}`);
+});
+
+const assigned = (state: string, change: object = {}) => ({ state, targetKind: "owned", targetId: "s1", recipientActorId: "worker", ...change }) as never;
+const doing = (phase: string, change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFacts> = {}) =>
+  read(facts({ phase: phase as never, delivery: null, responsible: { kind: "role", id: "role", label: "" }, ...change }, rest), other);
+
+test("whether anybody is at work on it: a Run, a Turn of the Session it is given to, or an own Session that has it", () => {
+  assert.deepEqual([doing("running").place, doing("running").working], ["doing", true]);
+  assert.equal(doing("ready", { assignment: assigned("accepted") }, { hasTurn: true }).working, true);
+  assert.equal(doing("ready", {}, { ownSessionHasIt: true }).working, true);
+  assert.equal(doing("rework", {}, { ownSessionHasIt: true }).working, true);
+  assert.equal(doing("ready", { sessionLine: { sessionId: "s1", state: "starting" } }).working, true, "its turn in the line has come");
+});
+
+test("started, and nobody is at work on it: the place stays, and the Task says so", () => {
+  for (const [what, seen] of Object.entries({
+    "stopped, or never run": doing("ready", { assignment: assigned("accepted") }), "not taken yet": doing("awaiting_assignment", { assignment: assigned("assigned") }),
+    "given to nobody": doing("unassigned"), "its Run is over and nothing was handed in": doing("awaiting_delivery", { assignment: assigned("accepted") }),
+    "waits in a line": doing("ready", { sessionLine: { sessionId: "s1", state: "queued" } }) })) assert.deepEqual([seen.place, seen.working], ["doing", false], what);
+  assert.equal(doing("closed", { taskState: "done" }, { hasTurn: true, ownSessionHasIt: true }).working, false);
+});
+
+test("the Session it was last given to stays when the Task is over or was taken back; one never given to a Session has none", () => {
+  const over = doing("closed", { taskState: "done", assignment: assigned("accepted") });
+  assert.deepEqual([over.sessionId, over.lastSessionId], [null, "s1"]);
+  assert.equal(doing("cancelled", { taskState: "cancelled", assignment: assigned("accepted") }).lastSessionId, "s1");
+  assert.deepEqual([doing("ready", { assignment: assigned("released") }).sessionId, doing("ready", { assignment: assigned("released") }).lastSessionId], [null, "s1"]);
+  assert.equal(doing("ready").lastSessionId, null);
+  assert.equal(doing("ready", { assignment: assigned("accepted", { targetKind: "external", targetId: "elsewhere" }) }).lastSessionId, null);
+  // Waiting in a line is not being given it: who has it next is said by `sessionId`.
+  assert.deepEqual([doing("ready", { assignment: assigned("released"), sessionLine: { sessionId: "s2", state: "queued" } }).sessionId,
+    doing("ready", { assignment: assigned("released"), sessionLine: { sessionId: "s2", state: "queued" } }).lastSessionId], ["s2", "s1"]);
+});
+
+test("who looked at the current delivery last, whatever they said, and nobody when there is no delivery or nobody looked", () => {
+  const looked = facts({}, { checkedAt: "2026-12-01T09:00:00.000Z" });
+  looked.task.delivery!.observationActorId = "check"; looked.task.delivery!.observationResult = "notUsed";
+  assert.deepEqual(read(looked, other).checkedBy, { id: "check", name: "名字 check", at: "2026-12-01T09:00:00.000Z" });
+  assert.equal(read(facts(), other).checkedBy, null);
+  assert.equal(doing("ready").checkedBy, null);
+  // No name for them: said as none, the ID is not a name.
+  const nameless = goalMapTask(looked, reader(other), { ...lookup, name: id => id }, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual(nameless.checkedBy, { id: "check", name: null, at: "2026-12-01T09:00:00.000Z" });
+});
+
+test("a stage whose Tasks are all over waits for a look back before its day, like in the web workbench; not one with none, or with some open", () => {
+  const stage = (id: string, extra: object = {}) => ({ id, goalId: "g", deliverable: id, state: "active", version: 2, createdAt: "2026-11-01T00:00:00.000Z", ...extra });
+  const stages = [stage("over"), stage("open"), stage("empty"), stage("dropped"), stage("late"), stage("proposed", { state: "proposed" })];
+  const at = (stageId: string, phase: string, taskState: string, id: string) => facts({ taskId: id, phase, taskState, stage: { stageId, deliverable: stageId, shortName: stageId, dueOn: null }, delivery: null } as never);
+  const map = (canReview: boolean) => buildGoalMap({ tasks: [at("over", "closed", "done", "1"), at("over", "cancelled", "cancelled", "2"), at("open", "closed", "done", "3"), at("open", "ready", "in_progress", "4"),
+    at("dropped", "cancelled", "cancelled", "5"), at("late", "ready", "in_progress", "6"), at("proposed", "closed", "done", "7")], truncated: false,
+    goals: [{ id: "g", outcome: "目标" }], stages, milestones: new Map([["over", { stageId: "over", dueOn: "2027-01-31" }], ["late", { stageId: "late", dueOn: "2026-11-30" }]]), reviews: new Map(),
+    names: new Map(), roleTitles: new Map(), sessionRoles: new Map() } as unknown as GoalMapFacts, { ...reader(consumer), canReview }, "2026-12-02T00:00:00.000Z", "UTC", () => false);
+  assert.deepEqual(map(true).stages.filter(item => item.reviewForYou).map(item => item.id).sort(), ["late", "over"]);
+  assert.deepEqual(map(false).stages.filter(item => item.reviewForYou), []);
+  assert.equal(map(true).stages.find(item => item.id === "over")!.statusLabel, "进行中", "the word for its state stays");
 });

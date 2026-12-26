@@ -120,6 +120,7 @@
 | `document.adopt` | `document` | 是 |
 | `document.archive` | `document` | 是 |
 | `document.publish` | `document` | 是 |
+| `document.reportDay.set` | `document` | 是 |
 | `document.restore` | `document` | 是 |
 | `runtime.handoff.record` | `session` | 否 |
 | `session.input.reply` | `session` | 否 |
@@ -567,6 +568,29 @@
 
 **迁移 200 和旧数据。** 加三张表、`task_proposal` 四个可空列、`session_line_entry` 一个可空列；把四条 CHECK 换成更宽的（完成条件、变化种类、返工来源、队列放行种类）。不改旧行、不回填。旧任务没有条目，`acceptance` 原样读；完成条件为空或 `delivered`、`merged` 照原来关闭；两张真用表对它们是空的。迁移按号顺序执行，199 必须先于 200 合入。
 
+### 改进任务：开工前的一道门
+
+一件改进任务只改队伍的一处做法、检查、工具、规矩、本事或人手，装上以后到约好的日子回来看有没有用（[DEC-074、DEC-083](../decisions.md)）。它就是一件 `used` 任务，靠 `method: method-improve-one-thing` 认出来，没有自己的表、列和命令。写法和怎么验见项目 skill `method-improve-one-thing`。
+
+**默认关着。** 私有配置 `improvementTasks` 没列的项目，这个方法名就是一页普通手册，什么都不拦。列了的，登记照样不拦，开工前拦。这一段写错，或者它要用的 `leaderResultNotices` 写错，不当成关着：这一类任务派不出去，回 503 `CONFIGURATION_SECTION_CLOSED`，写明是哪一段、请实例管理员改；队伍里轮到的先等着，改好自己接着走，同一支队伍里排在它后面的也跟着等。这时不知道哪个项目开了，所以没开的项目里这一类任务也派不出去。别的方法的任务不读这一段。
+
+**在哪拦。** 任务还是待处理时：`line.append`（`team.dispatch` 派给有会话的成员也走这里）、`task.assignment.set`、`team.dispatch` 派给没有会话的个人、`task.start`，都调同一个 `assertImprovementAgreed`。队伍轮到它时再查一遍。没有会话的个人其实接不了这一类任务：那条路带不了 `parts`，而这一类要交一份文档。已经开工的不查，所以打开开关不影响正在做的。按顺序查三样：
+
+| 查什么 | 拒绝码 | 说明 |
+| --- | --- | --- |
+| 写齐了没有 | `IMPROVEMENT_INCOMPLETE` | 一次说全缺哪几处：正文的五个小标题、`liveUsePlan`（日子要在哪天装以后，按 `projectTimeZones` 的日历天算，没配按北京）、`completionBoundary: used`、`parts` 里有一份文档。交的是“装在哪、什么时候装的、到哪看得出来”，不是 PR |
+| 该点头的人点了没有 | `IMPROVEMENT_NOT_AGREED` | 谁排进队伍、谁点开工，就是谁点头。只分派给会话不算：分派时查一遍，开工时还要再查开工的人 |
+| 有没有别的还在试 | `IMPROVEMENT_ON_TRIAL` | 一个项目同时只试一处。开了工、当前这份“交了”还没有好的真用记录的，占着位置；排在队伍里等的也占，拿出队伍就让出来。记成不好的，取消或退回待办才让出来；先把改动换回原样再这样做，系统不核 |
+
+**谁点头**只在一处算（`whoAgrees`）。改到的人里有统筹或复盘、写的是“所有人”、名字不在团队文件里；改的是规矩、本事、人手；碰到 [DEC-080](../decisions.md) 那六样里除花钱以外的，或者没写清（本来就在花的归统筹，先写清为什么；新买东西、新开开销、改付款的代码写“新开销或改付款”，归使用者，见 DEC-083）；统筹自己提的，或者没写全谁提的、原话在哪：都只有 `projectOwners` 写的使用者能派。别的，统筹或使用者能派。认不出的一律归使用者。统筹和复盘按团队文件里那个成员的岗位认：`templateKey` 是 `lead`、`cognition`，或者岗位收 Leader 通知。
+
+- **服务认不出“谁提的”是真是假**，只看写没写。核的人要打开原话对一遍。
+- **队伍里排着的，认排它的人，不认发命令的人。** 到点自动排进去的没有人点过头，轮到它时停住，告诉统筹。
+- **程序代发的命令不算点头**，哪怕用的是统筹的身份：只认从命令入口来的（`execute` 的 `written`）。受管循环、服务代办开工都会被拒。
+- **派了以后正文又改过，要重新派。** 只改“哪天装”那一行日期不算。开工以后正文本来就不能改，改日子也先 `task.reopen`。
+
+到了日子没装、没人回来看，现在还不会自动催；要使用者点头的，系统也还不会自己去问。
+
 ### 待我决定与决定请求
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
@@ -810,7 +834,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 命令或查询 | 合同 |
 | --- | --- |
-| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台首屏用那份合同核对每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
+| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台用那份合同核对自己发的每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
 | 项目下的 `GET /flows` | 每个名字的最新一版，退役的 `spec` 为 `null` |
 
 存储是只追加的 `flow_revision`（迁移 160），视图 `flow_current` 取每个名字的最新一版。

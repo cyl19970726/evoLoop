@@ -4,7 +4,7 @@ import type { Goal, Stage, StageMilestone, StageReview } from "@evoloop/contract
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { PgReader } from "./index.js";
-import { leaderWorkTaskFromRow, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
+import { leaderWorkTaskFromRow, ownSessionHasIt, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
 
 export interface GoalMapTaskFacts {
   task: LeaderWorkTask;
@@ -19,6 +19,12 @@ export interface GoalMapTaskFacts {
   myResult: string | null;
   /** An open decision request or unanswered named question on the Task: the reader's own first, else the oldest. */
   ask: { from: string; at: string; mine: boolean } | null;
+  /** The Session it is given to has a Turn under way about it that is not a Run (a message, as on the work board). */
+  hasTurn: boolean;
+  /** An own Session has it and has not handed in: it is given to nobody, and no Run says so. */
+  ownSessionHasIt: boolean;
+  /** When the current delivery was last looked at (`task.delivery.observationActorId` says by whom). */
+  checkedAt: string | null;
 }
 
 export interface GoalMapFacts {
@@ -77,6 +83,11 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
       if (!held || own && !held.mine) asks.set(row.task_id, { from: row.recipient, at: iso(row.created_at)!, mine: own });
     }
 
+    const turns = new Set((await query(`SELECT DISTINCT m.context_task_id::text AS task_id,p.session_id::text AS session_id
+      FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
+      WHERE p.project_id=$1 AND p.state IN ('dispatching','running') AND m.context_task_id IS NOT NULL`, [projectId]))
+      .map(row => `${row.task_id} ${row.session_id}`));
+
     const tasks = rows.map((row, index): GoalMapTaskFacts => {
       const task = items[index]!;
       return {
@@ -90,6 +101,9 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
         artifactRef: task.delivery ? artifacts.get(task.delivery.deliveryId) ?? null : null,
         myResult: task.delivery ? mine.get(task.delivery.deliveryId) ?? null : null,
         ask: asks.get(task.taskId) ?? null,
+        hasTurn: task.assignment !== null && task.assignment.state !== "released" && turns.has(`${task.taskId} ${task.assignment.targetId}`),
+        ownSessionHasIt: ownSessionHasIt(row, task.phase),
+        checkedAt: iso(row.observation_created_at),
       };
     });
 
