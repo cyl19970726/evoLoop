@@ -52,10 +52,10 @@ const themeStyle = `<style id="evoloop-theme">:root{color-scheme:light dark;--bg
 export const PAGE_SCROLLING = "evoloop-scrolling";
 const scrollWord = `<script>(()=>{const up=parent,clock=performance;if(up===window)return;let at=-100;const say=e=>{if(!e.isTrusted||clock.now()-at<100)return;at=clock.now();up.postMessage({type:"${PAGE_SCROLLING}"},"*")};for(const kind of["wheel","touchmove"])addEventListener(kind,say,{capture:true,passive:true})})()</script>`;
 /**
- * Where a document begins: white space, comments and a doctype, then its `<html>` and `<head>` if it opens with them. A `<head` further on, in a
- * script's words for one, is not the page's head.
+ * Where a document begins: white space, comments, a doctype and `<?xml?>`, then its `<html>` and `<head>` if it opens with them, whatever their
+ * attributes hold. A `<head` further on, in a script's words for one, is not the page's head.
  */
-const opening = /^(?:\s|<!--[\s\S]*?-->|<!doctype[^>]*>)*(?:(<html(?=[\s/>])[^>]*>)(?:\s|<!--[\s\S]*?-->)*)?(<head(?=[\s/>])[^>]*>)?/i;
+const opening = /^(?:\s|<!--(?:-?>|[\s\S]*?--!?>)|<!doctype[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>)(?:\s|<!--(?:-?>|[\s\S]*?--!?>))*)?(<head(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>)?/i;
 /** The page as it is shown: `first`, then the theme and the word of scrolling, at the head of the document. Never before a doctype. */
 export function withTheme(html: string, first = ""): string {
   const added = first + themeStyle + scrollWord;

@@ -125,6 +125,9 @@ test("a page's own words and scripts stay as written: what is added goes only wh
   const whole = '<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><meta charset="utf-8"></head><body></body></html>';
   assert.ok(withTheme(whole).startsWith('<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><style id="evoloop-theme">'));
   assert.ok(withTheme("<html><body></body></html>").startsWith('<html><head><style id="evoloop-theme">'));
+  // A `>` inside an attribute does not end the tag, and what may stand before a doctype is passed over as a browser does.
+  for (const opened of ['<!doctype html><html class="[&>p]:mt-4"><head data-a=\'>\'>', '<?xml version="1.0"?>\n<!DOCTYPE html>\n<html><head>', "<!--> <!doctype html><html><head>",
+    "<!-- a --!><!doctype html><html><head>"]) assert.ok(withTheme(`${opened}</head></html>`).startsWith(`${opened}<style id="evoloop-theme">`), opened);
   // Nothing is put before a doctype: it would be read as none.
   assert.ok(withTheme('<!doctype html><meta charset="utf-8"><p>x</p>').startsWith('<!doctype html><style id="evoloop-theme">'));
   // The command line's preview puts its policy in the same place, ahead of the rest.
