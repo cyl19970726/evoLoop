@@ -37,7 +37,7 @@ Then a person who has seen two boards can read the third by its colours alone.
 
 - Draw a family once, and use it on all boards: the two or three things of your subject, a parcel, a door, a phone, and what every subject needs: a person, a sheet of paper, a clock, a tick, a cross, a loop. One line weight (3 to 4px at 50px high), round ends, the subject filled with its tint. Two of them with an arrow between say what a step does: parcel → door, phone → door, clock → person.
 - Large drawings carry figures: what can be counted is drawn as often as it is there, 86 parcels are 86 small parcels; a bar has its true length and the line it is measured against. A heap of parcels that only means "post" is ornament: small, or not at all. Coins, shops and faces are close to cute.
-- A screen is a screen, with real words and real buttons in it. A locker is its doors, a conversation is bubbles.
+- A screen is a screen, with real words and real buttons in it. A locker is its doors, a conversation is bubbles. What the subject did is marked on the very thing it did it to, as it would be in use, not told beside it.
 - The same thing looks the same everywhere, large or small.
 
 ## Every board
@@ -45,7 +45,7 @@ Then a person who has seen two boards can read the third by its colours alone.
 1. **One thing is seen first**, and it is what the title says: a figure at 88 to 150px, the one broken place, the one thing in the subject's colour. If the title says that one half is easy and the other hard, the hard half is the large one, however fine the figures of the easy half are.
 2. **Letters are large.** On 1440: title 42 to 52, names 26 to 32, text 22 to 26, nothing below 20. If it does not fit, there are too many words, or it is two boards. Three weights are enough.
 3. **Few words.** A card holds a name and one short line. Break the lines yourself where the sense breaks, so that no word stands alone in the last line.
-4. **Room.** 48 to 64px clear at the edges, 24px or more inside a card, 40px or more between groups.
+4. **Room.** 48 to 64px clear at the edges, 24px or more inside a card, at its lower edge too: when a line more does not fit, take words out, not room. 40px or more between groups.
 5. **The same thing on the same line.** Cards of a row start and end together; a line that leads from one to the other is level.
 6. **Vary what the boards do, not how they are made**: a comparison in rows, a loop, a count, a screen, a choice. Three boards in a row that are built alike send people to sleep.
 7. **The whole comes as exactly as the parts.** On the board that shows how everything hangs together, a line ends at the very step it belongs to, not at the edge of a big box.

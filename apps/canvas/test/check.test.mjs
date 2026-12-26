@@ -47,6 +47,25 @@ test("words that run over the edge of their card are told, whichever edge; a lab
   try { const told = await service.studio.check(), all = told.filter(one => one.kind === "撑破"); assert.deepEqual(all.map(one => one.file).sort(), ["Below.dc.html", "Middle.dc.html"]); assert.deepEqual(told.filter(one => /出框|切断/.test(one.kind)).map(one => [one.file, one.kind, /上边/.test(one.say)]).sort(), [["Capitals.dc.html", "出框", true], ["Cut.dc.html", "切断", true], ["High.dc.html", "出框", true]]); assert.match(all.find(one => one.file === "Below.dc.html").say, /“丁” .*下边/); } finally { await service.close(); }
 });
 
+test("words close to one edge of the card they are seen on are told, and columns that miss each other by a little", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
+  if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
+  const dir = await fresh(), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:24px/32px sans-serif;background:#fff;color:#111">${inside}</div></body></html>\n`, words = (top, more = "") => `<p style="position:absolute;left:130px;top:${top}px;margin:0${more}">甲乙丙<br>丁戊己</p>`, card = '<div style="position:absolute;left:100px;top:100px;width:300px;height:120px;background:#fbe3d3"></div>';
+  const files = {
+    // The card is no parent of the words; the same with one drawn as a picture.
+    "Low.dc.html": page(card + words(157)), "Drawn.dc.html": page(`<svg width="800" height="500" style="position:absolute;inset:0"><rect x="100" y="100" width="300" height="120" fill="#fbe3d3"/><text x="330" y="165" font-size="24">甲乙丙</text></svg>`),
+    "Middle.dc.html": page(card + words(128)), "Label.dc.html": page('<b style="position:absolute;left:100px;top:100px;padding:2px 6px;background:#fbe3d3">甲乙</b>'),
+  };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+  const boards = { "Low.dc.html": [0, 0], "Drawn.dc.html": [900, 0], "Middle.dc.html": [0, 700], "Label.dc.html": [960, 700] };
+  await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "查", pages: [], notes: {}, order: Object.keys(files), boards: Object.fromEntries(Object.entries(boards).map(([name, [x, y]]) => [name, { x, y, w: 800, h: 500, title: name }])) }));
+  const service = await serve(await Folder.open(dir));
+  try {
+    const all = await service.studio.check(), of = kind => all.filter(one => one.kind === kind);
+    assert.deepEqual(of("贴边").map(one => [one.file, /下边|右边/.exec(one.say)?.[0]]).sort(), [["Drawn.dc.html", "右边"], ["Low.dc.html", "下边"]]);
+    assert.deepEqual(of("没对齐").map(one => [one.file, /差 (\d+)/.exec(one.say)?.[1]]), [["Label.dc.html", "60"]]); assert.ok([...of("贴边"), ...of("没对齐")].every(one => !one.blocking));
+  } finally { await service.close(); }
+});
+
 test("a board of nothing but words in boxes is told; cells one can count, bars, lines between things, a picture are pictures; a screen is what it is", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
   if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
   const dir = await fresh(), card = (x, text, look = "") => `<div style="position:absolute;left:${x}px;top:120px;width:200px;height:160px;background:#eef;${look}"><b>${text}</b><p>说一句</p></div>`, cards = card(40, "甲") + card(280, "乙") + card(520, "丙"), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:16px sans-serif;background:#fff"><h1>一个结论</h1>${inside}</div></body></html>\n`;
