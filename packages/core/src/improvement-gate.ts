@@ -3,15 +3,16 @@
  * to agree to it, and no other one still on trial. Registering is never held back. The rules themselves are in ./improvement-tasks.ts.
  */
 import type { ImprovementSettings, Task } from "@evoloop/contracts";
-import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "./improvement-tasks.js";
+import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
+import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
+import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
 import { liveUseStore } from "./live-use.js";
 import { wantedParts } from "./task-parts.js";
 
 export const IMPROVEMENT_METHOD = "method-improve-one-thing";
 
 /** Everyone in the team file by name, and every name the Leader goes by. A Task may be on them, or raised by the Leader. */
-async function team(tx: Transaction, settings: ImprovementSettings): Promise<{ seats: Seat[]; leaders: string[]; leaderNames: string[] }> {
+export async function improvementTeam(tx: Reader, settings: ImprovementSettings): Promise<{ seats: Seat[]; leaders: string[]; leaderNames: string[] }> {
   const members = (await tx.team?.current())?.spec?.members ?? [], seats: Seat[] = [];
   for (const { name, roleId } of members) {
     const proposal = (await tx.getRole(roleId))?.proposal;
@@ -20,6 +21,46 @@ async function team(tx: Transaction, settings: ImprovementSettings): Promise<{ s
   const lead = members.filter((_, index) => seats[index]!.kind === "lead"), leaders = lead.map(member => member.actorId);
   const shown = (await tx.listMemberNames?.() ?? []).flatMap(member => leaders.includes(member.memberId) && member.displayName ? [member.displayName] : []);
   return { seats, leaders, leaderNames: [...leaders, ...lead.map(member => member.name), ...shown] };
+}
+
+/** What is still missing before anybody may start on it. */
+export async function improvementLacks(tx: Reader, task: Task, change: Improvement, settings: ImprovementSettings): Promise<string[]> {
+  const proposal = await tx.getTaskProposal(task.id);
+  return [...improvementGaps(change, await liveUseStore(tx).getLiveUsePlan(task.id), settings.timeZone),
+    ...proposal?.completionBoundary === "used" ? [] : ["完成边界（completionBoundary 写 used）"],
+    // Handed in is what says that it is in place; a pull request alone would count as handed in when it is merged.
+    ...wantedParts(proposal?.parts).some(part => part.kind === "document") ? [] : ["交什么（parts 里要有一份文档，写装在哪、什么时候装的、到哪看得出来）"]];
+}
+
+export const AGREE = "可以改", NOT_NOW = "先不改";
+/** Why the service takes back what it asked. Its own words: what somebody else took back is not asked again. */
+export const MOVED_ON = "这件改进任务后来变了，不用再答这一条";
+type Hash = (text: string) => string;
+/** An id made from what it stands for: the same thing always has the same one. */
+const idOf = (hash: Hash, ...parts: (string | number)[]): string => { const h = hash(parts.join(":"));
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; };
+/** Whose name it may ask in: not the Leader's, who could then ask one thing and give out another, and not the user's own. */
+export const asksInNameOf = (settings: ImprovementSettings, leaders: readonly string[]): string | null =>
+  settings.sender && settings.owner && settings.sender !== settings.owner && !leaders.includes(settings.sender) ? settings.sender : null;
+/**
+ * What the user said to exactly this text. Only a request the service raised itself, to the user, about this Task counts: an id can be worked out,
+ * so somebody else may hold it. Nobody but the one it asks can answer a request. `ask`: nothing was said, and under which id it is asked.
+ */
+export async function userSaid(tx: Reader, task: Task, settings: ImprovementSettings, leaders: readonly string[], hash: Hash):
+  Promise<{ said: "ask" | "open" | "agreed" | "refused" | "unasked"; requestId: string | null; at: string | null }> {
+  const sender = asksInNameOf(settings, leaders), store = tx.decisionRequests, none = { said: "unasked" as const, requestId: null, at: null };
+  if (!sender || !store) return none;
+  const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id;
+  for (let turn = 0; turn < 20; turn++) {
+    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedText(task.content)), turn), request = await store.getDecisionRequest(requestId);
+    if (!request) return { said: "ask", requestId, at: null };
+    // The text went away and came back, or the id was taken: the next one.
+    if (!ours(request) || request.state === "withdrawn" && request.withdrawnReason === MOVED_ON) continue;
+    if (request.state === "open" || request.state === "pending_recipient") return { said: "open", requestId, at: request.createdAt };
+    if (request.state !== "answered") return none;
+    return { said: request.answer === AGREE ? "agreed" : "refused", requestId, at: request.answeredAt };
+  }
+  return none;
 }
 
 /**
@@ -46,20 +87,24 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   // Wrong is not off: what cannot be read is thrown on, and the caller is told which section it is and who corrects it.
   const settings = await tx.improvement.settings();
   if (!settings) return;
-  const change = readImprovement(task.content), proposal = await tx.getTaskProposal(task.id), liveUse = liveUseStore(tx);
-  const gaps = [...improvementGaps(change, await liveUse.getLiveUsePlan(task.id), settings.timeZone),
-    ...proposal?.completionBoundary === "used" ? [] : ["完成边界（completionBoundary 写 used）"],
-    // Handed in is what says that it is in place; a pull request alone would count as handed in when it is merged.
-    ...wantedParts(proposal?.parts).some(part => part.kind === "document") ? [] : ["交什么（parts 里要有一份文档，写装在哪、什么时候装的、到哪看得出来）"]];
+  const change = readImprovement(task.content), gaps = await improvementLacks(tx, task, change, settings);
   if (gaps.length) throw new DomainError("IMPROVEMENT_INCOMPLETE", `这件改进任务还不能开工，要补 ${gaps.length} 处：${gaps.join("；")}。写法见方法页 ${IMPROVEMENT_METHOD}。`);
 
-  const { seats, leaders, leaderNames } = await team(tx, settings), giver = await givenOutBy(tx, task, operationId);
+  const { seats, leaders, leaderNames } = await improvementTeam(tx, settings), giver = await givenOutBy(tx, task, operationId);
   const { by, why } = whoAgrees(change, { seats, leaderNames });
-  if (giver.actorId !== settings.owner && !(by === "leader" && leaders.includes(giver.actorId)))
-    throw new DomainError("IMPROVEMENT_NOT_AGREED", by === "leader" ? "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。"
-      : `这件改进任务要使用者点头：${why}。${settings.owner ? "请使用者本人把它排进队伍，或者点“开始任务”；只分派给会话不算。" : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
+  if (giver.actorId !== settings.owner) {
+    if (!leaders.includes(giver.actorId) && by === "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。");
+    if (by === "user") {
+      const { said } = await userSaid(tx, task, settings, leaders, tx.improvement.hash);
+      const next = { ask: `系统几分钟内会去问使用者，答了“${AGREE}”再派。`, open: `已经在使用者的“等你处理”里问了，答了“${AGREE}”再派。`,
+        refused: `使用者答了“${NOT_NOW}”。要再提，先照答复改正文，系统会重新问。`, agreed: `使用者答了“${AGREE}”，请统筹来派。`,
+        unasked: "请使用者本人把它排进队伍，或者点“开始任务”；只分派给会话不算。" }[said];
+      if (said !== "agreed" || !leaders.includes(giver.actorId))
+        throw new DomainError("IMPROVEMENT_NOT_AGREED", `这件改进任务要使用者点头：${why}。${settings.owner ? next : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
+    }
+  }
   // One whose turn has come waits only for those that started: two that both waited would hold each other up.
-  const other = await liveUse.onTrial(IMPROVEMENT_METHOD, task.id, !giver.fromLine);
+  const other = await liveUseStore(tx).onTrial(IMPROVEMENT_METHOD, task.id, !giver.fromLine);
   if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `一次只试一处，「${other.title}」${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +
     (other.started ? "等它记了好用，或者撤掉并取消了，再派这件。" : "等它先试完，或者把它拿出队伍（line.remove），再派这件。"));
 }

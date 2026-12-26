@@ -3,7 +3,7 @@ import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/
 import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { WorkflowService } from "@evoloop/core";
+import { IMPROVEMENT_METHOD, type WorkflowService } from "@evoloop/core";
 import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
@@ -239,7 +239,8 @@ export class SessionLinePump {
     const rework = (d: typeof detail): ReworkSource | null => {
       if (entry.source !== "rework" || !entry.reworkDeliveryId) return null;
       if (entry.reworkLiveUseId) return { deliveryId: entry.reworkDeliveryId, observationId: null, observation: null,
-        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null } };
+        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null,
+          takeOut: d.revision.method === IMPROVEMENT_METHOD } };
       return entry.reworkObservationId ? { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId,
         observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null } : null;
     };

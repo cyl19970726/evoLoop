@@ -96,7 +96,18 @@ export interface LiveUseWaitingView {
 }
 
 /** What a project settled about 改进任务: the Role its Leader notices go to, the user, and the zone its days are counted in. */
-export interface ImprovementSettings { leaderRoleId: string | null; owner: string | null; timeZone: string }
+export interface ImprovementSettings { leaderRoleId: string | null; owner: string | null; timeZone: string;
+  /** Whose name the service writes in when one stands still or has to be agreed to by the user; absent: it says nothing by itself. */
+  sender?: string | null; /** How long each one who was told has before the next one is. */ everyMs?: number }
+
+/** An 改进任务 that is not closed, with its newest Delivery. */
+export interface OpenImprovement {
+  taskId: string; createdAt: string;
+  delivery: { id: string; createdAt: string;
+    /** `handed_in`: waits to be checked. `none`: it says nothing about now, for it failed, was sent back, or the Task went on since. */
+    now: "handed_in" | "handed_over" | "none";
+    concluded: boolean; bad: { id: string; createdAt: string } | null } | null;
+}
 
 /** The store behind a `used` Task. Optional on a Reader: a store without it cannot take such a Task. */
 export interface LiveUseStore {
@@ -116,6 +127,8 @@ export interface LiveUseStore {
   handoverCandidates(limit: number, after: string | null): Promise<string[]>;
   /** Another started Task of this method whose use was not found good yet; with `waiting`, one that waits in a Session line too. */
   onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string; started: boolean } | null>;
+  /** The Tasks of this method that are not closed, oldest first, and when one of that method last gave up its place. */
+  improvements(method: string): Promise<{ open: OpenImprovement[]; freedAt: string | null }>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
   acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
 }

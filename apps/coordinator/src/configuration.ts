@@ -199,7 +199,11 @@ const integrationSchema = z.strictObject({
   methodResultReviewers: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(240) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One method result reviewer per project").default([]),
   /** The projects whose 改进任务 go through their door before anybody starts (docs/architecture/contracts.md). Not listed: a Task of that method is like any other. */
-  improvementTasks: z.array(z.strictObject({ projectId: z.uuid() })).max(200)
+  improvementTasks: z.array(z.strictObject({ projectId: z.uuid(),
+    /** Whose name the service writes in when one stands still past its day, and asks the user in. Not the Leader's. Absent: it does neither. */
+    senderActorId: z.string().trim().min(1).max(100).optional(),
+    /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
+    remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
@@ -381,8 +385,9 @@ export const knowledgeServesProject = (knowledge: IntegrationFile["knowledge"], 
   !!knowledge?.enabled && knowledge.projectIds.includes(projectId);
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */
 export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string): ImprovementSettings | null {
-  if (!loaded.improvementTasks.some(entry => entry.projectId === projectId)) return null;
-  return { leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
+  const entry = loaded.improvementTasks.find(item => item.projectId === projectId);
+  if (!entry) return null;
+  return { sender: entry.senderActorId ?? null, everyMs: entry.remindEveryMinutes * 60_000, leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
     owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
 }

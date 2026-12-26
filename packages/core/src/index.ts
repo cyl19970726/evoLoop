@@ -21,9 +21,13 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { watchImprovements } from "./improvement-watch.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
+export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
+export { nextChase } from "./improvement-chase.js";
+export type { ImprovementChase, ImprovementWatch } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
@@ -354,7 +358,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -1651,9 +1655,17 @@ export class WorkflowService {
   async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
   }
-  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
-  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
-    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
+  async liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
+    const watched = await this.improvementWatch(projectId).catch(() => null);
+    const view = await this.deps.uow.read(projectId, reader => this.waitingView(reader, null)), taken = new Set(watched?.chase.map(chase => chase.taskId));
+    return { ...view, items: view.items.filter(item => !taken.has(item.taskId)) };
+  }
+  /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
+  async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
+    const settings = await this.deps.improvementTasks?.(projectId) ?? null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text))) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;

@@ -1,6 +1,6 @@
 /** Handovers, live-use plans and records (migration 200). Every table is append-only. */
 import type { PoolClient } from "pg";
-import type { LiveUsePlan, LiveUseRecord, LiveUseStore, LiveUseWaiting, TaskHandover } from "@evoloop/contracts";
+import type { LiveUsePlan, LiveUseRecord, LiveUseStore, LiveUseWaiting, OpenImprovement, TaskHandover } from "@evoloop/contracts";
 
 type Row = Record<string, any>;
 const iso = (value: Date | string): string => new Date(value).toISOString();
@@ -84,6 +84,35 @@ export class PgLiveUse implements LiveUseStore {
           AND e.state IN ('queued','suspended','starting')))
       ORDER BY started DESC,t.task_id LIMIT 1`, [this.projectId, method, except, waiting])).rows[0];
     return r ? { taskId: r.task_id, title: r.title, started: r.started } : null;
+  }
+  async improvements(method: string): Promise<{ open: OpenImprovement[]; freedAt: string | null }> {
+    const open = (await this.client.query(`SELECT t.task_id,first.created_at,d.delivery_id,d.created_at AS delivered_at,bad.live_use_id AS bad_id,bad.created_at AS bad_at,
+        EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.delivery_id=d.delivery_id AND u.result='good') AS good,
+        CASE WHEN d.delivery_id=task_handed_over_delivery(t.project_id,t.task_id) THEN 'handed_over'
+          WHEN t.state='in_progress' AND d.task_revision_id=t.current_revision_id AND d.technical_result='passed'
+            AND NOT task_delivery_sent_back(t.project_id,d.delivery_id) THEN 'handed_in' ELSE 'none' END AS now
+      FROM task t
+      JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id AND r.method=$2
+      JOIN LATERAL (SELECT min(created_at) AS created_at FROM task_revision WHERE project_id=t.project_id AND task_id=t.task_id) first ON true
+      LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at FROM delivery d
+        JOIN task_revision v ON v.project_id=d.project_id AND v.task_id=d.task_id AND v.revision_id=d.task_revision_id
+        WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY v.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1) d ON true
+      LEFT JOIN LATERAL (SELECT live_use_id,created_at FROM task_live_use
+        WHERE project_id=t.project_id AND delivery_id=d.delivery_id AND result='bad' ORDER BY sequence LIMIT 1) bad ON true
+      WHERE t.project_id=$1 AND t.state IN ('todo','in_progress') ORDER BY first.created_at,t.task_id LIMIT 200`, [this.projectId, method])).rows;
+    // The place is given up by the first good record, or by a cancellation after somebody had started. Closing it later changes nothing.
+    const freed = (await this.client.query(`SELECT max(at) AS at FROM (
+        SELECT min(u.created_at) AS at FROM task_live_use u JOIN task_revision r ON r.project_id=u.project_id AND r.task_id=u.task_id AND r.revision_id=u.task_revision_id
+          WHERE u.project_id=$1 AND r.method=$2 AND u.result='good' GROUP BY u.task_id,u.delivery_id
+        UNION ALL
+        SELECT r.created_at FROM task t JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
+          WHERE t.project_id=$1 AND r.method=$2 AND t.state='cancelled'
+            AND EXISTS(SELECT 1 FROM task_revision s WHERE s.project_id=t.project_id AND s.task_id=t.task_id AND s.state='in_progress')
+            AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.task_id=t.task_id AND u.result='good')) ended`,
+      [this.projectId, method])).rows[0];
+    return { freedAt: freed.at ? iso(freed.at) : null, open: open.map(r => ({ taskId: r.task_id, createdAt: iso(r.created_at),
+      delivery: r.delivery_id ? { id: r.delivery_id, createdAt: iso(r.delivered_at), now: r.now, concluded: r.good,
+        bad: r.bad_id ? { id: r.bad_id, createdAt: iso(r.bad_at) } : null } : null })) };
   }
   async acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean> {
     // The same question `guard_acceptance_relay_closure` (migration 070) asks of a closure row.
