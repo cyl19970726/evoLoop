@@ -25,7 +25,6 @@ test("each step has its words and its four marks: made, tried, out, used", () =>
   ["to_install", {}, "合了，等装上", "working", ["done", "done", "now", null]],
   ["owner_only", {}, "装上了，只有你看得到", "done", ["done", "done", "done", null]],
   ["to_use", {}, "独立体验在再看一遍", "working", ["done", "done", "done", "now"]],
-  ["used_bad", {}, "在改", "working", ["done", "done", "done", "red"]],
   ["used", {}, "用过了，都对", "done", ["done", "done", "done", "done"]],
   ["closed", {}, "PR 关了", "idle", ["done", null, null, null]],
 ]));
@@ -39,6 +38,8 @@ test("在改 is said only while the session is doing something", () => rows([
   ["fixing", { activity: "working" }, "在改", "working", ["done", "red", null, null]],
   ["fixing", { activity: "blocked", failures: 1 }, "没过，第 1 次", "idle", ["done", "red", null, null]],
   ["fixing", {}, "没过", "idle", ["done", "red", null, null]],
+  ["used_bad", { activity: "working" }, "在改", "working", ["done", "done", "done", "red"]],
+  ["used_bad", {}, "上线后不对", "idle", ["done", "done", "done", "red"]],
 ]));
 
 test("what is not sure is neither ticked nor drawn as failed", () => rows([

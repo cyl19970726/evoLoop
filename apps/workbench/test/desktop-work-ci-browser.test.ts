@@ -141,6 +141,11 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const first = panel.getByRole("list", { name: "逐条" }).getByRole("listitem").first();
     assert.match(await first.innerText(), /键盘弹出来[\s\S]*正式站上横过来就挡住/);
     assert.deepEqual(await first.getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["看过：完", "看过：没过"]);
+    // At rest nobody is changing it; at work it is said to be.
+    await panel.getByRole("status").filter({ hasText: "上线后不对" }).waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: merged }), activity: "working", version: 2 })]));
+    await panel.getByRole("status").filter({ hasText: "在改" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：完", "真用过：没过"]);
     // Under 试 stands when it was tried, not when it was looked at again once installed.
     assert.match(await tried(panel), /^试\s+独立体验，16:13$/);
     await panel.getByRole("button", { name: "登录页移动端修复" }).click();
