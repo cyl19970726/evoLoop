@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { CommandResult } from "@evoloop/contracts";
+import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { SessionMessageProcessing, SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import { projectPath, ServiceError, type Api } from "./api";
@@ -74,17 +75,22 @@ async function lookFor(api: Api, projectId: string, sessionId: string, seen: str
   return { next };
 }
 
-/** What the board says the Session is at now. One it does not have, as a person's own Session, is at nothing here. */
+/** What the board says the Session is at now. */
 const currentOf = async (api: Api, projectId: string, sessionId: string) =>
   (await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board"))).sessions.find(session => session.sessionId === sessionId)?.current ?? null;
 
-/** The Task's run whose Turn this is, if the Session is at one: a Turn that streams does not say that it is a run's. */
-async function runOf(api: Api, projectId: string, sessionId: string, seen: string): Promise<string | null> {
-  const current = await currentOf(api, projectId, sessionId);
-  if (current?.kind !== "run") return null;
-  // Another run has begun since.
-  if ((await api.read<{ nativeTurnId: string | null }>(projectPath(projectId, `/runtime/runs/${current.id}`))).nativeTurnId !== seen) throw ended();
-  return current.id;
+/**
+ * Stops the Task's run the Session is at. The page may see its Turn before the run's record names it, and the service takes no stop without: it is
+ * waited for, and compared with the Turn the person saw.
+ */
+async function stopRunOf(api: Api, projectId: string, runId: string, seen: string | undefined, until: number, everyMs: number): Promise<Stopped> {
+  for (;;) {
+    const { state, nativeTurnId } = await api.read<Pick<RuntimeRunRecord, "state" | "nativeTurnId">>(projectPath(projectId, `/runtime/runs/${runId}`));
+    if (state === "completed" || state === "failed" || state === "interrupted" || seen && nativeTurnId && nativeTurnId !== seen) throw ended();
+    if (nativeTurnId) return stopRun(api, projectId, runId);
+    if (Date.now() >= until) throw notBegun();
+    await new Promise(wake => setTimeout(wake, everyMs));
+  }
 }
 
 /**
@@ -98,10 +104,12 @@ export async function stopTurn(api: Api, projectId: string, sessionId: string, r
     // Some that wait hold nobody up, and others go past them: so the list is gone through again now and then.
     if (next === null || Date.now() - looked >= againMs) {
       looked = Date.now();
+      // A run first: a Turn that streams does not say that it is a run's, and the words waiting behind it are not what is being done. A person's
+      // own Session is not on the board: its words are gone through, and so they are when the board cannot be read.
+      const now = await currentOf(api, projectId, sessionId).catch(() => null);
+      if (now?.kind === "run") return stopRunOf(api, projectId, now.id, seen, until, everyMs);
       const found = await lookFor(api, projectId, sessionId, seen);
       if ("running" in found) return stopWords(api, projectId, sessionId, found.running);
-      const run = seen ? await runOf(api, projectId, sessionId, seen) : null;
-      if (run) return stopRun(api, projectId, run);
       if (found.next === null) return { turnId: null };
       next = found.next;
     } else {
