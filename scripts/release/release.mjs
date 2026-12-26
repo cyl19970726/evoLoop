@@ -308,6 +308,9 @@ async function canRead({ config, older, newer, env, processEnv, runner, log }) {
   } catch (error) { reads = Object.keys(WHAT).map(what => ({ what, said: "not looked at", why: error.message })); }
   const good = reads.filter(({ said }) => said === "read"), blank = reads.filter(({ said }) => said === "not looked at");
   if (good.length) log(`can-read: read by the version before: ${good.map(({ what }) => WHAT[what]).join(", ")}`);
+  // Not a warning: a service that belongs to no Hub has none. Where it has, a version can refuse the whole configuration for a directory outside of them.
+  const { roots } = good.find(({ what }) => what === "configuration") ?? {};
+  if (roots) log(`can-read: the directories this machine allows were ${roots}. If the service runs with it, look again with it`);
   for (const { what, both } of good) if (both) log(`can-read: ${WHAT[what]}: neither version can read ${both.join(", ")}`);
   const unknown = blank.length ? `NOT LOOKED AT: ${blank.map(({ what, why }) => `${WHAT[what]} (${why})`).join(", ")}. Whether the version before can read that is not known.` : null;
   if (unknown) log(`WARN can-read: ${unknown}`);

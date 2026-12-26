@@ -9,6 +9,7 @@
 //   sections  which ones, by their outermost name alone: a name further in can be that of a group or a person. Never what stands in them, nor the words
 //             of an error, which can quote it.
 //   both      what the newer version cannot read either, so that going back changes nothing about it
+//   roots     that the directories this machine allows were not looked at. A service that belongs to no Hub has none
 //   compared  false: the newer version gave no answer, so what the older one goes without may have been missing all along
 // It reads only, and writes no copy of anything.
 import { execFile } from "node:child_process";
@@ -81,7 +82,7 @@ async function teamsOf(source, url) {
   // A project whose team was taken away has none in its newest version.
   return { unread: rows.flatMap(({ project_id, version, spec, current }) => {
     const parsed = spec === null ? { success: true } : teamSchema.safeParse(spec); if (parsed.success) return [];
-    return [{ row: `${project_id} ${version}`, current, sections: parsed.error.issues.flatMap(({ path, code, keys }) => path.length ? [String(path[0])] : code === "unrecognized_keys" ? keys : []) }];
+    return [{ row: `${project_id} ${version}`, current, sections: unique(parsed.error.issues.flatMap(({ path, code, keys }) => path.length ? [String(path[0])] : code === "unrecognized_keys" ? keys : [])) }];
   }) };
 }
 
@@ -90,7 +91,8 @@ async function answer({ ask: source, integrations, identities }) {
     if (!given) continue;
     // The code of an error and not its words: they can hold a path, an address or a part of the file. Each is written as soon as it is known.
     const found = await look(source, given).catch(error => ({ failed: String(error.code ?? error.name) }));
-    process.stdout.write(`${ANSWER}${JSON.stringify({ what, ...found })}\n`);
+    // On a line of its own, whatever the version printed before it, and all of it: a pipe takes a long one in parts.
+    await new Promise(done => process.stdout.write(`\n${ANSWER}${JSON.stringify({ what, ...found })}\n`, done));
   }
 }
 
@@ -100,7 +102,8 @@ async function answer({ ask: source, integrations, identities }) {
 const asked = (source, args) => new Promise(done => {
   const child = execFile(process.execPath, [fileURLToPath(import.meta.url), "--ask", source, ...args], { timeout: WAIT_MS, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
     const ended = error ? error.killed ? `no answer within ${WAIT_MS / 1000} s` : `its code ended with ${error.code ?? error.signal}` : "its code ended without an answer", found = {};
-    for (const line of stdout.split("\n")) if (line.startsWith(ANSWER)) { const { what, ...rest } = JSON.parse(line.slice(ANSWER.length)); found[what] = rest; }
+    // One that was cut off is no answer, and takes nothing of the others with it.
+    for (const line of stdout.split("\n")) if (line.startsWith(ANSWER)) try { const { what, ...rest } = JSON.parse(line.slice(ANSWER.length)); found[what] = rest; } catch { /* `ended` says how it ended */ }
     done(what => found[what] ?? { failed: ended });
   });
   child.stdin?.end();
@@ -135,7 +138,8 @@ const given = values.integrations ? ["--integrations", values.integrations] : []
 // The newer one is not asked for the identity file: it runs with it, and a version takes the whole of it or nothing.
 const [older, newer] = await Promise.all([asked(values.older, [...given, ...(values.identities ? ["--identities", values.identities] : [])]), asked(values.newer, given)]);
 console.log(JSON.stringify([
-  { what: "configuration", ...(values.integrations ? configuration(older("configuration"), newer("configuration")) : notLookedAt("config.backup.integrations is not set")) },
+  { what: "configuration", ...(values.integrations ? configuration(older("configuration"), newer("configuration")) : notLookedAt("config.backup.integrations is not set")),
+    ...(process.env.EVOLOOP_MACHINE_DIR?.trim() ? {} : { roots: "not looked at: EVOLOOP_MACHINE_DIR is not set" }) },
   { what: "identities", ...(values.identities ? identities(older("identities")) : notLookedAt("config.identityFile is not set")) },
   { what: "teams", ...(process.env.EVOLOOP_DATABASE_URL ? teams(older("teams"), newer("teams")) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
 ]));
