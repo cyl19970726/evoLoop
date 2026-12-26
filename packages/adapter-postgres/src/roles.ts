@@ -6,6 +6,16 @@ import { teamRoleSql } from "./own-sessions.js";
 const iso = (value: Date | string): string => new Date(value).toISOString();
 export class PgRoleConflict extends Error { constructor(message: string) { super(message); this.name = "PgRoleConflict"; } }
 
+/**
+ * `standingOf` (core) for a query that has `role_definition` under the name `role`: joins, under the name `as`, the one revision
+ * the Role stands by. A Role that was never accepted, is on its way out, or is closed has none, so its row falls away.
+ */
+export const standingRevisionSql = (role: string, as: string) => `JOIN LATERAL (SELECT r.* FROM role_revision r
+  WHERE r.project_id=${role}.project_id AND r.role_id=${role}.role_id
+    AND (${role}.state IN ('trial','active') AND r.revision_id=${role}.current_revision_id
+      OR ${role}.state IN ('candidate','deferred') AND r.state IN ('trial','active'))
+  ORDER BY r.version DESC LIMIT 1) ${as} ON true`;
+
 /** Composable queries bound to the caller's transaction and project. The caller owns BEGIN/COMMIT and command journaling. */
 export class PgRoleQueries implements RoleTransaction, RoleReader {
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}

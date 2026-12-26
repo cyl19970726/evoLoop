@@ -11,13 +11,16 @@ export interface RoleApplyContext { nowUtc: string; nextId(): string }
 export interface RoleApplied { entityId: string; version: number; revisionId: string }
 
 /**
- * Whether a Role may be given new work. A revision that is not accepted yet (candidate or deferred) changes nothing: the Role stands
- * as it was accepted last. One that was never accepted, is on its way out, or is closed takes none.
+ * The state and text a Role stands by. A revision that is not accepted yet (candidate or deferred) changes nothing: it is what was
+ * accepted last. Null for a Role that was never accepted, is on its way out, or is closed. `standingRevisionSql` is the same in SQL.
  */
-export async function takesNewWork(role: Pick<RoleRecord, "id" | "state"> | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<boolean> {
-  if (role?.state === "candidate" || role?.state === "deferred") return await reader.getLastStandingRevision(role.id) !== null;
-  return role?.state === "trial" || role?.state === "active";
+export async function standingOf<T extends Pick<RoleRecord, "id" | "state">>(role: T | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<T | RoleRevision | null> {
+  if (role?.state === "candidate" || role?.state === "deferred") return reader.getLastStandingRevision(role.id);
+  return role?.state === "trial" || role?.state === "active" ? role : null;
 }
+/** Whether a Role may be given new work, and those named for it act for it: it stands. */
+export const takesNewWork = async (role: Pick<RoleRecord, "id" | "state"> | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<boolean> =>
+  await standingOf(role, reader) !== null;
 const fail = (code: string, message: string, version?: number): never => { throw new RoleRuleError(code, message, version); };
 const date = (value: string) => Date.parse(value);
 

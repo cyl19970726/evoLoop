@@ -10,6 +10,8 @@ import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgSchedulingStore, ScheduleStoreConflict } from "../src/scheduling.ts";
 import { PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
+import { standingRevisionSql } from "../src/roles.ts";
+import { standingOf } from "@evoloop/core/roles";
 import { roleActorCheck } from "../../../apps/coordinator/src/resident-queue/role-actor.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -20,7 +22,7 @@ const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${sch
 const uow = new PostgresUnitOfWork(pool);
 const now = "2026-11-10T00:00:00.000Z";
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const workflow = new WorkflowService({ uow, clock: { now: () => now }, ids: { next: randomUUID }, hasher: { hash: sha } });
+const workflow = new WorkflowService({ uow, clock: { now: () => now }, ids: { next: randomUUID }, hasher: { hash: sha }, taskTimingAuthority: async () => true });
 const projectId = randomUUID();
 const writer = { actorId: "writer", projectIds: [projectId], permissions: ["task", "document", "session"] as ("task" | "document" | "session" | "management")[] };
 const manager = { actorId: "manager", projectIds: [projectId], permissions: ["task", "document", "session", "management"] as ("task" | "document" | "session" | "management")[] };
@@ -192,8 +194,39 @@ test("while a revision is pending, the Role is given Tasks, its Schedule and its
   await propose(leaving); await decide(leaving, 1, "accept-trial"); await everyDay(leaving);
   await run(leaving, { type: "role.review", expectedVersion: 2, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
   assert.deepEqual(await given(leaving), no, "on its way out");
+  const cancelled = await workflow.execute(reviewer, { type: "task.cancel", projectId, operationId: randomUUID(), taskId: daily.get(leaving)!, expectedVersion: 1, reason: "the Role is leaving" });
+  assert.equal(cancelled.status, "applied", JSON.stringify(cancelled));
   await run(leaving, { type: "role.retire", expectedVersion: 3, reason: "closed", knowledgeDisposition: "kept", runtimeDisposition: "none was opened" });
   assert.deepEqual(await given(leaving), no);
+});
+
+test("daily copies nobody started are still closed while a revision of the Role is pending, by the text accepted last; the database and the service say the same of every state", async () => {
+  const first = await task("first task of a daily Role", "manager"), roleId = randomUUID(), taskId = randomUUID(), store = new PgTaskTimingStore(pool);
+  const run = async (command: Record<string, unknown>) => {
+    const result = await workflow.execute(reviewer, { projectId, operationId: randomUUID(), ...command } as Parameters<typeof workflow.execute>[1]);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  };
+  const decide = (expectedVersion: number, decision: string) => run({ type: "role.decide", roleId, expectedVersion, decision, reason: "decided" });
+  const review = (expectedVersion: number, decision: string) => run({ type: "role.review", roleId, expectedVersion, decision, effectEvidence: "seen", effectEvidenceRefs: ["task:trial"], costEvidence: "one day", costEvidenceRefs: ["run:cost"], baselineComparison: "compared", reason: "reviewed" });
+  /** The title the Role stands by, said by both, and how many older copies are there to close. */
+  const seen = async () => {
+    const [bySql] = await rows<{ state: string; title: string }>(`SELECT standing.state,standing.proposal->>'title' AS title FROM role_definition role ${standingRevisionSql("role", "standing")} WHERE role.project_id=$1 AND role.role_id=$2`, [projectId, roleId]);
+    const byService = await uow.read(projectId, async r => standingOf(await r.getRole(roleId), r));
+    assert.deepEqual(bySql ?? null, byService && { state: byService.state, title: byService.proposal.title });
+    return [bySql?.title ?? null, (await store.staleUnstartedCopies(projectId, "reviewer", roleId, taskTimingScopeId(taskId), "2026-11-13T00:00:00.000Z")).length];
+  };
+  await run({ type: "role.propose", roleId, proposal: proposal(first, { title: "Accepted" }) });
+  assert.deepEqual(await seen(), [null, 0], "nobody has accepted it yet");
+  await decide(1, "accept-trial"); await review(2, "activate");
+  await run({ type: "task.create", taskId, title: "Daily work", content: "# Daily work", acceptance: "done", owner: roleId, documentIds: [], timing: { executeAtUtc: "2026-11-11T00:00:00.000Z", timezone: "UTC", repeat: "daily" } });
+  for (const at of ["2026-11-11T00:00:00.000Z", "2026-11-12T00:00:00.000Z", "2026-11-13T00:00:00.000Z"]) await store.tick(projectId, at, "reviewer", roleId, taskTimingScopeId(taskId));
+  assert.deepEqual(await seen(), ["Accepted", 1]);
+  // Proposed to become a Lead, whose daily copies are left alone: not before it is accepted.
+  await run({ type: "role.revise", roleId, expectedVersion: 3, proposal: proposal(first, { title: "Proposed", templateKey: "lead", roleClass: "system" }), reason: "make it the Lead" });
+  assert.deepEqual(await seen(), ["Accepted", 1], "a revision waits to be accepted");
+  await decide(4, "defer"); assert.deepEqual(await seen(), ["Accepted", 1], "the revision was put off");
+  await decide(5, "reject"); assert.deepEqual(await seen(), ["Accepted", 1], "and turned down");
+  await review(6, "retire"); assert.deepEqual(await seen(), [null, 0], "on its way out");
 });
 
 test("rejecting a revision of an accepted Role returns it to its last accepted text; deferring keeps the revision pending", async () => {
