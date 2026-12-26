@@ -13,9 +13,9 @@ const folder = t => { const dir = mkdtempSync(join(tmpdir(), "new-tests-")); t.a
 /** Runs the sources as test files of their own, the way CI does. */
 function run(t, sources, ...options) {
   const dir = folder(t), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  for (const [name, source] of Object.entries(sources)) writeFileSync(join(dir, name), `import assert from "node:assert/strict"; import { mkdirSync } from "node:fs"; import { test } from "node:test";\n${source}\n`);
+  for (const [name, source] of Object.entries(sources)) writeFileSync(join(dir, name), `import assert from "node:assert/strict"; import { mkdirSync } from "node:fs"; import { describe, test } from "node:test";\n${source}\n`);
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/lib/new-tests.mjs", "--kind", "unit", ...options, ...Object.keys(sources).map(name => join(dir, name))], { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 });
-  return { status, out: stdout + stderr, line: name => (stdout.split("\n").find(line => line.includes(`${name}:`)) ?? "").replace(/^(\S+) .*: (\d+ times, \d+ red).*/, "$1 $2") };
+  return { status, out: stdout + stderr, line: name => (stdout.split("\n").find(line => /^[✖✔]/.test(line) && line.includes(`${name}:`)) ?? "").replace(/^(\S+) .*: (\d+ times, \d+ red).*/, "$1 $2") };
 }
 
 /** Red in its third run only: which run it is, is told by the first folder that is not there yet. */
@@ -24,7 +24,7 @@ const third = 'const mine = () => { for (let n = 1; ; n += 1) try { mkdirSync(ne
 test("a test that is red once in many runs is found and named, and one that always passes is let through", t => {
   const { status, out, line } = run(t, { "sometimes.test.mjs": third, "always.test.mjs": 'test("fine", () => {});' }, "--times", "6");
   assert.equal(status, 1, out); assert.equal(line("sometimes.test.mjs"), "✖ 6 times, 1 red", out); assert.equal(line("always.test.mjs"), "✔ 6 times, 0 red", out);
-  assert.match(out, /red 1 of 6: now and then\n.*the third is late/); assert.doesNotMatch(out, /subtest/);
+  assert.match(out, /red: .*sometimes\.test\.mjs: now and then\n.*the third is late/); assert.match(out, /red 1 of 6: now and then/); assert.doesNotMatch(out, /subtest/);
   assert.equal(run(t, { "always.test.mjs": 'test("fine", () => {});' }, "--times", "2").status, 0);
 });
 
@@ -34,9 +34,25 @@ test("a file in which no test runs is red, and says why it did not start", t => 
   assert.match(out, /\(no test ran\)[^]*Cannot find module[^]*not-there\.mjs/);
 });
 
-test("when the time is over nothing is started again, and every file has still run once", t => {
-  const { status, out, line } = run(t, Object.fromEntries(Array.from({ length: 9 }, (_, n) => [`file-${n}.test.mjs`, 'test("fine", () => {});'])), "--seconds", "0");
-  assert.equal(status, 0, out); for (let n = 0; n < 9; n += 1) assert.equal(line(`file-${n}.test.mjs`), "✔ 1 times, 0 red", out);
+test("a red that is the file's and not a test's says what stderr said, and one that never exits is ended and named", async t => {
+  const { status, out } = run(t, { "after.test.mjs": 'test("fine", () => {}); setTimeout(() => { console.error("still held: a service"); process.exit(3); }, 100);', "killed.test.mjs": 'test("fine", () => {}); test("dies", () => process.kill(process.pid, "SIGKILL"));' }, "--times", "1");
+  assert.equal(status, 1, out); assert.match(out, /after\.test\.mjs: \(the file itself\)\n.*exit code 3\n.*still held: a service/); assert.match(out, /killed\.test\.mjs: .*\n.*SIGKILL/);
+  const dir = folder(t), file = join(dir, "stays.test.mjs"), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  writeFileSync(file, 'import { test } from "node:test"; test("fine", () => {}); setInterval(() => {}, 1000);');
+  // A file of its own: what stands after `node -e` is handed on to the test's process, which then runs this once more and not the test.
+  writeFileSync(join(dir, "go.mjs"), `import { runManyTimes } from ${JSON.stringify(new URL("./new-tests.mjs", import.meta.url).href)}; console.log("good", await runManyTimes([process.argv[2]], { times: 1, execArgv: [], fileTimeout: 1500 }));`);
+  const stays = spawnSync(process.execPath, [join(dir, "go.mjs"), file], { cwd: repoRoot, env, encoding: "utf8", timeout: 20_000 });
+  assert.match(stays.stdout, /stays\.test\.mjs: \(the file did not exit\)\n\s+not over after 1\.5 s/, stays.stdout + stays.stderr); assert.match(stays.stdout, /good false/);
+});
+
+test("what the suite does not take for a failure is none here: a file or a suite left out, a test still to be written", t => {
+  const { status, out } = run(t, { "suite.test.mjs": 'describe("not here", { skip: "no browser" }, () => { test("one", () => assert.fail()); });', "left-out.test.mjs": 'test("not here", { skip: true }, () => assert.fail());', "todo.test.mjs": 'test("later", { todo: true }, () => assert.fail());' }, "--times", "2");
+  assert.equal(status, 0, out); assert.equal((out.match(/✔ .*: 2 times, 0 red/g) ?? []).length, 3, out);
+});
+
+test("when the time is over nothing more is started, and it is said which files were left", t => {
+  const { status, out } = run(t, { "fine.test.mjs": 'test("fine", () => {});' }, "--seconds", "0");
+  assert.equal(status, 0, out); assert.match(out, /– .*fine\.test\.mjs: not run again, the time was over/);
 });
 
 test("only the files that this branch adds or changes are run, each under its own kind, and none that shares a database", t => {
@@ -68,4 +84,10 @@ test("`app` is green on a pull request only when these runs are, and on main onl
   for (const result of ["failure", "cancelled", "skipped", ""]) assert.ok(!green("pull_request", result), result);
   for (const result of ["failure", "cancelled", ""]) assert.ok(!green("push", result), result);
   assert.ok(!green("pull_request", "success", "success failure success")); assert.ok(!green("push", "skipped", "success skipped success"));
+});
+
+test("the unit files are run without the browser's variables: tests that skip by them would look for a browser that is not there", () => {
+  const steps = readFileSync(join(repoRoot, ".github/workflows/app.yml"), "utf8").split(/\n(?=      - )/).filter(step => /new-tests\.mjs --kind (unit|browser) --base/.test(step));
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.equal(/EVOLOOP_BROWSER_TEST_/.test(step.split(/\n(?=  \S)/)[0]), step.includes("--kind browser"), step);
 });

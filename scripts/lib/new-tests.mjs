@@ -29,47 +29,60 @@ export function unitTests(root = repoRoot) {
   return new Set(list.split("\n").filter(Boolean));
 }
 
-const once = async (file, { cwd, execArgv, timeout }) => {
-  const reds = [], started = Date.now(); let count = 0, said = "";
-  const tests = run({ files: [file], cwd, isolation: "process", execArgv, timeout });
-  // A file in which nothing ran is reported as one passed test with the name of the file.
-  tests.on("test:pass", ({ name, details }) => { if (details.type !== "suite" && name !== file && !name.endsWith(`/${file}`)) count += 1; });
-  tests.on("test:fail", ({ name, details }) => { if (details.type !== "suite" && details.error?.failureType !== "subtestsFailed") reds.push({ name, why: String(details.error?.cause?.stack ?? details.error?.cause ?? details.error) }); });
-  tests.on("test:stderr", ({ message }) => { said = (said + message).slice(-4000); });
+const once = async (file, { cwd, execArgv, timeout, fileTimeout }) => {
+  const reds = new Map(), started = Date.now(), stop = new AbortController(); let ran = 0, said = "", late = false;
+  const itself = name => name === file || name.endsWith(`/${file}`);
+  // `timeout` ends a test, not its file: one that never exits would keep this going until CI cancels the job, without a word about which file it is.
+  const clock = setTimeout(() => { late = true; stop.abort(); }, fileTimeout);
+  const tests = run({ files: [file], cwd, isolation: "process", execArgv, timeout, signal: stop.signal });
+  // A file in which nothing ran is reported as one passed test with the name of the file. A suite that is left out has no tests of its own to report.
+  tests.on("test:pass", ({ name, details, skip }) => { if (details.type === "suite" ? skip !== undefined : !itself(name)) ran += 1; });
+  tests.on("test:fail", ({ name, details, todo }) => {
+    if (!itself(name)) ran += 1;
+    if (details.type === "suite" || todo !== undefined || details.error?.failureType === "subtestsFailed") return;
+    const { cause, exitCode, signal } = details.error ?? {};
+    reds.set(name, itself(name) ? `test file failed${signal ? `, ended by ${signal}` : exitCode ? `, exit code ${exitCode}` : ""}` : String(cause?.stack ?? cause ?? details.error));
+  });
+  tests.on("test:stderr", ({ message }) => { said = (said + message).slice(-3000); });
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
-  // A file that does not start says why only on stderr; node reports it as "test failed".
-  if (!count && !reds.some(({ name }) => name !== file && !name.endsWith(`/${file}`))) reds.splice(0, reds.length, { name: "(no test ran)", why: said.trim() || "nothing on stderr" });
-  return { file, reds, count, took: Date.now() - started };
+  clearTimeout(clock);
+  // What went wrong with the file itself, rather than in one of its tests, stands only on stderr.
+  const own = [...reds.keys()].filter(itself), why = own.map(name => reds.get(name)).join("\n"); for (const name of own) reds.delete(name);
+  if (late) reds.set("(the file did not exit)", `not over after ${fileTimeout / 1000} s\n${said.trim()}`);
+  else if (!ran) reds.set("(no test ran)", `${why}\n${said.trim() || "nothing on stderr"}`.trim());
+  else if (own.length && !reds.size) reds.set("(the file itself)", `${why}\n${said.trim() || "nothing on stderr"}`);
+  return { reds, took: Date.now() - started };
 };
 
 /**
- * Every file up to `times` times, in turn, as many at once as the suite runs. A file is not started again when it would probably not be over
- * within `seconds`; every file runs at least once. Says nothing of a file it ran only once: the suite has done that much.
+ * Every file up to `times` times, in turn, as many at once as the suite runs. After `seconds` nothing more is started, nor what would probably not be
+ * over by then: the suite has run every file once already. A red is told when it happens, with its reason the first time; how many there were, at the end.
  */
-export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds = 180, atOnce = Math.max(1, availableParallelism() - 1), execArgv = ["--import", "tsx"], timeout = 400_000, say = console.log } = {}) {
-  const runs = new Map(files.map(file => [file, []])), begun = new Map(files.map(file => [file, 0])), started = Date.now();
-  const next = () => {
-    const left = seconds * 1000 - (Date.now() - started);
-    const may = files.filter(file => begun.get(file) < times && (begun.get(file) === 0 || Math.max(0, ...runs.get(file).map(({ took }) => took)) < left));
-    return may.sort((a, b) => begun.get(a) - begun.get(b))[0];
-  };
+export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds = 180, atOnce = Math.max(1, availableParallelism() - 1), execArgv = ["--import", "tsx"], timeout = 400_000, fileTimeout = 360_000, say = console.log } = {}) {
+  const runs = new Map(files.map(file => [file, { begun: 0, over: 0, slowest: 0, red: 0, names: new Map() }])), ends = Date.now() + seconds * 1000;
+  const path = file => relative(cwd, file) || file;
+  const next = () => files.filter(file => runs.get(file).begun < times && Date.now() + runs.get(file).slowest < ends).sort((a, b) => runs.get(a).begun - runs.get(b).begun)[0];
   await Promise.all(Array.from({ length: atOnce }, async () => {
-    for (let file = next(); file; file = next()) { begun.set(file, begun.get(file) + 1); runs.get(file).push(await once(file, { cwd, execArgv, timeout })); }
+    for (let file = next(); file; file = next()) {
+      const all = runs.get(file); all.begun += 1;
+      const { reds, took } = await once(file, { cwd, execArgv, timeout, fileTimeout });
+      all.over += 1; all.slowest = Math.max(all.slowest, took); if (reds.size) all.red += 1;
+      for (const [name, why] of reds) {
+        if (!all.names.has(name)) say(`red: ${path(file)}: ${name}\n${why.split("\n").slice(0, 24).map(line => `      ${line}`).join("\n")}`);
+        all.names.set(name, (all.names.get(name) ?? 0) + 1);
+      }
+    }
   }));
-  let good = true;
-  for (const [file, all] of runs) {
-    const path = relative(cwd, file) || file, red = all.filter(one => one.reds.length), slowest = Math.round(Math.max(...all.map(one => one.took)) / 1000);
-    say(`${red.length ? "✖" : "✔"} ${path}: ${all.length} times, ${red.length} red, at most ${slowest} s`);
-    if (!red.length) continue;
-    good = false;
-    const names = new Map(); for (const one of red) for (const { name, why } of one.reds) names.set(name, [...names.get(name) ?? [], why]);
-    for (const [name, whys] of names) say(`    red ${whys.length} of ${all.length}: ${name}\n${whys[0].split("\n").slice(0, 14).map(line => `      ${line}`).join("\n")}`);
+  for (const [file, { over, red, slowest, names }] of runs) {
+    say(over ? `${red ? "✖" : "✔"} ${path(file)}: ${over} times, ${red} red, at most ${Math.round(slowest / 1000)} s` : `– ${path(file)}: not run again, the time was over`);
+    for (const [name, count] of names) say(`    red ${count} of ${over}: ${name}`);
   }
-  return good;
+  return [...runs.values()].every(({ red }) => !red);
 }
 
 const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; } };
 if (isMain()) {
+  process.setMaxListeners(0); // Every run adds its own.
   const args = process.argv.slice(2), value = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   const kind = value("--kind"), named = args.filter((arg, at) => !arg.startsWith("--") && !args[at - 1]?.startsWith("--"));
   if (kind !== "unit" && kind !== "browser") { console.error("new-tests: give --kind unit or --kind browser"); process.exit(2); }

@@ -24,7 +24,7 @@ test("CI runs every group of the unit and of the integration tests, and each nam
     assert.ok(summary.includes(`needs: [${name}-shard]`) && summary.includes(`RESULT: \${{ needs.${name}-shard.result }}`), name);
     assert.match(summary, /\[ "\$RESULT" = "success" \]/);
   }
-  assert.match(job("app"), /needs: \[unit, integration, browser\]/);
+  assert.match(job("app"), /needs: \[unit, integration, browser, new-tests\]/);
   assert.match(job("app"), /\[ "\$RESULTS" = "success success success" \]/);
 });
 
