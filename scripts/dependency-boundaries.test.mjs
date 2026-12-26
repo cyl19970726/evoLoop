@@ -39,6 +39,8 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
   "@evoloop/desktop": ["@evoloop/contracts", "@evoloop/ui"],
   "@evoloop/cli": ["@evoloop/contracts"],
   "@evoloop/hub": [],
+  // Knows nothing of evoLoop and is taken in through its command line only (docs/architecture/packages.md).
+  "agent-canvas": [],
 };
 
 // Coordinator modules that run INSERT/UPDATE/DELETE themselves instead of going through adapter-postgres.
