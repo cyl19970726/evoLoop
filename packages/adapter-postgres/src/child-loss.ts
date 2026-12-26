@@ -87,7 +87,9 @@ export function childLossWhySql(a: string): string {
 /**
  * SQL: the current span of this loss of `a` is not for the old channel: its `child_loss_block` alert is open and the on-call has it to itself
  * (onCallAloneSql), or got it and the stuck Session has been told since the loss (session_stall_incident, `sessionStallMinutes`), whatever that
- * notice was opened for: one loss is told once. While the gate stays open nothing else may ever tell of a Turn that is not read back.
+ * notice was opened for. While the gate stays open nothing else may ever tell of a Turn that is not read back. Only this order is one notice: a
+ * message behind it that has waited its time after the loss was told is a stall of its own (session_attention_has_paired_delivery goes by the
+ * message), and is not held back.
  */
 export function childLossOnCallSql(a: string): string {
   alias(a);

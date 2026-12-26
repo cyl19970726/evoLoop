@@ -727,6 +727,22 @@ test("the queue behind a Turn that is never read back, told since the loss, stan
   assert.equal(heard.notices.length, 1);
 });
 
+test("the queue behind it was told and is over: the Turn that is still not read back is told after the half hour", async () => {
+  const { s, next } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const heard = await told({ requirements: true });
+  await stallsAt(0); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
+  // Whoever heard of it took the waiting message back: that was all they were told of.
+  await apply({ type: "session.message.cancel", messageId: next, expectedVersion: (await messageService.get(p, next)).version, reason: "not wanted any more" }, human);
+  await stallsAt(1);
+  assert.equal(await openStall(s), undefined);
+  await onCallFor(s, 29); await heard.round(s);
+  assert.equal(heard.notices.length, 1);
+  await onCallFor(s, 31); await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 2); assert.match(heard.notices[1]!, /执行连接中断/);
+});
+
 test("the lists and waits written twice agree: recoverable losses in the code and in migration 214, and the settle wait of an undated Turn", async () => {
   assert.equal(CHILD_LOSS_UNDATED_SETTLE_MS, QUIET_FAILURE_GRACE_MS);
   const view = (await pool.query("SELECT pg_get_viewdef('child_loss_recoverable_gate'::regclass) AS sql")).rows[0].sql as string;
