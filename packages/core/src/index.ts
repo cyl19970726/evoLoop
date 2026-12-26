@@ -199,6 +199,7 @@ function required<T>(value: T | null, kind: string): T {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} was not found`);
   return value;
 }
+const reportDayOnReports = () => new DomainError("REPORT_DAY_NOT_A_REPORT", "只有报告能写是哪一天的日报，这份不是报告。");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function requireAssignableOwner(tx: Transaction, owner: string): Promise<void> {
   if (!uuid.test(owner)) return; // A temporary responsibility need not be a persistent Role.
@@ -571,6 +572,7 @@ export class WorkflowService {
         if (command.kind === "task") throw new DomainError("TASK_CONTENT_OWNED", "Task documents are created through task.create");
         if (command.origin && command.kind !== "issue" && command.kind !== "report" && command.kind !== "organization_review" && command.kind !== "brief")
           throw new DomainError("INVALID_ORIGIN", "Only issue and report documents may cite a Task or Run origin");
+        if (command.reportDay && command.kind !== "report") throw reportDayOnReports();
         requireBody(command.body);
         let origin: Document["origin"] = null;
         if (command.origin) {
@@ -594,7 +596,7 @@ export class WorkflowService {
         const document: Document = {
           projectId: command.projectId, id: command.documentId, title: command.title,
           version: 1, currentRevisionId: revisionId, adoptedRevisionId: null,
-          kind: command.kind ?? null, status: "draft", origin,
+          kind: command.kind ?? null, status: "draft", origin, ...(command.reportDay ? { reportDay: command.reportDay } : {}),
         };
         const revision: DocumentRevision = {
           projectId: command.projectId, documentId: document.id, id: revisionId, body: command.body,
@@ -680,6 +682,16 @@ export class WorkflowService {
         if (document.status === next || command.type === "document.restore" && document.status !== "archived")
           throw new DomainError("INVALID_STATE", "Document is not in the required state");
         await tx.updateDocument({ ...document, status: next, version: document.version + 1 }, document.version);
+        return { result: { ...base, entityId: document.id, version: document.version + 1 },
+          effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
+      }
+      case "document.reportDay.set": {
+        const { reportDay: before, ...document } = required(await tx.getDocument(command.documentId), "Document");
+        requireVersion(document.version, command.expectedVersion);
+        if (document.kind !== "report") throw reportDayOnReports();
+        if ((before ?? null) === command.reportDay)
+          throw new DomainError("INVALID_STATE", before ? `这份已经是 ${before} 的日报。` : "这份本来就没有写是哪一天的日报。");
+        await tx.updateDocument({ ...document, version: document.version + 1, ...(command.reportDay ? { reportDay: command.reportDay } : {}) }, document.version);
         return { result: { ...base, entityId: document.id, version: document.version + 1 },
           effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
       }
@@ -1879,6 +1891,9 @@ export class WorkflowService {
   }
   hasOlderQueuedMessage(principal: Principal, projectId: string, sessionId: string, before: string) {
     return this.read(principal, projectId, reader => reader.sessionLines?.hasOlderQueuedMessage(sessionId, before) ?? Promise.resolve(false));
+  }
+  sessionPausedMs(principal: Principal, projectId: string, sessionId: string, from: string, until: string) {
+    return this.read(principal, projectId, reader => reader.sessionLines?.sessionPausedMs(sessionId, from, until) ?? Promise.resolve(0));
   }
   getSessionMessageRecord(principal: Principal, projectId: string, messageId: string) {
     return this.read(principal, projectId, reader => reader.sessionMessages?.getSessionMessage(messageId) ?? Promise.resolve(null));
