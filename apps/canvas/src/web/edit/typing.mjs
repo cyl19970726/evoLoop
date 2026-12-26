@@ -23,6 +23,11 @@ export function holder(el) {
   return all.length === 1 ? all[0] : null;
 }
 
+/** Whether a person can write here: its own words, on their own, not locked, not made by a script. @param {string} board @param {Element} start */
+export function canWrite(board, start) {
+  const el = holder(start), own = el && markOf(el);
+  return !!el && !!own && !el.closest("[data-locked]") && ownWords(board, own) && !madeByScript(board, own, el);
+}
 /** @param {string} board @param {string} mark @param {{ x: number, y: number } | null} [at] a point of the board, where the caret goes; without one everything is marked */
 export function writeEl(board, mark, at = null) {
   stopWriting();
@@ -103,7 +108,7 @@ function clean(el, html) {
     } else if (one.localName === "span" && !one.attributes.length) one.replaceWith(...one.childNodes);
   }
   for (const one of [...copy.querySelectorAll("div")]) if (!one.attributes.length && !el.querySelector("div[data-cv]")) one.replaceWith(blank.createElement("br"), ...one.childNodes);
-  return copy.innerHTML.replace(/<br>$/, "").replace(/\u200b/g, "").replace(/<[\w-]+ data-kept="(\d+)">/g, (_whole, n) => kept[Number(n)]);
+  return copy.innerHTML.replace(/(<br>\s*)+$/, "").replace(/\u200b/g, "").replace(/<[\w-]+ data-kept="(\d+)">/g, (_whole, n) => kept[Number(n)]);
 }
 /** Words inside a drawing cannot be typed into: a field stands over them. @param {string} board @param {string} mark @param {HTMLElement} el */
 function writeSvg(board, mark, el) {

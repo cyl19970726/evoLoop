@@ -30,7 +30,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   const runtime = await runtimeText(), key = randomBytes(12).toString("hex"), pass = randomBytes(12).toString("hex");
   /** @type {Set<import("node:http").ServerResponse>} */
   const open = new Set();
-  let used = Date.now(), last = await folder.read(), origin = "";
+  let used = Date.now(), last = await folder.read(), origin = "", leaving = false;
   /** What pages wrote since `last` was read. A text by its hash, null for a board taken away. @type {{ files: Map<string, string | null>, index: string | null }} */
   const saved = { files: new Map(), index: null };
   const studio = new Studio(folder, () => origin, pass);
@@ -39,6 +39,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   const state = async () => { const { now, seq } = await folder.inTurn(async () => ({ now: await folder.read(), seq: folder.saves })), [comments, versions, chosen] = await Promise.all([folder.comments(), folder.versions(), folder.looking()]); return { pass, seq, name: now.index.title || basename(folder.root) || "画布", root: folder.root, index: now.index, indexHash: now.indexHash, files: now.files, trouble: now.trouble, broken: now.broken, threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest), page: chosen?.page ?? null }; };
   const news = async (/** @type {{ files: boolean, side: boolean }} */ what) => {
     // Between two saves, never beside one: what is told is then newer or older than a save, and says which.
+    if (what.files) await folder.guard().catch(error => log(`没有护住人改的：${error.message}`));
     if (what.files) await folder.inTurn(async () => {
       const now = await folder.read(), files = /** @type {Record<string, { text: string, hash: string } | null>} */ ({});
       for (const [path, file] of Object.entries(now.files)) if (last.files[path]?.hash !== file.hash) files[path] = file;
@@ -49,8 +50,10 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       last = now; saved.files.clear(); saved.index = null;
       if (moved || Object.keys(files).length) tell("files", { seq: folder.saves, files, ...moved ? { index: now.index, indexHash: now.indexHash } : {}, trouble: now.trouble, broken: now.broken });
     });
-    if (what.side) { const [comments, versions] = await Promise.all([folder.comments(), folder.versions()]); tell("side", { threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest) }); }
+    if (what.side) { const [comments, versions, lost] = await Promise.all([folder.comments(), folder.versions(), folder.lost()]); tell("side", { lost, threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest) }); }
   };
+  /** A page that is only taken anew is back in a moment. */
+  const leave = () => { if (leaving && !open.size) setTimeout(() => { if (leaving && !open.size) onIdle(); }, 4000).unref(); };
   const unwatch = folder.watch(what => { news(what).catch(error => log(`读新内容出错：${error.message}`)); });
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
@@ -80,12 +83,12 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
         if (path === "/favicon.ico") return send(204, "", "image/x-icon", { "cross-origin-resource-policy": "cross-origin" });
         if (path === "/still") return send(200, "<!doctype html><title></title>", TYPES[".html"], { "content-security-policy": stillPolicy(from) });
         if (path === "/api/state") return json(await state());
-        if (path === "/api/who") return json({ root: folder.root });
+        if (path === "/api/who") return json({ root: folder.root, eyes: open.size });
         if (path === "/api/events") {
           answer.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
           answer.write(": here\n\n"); open.add(answer);
           const beat = setInterval(() => { used = Date.now(); answer.write(": still\n\n"); }, 25_000);
-          ask.on("close", () => { clearInterval(beat); open.delete(answer); });
+          ask.on("close", () => { clearInterval(beat); open.delete(answer); leave(); });
           return;
         }
         const version = /^\/api\/versions\/(\d+)$/.exec(path);
@@ -100,7 +103,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
           take(file);
           let values = {}; try { values = JSON.parse(url.searchParams.get("values") ?? "{}"); } catch { /* as if none were given */ }
           const folderOf = file.includes("/") ? `${dirname(file)}/` : "";
-          return send(200, runPage({ file, sources, runtime, base: `${from}/files/${pass}/${folderOf}`, mode: url.searchParams.get("mode") === "still" ? "still" : "play", values }), TYPES[".html"], { "content-security-policy": runPolicy(from, `${from}/files/${pass}/`) });
+          return send(200, runPage({ file, sources, runtime, base: `${from}/files/${pass}/${folderOf}`, mode: url.searchParams.get("mode") === "still" ? "still" : "play", values, rings: (url.searchParams.get("rings") ?? "").split(",").filter(id => /^[\d.]+$/.test(id)).slice(0, 60) }), TYPES[".html"], { "content-security-policy": runPolicy(from, `${from}/files/${pass}/`) });
         }
         if (inner) {
           const file = inner[3], type = TYPES[extname(file).toLowerCase()];
@@ -118,6 +121,8 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       if (path === "/api/upload") return json({ path: await folder.addAsset(url.searchParams.get("name") ?? "", body) });
       const given = JSON.parse(body.toString("utf8") || "{}");
       if (path === "/api/picture") { const made = await studio.picture(given), kept = given.keep ? await folder.takeOut(made.name, made.body).catch(error => { log(`没有留下一份：${error.message}`); return null; }) : null; return send(200, made.body, made.type, { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(made.name)}`, ...kept ? { "x-canvas-kept": encodeURIComponent(kept) } : {} }); }
+      // Asked to end with somebody looking, it ends when they have gone; asked for again, it stays.
+      if (path === "/api/stop" && given.key === key && given.when) { leaving = given.when === "alone"; json({ ok: true, eyes: open.size }); leave(); return; }
       if (path === "/api/stop" && given.key === key) { json({ ok: true }); setTimeout(onIdle, 30); return; }
       const work = writes[path];
       if (!work) return send(404, "not here", "text/plain");

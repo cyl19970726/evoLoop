@@ -13,12 +13,14 @@
 要有 [Node](https://nodejs.org) 24。截图和自查还要有 Chrome、Chromium 或 Edge。在 Mac 上用过，Linux 上只跑过测试，Windows 没有试过。
 
 ```bash
-git clone --depth 1 https://github.com/cyl19970726/evoLoop
-cd evoLoop/apps/canvas
+git clone --depth 1 --filter=blob:none --sparse https://github.com/cyl19970726/evoLoop
+cd evoLoop && git sparse-checkout set apps/canvas && cd apps/canvas
 node bin/canvas.mjs open examples/refund --show
 ```
 
-点下面那排最后一个图标（说话的气泡），再点画上任何一处，就能说一句。双击任何一行字，直接改。
+只下载画布这一个文件夹，2 MB 多一点。
+
+点下面那排最后一个图标（说话的气泡），再点画上任何一处，就能说一句，回车发出去。双击任何一行字，直接改。
 
 ## 让你的智能体会画
 
@@ -41,10 +43,14 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 | 开给人看，关上 | `open`、`status`、`stop` |
 | 挑毛病，截图 | `check`、`shot` |
 | 听人说，回他 | `said`、`wait`、`answer`、`view` |
-| 留一版，看差别 | `keep`、`versions`、`diff` |
-| 带走 | `export`：图片、PDF、一页 HTML、压缩包、文件夹 |
+| 留一版，看差别 | `keep`、`versions`、`diff`。差别是跟留过的版比的，动手改之前先留一版 |
+| 带走 | `export`：图片、PDF、一页 HTML 只能看；压缩包、文件夹里有画布本身，对方也有这个程序就能接着改 |
 
 全部写法：`node bin/canvas.mjs help`。
+
+## 不要了
+
+先 `stop`，再删文件夹：画布是一个文件夹，程序是一个文件夹，别处什么都没留。画布里的 `.canvas/` 是留过的版本和说过的话，只删它，画还在，那些就没了。
 
 ## 接进自己的平台
 

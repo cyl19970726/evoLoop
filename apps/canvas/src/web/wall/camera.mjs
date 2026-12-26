@@ -52,14 +52,28 @@ export function fly(/** @type {{ x: number, y: number, z: number }} */ to, ms = 
   flying = requestAnimationFrame(go);
 }
 /** @param {{ x: number, y: number, w: number, h: number } | null} area @param {{ most?: number, ms?: number, pad?: number }} [how] */
-export function fit(area, { most = 1, ms = 260, pad = 56 } = {}) {
-  if (!area) return;
+export function fit(area, { most = 1, ms = 260, pad = 56 } = {}) { if (area) fly(fitted(area, { most, pad }), ms); }
+/** @param {{ x: number, y: number, w: number, h: number }} area @param {{ most?: number, pad?: number }} [how] @returns {Cam} */
+function fitted(area, { most = 1, pad = 56 } = {}) {
   const at = stageBox(), right = document.querySelector(".panel.open") ? 292 : 0, w = at.width - right, head = 40;
   const z = clamp(Math.min((w - pad * 2) / area.w, (at.height - pad * 2 - head - 40) / area.h), ZOOM.min, most);
-  fly({ z, x: (w - area.w * z) / 2 - area.x * z, y: (at.height - 40 + head - area.h * z) / 2 - area.y * z }, ms);
+  return { z, x: (w - area.w * z) / 2 - area.x * z, y: (at.height - 40 + head - area.h * z) / 2 - area.y * z };
 }
 export const everything = () => bounds([...shownBoards().map(path => S.index.boards[path]), ...shownNotes().map(id => noteBox(S.index.notes[id]))]);
 export const fitAll = (ms = 260) => fit(everything(), { ms });
+/** Where one stood before looking at all of it, and where that brought one. @type {{ from: Cam, at: Cam } | null} */ let left = null;
+/** @typedef {{ x: number, y: number, z: number }} Cam */
+export const canGoBack = () => !!left && Math.abs(S.cam.x - left.at.x) < 2 && Math.abs(S.cam.y - left.at.y) < 2 && Math.abs(S.cam.z / left.at.z - 1) < 0.005;
+/** The piece of the wall that was in front of one then, while it is all in sight. */
+export const wasSeen = () => { if (!left || !canGoBack()) return null; const { x, y, z } = left.from, at = stageBox(); return { x: -x / z, y: -y / z, w: at.width / z, h: at.height / z }; };
+/** @param {boolean} [orBack] pressed where it says so: back to where one stood */
+export function seeAll(orBack = false) {
+  if (left && canGoBack()) { const { from } = left; if (!orBack) return; left = null; return fly(from); }
+  const area = everything(), at = area && fitted(area);
+  if (!at) return;
+  left = Math.abs(S.cam.z / at.z - 1) < 0.02 ? null : { from: { ...S.cam }, at };
+  fly(at);
+}
 export const fitBoard = (/** @type {string} */ path, ms = 260) => fit(S.index.boards[path] ?? null, { ms, most: 2 });
 /** What part of the wall is on the screen. */
 export const seen = () => { const at = stageBox(), a = { x: -S.cam.x / S.cam.z, y: -S.cam.y / S.cam.z }; return { ...a, w: at.width / S.cam.z, h: at.height / S.cam.z }; };

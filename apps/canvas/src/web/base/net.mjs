@@ -30,8 +30,8 @@ export const net = {
     return { blob: await answer.blob(), name: name ? decodeURIComponent(name) : "画布", kept: kept && decodeURIComponent(kept) };
   },
   where: (/** @type {string} */ name) => post("/api/where", { name }),
-  /** @param {string} file @param {"play" | "still"} mode @param {{ version?: number, values?: object }} [more] */
-  run: (file, mode, more = {}) => `/run/${pass}/${path(file)}?mode=${mode}${more.version ? `&version=${more.version}` : ""}${more.values ? `&values=${encodeURIComponent(JSON.stringify(more.values))}` : ""}`,
+  /** @param {string} file @param {"play" | "still"} mode @param {{ version?: number, values?: object, rings?: string[] }} [more] rings: things to draw a line round */
+  run: (file, mode, more = {}) => `/run/${pass}/${path(file)}?mode=${mode}${more.version ? `&version=${more.version}` : ""}${more.values ? `&values=${encodeURIComponent(JSON.stringify(more.values))}` : ""}${more.rings?.length ? `&rings=${more.rings.join(",")}` : ""}`,
   files: (/** @type {string} */ file) => `${origin}/files/${pass}/${file.includes("/") ? `${path(file.replace(/\/[^/]*$/, ""))}/` : ""}`,
   /** @param {(kind: "files" | "side" | "back" | "away", data: any) => void} tell */
   listen: tell => {

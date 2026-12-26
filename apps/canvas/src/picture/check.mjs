@@ -23,7 +23,8 @@ export function lookAtPage({ w, h, small }) {
     const look = getComputedStyle(el);
     if (look.visibility === "hidden" || look.display === "none" || Number(look.opacity) === 0) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
+    // What a drawn list has beyond its edge is meant not to be seen.
+    const list = el.closest("[data-scrolled]")?.getBoundingClientRect(), boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1 && (!list || box.bottom > list.top && box.top < list.bottom && box.right > list.left && box.left < list.right));
     if (boxes.length) texts.push({ node, el, boxes, text: node.data, size: parseFloat(look.fontSize) });
   }
   const shown = (/** @type {Element} */ el) => { let seen = 1; for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity); return seen; };
@@ -31,6 +32,7 @@ export function lookAtPage({ w, h, small }) {
   for (const { el, boxes, text, node } of texts) {
     if (/\{\{[^}]*\}\}/.test(text)) add("没填上", `“${short(text)}” 还是空位的写法`, el);
     const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
+    if (el.closest("[data-scrolled]")) continue;
     if (right > w + 1 || left < -1 || bottom > (grows ? Math.max(h, 0) : h) + 1 || top < -1) { add("出框", `“${short(text)}” 伸到画框外面`, el); continue; }
     for (let at = /** @type {HTMLElement | null} */ (el); at && at !== document.body; at = at.parentElement) {
       const look = getComputedStyle(at), box = at.getBoundingClientRect();
@@ -86,6 +88,21 @@ export function lookAtPage({ w, h, small }) {
     const a = light(ink), b = light(ground), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), need = size >= 24 || size >= 18.5 && Number(getComputedStyle(el).fontWeight) >= 700 ? 3 : 4.5;
     if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el, { like: `${hex(ink)} 的字在 ${hex(ground)} 上，对比只有 ${ratio.toFixed(1)}，要 ${need}`, at: short(text) });
   }
+  // A line whose whole length lies under something filled: drawn, and never seen.
+  const reach = document.createElement("style"); reach.textContent = "*{pointer-events:auto!important}svg path,svg line,svg polyline{pointer-events:stroke!important}"; document.head.append(reach);
+  for (const line of /** @type {NodeListOf<SVGGeometryElement>} */ (document.querySelectorAll("svg path, svg line, svg polyline"))) {
+    const look = getComputedStyle(line), svg = line.ownerSVGElement, box = line.getBoundingClientRect(), long = Math.max(box.width, box.height), to = line.getScreenCTM();
+    if (!svg || !to || line.closest("defs, marker, symbol, clipPath, mask") || look.fill !== "none" || look.stroke === "none" || look.visibility === "hidden" || long < 24 || shown(line) < 0.1) continue;
+    const all = line.getTotalLength(); let under = 0, seen = 0;
+    for (let i = 1; i < 16; i++) {
+      const at = line.getPointAtLength(all * i / 16).matrixTransform(to);
+      if (at.x < 1 || at.y < 1 || at.x > w - 1 || at.y > h - 1) continue;
+      seen++;
+      for (let top = document.elementFromPoint(at.x, at.y); top && !top.contains(svg) && !svg.contains(top); top = top.parentElement) { const color = parts(getComputedStyle(top).backgroundColor); if (color && color[3] > 0.98) { under++; break; } }
+    }
+    if (seen > 3 && under === seen) add("线没了", "这条线整条被一个有底色的框盖住了：把框挪到线的下面，或去掉底色", line);
+  }
+  reach.remove();
   for (const img of document.images) if (img.complete && !img.naturalWidth) add("没图", `图片 ${short(img.getAttribute("src") ?? "")} 没有出来`, img);
   if (!document.body.innerText.trim() && !document.querySelector("img, svg, canvas, video")) add("空白", "这一块什么都没有", null);
   return out;
@@ -128,4 +145,4 @@ export function tellFaults(found) {
   });
 }
 /** Those that keep a canvas from being shown to a person; the others are worth a look. */
-export const BLOCKING = new Set(["出框", "切断", "叠字", "没填上", "没图", "空白", "压住", "没收尾", "位置表", "出错"]);
+export const BLOCKING = new Set(["出框", "切断", "叠字", "没填上", "没图", "空白", "压住", "没收尾", "位置表", "出错", "线没了"]);

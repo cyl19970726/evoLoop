@@ -12,13 +12,15 @@ export function leave(href) {
 }
 /** @type {null | { close: () => void }} */ let playing = null;
 export const isPlaying = () => !!playing;
-/** @param {string} file @param {{ still?: boolean }} [how] still: only looking at it, big */
+/** @param {string} file @param {{ still?: boolean, files?: string[] }} [how] still: only looking at it, big; files: these and no others, else the whole page */
 export async function play(file, how = {}) {
   playing?.close();
   if (S.saving) await flush();
   /** @type {string[]} */ let been = []; let now = file, fit = true;
-  const list = () => reading(S.index, S.index.boards[now]?.page);
-  const name = h("b"), hold = h("div.hold"), back = iconButton("left", "上一块", () => step(-1)), on = iconButton("right", "下一块", () => step(1)), size = iconButton("expand", "原来大小", () => { fit = !fit; size.title = fit ? "原来大小" : "放到合适"; lay(); });
+  const list = () => how.files?.includes(now) ? how.files.filter(one => S.index.boards[one]) : reading(S.index, S.index.boards[now]?.page);
+  const name = h("b"), count = h("span.num"), hold = h("div.hold"), back = iconButton("left", "上一块", () => step(-1)), on = iconButton("right", "下一块", () => step(1)), size = h("button.tb", { type: "button", onclick: () => { fit = !fit; size.textContent = fit ? "原大" : "合适"; lay(); } }, "原大");
+  /** Back on the wall, at this board: there it can be written on and spoken of. @param {any} what */
+  const onWall = what => { const file = now; close(); emit("on-wall", { file, ...what }); };
   /** @type {HTMLIFrameElement | null} */ let frame = null;
   const show = (/** @type {string} */ path) => {
     now = path;
@@ -26,7 +28,7 @@ export async function play(file, how = {}) {
     frame?.remove();
     frame = /** @type {HTMLIFrameElement} */ (h("iframe", { title: nameOf(S.index, path), sandbox: "allow-scripts allow-forms allow-modals", src: net.run(path, how.still && !board.is_interactive ? "still" : "play") }));
     hold.append(frame); name.textContent = nameOf(S.index, path);
-    const all = list(), at = all.indexOf(path); back.disabled = at <= 0; on.disabled = at < 0 || at >= all.length - 1;
+    const all = list(), at = all.indexOf(path); count.textContent = at < 0 ? "" : `${at + 1} / ${all.length}`; back.disabled = at <= 0; on.disabled = at < 0 || at >= all.length - 1;
     lay();
     frame.addEventListener("load", () => { if (!writing(document.activeElement)) frame?.focus(); });
   };
@@ -38,9 +40,9 @@ export async function play(file, how = {}) {
   };
   const step = (/** @type {number} */ by) => { const all = list(), next = all[all.indexOf(now) + by]; if (next) { been.push(now); show(next); } };
   const go = (/** @type {string} */ to) => { if (S.index.boards[to]) { been.push(now); show(to); } };
-  const box = h("div.play", { role: "dialog", "aria-label": "演示" }, h("div.top", null, back, on, iconButton("reset", "从头来", () => show(now)), name, size, iconButton("full", "全屏", () => void whole()), iconButton("x", "关上", () => close())), hold);
-  const keys = (/** @type {KeyboardEvent} */ event) => { if (writing(event.target)) return; event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if (event.key === "ArrowRight" || event.key === "PageDown") step(1); else if (event.key === "ArrowLeft" || event.key === "PageUp") step(-1); else if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey) show(now); };
-  const heard = (/** @type {MessageEvent} */ event) => { if (!frame || event.source !== frame.contentWindow || !event.data?.canvas) return; if (event.data.type === "go") go(event.data.file); else if (event.data.type === "back") { const last = been.pop(); if (last) show(last); } else if (event.data.type === "open") { leave(event.data.href); } else if (event.data.type === "key") { if (event.data.key === "Escape") close(); else if (event.data.key === "ArrowRight") step(1); else if (event.data.key === "ArrowLeft") step(-1); } };
+  const box = h("div.play", { role: "dialog", "aria-label": "演示" }, h("div.top", null, back, on, count, how.still ? null : iconButton("reset", "从头来", () => show(now)), name, iconButton("say", "指着说一句 C", () => onWall({ say: true })), size, iconButton("full", "全屏", () => void whole()), iconButton("x", "关上", () => close())), hold);
+  const keys = (/** @type {KeyboardEvent} */ event) => { if (writing(event.target)) return; event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if (event.key === "ArrowRight" || event.key === "PageDown") step(1); else if (event.key === "ArrowLeft" || event.key === "PageUp") step(-1); else if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey) show(now); else if (how.still && event.key.toLowerCase() === "c" && !event.metaKey && !event.ctrlKey) { event.preventDefault(); onWall({ say: true }); } };
+  const heard = (/** @type {MessageEvent} */ event) => { if (!frame || event.source !== frame.contentWindow || !event.data?.canvas) return; if (event.data.type === "go") go(event.data.file); else if (event.data.type === "back") { const last = been.pop(); if (last) show(last); } else if (event.data.type === "open") { leave(event.data.href); } else if (event.data.type === "key") { if (event.data.key === "Escape") close(); else if (event.data.key === "ArrowRight") step(1); else if (event.data.key === "ArrowLeft") step(-1); else if (how.still && String(event.data.key).toLowerCase() === "c" && !event.data.held) onWall({ say: true }); } else if (event.data.type === "twice" && how.still) onWall({ at: { x: Number(event.data.x), y: Number(event.data.y) } }); };
   const watch = new ResizeObserver(lay);
   const whole = async () => {
     if (document.fullscreenElement) return void document.exitFullscreen();

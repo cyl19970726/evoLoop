@@ -9,7 +9,7 @@ import { outer } from "../../board/change.mjs";
 import { refind } from "../../board/merge.mjs";
 import { anew, areaOf, kindOf } from "./notes.mjs";
 import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
-import { holder, stopWriting, writeEl, writeNote } from "../edit/typing.mjs";
+import { canWrite, holder, stopWriting, writeEl, writeNote } from "../edit/typing.mjs";
 import { clamp, closeMenu, h, writing } from "../base/ui.mjs";
 
 /** @type {HTMLElement} */ let stage;
@@ -150,7 +150,7 @@ function press(/** @type {PointerEvent} */ event, /** @type {ReturnType<typeof u
     const file = at.file, mark = markOf(at.el), was = S.sel.board === file && S.sel.els.includes(mark), inside = !was && S.sel.board === file && S.sel.els.length === 1 && S.sel.els[0] !== mark ? elOf(file, S.sel.els[0]) : null;
     if (more) { select({ board: file, els: S.sel.board === file ? was ? S.sel.els.filter(one => one !== mark) : [...S.sel.els, mark] : [mark] }); return; }
     // What is chosen is moved by a pull on anything in it; a pull on what is not chosen moves the wall, so that looking around changes nothing.
-    if (was || inside?.contains(at.el)) return follow(event, { ...moveEl(event, file, was ? mark : S.sel.els[0]), ...finishing(file, was ? mark : S.sel.els[0], () => { if (!was) select({ board: file, els: [mark] }); else if (S.sel.els.length > 1) select({ board: file, els: [mark] }); }) });
+    if (was || inside?.contains(at.el)) return follow(event, { ...moveEl(event, file, was ? mark : S.sel.els[0]), ...finishing(file, was ? mark : S.sel.els[0], () => { if (!was) select({ board: file, els: [mark] }); else if (S.sel.els.length > 1) select({ board: file, els: [mark] }); else again(file, at); }) });
     if (S.sel.boards.has(file)) return moveLoose(event, () => select({ board: file, els: [mark] }));
     // Chosen by a click, not by the pull: the next pull then does not tear out what the last one came upon.
     return look_(event, () => select({ board: file, els: [mark] }));
@@ -177,6 +177,11 @@ function press(/** @type {PointerEvent} */ event, /** @type {ReturnType<typeof u
   lasso(event, more);
 }
 
+/** A click on words that are chosen already goes into them, as a double-click does. @param {string} file @param {ReturnType<typeof under>} at */
+function again(file, at) {
+  const board = S.index.boards[file];
+  if (at.el && board && canWrite(file, at.el)) writeEl(file, markOf(at.el), { x: at.x - board.x, y: at.y - board.y });
+}
 /** A pull on what is not chosen looks around. @param {PointerEvent} event @param {() => void} click */
 function look_(event, click) {
   const from = { ...S.cam };
@@ -386,7 +391,11 @@ function turn(/** @type {PointerEvent} */ event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Making new things
 
-function point(/** @type {PointerEvent} */ event) { const at = under(event.clientX, event.clientY); follow(event, { up: moved => { if (!moved) acts.say(at); } }); }
+function point(/** @type {PointerEvent} */ event) {
+  // The name over a board means the board, that of an area the area.
+  const on_ = event.target instanceof Element ? event.target : null, file = /** @type {HTMLElement | null} */ (on_?.closest(".name"))?.dataset.file, section = /** @type {HTMLElement | null} */ (on_?.closest(".sect"))?.dataset.section, at = file || section ? { ...file ? { file, el: null } : { section }, ...toWorld(event.clientX, event.clientY) } : under(event.clientX, event.clientY);
+  follow(event, { up: moved => { if (!moved) acts.say(at); } });
+}
 
 function draw(/** @type {PointerEvent} */ event) {
   const tool = S.tool, shape = S.shape, start = toWorld(event.clientX, event.clientY), file = tool === "frame" || tool === "note" || shape === "section" && tool === "shape" ? null : boardAt(start.x, start.y);

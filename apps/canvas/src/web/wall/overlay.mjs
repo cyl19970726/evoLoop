@@ -2,7 +2,8 @@
 // to put things straight.
 import { PAPER, nameOf, numbers, numbered, overlap } from "../../board/format.mjs";
 import { S, commit, on, pageId, shownBoards, shownNotes } from "../base/store.mjs";
-import { stageBox, toStage } from "./camera.mjs";
+import { differences } from "../../board/differ.mjs";
+import { seen, stageBox, toStage, wasSeen } from "./camera.mjs";
 import { boxOf, elOf, elsOf, items } from "./frames.mjs";
 import { SLIM, areaOf, kindOf, titles } from "./notes.mjs";
 import { h, iconButton } from "../base/ui.mjs";
@@ -18,14 +19,14 @@ let asked = 0;
 let hover = null;
 /** @type {Map<string, HTMLElement>} */
 const nameBoxes = new Map();
-const acts = { play: (/** @type {string} */ _file) => {}, open: (/** @type {string} */ _file) => {}, take: (/** @type {HTMLElement} */ _at, /** @type {string} */ _file) => {}, pin: (/** @type {number} */ _id) => {} };
+const acts = { play: (/** @type {string} */ _file) => {}, open: (/** @type {string} */ _file) => {}, take: (/** @type {HTMLElement} */ _at, /** @type {string} */ _file) => {}, draft: (/** @type {string} */ _key) => {}, pin: (/** @type {number} */ _id) => {} };
 export const whenPressed = (/** @type {Partial<typeof acts>} */ given) => Object.assign(acts, given);
 
 export function startOverlay(/** @type {HTMLElement} */ stage) {
   names = h("div"); picks = h("div"); helps = h("div"); pins = h("div");
   over = h("div.over", null, names, picks, helps, pins);
   stage.append(over);
-  for (const what of ["camera", "index", "select", "page", "drawn", "side", "hover", "fresh", "texts", "live", "said"]) on(what, soon);
+  for (const what of ["camera", "index", "select", "select-moved", "page", "drawn", "side", "hover", "fresh", "texts", "live", "said"]) on(what, soon);
 }
 export const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; drawNames(); drawPicks(); drawPins(); }); };
 export function setHover(/** @type {typeof hover} */ next) { if (JSON.stringify(next) === JSON.stringify(hover)) return; hover = next; soon(); }
@@ -57,14 +58,14 @@ function drawNames() {
     const board = S.index.boards[file], spot = toStage(board.x, board.y), w = board.w * z;
     let box = nameBoxes.get(file);
     const out = spot.x > at.width + 40 || spot.x + w < -40 || spot.y > at.height + 60 || spot.y + board.h * z < -60;
-    if (out || (board.frameless || w < 34 || w < SLIM && taken.some(one => overlap(one, { x: spot.x, y: spot.y, w: 30, h: 17 }))) && !S.sel.boards.has(file)) { if (box) box.hidden = true; continue; }
+    if (out || (board.frameless || w < 24 || w < SLIM && taken.some(one => overlap(one, { x: spot.x, y: spot.y, w: 24, h: 16 }))) && !S.sel.boards.has(file) && !S.fresh.has(file)) { if (box) box.hidden = true; continue; }
     if (!box) { box = makeName(file); nameBoxes.set(file, box); names.append(box); }
     box.hidden = false;
     if (box.dataset.typing) { box.classList.remove("chip"); box.style.transform = `translate(${spot.x}px, ${spot.y - 30}px)`; continue; }
     // Far off it is the number alone, in the board's own corner.
     const title = nameOf(S.index, file), n = many.get(file), chip = w < SLIM || z < FAR && taken.some(one => overlap(one, { x: spot.x, y: spot.y - 24, w, h: 18 })), label = chip ? String(n) : numbered(n, title), what = /** @type {HTMLElement} */ (box.querySelector(".what"));
     if (what.textContent !== label) what.textContent = label;
-    box.classList.toggle("on", S.sel.boards.has(file)); box.classList.toggle("fresh", S.fresh.has(file)); box.classList.toggle("slim", w < 130); box.classList.toggle("chip", chip); box.classList.toggle("stay", S.live.has(file));
+    box.classList.toggle("on", S.sel.boards.has(file)); box.classList.toggle("fresh", S.fresh.has(file)); box.classList.toggle("slim", w < 130); box.classList.toggle("chip", chip); box.classList.toggle("tiny", w < 40); box.classList.toggle("stay", S.live.has(file));
     /** @type {HTMLElement} */ (box.querySelector(".go")).hidden = !board.is_interactive;
     box.style.transform = `translate(${spot.x}px, ${chip ? spot.y : spot.y - 30}px)`; box.style.width = chip ? "" : `${Math.max(w, 24)}px`;
   }
@@ -115,9 +116,25 @@ export function chosen() {
   if (S.sel.board && S.index.boards[S.sel.board]) for (const mark of S.sel.els) { const el = elOf(S.sel.board, mark); if (el) out.push({ kind: "el", id: mark, area: boxOf(S.sel.board, el), locked: el.hasAttribute("data-locked") }); }
   return out;
 }
+/** What an agent changed on a board since it was looked at. @type {Map<string, { from: string, text: string, ids: string[] }>} */ const newer = new Map();
+function drawNewer() {
+  const eye = seen();
+  for (const file of S.fresh) {
+    const board = S.index.boards[file], from = S.before.get(file), text = S.files.get(file)?.text;
+    if (!board || text === undefined || !shownBoards().includes(file) || !overlap(board, eye)) continue;
+    let known = newer.get(file);
+    if (from !== undefined && (known?.from !== from || known.text !== text)) newer.set(file, known = { from, text, ids: [...new Set(differences(from, text).flatMap(one => one.now?.id ?? []))] });
+    // From far off, or drawn anew: the board. Else each thing that is not as it was.
+    const whole = from === undefined || !known || !known.ids.length || known.ids.length > 24 || board.w * S.cam.z < 260, areas = whole ? [board] : (known?.ids ?? []).flatMap(id => { const el = elOf(file, id); return el ? [boxOf(file, el)] : []; });
+    for (const area of areas) picks.append(frameOf(area, ".newer"));
+  }
+}
 function drawPicks() {
   picks.textContent = "";
-  if (S.writing) return;
+  const was = wasSeen(); if (was) picks.append(frameOf(was, ".stood"));
+  drawNewer();
+  // Words being written: a frame round them, or it looks as if nothing came of the double-click.
+  if (S.writing) { const el = S.writing.kind === "el" && S.writing.board ? elOf(S.writing.board, S.writing.id) : null; if (el && S.writing.board) picks.append(frameOf(boxOf(S.writing.board, el), ".typing")); return; }
   const all = chosen();
   if (hover && S.tool !== "hand") {
     if ("mark" in hover) { const el = elOf(hover.board, hover.mark); if (el && !(S.sel.board === hover.board && S.sel.els.includes(hover.mark))) picks.append(frameOf(boxOf(hover.board, el), ".hover")); }
@@ -203,5 +220,13 @@ function drawPins() {
     pin.style.transform = `translate(${at.x - 4}px, ${at.y}px)`;
   }
   for (const [id, pin] of pinBoxes) if (!here.has(id)) { pin.remove(); pinBoxes.delete(id); }
+  // Words begun and left: they wait where they were begun.
+  for (const old of pins.querySelectorAll(".begun")) old.remove();
+  if (S.showPins) for (const [key, { file, note, section, x, y }] of S.drafts) {
+    const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 };
+    if (!area || (own ? !loose.has(own) : file ? !page.has(file) : false)) continue;
+    const at = toStage(area.x + x, area.y + y);
+    pins.append(h("button.pin.begun", { type: "button", title: "写了一半，还没说出去", "aria-label": "写了一半，还没说出去", style: { transform: `translate(${at.x - 4}px, ${at.y}px)` }, onclick: () => acts.draft(key) }, "…"));
+  }
 }
 export const pinBox = (/** @type {number} */ id) => pinBoxes.get(id)?.getBoundingClientRect() ?? null;

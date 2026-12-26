@@ -44,10 +44,10 @@ export class Studio {
     });
   }
 
-  /** The wall as the person sees it, one page of it whole. @param {string} [page] */
-  overview(page) {
+  /** The wall as the person sees it, one page of it whole, or a piece of it. @param {string} [page] @param {{ x: number, y: number, w: number, h: number }} [piece] */
+  overview(page, piece) {
     return this.with(chrome => chrome.page({ width: 1680, height: 1050, scale: 1.5 }, async one => {
-      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}`);
+      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}${piece ? `&area=${[piece.x, piece.y, piece.w, piece.h].join(",")}` : ""}`);
       // No more of the empty wall round it than makes a picture.
       const area = /** @type {{ x: number, y: number, w: number, h: number }} */ (await one.run("window.canvasReady")), pad = 40, x = Math.max(0, Math.floor(area.x - pad)), y = Math.max(0, Math.floor(area.y - pad - 20));
       return one.shot({ clip: { x, y, width: Math.min(1680 - x, Math.ceil(area.w + pad * 2)), height: Math.min(1050 - y, Math.ceil(area.h + pad * 2 + 20)) }, type: "png" });

@@ -92,6 +92,78 @@ test("a new canvas is made where it was asked for, whatever lies beside or insid
   }
 });
 
+test("what a person changed by hand outlives an agent that writes from an older copy; both are told", async () => {
+  const dir = join(await fresh(), "护字"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), file = join(dir, "A.dc.html"), text = () => readFile(file, "utf8");
+  await canvas("new", dir); await canvas("add", dir, "A.dc.html", "--title", "1 · 别人要用"); await canvas("add", dir, "B.dc.html", "--title", "2 · 旁边");
+  const old = board("<p>第一种</p><b>用过</b><p>第二种</p><i>没有试过</i>"); await writeFile(file, old); const list = await readFile(join(dir, "canvas.json"), "utf8");
+  const folder = await Folder.open(dir), page = async (path, change) => { const now = await folder.read(), from = now.files[path].text; await folder.save({ files: [{ path, text: change(from), base: now.files[path].hash, from }] }); };
+  const mine = html => html.replace("用过</b>", "我们天天用</b>").replace("没有试过", "还没人试过，先别给他"), stands = html => /我们天天用/.test(html) && /还没人试过，先别给他/.test(html) && !/>用过|没有试过/.test(html);
+  await page("A.dc.html", mine);
+  // The same copy with something else changed; then the board drawn anew altogether, twice from the same words.
+  await writeFile(file, old.replace("第一种", "头一种")); const first = (await canvas("keep", dir, "头一回")).stdout;
+  assert.match(first, /旧稿[\s\S]*“用过” → “我们天天用”/); assert.ok(stands(await text())); assert.match(await text(), /头一种/);
+  const anew = board('<section><h2>一句话装好</h2><ul><li>第一种 <span class="t">用过</span></li><li>第二种 <span class="t">没有试过</span></li></ul></section>');
+  await writeFile(file, anew); await canvas("wait", dir, "--seconds", "1").catch(error => { assert.equal(error.code, 3); assert.match(error.stdout, /放回去[\s\S]*再写一次/); }); assert.ok(stands(await text())); assert.match(await text(), /一句话装好/);
+  // Told, and written away again: that is meant.
+  await writeFile(file, anew); assert.doesNotMatch((await canvas("said", dir)).stdout, /我们天天用/); assert.equal(await text(), anew);
+  // Heard of with the next thing the agent asks, once.
+  await page("A.dc.html", html => html.replace("一句话装好", "跟它说一句就装好")); const said = (await canvas("said", dir)).stdout;
+  assert.match(said, /使用者自己改过第 1 块“1 · 别人要用”（A\.dc\.html）：“一句话装好” → “跟它说一句就装好”/); assert.doesNotMatch((await canvas("said", dir)).stdout, /跟它说一句/);
+  // No place for them in what was drawn: how it was is a version, and the agent hears which.
+  await page("A.dc.html", html => html.replace("跟它说一句就装好", "说一句就好了")); await writeFile(file, board("<h2>全换了</h2>"));
+  const gone = /没有地方放：([^。]*)。他那时的样子在第 (\d+) 版/.exec((await canvas("said", dir)).stdout); assert.match(gone[1], /说一句就好了/); assert.match(await text(), /全换了/);
+  assert.match((await folder.version(Number(gone[2]))).texts["A.dc.html"].text, /说一句就好了/); assert.equal((await folder.lost()).at(-1).version, Number(gone[2]));
+  // Places as well: what was moved and what was put on the wall, when the agent writes the whole list from its own.
+  const now = await folder.read(); now.index.boards["B.dc.html"].x = 4000; now.index.notes.n1 = { kind: "sticky", x: 0, y: 900, text: "先问小张" };
+  await folder.save({ index: { value: now.index, base: now.indexHash } }); await writeFile(join(dir, "canvas.json"), list);
+  assert.match((await canvas("said", dir)).stdout, /挪了 第 2 块“2 · 旁边”；加了 “先问小张”/); const after = await folder.read(); assert.equal(after.index.boards["B.dc.html"].x, 4000); assert.equal(after.index.notes.n1.text, "先问小张");
+});
+
+test("an agent that is told something has the canvas as it stood then to look at beside its own; which words changed is said", async () => {
+  const dir = join(await fresh(), "一轮"), canvas = (...args) => run(process.execPath, [program, ...args], { env });
+  await canvas("new", dir); await canvas("add", dir, "A.dc.html", "--title", "甲"); await writeFile(join(dir, "A.dc.html"), board('<p style="color:red">字太多</p>'));
+  await (await Folder.open(dir)).say({ text: "短一点" }, "使用者"); await canvas("said", dir);
+  assert.match((await canvas("versions", dir)).stdout, /第 1 版　.*使用者　说第 1 条的时候/); assert.doesNotMatch((await canvas("said", dir)).stdout, /第 2 版/);
+  await writeFile(join(dir, "A.dc.html"), board('<p style="color:green">字少</p>')); assert.match((await canvas("diff", dir)).stdout, /A\.dc\.html：“字太多” → “字少”（color: green）/);
+});
+
+test("a board taken away is found again, and the whole goes back to a version; what somebody changed a moment ago is not lost by either", async () => {
+  const dir = join(await fresh(), "撤和退"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), text = name => readFile(join(dir, name), "utf8"), boards = async () => (await (await Folder.open(dir)).read()).index.boards;
+  await canvas("new", dir); await canvas("add", dir, "A.dc.html", "--title", "1 · 甲"); await canvas("add", dir, "B.dc.html", "--title", "2 · 乙"); await canvas("add", dir, "C.dc.html", "--title", "丙");
+  await writeFile(join(dir, "B.dc.html"), board("<p>乙的话</p>")); const was = (await boards())["B.dc.html"];
+  const said = (await canvas("remove", dir, "2")).stdout;
+  assert.match(said, /撤掉了 “2 · 乙”[\s\S]*第 1 版/); assert.ok(!existsSync(join(dir, "B.dc.html"))); assert.deepEqual(Object.keys(await boards()).sort(), ["A.dc.html", "C.dc.html"]);
+  assert.doesNotMatch((await canvas("versions", dir)).stdout, /第 2 版/);
+  // The way back as it was written out.
+  await canvas("restore", dir, "1", "2"); assert.match(await text("B.dc.html"), /乙的话/); assert.deepEqual((await boards())["B.dc.html"], was);
+  // One board goes back where it stands now; all of them, as everything was, with what came later taken away.
+  await writeFile(join(dir, "A.dc.html"), board("<p>后来的甲</p>")); await canvas("add", dir, "D.dc.html", "--title", "丁");
+  const index = JSON.parse(await text("canvas.json")); index.boards["A.dc.html"].x += 5000; await writeFile(join(dir, "canvas.json"), JSON.stringify(index));
+  const back = Number(/退之前的样子是第 (\d+) 版/.exec((await canvas("restore", dir, "1", "A.dc.html")).stdout)[1]);
+  assert.doesNotMatch(await text("A.dc.html"), /后来的甲/); assert.equal((await boards())["A.dc.html"].x, index.boards["A.dc.html"].x); assert.ok((await boards())["D.dc.html"]);
+  await canvas("restore", dir, "1"); assert.deepEqual(Object.keys(await boards()).sort(), ["A.dc.html", "B.dc.html", "C.dc.html"]); assert.ok(!existsSync(join(dir, "D.dc.html")));
+  await canvas("restore", dir, String(back)); assert.match(await text("A.dc.html"), /后来的甲/); assert.ok(existsSync(join(dir, "D.dc.html")));
+  for (const args of [["remove", dir], ["remove", dir, "没有这块"], ["restore", dir], ["restore", dir, "99"], ["restore", dir, "1", "丁"]]) await assert.rejects(canvas(...args), error => error.code === 2 && !/ at /.test(error.stderr), args.slice(2).join(" ") || args[0]);
+  // Between the version kept and the taking away, a person writes.
+  const folder = await Folder.open(dir), sure = folder.sure.bind(folder); folder.sure = async (...args) => { const made = await sure(...args); await writeFile(join(dir, "C.dc.html"), board("<p>人刚写的</p>")); return made; };
+  await assert.rejects(folder.remove(["C.dc.html"], "智能体"), /刚刚又改过/); assert.match(await text("C.dc.html"), /人刚写的/); assert.ok((await boards())["C.dc.html"]);
+});
+
+test("which areas and boards there are, where words stand; boards go into an area or beside another, and what lies over them goes along", async () => {
+  const dir = join(await fresh(), "墙"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), at = async () => JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); await canvas("new", dir);
+  for (const [i, name] of ["甲", "乙", "丙", "丁"].entries()) { await writeFile(join(dir, `${i}.dc.html`), board()); await canvas("add", dir, `${i}.dc.html`, "--title", name, "--w", "600", "--h", "300"); }
+  const index = await at(); for (const [i, x] of [[0, 100], [1, 780], [2, 1460], [3, 100]].values()) Object.assign(index.boards[`${i}.dc.html`], { x, y: i === 3 ? 900 : 100 });
+  index.notes = { up: { kind: "section", x: 0, y: 0, w: 2400, h: 500, name: "现在的" }, low: { kind: "section", x: 0, y: 800, w: 2400, h: 500, name: "旧稿" }, over: { kind: "title1", x: 100, y: 40, text: "先看这块", size: 24 } };
+  await writeFile(join(dir, "canvas.json"), JSON.stringify(index));
+  assert.match((await canvas("list", dir)).stdout, /现在的\n  第 1 块“甲”.*\n  第 2 块“乙”.*\n  第 3 块“丙”.*\n旧稿\n  第 4 块“丁”/);
+  await writeFile(join(dir, "1.dc.html"), board().replace("退款", "预览怎么开")); assert.match((await canvas("list", dir, "预览")).stdout, /^第 2 块“乙”（1\.dc\.html）　1 处：“预览怎么开”\n$/);
+  await canvas("keep", dir, "挪之前"); await canvas("move", dir, "1", "--in", "旧稿", "--close");
+  const { boards, notes } = await at(); assert.deepEqual([boards["0.dc.html"], boards["1.dc.html"], boards["2.dc.html"]].map(({ x, y }) => [x, y]), [[780, 900], [100, 100], [780, 100]], "beside the last there, the hole closed"); assert.deepEqual([notes.over.x, notes.over.y], [780, 840], "what is over it goes along");
+  assert.match((await canvas("diff", dir)).stdout, /挪了.*“甲”/); assert.match((await canvas("keep", dir, "挪了")).stdout, /墙上：挪了/);
+  await assert.rejects(canvas("add", dir, "New.dc.html", "--title", "新的", "--w", "600", "--h", "300", "--after", "乙"), error => error.code === 2 && /会压到“丙”/.test(error.stderr));
+  await canvas("add", dir, "New.dc.html", "--title", "新的", "--w", "600", "--h", "300", "--in", "现在的"); assert.deepEqual([(await at()).boards["New.dc.html"].x, (await at()).boards["New.dc.html"].y], [1460, 100]);
+  await assert.rejects(canvas("move", dir, "1", "--in", "没有这片"), error => error.code === 2 && /没有哪一片叫/.test(error.stderr));
+});
 test("a canvas inside another keeps its boards to itself; a plain folder's are the outer one's as ever", async () => {
   const canvas = (...args) => run(process.execPath, [program, ...args], { env }), wall = join(await fresh(), "墙"), index = async () => JSON.parse(await readFile(join(wall, "canvas.json"), "utf8"));
   const boards = async () => Object.keys((await (await Folder.open(wall)).read()).index.boards).sort();

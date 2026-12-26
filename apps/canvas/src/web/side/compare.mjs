@@ -1,5 +1,7 @@
 // Versions: keeping one, going back to one, and seeing what changed between two of them, picture beside picture.
 import { nameOf, noteSize } from "../../board/format.mjs";
+import { differences } from "../../board/differ.mjs";
+import { tellPlaces } from "../../board/places.mjs";
 import { INKS, KINDS, kindOf } from "../wall/notes.mjs";
 import { S, commit, flush, lastDone, takeBack } from "../base/store.mjs";
 import { net } from "../base/net.mjs";
@@ -17,6 +19,8 @@ export function versionList() {
 }
 /** Everything as it was then, as one change that can be undone. @param {number} n */
 export async function backTo(n) {
+  // How it is now stays in the list as well: the way back from here is not only the word that goes away in a moment.
+  if (await flush()) await net.keep(`回到第 ${n} 版之前`);
   const then = await net.version(n);
   const files = /** @type {Record<string, string | null>} */ (Object.fromEntries([...S.files.keys()].map(path => [path, null])));
   for (const [path, file] of Object.entries(then.files)) files[path] = /** @type {any} */ (file).text;
@@ -29,23 +33,32 @@ export async function backTo(n) {
 export async function compare(n) {
   await flush();
   const then = await net.version(n), was = then.files, all = [...new Set([...then.index.order ?? [], ...S.index.order])], pairs = all.filter(path => was[path]?.text !== S.files.get(path)?.text || (then.index.boards[path]?.title ?? "") !== (S.index.boards[path]?.title ?? "") || then.index.boards[path]?.w !== S.index.boards[path]?.w || then.index.boards[path]?.h !== S.index.boards[path]?.h);
-  const room = Math.min(innerWidth - 56, 1320) / 2 - 40;
-  const view = (/** @type {string} */ path, /** @type {any} */ board, /** @type {number | undefined} */ version, /** @type {boolean} */ here) => {
+  const room = (/** @type {boolean} */ big) => (Math.min(innerWidth - 56, 1320) - 80) / (big ? 1 : 2);
+  const view = (/** @type {string} */ path, /** @type {any} */ board, /** @type {number | undefined} */ version, /** @type {boolean} */ here, /** @type {string[]} */ rings) => {
     if (!here) return h("div.view.none", { style: { height: "160px" } }, version ? "那时还没有" : "现在没有了");
-    const z = Math.min(1, room / board.w);
-    return h("div.view", { style: { height: `${board.h * z + 2}px`, width: `${board.w * z + 2}px` } }, h("iframe", { loading: "lazy", sandbox: "allow-scripts", tabIndex: -1, title: path, src: net.run(path, "still", { version }), style: { width: `${board.w}px`, height: `${board.h}px`, transform: `scale(${z})` } }));
+    const frame = h("iframe", { loading: "lazy", sandbox: "allow-scripts", tabIndex: -1, title: path, src: net.run(path, "still", { version, rings }), style: { width: `${board.w}px`, height: `${board.h}px` } }), box = h("div.view", { title: "放大、缩小" }, frame);
+    const lay = (/** @type {boolean} */ big) => { const z = Math.min(big ? 1.5 : 1, room(big) / board.w); Object.assign(box.style, { height: `${board.h * z + 2}px`, width: `${board.w * z + 2}px` }); frame.style.transform = `scale(${z})`; };
+    lay(false); /** @type {any} */ (box).lay = lay;
+    return box;
+  };
+  /** The two of one board beside each other, what differs ringed in both; a press shows them large, one above the other. */
+  const pair = (/** @type {string} */ path) => {
+    const all = was[path] && S.files.has(path) ? differences(was[path].text, S.files.get(path)?.text ?? "") : [], ids = (/** @type {"was" | "now"} */ side) => [...new Set(all.flatMap(one => one[side]?.id ?? []))].slice(0, 60);
+    const box = h("div.pair", { onclick: (/** @type {Event} */ event) => { if (!(event.target instanceof Element) || !event.target.closest(".view")) return; const big = box.classList.toggle("big"); for (const one of box.querySelectorAll(".view")) /** @type {any} */ (one).lay?.(big); } }, h("h3", null, nameOf(S.index.boards[path] ? S.index : then.index, path)),
+      h("div.side", null, h("div.cap", null, `第 ${n} 版`), view(path, then.index.boards[path], n, !!was[path], ids("was"))), h("div.side", null, h("div.cap", null, "现在"), view(path, S.index.boards[path], undefined, S.files.has(path), ids("now"))));
+    return box;
   };
   // What stands loose on the wall: its words then and now.
   const old = then.index.notes ?? {}, same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b), notes = [...new Set([...Object.keys(old), ...Object.keys(S.index.notes)])].filter(id => !same({ ...old[id], x: 0, y: 0 }, { ...S.index.notes[id], x: 0, y: 0 }) || !old[id] !== !S.index.notes[id]);
-  const moved = [...Object.keys(then.index.boards).filter(path => S.index.boards[path] && (then.index.boards[path].x !== S.index.boards[path].x || then.index.boards[path].y !== S.index.boards[path].y)), ...Object.keys(old).filter(id => S.index.notes[id] && (old[id].x !== S.index.notes[id].x || old[id].y !== S.index.notes[id].y))].length;
+  const moved = tellPlaces(then.index, S.index, S.index, 20).filter(one => /^挪了|^改了大小/.test(one)).map(one => one.replace(/^\S+ /, ""));
   const said = (/** @type {any} */ note, /** @type {string} */ none) => {
     if (!note) return h("div.view.none", { style: { height: "64px" } }, none);
     const kind = kindOf(note), ink = INKS[note.color]?.[0], text = kind === "title1" || kind === "sticky";
     return h("div.view.loose", { style: { background: kind === "sticky" ? INKS[note.fill]?.[1] ?? "#fdf0b8" : "", color: kind === "sticky" ? "#26241c" : "" } }, h("span", { style: { fontSize: text ? `${Math.max(14, Math.min(40, noteSize(note) / 2))}px` : "14px", fontWeight: kind === "title1" && note.bold !== false || note.bold ? "700" : "", fontStyle: note.italic ? "italic" : "", ...ink ? { color: ink } : {} } }, text ? note.text ?? "" : `${KINDS[kind] ?? "一样东西"}${note.name ? `“${note.name}”` : ""}`));
   };
-  const rows = [...pairs.length ? pairs.map(path => h("div.pair", null, h("h3", null, nameOf(S.index.boards[path] ? S.index : then.index, path)), h("div.side", null, h("div.cap", null, `第 ${n} 版`), view(path, then.index.boards[path], n, !!was[path])), h("div.side", null, h("div.cap", null, "现在"), view(path, S.index.boards[path], undefined, S.files.has(path))))) : [],
+  const rows = [...pairs.length ? pairs.map(pair) : [],
     ...notes.length ? [h("div.pair", null, h("h3", null, "墙上"), h("div.side", null, h("div.cap", null, `第 ${n} 版`), notes.map(id => said(old[id], "那时还没有"))), h("div.side", null, h("div.cap", null, "现在"), notes.map(id => said(S.index.notes[id], "现在没有了"))))] : [],
-    ...moved ? [h("div.pair", null, h("h3", null, `另外有 ${moved} 样换了位置`))] : [],
+    ...moved.length ? [h("div.pair", null, h("h3", null, `换了位置：${moved.join("、")}`))] : [],
     ...(then.index.title ?? "") !== (S.index.title ?? "") ? [h("div.pair", null, h("h3", null, `画布的名字：${then.index.title ?? "没有"} → ${S.index.title ?? "没有"}`))] : []];
   dialog(`第 ${n} 版和现在`, rows.length ? rows : [h("p.empty", null, "一样，没有变。")], { wide: true });
 }

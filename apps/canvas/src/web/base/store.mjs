@@ -19,6 +19,8 @@ export const S = {
   cam: { x: 0, y: 0, z: 0.5 },
   tool: "select", shape: "rect",
   /** Boards an agent changed that have not been looked at since. */ fresh: new Set(/** @type {string[]} */ ([])),
+  /** Their texts as they were looked at last. */ before: new Map(/** @type {Array<[string, string]>} */ ([])),
+  /** Words written about a place and not sent: where that is. @type {Map<string, any>} */ drafts: new Map(),
   /** Boards that run where they stand. */ live: new Set(/** @type {string[]} */ ([])),
   /** @type {null | { kind: "el" | "note", id: string, board?: string }} */ writing: null,
   showPins: true, saving: false, away: false,
@@ -371,7 +373,7 @@ export function take(news) {
   if (news.trouble) S.trouble = news.trouble;
   if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken"); }
   if (kept.length) toast(`智能体拿掉了 ${kept.join("、")}，你刚改过，先留着`, null, 9000);
-  for (const path of changed) if (S.files.has(path)) S.fresh.add(path); else S.fresh.delete(path);
+  for (const path of changed) if (S.files.has(path)) { if (!S.fresh.has(path)) { const had = was.get(path); if (had === undefined) S.before.delete(path); else S.before.set(path, had); } S.fresh.add(path); } else S.fresh.delete(path);
   if (moved) emit("index");
   if (turned) emit("page");
   if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });
