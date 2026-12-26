@@ -8,7 +8,7 @@ People have made up their mind about a board before they read a word of it. What
 
 | Look | For | Ground | Letters | Main colour, large | Accent | Quiet |
 | --- | --- | --- | --- | --- | --- | --- |
-| Map [map](looks/map.dc.html) | who does what, how one thing goes. Read [diagrams.md](diagrams.md) first | `#f3f5f9`, rows `#fbfcfe` | `#141a24` | by kind: people `#eceff4`, work `#dcf3e8`, system `#fdeadb`, checks `#fbe6ea`, records `#ece7fb` | `#c02645` | edges `#c6cedb`, lines `#5b6980` |
+| Map [map](looks/map.dc.html) | who does what, how one thing goes. Read [diagrams.md](diagrams.md) first | `#f3f5f9`, rows `#fbfcfe` | `#141a24` | by kind: people `#eceff4`, work `#dcf3e8`, system `#fdeadb`, checks `#e1ebfb`, records `#ece7fb` | `#c02645`, for the one missing thing only | edges `#c6cedb`, lines `#5b6980` |
 | Plan [plan](looks/plan.dc.html) | layers, what is missing. Read [diagrams.md](diagrams.md) first | `#f7f7f2` | `#16211d` | `#0e4a3c` | `#c8461a`, half done `#fbe3d3` | `#e3eae4` |
 | Blue and yellow [paper](looks/paper.dc.html) | choosing, before and after | `#ffffff` | `#12151c` | `#0b3b8c` | `#ffd23f` | `#f1f4f9` |
 | Night [night](looks/night.dc.html) | progress, where it is stuck | `#0d1016` | `#eef1f6` | `#171b24`, edge `#2c3341` | `#ff8a7a` | good `#5cc794`, under way `#7ea8ff` |

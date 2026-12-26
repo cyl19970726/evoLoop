@@ -6,12 +6,14 @@ Read this first whenever a board shows who is connected to whom, what the layers
 
 | The title asks | Start from | Colour tells | How far a thing has come |
 | --- | --- | --- | --- |
-| Who does what, what is handed over, at which step it sticks | [looks/map.dc.html](looks/map.dc.html): a row for each party, a column for each step | which party or kind it is | a small dot: filled = in use, ring = built but not used yet, dashed ring = not there |
+| Who does what, what is handed over, at which step it sticks | [looks/map.dc.html](looks/map.dc.html): a row for each party, a column for each step | which party or kind it is | a small dot, always in one dark colour: filled = in use, ring = built but not used yet, dashed ring = not there |
 | What the layers are, what each has, what is missing | [looks/plan.dc.html](looks/plan.dc.html): a row for each layer | how far it has come | the colour itself, plus two or three words in the card: solid = to add, pale = half done, white = there, dashed = later |
 
 Read the source of the one you picked and keep its measures. Lay your own content out anew; do not press it into the sample's boxes.
 
-**Colour has one job on a wall.** Kind and progress both in colour, and neither can be read. Several tints of equal strength read as one grey from afar: the kind of thing the title is about gets a solid, dark fill, everything else stays white or pale.
+**Colour has one job on a wall.** Kind and progress both in colour, and neither can be read: whichever of the two colour does not tell is told by shape, in one dark colour.
+
+Several tints of equal strength read as one grey from afar. They are allowed for one thing only: to tell kinds apart in a map, where a row or a word says the same and nothing is lost if they blur. Even there, the one place the title or the band speaks of is a solid, dark fill, and that colour stands nowhere else, not for a kind and not for a mark.
 
 ## Settle the grid before you write
 
