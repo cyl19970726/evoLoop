@@ -45,25 +45,23 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   const skills = held();
   await page.route(/\/runtime\/(sessions|models)(\?|$)/, async (route: any) => { models.asked++; await models.gate; await route.fallback(); });
   await page.route(/\/roles\/[^/]+\/runtime(\?|$)/, async (route: any) => { skills.asked++; await skills.gate; await route.fallback(); });
-  // Where each thing that can be pressed stands inside the diagnostics, on every frame it is drawn: one place each, or it moved.
-  await page.addInitScript(() => {
-    const places: Record<string, number[]> = {};
-    Object.assign(window, { __places: places });
-    const frame = () => {
+  // Where each thing that can be pressed stands inside the diagnostics, on every frame it is drawn: one place each, or it moved. Plain text, so that
+  // nothing the test's own transform adds to functions has to exist in the page.
+  await page.addInitScript(`
+    window.__places = {};
+    requestAnimationFrame(function frame() {
       const panel = document.getElementById("session-information-panel");
       if (panel) {
         const top = panel.getBoundingClientRect().top;
-        const records = [...panel.querySelectorAll("button")].find(button => button.textContent?.includes("记录、来源与原始标识"));
-        const duty = panel.querySelector("[data-material=duty] a");
-        for (const [name, element] of [["records", records], ["duty", duty]] as const) if (element) {
-          const at = Math.round(element.getBoundingClientRect().top - top), list = places[name] ??= [];
+        const records = [...panel.querySelectorAll("button")].find(button => button.textContent.includes("记录、来源与原始标识"));
+        for (const [name, element] of [["records", records], ["duty", panel.querySelector("[data-material=duty] a")]]) if (element) {
+          const at = Math.round(element.getBoundingClientRect().top - top), list = window.__places[name] ??= [];
           if (list.at(-1) !== at) list.push(at);
         }
       }
       requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-  });
+    });
+  `);
   const painted = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const places = () => page.evaluate(() => (window as unknown as { __places: Places }).__places);
 
