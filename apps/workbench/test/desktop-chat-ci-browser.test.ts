@@ -613,10 +613,10 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
     const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks: doing, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await toToday(page);
-    // Only those being done are read: what is said of one done today is the goal map's.
-    await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 8, undefined, { timeout: 3_000 });
-    const messages = Array.from({ length: 4 }, () => ["checking", "current"]).flat().flatMap(freshness => doing.map(item => [`resource:task:${item.id}`,
-      { data: { task: item, revision: { id: "r1" }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }, readAt: at(1), freshness, error: null }]));
+    // Those being done are read, and the done ones shown: whether something of one could not be looked at is only in its own record.
+    await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 32, undefined, { timeout: 3_000 });
+    const messages = Array.from({ length: 4 }, () => ["checking", "current"]).flat().flatMap(freshness => [...doing, ...finished].map(item => [`resource:task:${item.id}`,
+      { data: { task: item, revision: { id: "r1", acceptance: "" }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }, readAt: at(1), freshness, error: null }]));
     // Each in its own turn of the page, with the drawing between them and nothing else: as messages queued from the main process are.
     await page.evaluate(async (queued: Array<[string, unknown]>) => {
       for (const [key, message] of queued) { (window as any).push(key, message); await new Promise<void>(resolve => queueMicrotask(resolve)); }

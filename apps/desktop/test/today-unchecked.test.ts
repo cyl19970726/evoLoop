@@ -14,11 +14,11 @@ const task = (observations: unknown[], handedOver: unknown = { handedOverAt: at(
   task: { id: "t", state: "done", currentRevisionId: "rev" }, revision: { id: "rev", acceptance: conditions.map((words, n) => `${n + 1}. ${words}`).join("\n") }, proposal: null,
   deliveries: [{ id: "d", taskRevisionId: "rev", technicalResult: "passed", createdAt: at(1) }], observations, closures: [], completion: { handedOver } }) as unknown as Facts;
 
-test("only what could not be looked at once it was out counts, and only while nobody has said since", () => {
+test("what could not be looked at counts, before it was out or since, and only while nobody has seen it", () => {
   assert.equal(uncheckedOut(task([looked(12, [1, "notChecked", "苹果手机上没看成"])])), "苹果手机上没看成");
-  // Before the merge much can only be seen once merged: that is not held against what was used afterwards.
-  assert.equal(uncheckedOut(task([looked(5, [1, "notChecked", "要合了才看得到"])])), null);
-  assert.equal(uncheckedOut(task([looked(12, [1, "notChecked", "手边没有"])], null)), null);
+  // Left unlooked at before it was out and by nobody since, or not out at all: the dot stands on the Task's page, so it does here.
+  assert.equal(uncheckedOut(task([looked(5, [1, "notChecked", "要合了才看得到"])])), "要合了才看得到");
+  assert.equal(uncheckedOut(task([looked(12, [1, "notChecked", "手边没有"])], null)), "手边没有");
   assert.equal(uncheckedOut(task([looked(12, [1, "notChecked", "手边没有"]), looked(20, [1, "passed", "后来看到了"])])), null);
   assert.equal(uncheckedOut(task([looked(12, [1, "notChecked", "手边没有"]), looked(20, [1, "failed"])])), null);
   // Said to pass, then somebody else could not look: that takes nothing back.

@@ -35,7 +35,7 @@ function useNow(): number {
   return now;
 }
 
-/** Rows shown before "还有". The used ones are read one by one for what was seen of them, so only those shown are. */
+/** Rows shown before "还有". The done ones are read one by one for what was seen of them and what could not be, so only those shown are. */
 const doingShown = 8, doneShown = 24, saidShown = 3;
 
 /** Under a list: opens the rows read and not shown, where they are. `more`: there are further ones that were not read. */
@@ -267,7 +267,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {shippedSide && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
-                {shipped.length > 0 && <Shipped items={shippedShown} details={known} now={now} onSeen={onSeen} onOpen={openShipped} />}
+                {shipped.length > 0 && <Shipped items={shippedShown} details={details} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}

@@ -6,20 +6,19 @@ import { resultsOf } from "../task/results";
 const wordless = "有一条没看成";
 
 /**
- * What could not be looked at once it was out: the words of the last record saying so of a condition nobody has said pass or not since; null:
- * nothing. Only what was written since the handover counts, for before the merge much can only be seen once merged. Which record decides a
- * condition is resultsOf's to say.
+ * What the Task's page draws the yellow dot by, as resultsOf has it: how many conditions of the delivery that stands, and of the one last said so
+ * its number, how many conditions there are, and the words, "" where none were written. Null: no dot.
  */
-export function uncheckedOut(detail: Facts): string | null {
-  const since = detail.completion?.handedOver?.handedOverAt;
-  if (!since) return null;
-  const out = (detail.observations ?? []).filter(record => record.createdAt > since).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .map(record => record.conditionReview ? { ...record, conditionReview: { ...record.conditionReview,
-      results: record.conditionReview.results.map(result => result.result === "notChecked" && !result.seen ? { ...result, seen: wordless } : result) } } : record);
+export function unseenOf(detail: Facts): { count: number; number: number; of: number; words: string } | null {
   // A record keeps of a condition its whole line, as the service wrote it, so that is what it is matched by.
-  const { columns, rows } = resultsOf({ ...detail, observations: out }, acceptanceConditions(detail.revision.acceptance));
-  const standing = columns.findIndex(column => column.current);
-  const left = new Set(rows.flatMap(row => row.said[standing]?.mark === "untried" ? [row.said[standing]!.words] : []));
-  return out.flatMap(record => record.conditionReview?.results ?? [])
-    .flatMap(result => result.result === "notChecked" && left.has(result.seen!) ? [result.seen!] : []).at(-1) ?? null;
+  const conditions = acceptanceConditions(detail.revision.acceptance);
+  const dots = resultsOf(detail, conditions).rows.flatMap((row, index) => row.dot ? [{ ...row.dot, number: index + 1 }] : []);
+  const last = dots.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  return last ? { count: dots.length, number: last.number, of: conditions.length, words: last.words } : null;
+}
+
+/** The words of it alone; null: nothing is left unlooked at. */
+export function uncheckedOut(detail: Facts): string | null {
+  const unseen = unseenOf(detail);
+  return unseen ? unseen.words || wordless : null;
 }

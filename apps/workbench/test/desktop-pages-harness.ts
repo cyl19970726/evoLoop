@@ -40,7 +40,7 @@ export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string
 export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
   /** Where this computer is; the runner's own place when not said. */ timezoneId?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
-  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> };
+  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean };
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
   taskPictures?: Array<{ path: string; bytes: number[] }>;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown> }
@@ -63,7 +63,7 @@ const bridge = `function (given) {
       const answer = { pictures, unread: false, unlisted: false, problem: null };
       return pictures.length ? new Promise(done => setTimeout(() => done(answer), 400)) : answer;
     },
-    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: false, whole: true }),
+    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: !!(given.handed && given.handed.html), whole: true }),
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
