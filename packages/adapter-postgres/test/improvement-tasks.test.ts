@@ -229,7 +229,7 @@ test("to somebody without a Session it is not given at all: with its paper it is
   const flow = (expectedVersion: number, spec: unknown) => apply({ type: "flow.configure", name: "change", expectedVersion, spec, reason: "试" });
   const plain = await create({ owner: retroRole });
   await refused("TASK_PARTS_UNSUPPORTED", await give(plain));
-  await flow(0, { title: "改动", for: { taskKind: ["implementation"] }, checks: [{ id: "look", to: ["leader"], required: true }], onNotUsed: "author", escalate: { notStarted: "30m" } });
+  await flow(0, { title: "改动", for: { taskKind: ["implementation"] }, checks: [{ id: "look", to: ["night-a"], required: true }], onNotUsed: "author", escalate: { notStarted: "30m" } });
   const taken = await create({ owner: retroRole, kind: "implementation", consumer: undefined });
   await flow(1, null);
   assert.equal((await workflow.getTask(lead, projectId, taken)).proposal?.parts ?? null, null);
