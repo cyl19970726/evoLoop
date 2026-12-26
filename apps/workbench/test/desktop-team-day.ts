@@ -56,10 +56,10 @@ export function itsWork(): ReturnType<typeof aDay> {
   const tasks = [
     work(410, "团队交接报错修复", "试", "try", "11:54", { by: tester, from: session(5) }), work(408, "导出改版", "做", "unsure", "12:36", { by: session(6) }), work(405, "退款几天到账，怎么答", "做", "turn", "12:54", { by: session(3) }),
     work(403, "登录页移动端修复", "试", "try", "13:57", { by: tester, from: session(0) }), work(411, "导出文件名乱码", "做", "again", "14:30", { by: session(5), from: tester, back: true }), work(407, "设置页加搜索", "做", "work", "14:30", { by: session(5) }),
-    work(412, "要不要补发服务费单", "写清", "take", "14:36", { by: session(0) }), work(413, "以后再说的想法", "写清", "assign", "9:00", { by: "leader" }), work(414, "订单页加备注", "上线", "close", "14:04", { by: "leader", from: tester }),
+    work(412, "要不要补发服务费单", "写清", "take", "14:36", { by: session(0) }), work(413, "以后再说的想法", "写清", "assign", "9:00", { by: "leader" }), work(414, "订单页加备注", "上线", "close", "14:20", { by: "leader", from: tester }),
     work(415, "发货单换格式", "真用过", "use", "10:00", { by: "小林", dueAt: at("18:00", 3) }),
   ];
-  return { ...day, resources: { ...day.resources, "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day: "2026-01-01", zone: "Asia/Shanghai", tasks: [], came: 15, more: false }),
+  return { ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") }, "resource:closings": read({ day: "2026-01-01", zone: "Asia/Shanghai", tasks: [], came: 15, more: false }),
     [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("13:20") } }),
     "resource:goalMap": { ...map, data: { ...map.data, tasks: [...map.data.tasks, stands(405, "退款几天到账，怎么答", "waiting_you", { since: at("13:50"), forYou: true }), stands(403, "登录页移动端修复", "waiting_other", { waitingOn: "独立体验" })] } } } };
 }

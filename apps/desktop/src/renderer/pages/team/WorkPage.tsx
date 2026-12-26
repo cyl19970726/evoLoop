@@ -5,9 +5,9 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
-import { dayOf, everyMinute } from "../../../shared/day";
+import { dayOf, everyMinute, turned } from "../../../shared/day";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import { flowOf, LEAD, longWait, toTakeUp, triedNow, type Flow, type Item, type StepName } from "../../../shared/steps";
+import { atNow, flowOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded } from "../../../shared/waiting";
@@ -54,7 +54,7 @@ function Steps({ flow, came, used, more, now, at, red, onStep }: { flow: Flow; /
         {flow.steps.map(({ name, count, since, unasked, worst }, index) => (
           <Cell key={name} first={index === 0}>
             <Step name={name} count={counted(count, more)} worst={red && worst} at={at === name} dim={at !== null && at !== name} onPress={count ? press(name) : null}
-              line={unasked ? `${unasked} 件还没派人` : since ? `最久 ${waitedFor(now - Date.parse(since))}` : ""} />
+              line={[since && `最久 ${waitedFor(Math.max(0, now - Date.parse(since)))}`, unasked && `${unasked} 件还没派人`].filter(Boolean).join("，")} />
           </Cell>
         ))}
         <Cell first={false}>
@@ -136,19 +136,19 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   useEffect(() => everyMinute(setClock), []);
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
-  const { read: dayRead, day, past } = useOfToday("teamDay", clock), { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const work = workRead.data, team = teamRead.data, map = mapRead.data;
+  const { read: dayRead, past } = useOfToday("teamDay", clock), { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
+  const work = workRead.data, team = teamRead.data, map = mapRead.data, workOld = useTrust(workRead) === "old";
+  // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
+  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || workOld) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
+  const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
   // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
   // not be read is said to be missing, for what it would have told may be taken up already.
-  const rest = [{ read: mapRead, here: !!map, old: useTrust(mapRead) === "old" }, { read: askedRead, here: !!askedRead.data, old: useTrust(askedRead) === "old" }, { read: dayRead, here: !!day?.whole, old: useTrust(dayRead) === "old" }];
-  const settled = rest.every(({ read, here, old }) => here || old || notThere(read) || read.freshness === "current" && !(past && read === dayRead)), missing = settled && rest.some(({ here, old }) => !here || old && !offline);
+  const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
+  const settled = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = settled && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
-  // With no connection it is known up to the last reading how things stand.
-  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = offline && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
   const places = new Map(map?.tasks.map(task => [task.id, task])), members = team?.members ?? [], lead = members.find(member => member.lead);
-  const works = (sessionId: string) => { const member = members.find(each => each.sessionIds.includes(sessionId)); return !member || sessionId !== member.sessionId || member.state === "working"; };
   const flow = flowOf(work?.tasks ?? [], stops.map(({ id, member, since, taskId }) => ({ id, memberId: member.id, since, ...taskId !== undefined && { taskId } })),
-    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), tried: triedNow(work?.tasks ?? [], day?.turns ?? [], works), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
+    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(work?.tasks ?? [], turns ?? [], members), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   // Of those that wait too long, as many as are listed at first: each is one more thing to ask for.
@@ -158,30 +158,33 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
 
   const you: Who = { id: actorId, name: "你", it: "你" }, titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
   const agent = (member: TeamMember): Who => ({ id: member.id, name: member.name, it: "它" });
-  /** `heard`: how the map calls it, for one that is not in the team. */
+  /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
   const who = (id: string | null, heard?: string | null): Who | null => {
     if (id === LEAD) return lead ? agent(lead) : { id, name: "统筹", it: "它" };
     if (!id) return heard ? { id: heard, name: heard, it: "对方" } : null;
     if (id === actorId) return you;
-    const member = members.find(each => each.roleId === id || each.sessionIds.includes(id));
-    if (member) return agent(member);
-    const name = heard ?? knownName(id, actorId, members) ?? "别人";
+    const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
+    if (of.length === 1) return agent(of[0]!);
+    const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? "别人";
     return { id, name, it: "对方" };
   };
   const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
   const line = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits);
-    const to = stop ? agent(stop.member) : item.yours ? you : who(item.by, item.name ?? heardOf(place));
+    // Asked for by name, and the service has it that they cannot do it: it is not theirs.
+    const to = stop ? agent(stop.member) : item.yours ? you : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
     // What the person is asked on the way is asked by who has the work.
     const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
-    const followUp = item.taskId ? told.get(item.taskId) : undefined, title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop?.why ?? "");
+    const followUp = item.taskId ? told.get(item.taskId) : undefined, title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : stop?.why || "任务名没读到");
     const { taskId } = item;
     return <Line key={item.key} item={item} title={title} from={from?.id === to?.id ? null : from} to={to} long={late.has(item.key)} worst={late.has(item.key) && flow.steps.some(each => each.worst && each.name === item.step)} now={now}
       words={stop?.cause ? `停住了：${stop.cause}` : waitWords(item, to?.it ?? "对方", titleOf, late.has(item.key))} seen={late.has(item.key) ? seenTo(followUp?.data?.followUp, item.since)?.what ?? null : null}
       onOpen={taskId ? () => onOpenTask(taskId) : null} onStop={() => onOpenAgent((lead ?? stop?.member)!.id)} onToday={onToday} />;
   };
-  const usedToday = map && zone ? map.tasks.filter(task => task.place === "used" && task.since && dayOf(task.since, zone) === today).length : null;
+  // Read before today, or not again since, it does not say that nothing was used today.
+  const mapOf = mapRead.readAt && zone ? dayOf(mapRead.readAt, zone) : null, thisDay = zone ? dayOf(clock, zone) : null;
+  const usedToday = map && zone && (offline ? mapOf === thisDay : rest[0]!.trust !== "old") ? map.tasks.filter(task => task.place === "used" && task.since && dayOf(task.since, zone) === thisDay).length : null;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="团队">{tabs}<Age read={workRead} />{!settled && <span role="status" aria-label="还在读谁接了" title="还在读谁接了" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>

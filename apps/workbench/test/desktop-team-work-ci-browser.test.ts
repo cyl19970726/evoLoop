@@ -12,7 +12,7 @@ const list = (page: any, name: string) => page.getByRole("region", { name, exact
 const lines = (page: any, name: string) => list(page, name).getByRole("listitem");
 const toWork = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
-  await page.getByRole("navigation", { name: "团队的几面" }).getByRole("button", { name: "协作" }).click(); await steps(page).waitFor({ timeout: 5_000 });
+  await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click(); await steps(page).waitFor({ timeout: 5_000 });
 };
 /** Of the lines of a list, the names of their Tasks. */
 const titles = (page: any, name: string) => lines(page, name).evaluateAll((all: Element[]) => all.map(one => one.querySelector("[title]")!.getAttribute("title")));
@@ -24,7 +24,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
   await t.test("the five steps with how many stand at each, and what waits too long before what is in time", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsWork() });
     await toWork(page); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 });
-    assert.equal(await words(steps(page)), "今天进来 15 件 写清 2 件 1 件还没派人 做 4 件 最久 2 小时 6 分 试 2 件 最久 2 小时 48 分 上线 1 件 最久 38 分钟 真用过 1 件 今天，还有 1 件等人用 退回 1 件");
+    assert.equal(await words(steps(page)), "今天进来 15 件 写清 2 件 最久 6 分钟，1 件还没派人 做 4 件 最久 2 小时 6 分 试 2 件 最久 2 小时 48 分 上线 1 件 最久 22 分钟 真用过 1 件 今天，还有 1 件等人用 退回 1 件");
     const danger = await token(page, "--danger"), count = (name: string) => steps(page).getByRole("button", { name: new RegExp(`^${name}`) }).locator("b").last();
     assert.deepEqual([await ink(count("试")), await ink(count("做")) === danger], [danger, false], "only the one most held up is red");
     // The longest first; who stands still among them from when it stopped; what waits for the person, theirs.
@@ -56,7 +56,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await page.getByRole("button", { name: "看全部 8 件" }).click(); await list(page, "正常等着").waitFor({ timeout: 5_000 });
     await press("上线"); await press("上线"); await list(page, "等太久了").waitFor({ timeout: 5_000 });
     // The one who was opened is still there on the other side.
-    await page.getByRole("navigation", { name: "团队的几面" }).getByRole("button", { name: "成员" }).click(); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "成员" }).click(); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("who took it up is not read: nothing is said to wait too long till it is, and that it could not be read is said", async t => {
@@ -66,8 +66,30 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.equal(await list(page, "等太久了").count(), 0); assert.match(await words(steps(page)), /真用过 没读到/);
     assert.notEqual(await ink(steps(page).getByRole("button", { name: /^试/ }).locator("b").last()), await token(page, "--danger"));
     await push(page, "resource:goalMap", unread("failed")); await page.getByText("谁已经接了没读全，下面有的可能已经在办").waitFor({ timeout: 5_000 });
-    assert.equal(await lines(page, "等太久了").count(), 3);
+    assert.equal(await lines(page, "等太久了").count(), 2, "what waits for the person is not known to be theirs either");
     await push(page, "resource:goalMap", map); await page.getByText("谁已经接了没读全，下面有的可能已经在办").waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("not read again since: what was used today is not said to be none, and no wait grows past what is known", async t => {
+    const day = itsWork(), old = { freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day });
+    await toWork(page); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 });
+    await push(page, "resource:goalMap", { ...day.resources["resource:goalMap"] as object, readAt: at("1:00"), ...old }); await steps(page).getByText("没读到").waitFor({ timeout: 5_000 });
+    // Ten minutes of waiting when it was read: whether somebody took it up in the hours after is not known.
+    const wait = work(410, "团队交接报错修复", "试", "try", "9:50", { by: uuid(107), from: uuid(205) });
+    await push(page, "resource:openWork", { ...read({ tasks: [wait], more: false }), readAt: at("10:00"), ...old }); await lines(page, "正常等着").getByText("10 分钟").waitFor({ timeout: 5_000 });
+    assert.equal(await list(page, "等太久了").getByText("团队交接报错修复").count(), 0);
+  });
+
+  await t.test("two seats of one role: a Task that names the role is said to be neither's; one whose Turn goes on has it", async t => {
+    const day = itsWork(), team = day.resources["resource:team"] as { data: { members: Array<{ id: string; roleId: string }> } };
+    team.data.members.find(each => each.id === uuid(106))!.roleId = uuid(105);
+    const tasks = [work(410, "团队交接报错修复", "试", "try", "11:54", { by: uuid(105), from: uuid(207) }), work(407, "设置页加搜索", "做", "again", "12:00", { by: uuid(205), from: uuid(107), back: true })];
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") } } });
+    await toWork(page); const late = lines(page, "等太久了").filter({ hasText: "团队交接报错修复" }); await late.waitFor({ timeout: 5_000 });
+    assert.match(await words(late), /独立体验.*别 别人.*等对方试/); assert.equal(await late.getByText("开发甲").count(), 0);
+    // The map was read before the Turn began; the Turn is among those of the day.
+    assert.match(await words(lines(page, "正常等着").filter({ hasText: "设置页加搜索" })), /退回重改.*2 小时 42 分$/);
   });
 
   await t.test("nothing waits too long and nothing came back: no red, no line back, no empty list", async t => {
@@ -88,8 +110,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
   for (const width of [900, 1100, 1440]) await t.test(`in a window of ${width} nothing runs over, and each line says who, what, where and how long`, async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsWork() });
     await page.setViewportSize({ width, height: 800 }); await toWork(page); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    for (const said of ["开发甲", "独立体验", "团队交接报错修复", "等它试", "2 小时 48 分"]) assert.equal(await lines(page, "等太久了").first().getByText(said, { exact: true }).isVisible(), true, said);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("html, .overflow-y-auto, section > div")].filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.className)), []);
+    for (const said of ["开发甲", "独立体验", "团队交接报错修复", "等它试", "2 小时 48 分"])
+      assert.equal(await lines(page, "等太久了").first().getByText(said, { exact: true }).evaluate((of: Element) => of.clientWidth > 0 && of.scrollWidth <= of.clientWidth + 1 || getComputedStyle(of).display === "inline"), true, said);
     // No step's words are cut, and none reaches into its neighbour.
     assert.deepEqual(await steps(page).evaluate((of: Element) => [...of.querySelectorAll("button, button span, button b")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline").map(one => one.textContent)), []);
   });

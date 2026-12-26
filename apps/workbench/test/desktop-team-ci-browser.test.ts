@@ -38,7 +38,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     for (const one of await bars(page, "C 群助手").all()) { const { width, right } = await box(one); assert.ok(width >= 3 && right <= track.right + 0.5); }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     // Only the sides that are made: who is in it, and how the work is handed on.
-    assert.deepEqual(await page.getByRole("navigation", { name: "团队的几面" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["成员page", "协作"]);
+    assert.deepEqual(await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["成员page", "协作"]);
     await done.click();
     assert.ok((await page.evaluate(() => (window as any).subscribed as string[])).includes(`resource:task:${uuid(401)}`), "a bar opens its Task");
     assert.equal((await sent("resource.refresh")).filter(item => item.ref.name === "teamDay").length, 0, "the day is not read over and over");
