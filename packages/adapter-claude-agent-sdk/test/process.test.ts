@@ -55,6 +55,14 @@ test("what it had started and left in its group is still ended, by an abort and 
   }
 });
 
+test("what it left in its group and does not end when it is told to is killed, also when the child itself did end", async () => {
+  const { child } = start(`const left = require("node:child_process").spawn("/bin/sh", ["-c", "trap '' TERM; echo $$; exec sleep 20"], { stdio: ["ignore", "inherit", "ignore"] }); setInterval(() => {}, 1000)`);
+  const left = Number(await line(child)); assert.equal(alive(left), true);
+  assert.equal(await endGroup(child), true); assert.equal(child.signalCode, "SIGTERM");
+  for (let tries = 0; alive(left) && tries < 40; tries++) await wait(50);
+  assert.equal(alive(left), false);
+});
+
 test("once nobody is left in the group its number may be another program's: that one is not signalled", async t => {
   const { sent, state } = signals(t), { child, controller } = start(leaves(1)), left = Number(await line(child));
   for (let tries = 0; alive(left) && tries < 60; tries++) await wait(50);
