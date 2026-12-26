@@ -6,7 +6,7 @@ import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
-import { readTeam } from "./team";
+import { readTeam, teamRule } from "./team";
 import type { TeamView } from "../shared/team";
 import { readClosings, readOpenWork, readZone } from "./today";
 import { computerZone } from "../shared/day";
@@ -78,7 +78,7 @@ const readMe: Source["read"] = async (api, projectId) => {
 /** Where each name is read from. The only list of read paths. */
 export const sources: Record<ResourceName, Source> = {
   decisions: { read: from(() => "/decisions-for-me") },
-  team: { read: (api, projectId, _id, before) => readTeam(api, projectId, before as TeamView | null | undefined ?? null) },
+  team: { read: (api, projectId, _id, before) => readTeam(api, projectId, before as TeamView | null | undefined ?? null), version: () => teamRule },
   tasks: { read: from(() => "/tasks?limit=100") },
   // Deliveries, reviews and assignments of a Task are reported as `task` without raising its version: always read again.
   task: { read: from(id => `/tasks/${id}`) },
