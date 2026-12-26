@@ -62,10 +62,12 @@ test("the gateway is what it answered last: a refusal is an answer, silence, a c
   const seen: string[] = [];
   for (const answer of [{ state: "ok", correlationId: "1" }, { state: "unknown", correlationId: null }, { state: "rejected", code: "not_found", correlationId: "2" }, { state: "rejected", code: "backend_unavailable", correlationId: "3" },
     // What the client says when it cannot read its own settings: it never asked anybody.
-    { state: "rejected", code: "invalid_request", correlationId: null }, { state: "unknown", correlationId: "4" }]) {
+    { state: "rejected", code: "invalid_request", correlationId: null },
+    // What it says when the other machine is off or its command does not start: it made the id itself.
+    { state: "unknown", correlationId: "4" }]) {
     answers.push(answer); assert.equal(await call("binding", 1), answer); seen.push(health().state);
   }
-  assert.deepEqual(seen, ["ok", "unreachable", "ok", "unreachable", "unreachable", "unknown"]);
+  assert.deepEqual(seen, ["ok", "unreachable", "ok", "unreachable", "unreachable", "unreachable"]);
   assert.equal(health().at, at(6)); assert.deepEqual(asked[0], ["g", "binding", 1]);
 });
 

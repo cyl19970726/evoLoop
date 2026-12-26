@@ -9,7 +9,7 @@ import { minimumFreeBytes } from "@evoloop/contracts";
  * goes round with nothing to do, because it is switched off, because its engine is away or because the service may not write, is `on` and looks as fresh.
  */
 export interface LoopHealth { on: boolean; lastRunAt: string | null }
-/** `unknown`: nobody asked it yet, or it answered with something that says neither. */
+/** `unreachable`: whoever asked last got nothing that shows it is there. `unknown`: nobody asked it yet. */
 export interface GatewayHealth { state: "ok" | "unreachable" | "unknown" | "off"; at: string | null }
 export interface MoreHealth {
   loops: Record<string, LoopHealth>;
@@ -52,10 +52,10 @@ export function watchGateway<G extends { call(method: never, params: never): Pro
   const call = gateway.call;
   gateway.call = (async (method: never, params: never) => {
     const outcome = await call.call(gateway, method, params);
-    // Without an id the answer is the client's own, which never got to the gateway: a setting of it that cannot be read is a refusal too. With one, whoever
-    // refused is there; `backend_unavailable` is its word for what stands behind it being away.
-    const state = outcome.correlationId === null || outcome.state === "rejected" && outcome.code === "backend_unavailable" ? "unreachable" : outcome.state === "unknown" ? "unknown" : "ok";
-    health = { state, at: now() };
+    // It is there when it did what was asked or refused it. An id alone shows nothing: the client makes it before it connects, and gives it with "unknown" when it
+    // got no answer. A refusal without one is the client's own, which cannot read its settings; `backend_unavailable` says that what stands behind it is away.
+    const there = outcome.state === "ok" || outcome.state === "rejected" && outcome.correlationId !== null && outcome.code !== "backend_unavailable";
+    health = { state: there ? "ok" : "unreachable", at: now() };
     return outcome;
   }) as G["call"];
   return () => ({ ...health });
