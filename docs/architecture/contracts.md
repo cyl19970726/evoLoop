@@ -53,7 +53,8 @@
 
 - 跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在各自的链接表（任务投影的 `collaboration_binding`、消息 Connector 的 `connector_message_link`），不能把可变化的标题或会话窗口名当唯一身份。
 - 每条可追溯变更至少记录行为者与承载 Session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
-- 身份文件在服务启动时读取，改了要重启服务才生效。
+- 服务启动时读一次身份文件，普通请求按那一份认，改了要重启服务才生效。开终端、实时更新、核对发送人这些地方每次现读：改了马上生效，写成这一版不认得的样子，也马上出错。
+- 身份文件的一条，`token` 和 `tokenFingerprint` 正好写一个，都写、都不写，整份拒绝。指纹是 `sha256("decision-recipient-v1\0" + 钥匙)` 的 64 位小写十六进制，和“要你决定”记收件人用的是同一个数，所以同一把钥匙从原文换成指纹，开着的问题照样认得他；换一把新钥匙就不认得了。同一把钥匙不能给两条用，一条写原文、一条写它的指纹也不行。报错和日志里不带钥匙，也不带指纹。换法见[本机运行](../development/local-run.md#环境与启动)。
 - 服务启动时只接受新格式；含 `read`/`write`/`review` 的旧文件被明确拒绝并给出迁移提示，不会静默解释。`evoloop identity migrate` 先输出逐身份的转换前后表，再写新的 0600 文件：`read` 变为项目成员读取（不再出现在 `permissions`），`write` 变为 `task`、`document`、`session`，`review` 只有在显式 `--confirm-review-as-management` 后才变为 `management` 加决定权。因此旧的 `review` 不会静默扩大成项目管理，旧 `read` + `write` 的身份也不会自动获得开工、关闭或阶段决定。逐条规则和私有配置步骤见[本机运行](../development/local-run.md#环境与启动)。
 
 **代码位置。** 类型 `packages/contracts/src/identity.ts`；逐命令策略 `packages/core/src/command-policy.ts`。

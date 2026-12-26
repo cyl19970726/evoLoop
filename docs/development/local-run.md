@@ -61,6 +61,30 @@ npm run --silent cli -- identity migrate --input legacy-auth.json --out auth.jso
 
 `read` 变为项目成员读取；`write` 变为 `task`、`document`、`session` 写权限；`review` 只有在明确确认后才变为 `management` 加决定权。因此 `read` + `write` 的 owner-proxy 身份不会被授予开工、关闭或阶段决定；需要这些动作时，单独给 agent 身份加 `"decisions": true`。命令先打印逐身份的转换前后表，再写 0600 新文件；没有 `--confirm-review-as-management` 时只要含 `review` 就拒绝，避免把旧复核权静默扩大成项目管理。
 
+身份文件里的一条，可以只写指纹、不写钥匙原文（`tokenFingerprint`，和 `token` 正好写一个）。这样拿到文件的人，冒充不了这个身份。它挡得住顺手搜到、图省事拿来用，挡不住存心的：智能体和服务是同一个系统用户。
+
+给一个身份换成只存指纹，要这个人自己跑，用这台 Mac 自带的“终端”，不用 evoLoop 客户端里的终端：中间要重启服务，那种终端会跟着关掉。新钥匙只放进剪贴板，不打印，也不写进文件：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner
+```
+
+照它说的重启服务，看一眼有没有刚来的“要你决定”，有就答掉。再在客户端里点左上角的项目名，选“连接另一个服务”，地址照旧填，新钥匙贴进“访问令牌”，不用先退出登录。登进去以后去掉旧的：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner --finish
+```
+
+去掉以后，开终端、实时更新这些地方马上就不认旧钥匙；别的地方要再重启一次服务才不认。
+
+换之前先看这几件事：
+
+- **正在跑的这一版，和它的上一版，都要认得指纹。** 正在跑的不认得，一写进去就开始出错：很多地方每次都重读这个文件。上一版不认得，切回去服务起不来。命令看不出哪一版认不认得，要人自己确认。
+- **收尾会去掉这个名字别的所有钥匙。** 同一个名字给别的电脑、脚本也发过钥匙的，那几把一起没了，要另外给它们身份。
+- **开着的“要你决定”，先用旧钥匙答完。** 重启以前开的，问的只是旧钥匙，用新钥匙看不到，也答不了。旧钥匙还没去掉时，用它登录还能答；去掉以后，只能撤了重问。重启以后开的，新旧两把都能答。
+- **读这个文件里钥匙原文的脚本，先改好。** 比如拿每个身份读一遍来核对的，要跳过没有原文的。
+- **给浏览器读页面用的只读身份（`readerActorId`）不要换。** 那里要用原文登录，而且只认这个名字恰好有一条，第一步写完就读不了。
+
 集成默认关闭。以 `0600` 权限创建 `.local/integrations.json`，初始内容如下（`repositories`、`feishu` 均可暂时省略）：
 
 ```json
@@ -84,7 +108,7 @@ npm run db:migrate
 npm start
 ```
 
-在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
+在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录；换成只存指纹的，用你自己留着的那把。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
 
 ### Hub 与机器加入
 
@@ -139,7 +163,7 @@ worker 的 `cwd` 是启动上下文，不是文件读取白名单；当前 Sessi
 
 ```bash
 export EVOLOOP_AUTH_FILE="$PWD/.local/auth.json"
-export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0].token)')"
+export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; const {token}=JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0]; if(!token) throw new Error("第一条只存了指纹，换一条有 token 的身份"); console.log(token)')"
 node scripts/seed-review-demo.mjs --project YOUR_PROJECT_UUID
 ```
 
