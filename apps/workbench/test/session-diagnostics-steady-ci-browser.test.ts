@@ -3,7 +3,7 @@
 // pushed away under the finger (CI run 52013425814: a press on 记录、来源与原始标识 landed on 它能用的资料).
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -28,7 +28,10 @@ async function until(happened: () => boolean, what: string) {
   assert.ok(happened(), what);
 }
 
-test("what stands under a card that reads late is not pushed away on a phone", { skip }, async t => {
+const refused = { status: 500, contentType: "application/json", body: JSON.stringify({ code: "INTERNAL", message: "read failed" }) };
+
+/** An own agent with one duty on a phone, its page open and 运行环境与诊断 just asked for from the ··· menu. */
+async function openDiagnostics(t: TestContext, routes: (page: any) => Promise<void>) {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
@@ -41,10 +44,7 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   page.setDefaultTimeout(15_000);
   const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
 
-  let models = held();
-  const skills = held();
-  await page.route(/\/runtime\/(sessions|models)(\?|$)/, async (route: any) => { models.asked++; await models.gate; await route.fallback(); });
-  await page.route(/\/roles\/[^/]+\/runtime(\?|$)/, async (route: any) => { skills.asked++; await skills.gate; await route.fallback(); });
+  await routes(page);
   // Where each thing that can be pressed stands inside the diagnostics, on every frame it is drawn: one place each, or it moved. Plain text, so that
   // nothing the test's own transform adds to functions has to exist in the page.
   await page.addInitScript(`
@@ -73,12 +73,23 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
 
   const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
-  const environment = fold.locator("section[aria-label=运行环境]");
-  const records = fold.getByRole("button", { name: "记录、来源与原始标识" });
+  return { context, page, errors, fold, painted, places, environment: fold.locator("section[aria-label=运行环境]"),
+    records: fold.getByRole("button", { name: "记录、来源与原始标识" }), waiting: fold.locator("[role=status][aria-busy=true]"),
+    trigger: fold.getByRole("button", { name: /^运行环境与诊断/ }),
+    forget: () => page.evaluate(() => { const all = (window as unknown as { __places: Places }).__places; for (const name of Object.keys(all)) delete all[name]; }) };
+}
+
+test("what stands under a card that reads late is not pushed away on a phone", { skip }, async t => {
+  let models = held();
+  const skills = held();
+  const { context, page, errors, fold, painted, places, forget, environment, records, waiting, trigger } = await openDiagnostics(t, async page => {
+    await page.route(/\/runtime\/(sessions|models)(\?|$)/, async (route: any) => { models.asked++; await models.gate; await route.fallback(); });
+    await page.route(/\/roles\/[^/]+\/runtime(\?|$)/, async (route: any) => { skills.asked++; await skills.gate; await route.fallback(); });
+  });
+
   await environment.waitFor();
   await until(() => models.asked >= 2, "the runtime list and the model catalogue are asked for");
   // While the rows are not in yet their place says so (a read that hangs takes a while to give up), with nothing to press.
-  const waiting = fold.locator("[role=status][aria-busy=true]");
   await waiting.waitFor();
   assert.equal(await records.count(), 0, "no row to press while the model catalogue is on its way");
   assert.equal(await waiting.getByRole("button").count(), 0);
@@ -100,12 +111,11 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   assert.equal(await records.getAttribute("aria-expanded"), "true", "a press on it opens it");
 
   // Opening the fold again later reads both again: the reason already known stays while the reads are on their way.
-  const trigger = fold.getByRole("button", { name: /^运行环境与诊断/ });
   await trigger.click();
   await records.waitFor({ state: "detached" });
   await context.clock.fastForward(11_000);
   models = held();
-  await page.evaluate(() => { const all = (window as unknown as { __places: Places }).__places; for (const name of Object.keys(all)) delete all[name]; });
+  await forget();
   await trigger.click();
   await records.waitFor();
   await until(() => models.asked >= 2, "both are read again");
@@ -116,5 +126,43 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   await painted();
   const again = await places();
   assert.equal(again.records?.length, 1, `read again, 记录、来源与原始标识 stood at ${again.records?.join(" then ")}`);
+  assert.deepEqual(errors, []);
+});
+
+// The page keeps what it read: a failed read comes back from the cache when the fold is opened again, and is read once more. The old failure is not
+// an answer: the card still grows when the new read is in.
+test("a read that failed before is waited for again when the fold is reopened", { skip }, async t => {
+  let failing = true, models = held(), skills = held();
+  models.open(); skills.open();
+  const { page, errors, fold, painted, places, forget, environment, records, trigger } = await openDiagnostics(t, async page => {
+    await page.route(/\/runtime\/models(\?|$)/, async (route: any) => { models.asked++; await models.gate;
+      if (failing) await route.fulfill(refused); else await route.fallback(); });
+    await page.route(/\/roles\/[^/]+\/runtime(\?|$)/, async (route: any) => { skills.asked++; await skills.gate;
+      if (failing) await route.fulfill(refused); else await route.fallback(); });
+  });
+  // A read that failed is an answer: the rows come in under the words that say so.
+  await records.waitFor();
+  await environment.getByText(/模型配置读取失败/).waitFor();
+  await fold.locator("[data-materials-failed]").waitFor();
+
+  await trigger.click();
+  await environment.waitFor({ state: "detached" });
+  failing = false; models = held(); skills = held();
+  await forget();
+  await trigger.click();
+  await environment.waitFor();
+  await until(() => models.asked >= 1, "the model catalogue is read again");
+  await painted();
+  assert.equal(await records.count(), 0, "not drawn from the old failure while the model catalogue is read again");
+  models.open();
+  await until(() => skills.asked >= 1, "the duty's runtime is read again");
+  await painted();
+  assert.equal(await records.count(), 0, "not drawn from the old failure while the duty's runtime is read again");
+  skills.open();
+  await fold.locator("[data-material=skill]").first().waitFor();
+  await records.waitFor();
+  await painted();
+  const seen = await places();
+  assert.equal(seen.records?.length, 1, `记录、来源与原始标识 stood at ${seen.records?.join(" then ")}`);
   assert.deepEqual(errors, []);
 });
