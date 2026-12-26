@@ -72,11 +72,17 @@ const runtime = {
   listTurns: async (binding: RuntimeBinding) => ({ data: engine.turns.get(binding.sessionId) ?? [], nextCursor: null }),
   listItems: async () => ({ data: [], nextCursor: null }),
 };
-const bindingOf = (sessionId: string): RuntimeBinding => ({ projectId, sessionId, roleId, cwd: "/tmp/ask", authorizationScope: "project",
-  nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`, owner: "evoloop-codex-app-server",
-  resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access", approvalPolicy: "never" } } as RuntimeBinding);
-const grantFor = (sessionId: string, senderActorId = "owner") => ({ projectId, sessionId, senderActorId, receiverRoleId: roleId, receiverActorId: "agent",
-  cwd: "/tmp/ask", enabled: true, canSteer: true, canStart: true });
+/** The Session as it stands: an own Session has a Role and a directory of its own. */
+const placeOf = async (sessionId: string) => {
+  const { rows: [row] } = await pool.query("SELECT role_id,cwd,authorization_scope FROM runtime_session WHERE session_id=$1", [sessionId]);
+  return row as { role_id: string; cwd: string; authorization_scope: string };
+};
+const bindingOf = async (sessionId: string): Promise<RuntimeBinding> => { const at = await placeOf(sessionId);
+  return { projectId, sessionId, roleId: at.role_id, cwd: at.cwd, authorizationScope: at.authorization_scope,
+    nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`, owner: "evoloop-codex-app-server",
+    resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access", approvalPolicy: "never" } } as RuntimeBinding; };
+const grantFor = async (sessionId: string) => { const at = await placeOf(sessionId);
+  return { projectId, sessionId, senderActorId: "owner", receiverRoleId: at.role_id, receiverActorId: "agent", cwd: at.cwd, enabled: true, canSteer: true, canStart: true }; };
 const config = ownSessionsConfigurationSchema.parse({ projects: [{ projectId, actorId: "agent", root: join(directory, "trees"),
   repositories: [{ id: "app", name: "示例", path: join(directory, "repo"), defaultBranch: "main" }],
   models: [{ model: "gpt-6-sol", name: "Sol", runtime: "codex" }], maxOpen: 50 }] });
@@ -94,7 +100,7 @@ function coordinator() {
   };
   const direct = new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime as never, canWrite: () => true,
     bindingFor: async (_project, sessionId) => bindingOf(sessionId),
-    admission: async (_principal, _project, sessionId) => ({ binding: bindingOf(sessionId), grant: grantFor(sessionId) }),
+    admission: async (_principal, _project, sessionId) => ({ binding: await bindingOf(sessionId), grant: await grantFor(sessionId) }),
     senderClass: async () => ({ kind: "user", actorId: "owner" }),
     answers: async (projectId, sessionId, actorId, messageId) => answersText(await answersWith(pool, { projectId, sessionId, actorId, messageId }, true)) });
   const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID },
