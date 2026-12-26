@@ -363,12 +363,29 @@ const NAMED_INSIDE = 20;
 const READ_INSIDE = 200_000;
 
 const baseline = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-ignored.json"]);
+/**
+ * The ignored files and directories inside new directories that hold other files too: `ls-files --directory` names none of them until one
+ * of those other files is in the index. Named as it names them then, so that a commit does not change the list.
+ */
+async function ignoredInNew(root: string, listed: ReadonlySet<string>): Promise<string[]> {
+  const rows = (await git(root, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames",
+    "--ignore-submodules=all"])).split("\0");
+  const above = (name: string) => [...name.slice(0, -1).matchAll(/\//g)].map(at => name.slice(0, at.index + 1));
+  const holding = new Set(rows.flatMap(row => row.startsWith("?? ") ? above(row.slice(3)) : []));
+  const found = new Set<string>();
+  for (const row of rows) {
+    if (!row.startsWith("!! ")) continue;
+    const name = row.slice(3), within = above(name);
+    if (!listed.has(name) && !within.some(directory => listed.has(directory))) found.add(within.find(directory => !holding.has(directory)) ?? name);
+  }
+  return [...found];
+}
 /** Name to size and time; a wholly ignored directory is one entry. Submodules are read too: they go with the worktree. */
 async function ignoredNow(cwd: string): Promise<Record<string, string>> {
   const found: Record<string, string> = {};
   for (const path of ["", ...await submodules(cwd)]) {
-    const out = await git(join(cwd, path), ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]);
-    for (const entry of out.split("\0")) {
+    const listed = new Set((await git(join(cwd, path), ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"])).split("\0"));
+    for (const entry of [...listed, ...await ignoredInNew(join(cwd, path), listed)]) {
       if (!entry) continue;
       const name = path ? `${path}/${entry}` : entry;
       if (name.endsWith("/")) { found[name] = ""; continue; }

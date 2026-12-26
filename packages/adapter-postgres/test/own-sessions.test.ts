@@ -536,6 +536,34 @@ test("6 ignored files that appeared or changed since the worktree was made are n
   } finally { service = before; rmSync(join(repository, ".git", "info", "exclude")); }
 });
 
+test("6b ignored files in a new directory are named too, and the same ones after its other files are committed", async () => {
+  await preparing("true", async () => {
+    const { view, tree } = await started("新文件夹里的本地配置");
+    mkdirSync(join(tree, "tool", "deep", "pkg"), { recursive: true });
+    mkdirSync(join(tree, "tool", "node_modules", "pkg"), { recursive: true });
+    mkdirSync(join(tree, "tool", "local", "more"), { recursive: true });
+    mkdirSync(join(tree, "only"));
+    writeFileSync(join(tree, "tool", "run.js"), "1\n");
+    writeFileSync(join(tree, "tool", ".env"), "手填的\n");
+    writeFileSync(join(tree, "tool", "deep", "pkg", "a b.js"), "1\n");
+    writeFileSync(join(tree, "tool", "deep", "pkg", "配置.env"), "手填的\n");
+    writeFileSync(join(tree, "tool", "node_modules", "pkg", "index.js"), "1\n");
+    writeFileSync(join(tree, "tool", "local", "more", "a.env"), "只有被忽略的\n");
+    writeFileSync(join(tree, "only", "b.env"), "只有被忽略的\n");
+    inner(tree, "tool/repo");
+    const names = ["only/", "tool/.env", "tool/deep/pkg/配置.env", "tool/local/", "tool/node_modules/"];
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(seen.ignored, { names, more: 0, partial: [] });
+    writeFileSync(join(tree, "tool", ".env"), "又改了\n");
+    await assert.rejects(endWith(view.id, "discard", seen), code("CHANGES_MOVED"));
+    git(tree, "add", "tool/run.js", "tool/deep");
+    git(tree, "commit", "-m", "工具");
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names, more: 0, partial: [] });
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+  });
+});
+
 /** A service whose repository prepares a worktree by `command`, with these names ignored, for one test. */
 async function preparing(command: string, action: () => Promise<void>) {
   writeFileSync(join(repository, ".git", "info", "exclude"), "*.env\nnode_modules/\nsecrets/\n");
@@ -666,8 +694,12 @@ test("8b an ignored file made during the pull request Turn is not deleted unseen
       await preparing("true", async () => {
         const { view, tree } = await started(`PR 那一轮里的忽略文件 ${madeInTurn}`);
         writeFileSync(join(tree, "seen.env"), "看框前就有\n");
+        mkdirSync(join(tree, "tool"));
+        writeFileSync(join(tree, "tool", "run.js"), "1\n");
+        writeFileSync(join(tree, "tool", ".env"), "看框前就有\n");
         await finishWith(view.id, "pull_request");
-        git(tree, "commit", "--allow-empty", "-m", "改好了");
+        git(tree, "add", "tool/run.js");
+        git(tree, "commit", "-m", "改好了");
         git(tree, "push", "origin", view.branch!);
         if (madeInTurn) writeFileSync(join(tree, ".env"), "这一轮里写的\n");
         const messageId = (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, view.sessionId])).rows[0].message_id;
