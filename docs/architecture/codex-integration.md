@@ -1,5 +1,7 @@
 # Codex App Server 接入
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[Session 运行时](session-runtime.md) ｜ 下一页：[消息 Connector](message-connectors.md)
+
 这一页回答：evoLoop 怎样经 Codex App Server 驱动一个原生 Thread 和 Turn——谁是权威，一次派发从预留 Run 到回读结果经过哪些消息，协议版本和可选能力怎样协商，状态不明时怎样恢复，历史和实时轨迹怎样读取。读者是要改 Codex 适配器或排查派发、回读问题的开发者或 Agent。读完应该能说出一次派发在 PostgreSQL 和 App Server 两边各留下什么，哪一步之后不能再重发，以及某个协议版本开不开某项能力。
 
 依据是 `packages/adapter-codex-app-server/src/`（`index.ts` 是适配器，`protocol-surface.ts` 是版本与能力表，`workspace-read.ts` 是历史读取）、`packages/contracts/src/runtime.ts` 的 `RuntimePort`，以及 `apps/coordinator/src/runtime/runner.ts`；本页和代码不一致时以代码为准。Codex 与 Claude 共同的 Session 生命周期、恢复门、即时输入、托管压缩和两者的能力对照见 [Session 运行时](session-runtime.md)；端口合同见[领域合同](contracts.md#sessionruntime运行时端口)，表见[存储](storage.md#4-运行侧sessionrun证据调度与通知)。各能力在正式实例上配置、用到和验收到哪一步，见[阶段路线的当前基线](../roadmap.md#当前基线)。
@@ -253,7 +255,7 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 | `model_unknown` 认不出型号 | 引擎发了 `warning`，开头是 “Model metadata for ”，后面有 “not found”。它不认得这个型号，按默认的设置在跑 | 后来有一轮有人说话、从头到尾没再收到这句。叫停的一轮、只压缩的一轮不算 |
 | `compacting_in_circles` 原地打转 | 同一轮里，连着两次压缩，压完第一次请求都还占窗口 75% 以上 | 有一次压完降到 75% 以下，或者这一轮结束 |
 
-- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。
+- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。配了告警出口的，团队会话另发[告警](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)。
 - **通知的先后。** 认不出型号的那句，在 `turn/start` 的回答和 `turn/started` 之前就来，所以从上一轮结束算起。压缩用掉的、压之前的旧数，在压缩的 `item/started` 和 `item/completed` 之间来；`item/completed` 之前还有一个 0。所以从 `item/completed` 往后取第一条不是 0 的 `last.inputTokens`，除以 `modelContextWindow`。没有 `item/completed` 的压缩是没压成，不数。
 - **管不到的。** 压缩正常、却一直在重读同样的东西，从这些数里看不出来。
 - **只在内存里。** 引擎换了连接、服务重启，都从头记。只管 Codex，Claude 没有这两样通知。

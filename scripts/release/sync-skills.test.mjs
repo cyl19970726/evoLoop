@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { SKILLS_DIR, checkSkillSync, differences, hashTree, processesIn, sessionRunCheck, syncSkills, syncWorkspace, verifySkills } from "./sync-skills.mjs";
+import { PROGRAMS, SKILLS_DIR, checkSkillSync, differences, hashTree, processesIn, sessionRunCheck, syncSkills, syncWorkspace, verifySkills } from "./sync-skills.mjs";
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
@@ -291,4 +291,26 @@ test("files only the workspace has under its skills are never deleted, and leave
   // Once a person removes it, the workspace is in step.
   rmSync(join(old, SKILLS_DIR, "retired"), { recursive: true, force: true });
   assert.equal((await verifySkills({ sourceDir: repo, sha: c2, workspaces: [old] })).failed, false);
+});
+
+test("a program that a skill runs out of the workspace is compared and brought up to date too: only the release's own files of it, and never over someone's changes", async t => {
+  const { root, repo } = origin(), [program] = PROGRAMS, main = `${program}/bin/main.mjs`;
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  write(repo, main, "v1\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "c3"); const c3 = git(repo, "rev-parse", "HEAD");
+  // The next release changes nothing but the program.
+  write(repo, main, "v2\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "c4"); const c4 = git(repo, "rev-parse", "HEAD");
+  const idle = clone(root, repo, "idle", c3), edited = clone(root, repo, "edited", c3); write(edited, main, "my own\n");
+  // What using a program leaves beside it, in the workspace and where the release was built.
+  for (const dir of [idle, repo]) write(dir, `${program}/examples/one/.canvas/view.json`, dir);
+  const workspaces = [idle, edited], before = await verifySkills({ workspaces, sourceDir: repo, sha: c4 });
+  assert.deepEqual(before.workspaces.map(row => [row.result, row.differentFiles, row.extraFiles]), [["different", [main], undefined], ["different", [main], undefined]], "an old program is not called consistent");
+  const synced = await syncSkills({ workspaces, sourceDir: repo, sha: c4, lister: none, stoppedWindow: { waitIdleCompletedAt: "drained", stopCompletedAt: "stopped" } });
+  assert.deepEqual(synced.workspaces.map(row => row.result), ["updated", "unsynced"]);
+  assert.equal(readFileSync(join(idle, main), "utf8"), "v2\n"); assert.equal(git(idle, "rev-parse", "HEAD"), c4);
+  assert.ok(readFileSync(join(idle, `${program}/examples/one/.canvas/view.json`)), "what was left beside it stays");
+  assert.match(synced.workspaces[1].reason, /^技能目录或它直接跑的程序有本地改动（1 项，如 M apps\/canvas\/bin\/main\.mjs）/); assert.equal(readFileSync(join(edited, main), "utf8"), "my own\n");
+  assert.deepEqual((await verifySkills({ workspaces: [idle], sourceDir: repo, sha: c4 })).workspaces[0], { path: idle, result: "consistent", differentFiles: [] });
+  // Back to a release from before there was such a program: only the skills count.
+  git(repo, "checkout", "-q", c3); git(repo, "rm", "-q", "-r", program); git(repo, "commit", "-q", "-m", "without");
+  assert.equal((await verifySkills({ workspaces: [idle], sourceDir: repo, sha: c3 })).failed, false);
 });

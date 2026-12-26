@@ -1,5 +1,7 @@
 # 运行接线手册
 
+位置：[全图“一直活着”](../product/core-model.md#一直活着) ｜ 上一页：[部署与迁移](../architecture/deployment.md) ｜ 下一页：[阶段路线](../roadmap.md)
+
 本页写给负责打开、核对和关闭运行机制的维护者，覆盖五项：Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注。它们都已合入 main。Leader 结果通知、即时输入和每日复制要在私有配置里打开或授权后才生效；托管压缩默认开着，但只在特定 Codex 协议版本下可用；阶段关注没有开关，随服务运行。新实例当前打开了哪几项，看[阶段路线](../roadmap.md#已实现但新实例未用)。规则和设计理由在架构页：[接口与协作合同](../architecture/contracts.md)、[Session 运行时](../architecture/session-runtime.md)。服务的启动、身份、备份见[本机运行](local-run.md)，CLI 的通用用法见 [Agent CLI](agent-cli.md)。
 
 **发布时怎样核对会话读到的技能。** 本次 `wait-idle` 和 `stop` 成功后，发布脚本在启动前同步符合条件的工作区。发布记录里的 `acceptance.skillSync.workspaces` 给出每个工作区前后的提交和移动方式或跳过原因。重启后的 `post-check` 通过后，`acceptance.skillVerification.workspaces` 逐文件列出剩余差异。有工作区没同步上时发布以退出码 3 结束（新版本已在运行，不要回滚；记录里是 `skillSyncFailed`），之后用 `release.mjs skills --id 发布号 --execute` 不停服补同步。多出的技能文件只列出不删除。回滚以旧发布提交为目标，在 `rollbacks` 里读对应结果。配置和工作区保护条件见[发布脚本](local-run.md#发布脚本)。
@@ -378,6 +380,13 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 **提供方暂停只解释它自己的 Session（Task 70da6d67）。** 上面“停摆”条件里的“没有提供方暂停”改为：暂停只解释**只有被暂停提供方的 Session 才能做的活**——就绪未派的 Task（其负责 Role 有 Session 且全在被暂停的提供方上）、排在被暂停 Session 名下的队伍项、等验收且验收人的 Session 全在被暂停提供方上的交付，这些不计入。其余提供方的 Session 有活在等、又超过阈值没有新 Run 时照常发停摆，文字里写“另有 N 个 Session 因 <提供方> 暂停”。跟着 Flow 走的交付有几个检查席，验收人只是第一个，还没有人答过的一律计入。验收人若查不到对应 Session，按未被解释计。这两种都可能多报。**已开的停摆**只在停摆开始后有新 Run、或已经没有任何活在等时结束；停摆期间新开的提供方暂停不结束它（结束判断计入被暂停 Session 的活）。
 
+**引擎跑歪了（迁移 217）。** 团队会话的引擎认不出型号（`model_unknown`）、在一轮里原地打转（`compacting_in_circles`），各发一条，好了再发一条；什么算、什么时候算好，见[引擎跑歪了](../architecture/codex-integration.md#引擎跑歪了)。键是 `engine:<种类>:<会话>:<开始的毫秒>`，同一会话同一种同时至多一条打开的。只报，不替人停，只给运营值守。
+- 这两样只记在服务的内存里。引擎断开过、服务重新开过，以前的那条就到此结束，消息里写明“以前的不算了”，不说成好了，也不等于引擎已经接上；还有的话，听到了另发一条。
+- 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
+- 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：会话的读取里带着 `troubles`，页面还没显示。
+
+**不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
+
 **不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
 
 **出口。** 只有一种通用出口，由需求 Session 在私有集成配置（`EVOLOOP_INTEGRATIONS_FILE`）的 `alerts` 里接到使用者实际收得到的通道，用哪个通道不在这里决定：
@@ -389,7 +398,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 或 `"outlet": { "kind": "command", "argv": ["/绝对路径/notify", "…"], "timeoutMs": 10000 }`。webhook 把告警作为 JSON `POST` 出去（只接受 http/https，不跟随重定向，不读取也不保存对方的回答）；command 不经 shell，告警 JSON 写到它的标准输入，环境只有 `PATH`（要别的环境变量请在脚本里自己设）。没有 `alerts` 或 `enabled` 为 false 就一条也不发。
 
-**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
+**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
 
 **结果通知找不到唯一统筹。** 从第二席实际就绪与通知泵启用或重启的较晚时点起算五分钟。泵按绑定和关闭事件还原连续并存时段，即使稍后才轮询到双席也按原时点计时。首次开启前，重启或重新取得写入权后重新计时。告警已开启且双席阻塞持续时，重启沿用原告警和投递回执。两轮之间恢复过单席时，从下一席实际就绪重新计时。确有待送结果时记录 `leader_session_ambiguous`，今天页和团队页从项目的 `runtime/leader-recipient-alert` 读取同一事件与完整会话编号。通知按现有需求身份绑定发送，同时由已配置的外部告警出口发送开始和解除消息。需求会话的投递独立于外部出口；排查送达时可按项目与告警键核对 `leader_recipient_alert_delivery` 的原消息、操作、投递时间和拒绝原因。
 
@@ -600,6 +609,20 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 **受阻的包。** 读到包的那一轮失败而恢复门关闭时包为 `blocked`，出现在 Leader 工作索引的 `blockedNoticePackets`。先恢复恢复门，再 `request leader.notice.recover --id 包编号 --file BODY.json --receipt UUID`（body `{"reason":"..."}`）恢复这一包。
 
+
+### 项目的时区
+
+“今天”是哪一天，按项目自己的时区算，不看日程，也不看服务在哪台电脑上。网页工作台的阶段页自己带浏览器的时区，照旧。写在私有 integrations 里，和 `projectOwners` 并排，一个项目一条：
+
+```json
+"projectTimeZones": [{ "projectId": "PROJECT_ID", "timeZone": "Asia/Shanghai" }]
+```
+
+- **读在哪。** `GET /api/projects/PROJECT_ID` 的 `timeZone`，没写就是 `null`；经过 Hub 时由 Hub 自己答，没有这一项。目标图和阶段这两个接口，请求不带 `timeZone` 时先用它，没有再用 UTC；请求带了，照请求的。
+- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错、整份配置都不算，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
+- **写错了只当没写。** 名字要是认得的 IANA 时区。写错的那条不算；同一个项目写了两条，两条都不算。别的项目、别的配置照旧。日志里说一次是第几条（从 0 数）、错在哪，不写值。
+- **装和退的先后。** 不认得这一项的旧版，会把整份配置当成坏的。所以**先装新版，起来以后再加这一段；要退回旧版，先把这一段去掉**。
+- **别的时区各管各的。** `runtime.dailyBudget.timeZone` 管额度按哪天分，`groupHarness` 里的管群里的时刻，日程的时区管那一条日程。
 
 ### 会话长时间卡住时
 

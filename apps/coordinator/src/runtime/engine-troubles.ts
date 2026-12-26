@@ -99,6 +99,11 @@ export class EngineTroubles {
     const watched = this.sessions.get(keyOf(projectId, sessionId));
     return watched && watched.connectionId === this.connection() ? troublesOf(watched) : [];
   }
+  /** Every Session of a project something is wrong in now, and the engine connection all of it was heard on. */
+  now(projectId: string): { connectionId: string | null; sessions: Array<{ sessionId: string; troubles: SessionTrouble[] }> } {
+    return { connectionId: this.connection(), sessions: [...this.sessions.values()].filter(watched => watched.projectId === projectId)
+      .map(({ sessionId }) => ({ sessionId, troubles: this.of(projectId, sessionId) })).filter(({ troubles }) => troubles.length) };
+  }
   /** How many Sessions have each trouble now. */
   counts(): Record<SessionTrouble["kind"], number> {
     const counts = { model_unknown: 0, compacting_in_circles: 0 };

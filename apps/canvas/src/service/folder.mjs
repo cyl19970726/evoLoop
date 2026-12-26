@@ -1,0 +1,301 @@
+// A canvas on disk: one folder with canvas.json and one file per board. What was said about it, its versions and what is being looked at lie in
+// `.canvas/` beside them. Every write is whole or not at all, and one made from an older text is refused, so an agent and a person can work at once.
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
+import { previewSize } from "../board/page.mjs";
+import { merge } from "../board/merge.mjs";
+
+export const hash = (/** @type {string | Buffer} */ text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+export const TYPES = /** @type {Record<string, string>} */ ({ ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8" });
+export const LIMITS = { board: 2 * 1024 * 1024, asset: 16 * 1024 * 1024, boards: 400 };
+
+export class CanvasError extends Error { constructor(/** @type {string} */ message, /** @type {string} */ code = "BAD") { super(message); this.code = code; } }
+
+const here = (/** @type {string} */ path) => existsSync(join(path, INDEX));
+/** The folder that is a canvas itself: it holds the index, or its `project/` does, as Claude's own canvases have it, or the `canvas/` beside the page of what was taken along. @param {string} dir */
+export function ownCanvas(dir) {
+  const at = resolve(dir), own = [at, join(at, "project"), ...existsSync(join(at, "index.html")) ? [join(at, "canvas")] : []].find(here);
+  return own ? realpathSync(own) : null;
+}
+/** The canvas that is meant by a folder: its own, or the only one right inside. @param {string} dir */
+export function canvasRoot(dir) {
+  const at = resolve(dir), own = ownCanvas(at);
+  if (own) return own;
+  const inside = statSync(at, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(at, { withFileTypes: true }).filter(one => one.isDirectory() && !one.name.startsWith(".") && here(join(at, one.name))) : [];
+  if (inside.length > 1) throw new CanvasError(`${at} 里有几张画布：${inside.map(one => one.name).join("、")}。说是哪一张`, "WHICH");
+  return inside.length ? realpathSync(join(at, inside[0].name)) : null;
+}
+const readText = async (/** @type {string} */ path) => readFile(path, "utf8").catch(error => { if (error.code === "ENOENT") return null; throw error; });
+async function writeWhole(/** @type {string} */ path, /** @type {string | Buffer} */ body) {
+  await mkdir(dirname(path), { recursive: true });
+  const beside = `${path}.${process.pid}.${randomUUID().slice(0, 6)}.tmp`;
+  try { await writeFile(beside, body); await rename(beside, path); } catch (error) { await rm(beside, { force: true }); throw error; }
+}
+/** A lock whose program is gone, or that is held for longer than any work here takes. */
+const left = async (/** @type {string} */ lock) => { const [said, age] = await Promise.all([readText(lock), stat(lock).then(is => Date.now() - is.mtimeMs, () => 0)]); return said !== null && (age > 1000 && !alive(parseInt(said, 10)) || age > 30_000); };
+/** One program at a time takes such a lock away, and looks at it again first: another may have done so and hold a new one by now. @param {string} lock */
+async function clearLeft(lock) {
+  const door = `${lock}.old`, held = await open(door, "wx").catch(error => { if (error.code === "EEXIST") return null; throw error; });
+  if (!held) { if (await stat(door).then(is => Date.now() - is.mtimeMs > 5000, () => false)) await rm(door, { force: true }); await new Promise(done => setTimeout(done, 15)); return; }
+  try { if (await left(lock)) await rm(lock, { force: true }); } finally { await held.close(); await rm(door, { force: true }); }
+}
+const alive = (/** @type {number} */ pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return /** @type {any} */ (error).code === "EPERM"; } };
+const parsed = (/** @type {string | null} */ text, /** @type {any} */ other) => { if (text === null) return other; try { return JSON.parse(text); } catch { return other; } };
+
+/** @typedef {{ id: number, file: string | null, note?: string, el?: string, tag?: string, quote?: string, words?: string, page?: string, spot?: { x: number, y: number }, version: number, hash?: string, by: string, at: string, text: string, state: "open" | "done", replies: Array<{ by: string, at: string, text: string }>, told?: string }} Thread */
+
+export class Folder {
+  /** @param {string} dir */
+  static async open(dir) {
+    const root = canvasRoot(dir);
+    if (!root) throw new CanvasError(`${resolve(dir)} 里没有 ${INDEX}。新开一张用 new`, "NO_CANVAS");
+    return new Folder(root);
+  }
+  /** @param {string} root */
+  constructor(root) { this.root = realpathSync(root); this.side = join(this.root, SIDE); /** @type {Promise<unknown>} */ this.turn = Promise.resolve(); /** How often it was saved here: news read before a save is older than that save. */ this.saves = 0; }
+
+  /** Where a path of the canvas is on disk; one that leads out of the folder is refused, by its name or by a link. @param {string} path */
+  at(path) {
+    if (!safePath(path)) throw new CanvasError(`文件名不行：${path}`, "PATH");
+    const full = join(this.root, path);
+    let up = full;
+    while (!existsSync(up)) up = dirname(up);
+    const real = realpathSync(up);
+    if (real !== this.root && !real.startsWith(this.root + sep)) throw new CanvasError(`${path} 指到画布外面去了`, "PATH");
+    return full;
+  }
+  /** One thing after another within this program. @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+  inTurn(work) { const next = /** @type {Promise<any>} */ (this.turn).then(work, work); this.turn = /** @type {Promise<any>} */ (next).catch(() => undefined); return next; }
+  /** A write that starts from what is there: no other program of the canvas (the page's service, a command of the agent's) does one meanwhile. @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+  alone(work) {
+    return this.inTurn(async () => {
+      await this.ownSide();
+      const lock = join(this.side, "lock"), late = Date.now() + 10_000, mine = `${process.pid} ${randomUUID()}`;
+      for (;;) {
+        const held = await open(lock, "wx").catch(error => { if (error.code === "EEXIST") return null; throw error; });
+        if (held) { await held.writeFile(mine); await held.close(); break; }
+        // Left behind by a program that is gone.
+        if (await left(lock)) { await clearLeft(lock); continue; }
+        if (Date.now() > late) throw new CanvasError("另一个程序一直在写这张画布", "BUSY");
+        await new Promise(done => setTimeout(done, 12 + Math.random() * 20));
+      }
+      try { return await work(); } finally { if (await readText(lock) === mine) await rm(lock, { force: true }); }
+    });
+  }
+
+  /** The folder in this one that is a canvas by itself and holds this path: its boards are that one's, not this one's. @param {string} path @returns {string | null} */
+  another(path) { const parts = path.split("/"); for (let n = 1; n < parts.length; n++) { const sub = parts.slice(0, n).join("/"); if (ownCanvas(join(this.root, sub))) return sub; } return null; }
+  /** Every file but the side folder and what is another canvas's. @returns {Promise<string[]>} */
+  async list() {
+    const out = /** @type {string[]} */ ([]);
+    const go = async (/** @type {string} */ sub) => {
+      for (const item of await readdir(join(this.root, sub), { withFileTypes: true })) {
+        const path = sub ? `${sub}/${item.name}` : item.name;
+        if (item.name.startsWith(".") || item.name === "node_modules" || !safePath(path)) continue;
+        if (item.isDirectory()) { if (!ownCanvas(join(this.root, path))) await go(path); } else if (item.isFile()) out.push(path);
+      }
+    };
+    await go("");
+    return out.sort();
+  }
+  async read() {
+    const all = await this.list(), files = /** @type {Record<string, { text: string, hash: string }>} */ ({});
+    // The parts of an installed design system are shown inside boards, not as boards.
+    const boards = all.filter(path => isBoard(path) && !path.startsWith("ds/")).slice(0, LIMITS.boards);
+    const big = new Set(all.filter(path => isBoard(path) && !path.startsWith("ds/") && !boards.includes(path)));
+    await Promise.all(boards.map(async path => { const text = await readText(join(this.root, path)); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text) }; else if (text !== null) big.add(path); }));
+    const raw = await readText(join(this.root, INDEX)), trouble = /** @type {string[]} */ ([]);
+    let said = /** @type {any} */ ({});
+    try { said = JSON.parse(raw ?? "{}"); } catch (error) { trouble.push(`${INDEX} 读不懂：${/** @type {Error} */ (error).message}`); }
+    // Listed from when the boards of a canvas inside this one were taken for its own.
+    if (said.boards && typeof said.boards === "object") for (const path of Object.keys(said.boards)) if (this.another(path)) delete said.boards[path];
+    const made = readIndex(said, Object.keys(files), path => previewSize(files[path].text));
+    return { root: this.root, index: made.index, indexHash: hash(raw ?? ""), files, trouble: [...trouble, ...[...big].map(path => `${path}：太大或者太多，画不出来`), ...made.trouble.filter(say => !big.has(say.split("：")[0]))], broken: trouble.length > 0 };
+  }
+  /** The index as text; what it lists and this program could not read (a file still to be written, one that is too big) stays listed. @param {any} value @param {string | null} raw @param {string[]} gone taken away on purpose */
+  withUnread(value, raw, gone = []) {
+    const said = parsed(raw, null)?.boards;
+    for (const [path, board] of Object.entries(said && typeof said === "object" ? said : {})) if (!value.boards[path] && !gone.includes(path)) value.boards[path] = /** @type {any} */ (board);
+    return writeIndex(value);
+  }
+  /** An agent's change to the index. @template T @param {(now: Awaited<ReturnType<Folder["read"]>>) => Promise<T> | T} work changes `now.index` @returns {Promise<T>} */
+  changeIndex(work) {
+    return this.alone(async () => {
+      const now = await this.read();
+      if (now.broken) throw new CanvasError(`${now.trouble[0]}。先把它改对`, "BROKEN");
+      const raw = await readText(join(this.root, INDEX)), out = await work(now);
+      await writeWhole(join(this.root, INDEX), this.withUnread(now.index, raw));
+      return out;
+    });
+  }
+
+  /**
+   * Files with the text they were made from. One that has changed since is put together when the two changes touch different places; one where they do
+   * not is not written and is named in `clash`, one that cannot be a board in `refused`. The others are written all the same.
+   * @param {{ files?: Array<{ path: string, text: string | null, base: string | null, from?: string }>, index?: { value: any, base: string, gone?: string[] } }} given
+   */
+  save(given) {
+    return this.alone(async () => {
+      const clash = /** @type {string[]} */ ([]), refused = /** @type {Record<string, string>} */ ({}), ready = /** @type {Array<{ path: string, text: string | null }>} */ ([]);
+      for (const { path, text, base, from } of given.files ?? []) {
+        if (!isBoard(path) || !safePath(path)) { refused[path] = "这个文件名不行"; continue; }
+        const other = this.another(path);
+        if (other) { refused[path] = `那是另一张画布“${other}”的`; continue; }
+        if (text !== null && text.length > LIMITS.board) { refused[path] = "超过 2 MB"; continue; }
+        const now = await readText(this.at(path)), same = now === null ? base === null : base === hash(now);
+        if (same || now === text) { ready.push({ path, text }); continue; }
+        const both = now !== null && text !== null && typeof from === "string" && hash(from) === base ? merge(from, text, now) : null;
+        if (both === null) clash.push(path); else ready.push({ path, text: both });
+      }
+      const wasIndex = await readText(join(this.root, INDEX)), index = given.index && given.index.base === hash(wasIndex ?? "") && parsed(wasIndex ?? "{}", null) ? given.index : null;
+      if (given.index && !index) clash.push(INDEX);
+      const hashes = /** @type {Record<string, string | null>} */ ({});
+      for (const { path, text } of ready) {
+        if (text === null) { await rm(this.at(path), { force: true }); hashes[path] = null; } else { await writeWhole(this.at(path), text); hashes[path] = hash(text); }
+      }
+      let indexHash;
+      if (index) { const text = this.withUnread(index.value, wasIndex, index.gone); await writeWhole(join(this.root, INDEX), text); indexHash = hash(text); }
+      return { ok: !clash.length, seq: ++this.saves, clash, refused, hashes, indexHash, texts: Object.fromEntries(ready.filter(item => item.text !== null && hash(/** @type {string} */ (item.text)) !== hash(given.files?.find(file => file.path === item.path)?.text ?? "")).map(item => [item.path, item.text])) };
+    });
+  }
+  /** A picture, video or font, under its content's name. @param {string} name @param {Buffer} body */
+  async addAsset(name, body) {
+    const kind = extname(name).toLowerCase();
+    if (!TYPES[kind] || /html|javascript/.test(TYPES[kind])) throw new CanvasError(`${kind || name} 这种文件不能放上来`, "TYPE");
+    if (body.length > LIMITS.asset) throw new CanvasError("文件超过 16 MB", "SIZE");
+    const path = `assets/${hash(body)}${kind}`;
+    await writeWhole(this.at(path), body);
+    return path;
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // What was said
+
+  async ownSide() { if (!existsSync(join(this.side, ".gitignore"))) { await mkdir(this.side, { recursive: true }); await writeFile(join(this.side, ".gitignore"), "*\n"); } }
+  /** @returns {Promise<{ next: number, threads: Thread[] }>} */
+  async comments() { const said = parsed(await readText(join(this.side, "comments.json")), null); return { next: said?.next ?? 1, threads: Array.isArray(said?.threads) ? said.threads : [] }; }
+  /** @template T @param {(all: { next: number, threads: Thread[] }) => T} change @returns {Promise<T>} */
+  changeComments(change) {
+    return this.alone(async () => {
+      const all = await this.comments(), out = change(all);
+      await writeWhole(join(this.side, "comments.json"), `${JSON.stringify({ v: 1, ...all }, null, 2)}\n`);
+      return out;
+    });
+  }
+  /** @param {Partial<Thread> & { text: string }} given @param {string} by */
+  async say(given, by) {
+    const text = String(given.text ?? "").trim().slice(0, 4000);
+    if (!text) throw new CanvasError("没有写话", "EMPTY");
+    const version = (await this.versions()).at(-1)?.n ?? 0, file = given.file && safePath(given.file) ? given.file : null, now = file ? await readText(this.at(file)) : null;
+    return this.changeComments(all => {
+      /** @type {Thread} */
+      const thread = { id: all.next++, file, version, by, at: new Date().toISOString(), text, state: "open", replies: [] };
+      if (now) thread.hash = hash(now);
+      if (typeof given.note === "string") thread.note = given.note.slice(0, 60);
+      if (!file && typeof given.page === "string") thread.page = given.page.slice(0, 60);
+      for (const key of /** @type {const} */ (["el", "tag", "quote", "words"])) if (typeof given[key] === "string" && given[key]) thread[key] = given[key].slice(0, key === "quote" || key === "words" ? 400 : 200);
+      if (given.spot && Number.isFinite(given.spot.x) && Number.isFinite(given.spot.y)) thread.spot = { x: given.spot.x, y: given.spot.y };
+      all.threads.push(thread);
+      return thread;
+    });
+  }
+  /** @param {number} id @param {(thread: Thread, all: { threads: Thread[] }) => void} work */
+  onThread(id, work) { return this.changeComments(all => { const thread = all.threads.find(item => item.id === id); if (!thread) throw new CanvasError(`没有第 ${id} 条`, "GONE"); work(thread, all); return thread; }); }
+  /** @param {number} id @param {string} text @param {string} by */
+  reply(id, text, by) { return this.onThread(id, thread => { thread.replies.push({ by, at: new Date().toISOString(), text: text.trim().slice(0, 4000) }); if (by === "使用者") { thread.state = "open"; delete thread.told; } }); }
+  /** @param {number} id @param {"open" | "done"} state */
+  settle(id, state) { return this.onThread(id, thread => { thread.state = state; if (state === "open") delete thread.told; }); }
+  /** An agent has read them: it is not told again until something new is said. @param {number[]} ids */
+  told(ids) { return ids.length ? this.changeComments(all => { for (const thread of all.threads) if (ids.includes(thread.id)) thread.told = new Date().toISOString(); }) : Promise.resolve(); }
+  /** @param {number} id */
+  unsay(id) { return this.onThread(id, (thread, all) => { all.threads.splice(all.threads.indexOf(thread), 1); }); }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Versions: each a list of texts kept by their content, so an unchanged board costs nothing
+
+  /** @returns {Promise<Array<{ n: number, say: string, by: string, at: string, index: any, files: Record<string, string> }>>} */
+  async versions() {
+    const names = (await readdir(join(this.side, "versions")).catch(() => [])).filter(name => /^\d+\.json$/.test(name)).sort((a, b) => parseInt(a) - parseInt(b));
+    return (await Promise.all(names.map(async name => parsed(await readText(join(this.side, "versions", name)), null)))).filter(Boolean);
+  }
+  /** Null when nothing changed since the last one. @param {string} say @param {string} by */
+  keep(say, by) {
+    return this.alone(async () => {
+      const now = await this.read(), all = await this.versions(), last = all.at(-1);
+      if (now.broken) throw new CanvasError(`${now.trouble[0]}。先把它改对，再留版本`, "BROKEN");
+      const files = Object.fromEntries(Object.entries(now.files).map(([path, file]) => [path, file.hash]));
+      if (last && JSON.stringify(last.files) === JSON.stringify(files) && writeIndex(last.index) === writeIndex(now.index)) return null;
+      for (const file of Object.values(now.files)) { const at = join(this.side, "texts", file.hash); if (!existsSync(at)) await writeWhole(at, file.text); }
+      const made = { n: (last?.n ?? 0) + 1, say: say.trim().slice(0, 240), by, at: new Date().toISOString(), index: now.index, files };
+      await writeWhole(join(this.side, "versions", `${made.n}.json`), `${JSON.stringify(made, null, 1)}\n`);
+      return { ...made, changed: last ? changedBetween(last, made) : null };
+    });
+  }
+  /** @param {number} n */
+  async version(n) {
+    const found = (await this.versions()).find(item => item.n === n);
+    if (!found) throw new CanvasError(`没有第 ${n} 版`, "GONE");
+    const files = /** @type {Record<string, { text: string, hash: string }>} */ ({});
+    for (const [path, key] of Object.entries(found.files)) { const text = /^[0-9a-f]{16}$/.test(key) ? await readText(join(this.side, "texts", key)) : null; if (text !== null) files[path] = { text, hash: key }; }
+    return { ...found, texts: files };
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // What the person has in front of them
+
+  /** @param {any} view */
+  async look(view) { await this.ownSide(); await writeWhole(join(this.side, "view.json"), `${JSON.stringify({ ...view, at: new Date().toISOString() })}\n`); }
+  async looking() { return parsed(await readText(join(this.side, "view.json")), null); }
+
+  /** Calls `tell` a moment after anything in the folder changed. @param {(what: { side: boolean, files: boolean }) => void} tell */
+  watch(tell) {
+    let timer = /** @type {NodeJS.Timeout | null} */ (null), what = { side: false, files: false };
+    const seen = (/** @type {string | null} */ name) => {
+      if (name && (/\.tmp$/.test(name) || /^\.canvas[/\\]((view|server|port)\.json|server\.log|lock|shots|out)/.test(name))) return;
+      if (name?.startsWith(SIDE)) what.side = true; else what.files = true;
+      timer ??= setTimeout(() => { timer = null; const said = what; what = { side: false, files: false }; tell(said); }, 70);
+    };
+    const watcher = watch(this.root, { recursive: true }, (_event, name) => seen(name === null ? null : String(name)));
+    watcher.on("error", () => undefined);
+    return () => { if (timer) clearTimeout(timer); watcher.close(); };
+  }
+  /** What the person took out of the canvas, kept beside it as well: not every page that shows the canvas can save a file. @param {string} name @param {Buffer} body @returns {Promise<string>} its name there */
+  async takeOut(name, body) {
+    await this.ownSide();
+    const end = extname(name), dir = join(this.side, "out");
+    if ((await lstat(dir).catch(() => null))?.isSymbolicLink()) throw new CanvasError(".canvas/out 是个链接，不往外写", "BAD");
+    for (let n = 1; ; n++) {
+      const as = n > 1 ? `${name.slice(0, name.length - end.length)} ${n}${end}` : name, had = await readFile(join(dir, as)).catch(() => null);
+      // The disk may take two ways of writing a name for one: it is told as it stands there.
+      if (had?.equals(body)) return basename(await realpath(join(dir, as)));
+      if (!had) { await writeWhole(join(dir, as), body); return as; }
+    }
+  }
+  /** Where that is on disk. @param {string} name */
+  async taken(name) { const all = await readdir(join(this.side, "out")).catch(() => /** @type {string[]} */ ([])); if (!all.includes(name)) throw new CanvasError("这个文件不在了", "GONE"); return join(this.side, "out", name); }
+  async size(/** @type {string} */ path) { return (await stat(this.at(path))).size; }
+}
+
+/** Boards that differ between two versions. @param {{ files: Record<string, string> }} from @param {{ files: Record<string, string> }} to */
+export function changedBetween(from, to) {
+  return { added: Object.keys(to.files).filter(path => !(path in from.files)), changed: Object.keys(to.files).filter(path => path in from.files && from.files[path] !== to.files[path]), removed: Object.keys(from.files).filter(path => !(path in to.files)) };
+}
+
+/** One thing said, as an agent reads it. @param {Thread} thread @param {import("../board/format.mjs").Index} index */
+export function tellThread(thread, index) {
+  const lines = [];
+  if (thread.file) {
+    const n = numbers(index).get(thread.file);
+    lines.push(`#${thread.id} ${n ? `第 ${n} 块` : "已经不在的一块"}“${nameOf(index, thread.file)}”（${thread.file}${thread.version ? `，说的时候是第 ${thread.version} 版` : ""}）`);
+  } else lines.push(`#${thread.id} ${thread.note ? `画布上的便条 ${thread.note}` : "整张画布"}`);
+  if (thread.el) lines.push(`  指着：<${thread.tag ?? "?"}> 元素 ${thread.el}`);
+  if (thread.quote) lines.push(`  原文：${thread.quote.replace(/\s+/g, " ")}`);
+  if (thread.words) lines.push(`  选中的字：${thread.words.replace(/\s+/g, " ")}`);
+  lines.push(`  ${thread.by}说：${thread.text}`);
+  for (const reply of thread.replies) lines.push(`  ${reply.by}回：${reply.text}`);
+  return lines.join("\n");
+}

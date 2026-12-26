@@ -219,11 +219,13 @@ test("signing out counts the words of a project that was taken away, and says wh
   await given(from, app, spaceId, false);
   assert.deepEqual(await other(app), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
   await given(from, app, spaceId, true);
+  // Given back, the project's copy takes the names of the seats again. They are in it before the stop, so that every run reads the same copy.
+  await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the names of the seats are read");
   app.stop(); chmodSync(path, 0o000);
   const again = client(t, dir); await again.start();
   assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true, others: ["示例项目"] } });
   chmodSync(path, 0o600);
-  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, others: ["示例项目"] } }, "by now it can be read");
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, with: ["统筹"], others: ["示例项目"] } }, "by now it can be read");
   assert.ok((await again.logout(spaceId, true)).ok); assert.deepEqual(readdirSync(join(dir, "spaces")), []);
 });
 

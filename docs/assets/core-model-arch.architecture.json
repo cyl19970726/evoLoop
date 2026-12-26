@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "架构：中间是规矩和账，四周能换",
+    "locale": "zh-CN",
+    "output": "docs/assets/core-model-arch.html",
+    "quality_profile": "standard",
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "人和外面"
+        },
+        "cloud": {
+          "label": "系统和模型"
+        },
+        "database": {
+          "label": "写下来的"
+        },
+        "backend": {
+          "label": "智能体和工具"
+        },
+        "security": {
+          "label": "缺口"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "you",
+      "type": "external",
+      "label": "你",
+      "sublabel": "一 定要什么结果；要紧的点头",
+      "pos": [
+        300,
+        40
+      ],
+      "size": [
+        280,
+        62
+      ]
+    },
+    {
+      "id": "out",
+      "type": "external",
+      "label": "外面的人",
+      "sublabel": "七 话经消息渠道进来",
+      "pos": [
+        652,
+        40
+      ],
+      "size": [
+        280,
+        62
+      ]
+    },
+    {
+      "id": "who",
+      "type": "cloud",
+      "label": "谁说了算",
+      "sublabel": "自己 → 组长（还没有）→ 统筹 → 你",
+      "pos": [
+        300,
+        180
+      ],
+      "size": [
+        632,
+        62
+      ]
+    },
+    {
+      "id": "s0",
+      "type": "cloud",
+      "label": "写清",
+      "sublabel": "◐",
+      "pos": [
+        300,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s1",
+      "type": "cloud",
+      "label": "派",
+      "sublabel": "◐",
+      "pos": [
+        394,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s2",
+      "type": "cloud",
+      "label": "做",
+      "sublabel": "●",
+      "pos": [
+        488,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s3",
+      "type": "cloud",
+      "label": "试",
+      "sublabel": "●",
+      "pos": [
+        582,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s4",
+      "type": "cloud",
+      "label": "上线",
+      "sublabel": "○",
+      "pos": [
+        676,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s5",
+      "type": "cloud",
+      "label": "真用过",
+      "sublabel": "◐",
+      "pos": [
+        770,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "s6",
+      "type": "cloud",
+      "label": "回头看",
+      "sublabel": "○",
+      "pos": [
+        864,
+        296
+      ],
+      "size": [
+        68,
+        62
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "账：一件事只记一处",
+      "sublabel": "目标、任务、资料、每次运行、你定过的事、用量、代码",
+      "pos": [
+        300,
+        412
+      ],
+      "size": [
+        632,
+        62
+      ]
+    },
+    {
+      "id": "files",
+      "type": "database",
+      "label": "组写在文件里",
+      "sublabel": "职责、谁找谁、谁验谁",
+      "pos": [
+        40,
+        296
+      ],
+      "size": [
+        200,
+        62
+      ]
+    },
+    {
+      "id": "real",
+      "type": "external",
+      "label": "二 九件真事",
+      "sublabel": "1 天天在跑 · 5 一半 · 3 不行",
+      "pos": [
+        1012,
+        296
+      ],
+      "size": [
+        210,
+        62
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "backend",
+      "label": "四 智能体：各管一摊，按组排开",
+      "sublabel": "开工前照文件配好能力（五）",
+      "pos": [
+        300,
+        556
+      ],
+      "size": [
+        632,
+        62
+      ]
+    },
+    {
+      "id": "brain",
+      "type": "cloud",
+      "label": "七 大脑：几家模型",
+      "sublabel": "一家没额度，换一家",
+      "pos": [
+        300,
+        680
+      ],
+      "size": [
+        280,
+        62
+      ]
+    },
+    {
+      "id": "hand",
+      "type": "backend",
+      "label": "五 手：工具",
+      "sublabel": "文件、终端、消息、GitHub、业务平台、网页",
+      "pos": [
+        652,
+        680
+      ],
+      "size": [
+        280,
+        62
+      ]
+    },
+    {
+      "id": "mac",
+      "type": "cloud",
+      "label": "七 一台电脑",
+      "sublabel": "常驻主机，都跑在它上面",
+      "pos": [
+        40,
+        680
+      ],
+      "size": [
+        200,
+        62
+      ]
+    },
+    {
+      "id": "alive",
+      "type": "security",
+      "label": "一直活着",
+      "sublabel": "停了有人管，坏了能退回（◐ 五样都没到位）",
+      "pos": [
+        300,
+        800
+      ],
+      "size": [
+        632,
+        62
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "六 evoLoop：规矩和账，换谁来都一样",
+      "wraps": [
+        "who",
+        "ledger",
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "三 一件任务，从头走到尾",
+      "wraps": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "you",
+      "to": "who",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "说一句，点一下",
+      "labelDx": 62,
+      "labelDy": 4
+    },
+    {
+      "id": "c2",
+      "from": "out",
+      "to": "who",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "只当消息，不当命令",
+      "labelDx": 72,
+      "labelDy": 4
+    },
+    {
+      "id": "c3",
+      "from": "ledger",
+      "to": "agents",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "派活叫醒，交回来",
+      "labelDx": 66,
+      "labelDy": 24,
+      "variant": "emphasis"
+    },
+    {
+      "id": "c4",
+      "from": "agents",
+      "to": "brain",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "想一步",
+      "labelDx": 34,
+      "labelDy": 2
+    },
+    {
+      "id": "c5",
+      "from": "agents",
+      "to": "hand",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "动手做",
+      "labelDx": 34,
+      "labelDy": 2
+    },
+    {
+      "id": "c6",
+      "from": "files",
+      "to": "s0",
+      "fromSide": "right",
+      "toSide": "left",
+      "label": "照它派",
+      "labelDx": 0,
+      "labelDy": 0
+    },
+    {
+      "id": "c7",
+      "from": "s6",
+      "to": "real",
+      "fromSide": "right",
+      "toSide": "left",
+      "label": "真人真用",
+      "labelDx": 0,
+      "labelDy": 0
+    },
+    {
+      "id": "n0",
+      "from": "s0",
+      "to": "s1",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "n1",
+      "from": "s1",
+      "to": "s2",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "n2",
+      "from": "s2",
+      "to": "s3",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "n3",
+      "from": "s3",
+      "to": "s4",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "n4",
+      "from": "s4",
+      "to": "s5",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "n5",
+      "from": "s5",
+      "to": "s6",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    }
+  ]
+}

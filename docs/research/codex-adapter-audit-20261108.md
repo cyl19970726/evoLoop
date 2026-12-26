@@ -1,5 +1,7 @@
 # Codex 适配器审计，以及任务引擎怎样给受管会话推送信息
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Codex 执行、恢复与认知实测](codex-app-server-proof-20261019.md) ｜ 下一页：[Claude Agent SDK 接入方案](claude-agent-sdk-integration-20261108.md)
+
 > 性质：研究证据和建议，**不是采纳决定**。代码基线为 `main@d8f60eb`，日期 2026-11-08。
 > 配套文档：[Claude Agent SDK 集成方案](claude-agent-sdk-integration-20261108.md)、[Codex × Claude 并存抽象](runtime-coexistence-codex-claude-20261108.md)。
 > 权威设计以 [codex-integration.md](../architecture/codex-integration.md) 为准，本文只做核对和提问。

@@ -1,0 +1,98 @@
+// The canvas on disk and served on this machine: nobody's change is lost, nothing reaches outside the folder, and no other website is answered.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { join } from "node:path";
+import { setInner } from "../src/board/change.mjs";
+import * as format from "../src/board/format.mjs";
+import { Folder, hash } from "../src/service/folder.mjs";
+import { serve } from "../src/service/server.mjs";
+import { board, fresh, idOf } from "./kit.mjs";
+
+test("what is taken out is kept beside the canvas, and nothing of the same name is lost", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
+  const folder = await Folder.open(dir), out = name => join(folder.side, "out", name);
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
+  assert.equal(await folder.takeOut("退款.png", Buffer.from("二")), "退款 2.png");
+  assert.equal(await readFile(out("退款.png"), "utf8"), "一"); assert.equal(await readFile(out("退款 2.png"), "utf8"), "二");
+  assert.deepEqual(await folder.list(), ["canvas.json"], "no part of the canvas");
+  await assert.rejects(folder.taken("../../canvas.json"), /不在了/); assert.equal(await folder.taken("退款.png"), out("退款.png"));
+});
+
+test("names and links do not lead out of the folder", async () => {
+  for (const bad of ["../a.html", "/etc/passwd", "a/../../b.html", ".canvas/x.html", "a//b.html", "", null, "a\\..\\b.html"]) assert.equal(format.safePath(bad), false, String(bad));
+  assert.equal(format.safePath("第一页/退款.dc.html"), true);
+  const dir = await fresh(), out = await fresh();
+  await writeFile(join(out, "secret.html"), "no"); await writeFile(join(dir, "canvas.json"), "{}"); await symlink(out, join(dir, "way"));
+  const folder = new Folder(dir);
+  assert.throws(() => folder.at("way/secret.html"), /外面/);
+  await assert.rejects(folder.save({ files: [{ path: "way/new.html", text: "x", base: null }] }), /外面/);
+  assert.equal(existsSync(join(out, "new.html")), false);
+});
+
+test("a person's edit does not undo an agent's, and says so when both touched one place", async () => {
+  const dir = await fresh(), base = board();
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), base);
+  const folder = new Folder(dir), mine = setInner(base, idOf(base, "h1"), "退款三步");
+  await writeFile(join(dir, "a.dc.html"), base.replace("12", "13"));
+  const first = await folder.save({ files: [{ path: "a.dc.html", text: mine, base: hash(base), from: base }] });
+  assert.equal(first.ok, true);
+  const now = await readFile(join(dir, "a.dc.html"), "utf8");
+  assert.ok(now.includes("退款三步") && now.includes("13"));
+  await writeFile(join(dir, "a.dc.html"), now.replace("退款三步", "退款四步"));
+  const second = await folder.save({ files: [{ path: "a.dc.html", text: now.replace("退款三步", "退款五步"), base: hash(now), from: now }] });
+  assert.deepEqual([second.ok, second.clash], [false, ["a.dc.html"]]);
+  assert.ok((await readFile(join(dir, "a.dc.html"), "utf8")).includes("退款四步"), "what the agent wrote stays");
+});
+
+test("an index that cannot be read is left as it is, and the boards are still saved", async () => {
+  const dir = await fresh(), base = board(), broken = `{ "v": 3, "boards": { "a.dc.html": { "x": 7 } },, }`;
+  await writeFile(join(dir, "canvas.json"), broken); await writeFile(join(dir, "a.dc.html"), base);
+  const folder = new Folder(dir), text = base.replace("12", "14");
+  const said = await folder.save({ files: [{ path: "a.dc.html", text, base: hash(base), from: base }], index: { value: { v: 3, boards: {}, order: [], notes: {}, pages: [] }, base: null } }).catch(error => ({ error }));
+  assert.equal(await readFile(join(dir, "canvas.json"), "utf8"), broken);
+  assert.equal(await readFile(join(dir, "a.dc.html"), "utf8"), text, JSON.stringify(said));
+  await assert.rejects(folder.keep("第一版"), /读不懂/);
+});
+
+test("only this page may write: other sites and other names for this machine get nothing", async () => {
+  const dir = await fresh();
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
+  const made = await serve(new Folder(dir)), { port } = new URL(made.url);
+  const ask = (method, path, headers, body) => new Promise((done, fail) => { const one = request({ host: "127.0.0.1", port, method, path, headers }, back => { back.resume(); back.on("end", () => done(back.statusCode)); }); one.on("error", fail); one.end(body); });
+  try {
+    const own = { "x-canvas": "1", "content-type": "application/json", host: `127.0.0.1:${port}` };
+    assert.equal(await ask("GET", "/api/state", { host: `127.0.0.1:${port}` }), 200);
+    assert.equal(await ask("GET", "/api/state", { host: `evil.example:${port}` }), 403, "a name that was turned to this machine");
+    assert.equal(await ask("POST", "/api/save", { ...own, origin: "http://evil.example" }, "{}"), 403);
+    assert.equal(await ask("POST", "/api/save", { ...own, origin: "null" }, "{}"), 403, "a board's own frame");
+    assert.equal(await ask("POST", "/api/save", { host: own.host, "content-type": "text/plain" }, "{}"), 403, "a plain form from anywhere");
+    const { pass } = await (await fetch(`${made.url}api/state`)).json(), files = `/files/${pass}`;
+    assert.equal(await ask("GET", `${files}/a.dc.html`, { host: own.host }), 200);
+    assert.equal(await ask("GET", "/files/a.dc.html", { host: own.host }) >= 400, true, "without the word only this page has");
+    assert.equal(await ask("GET", `${files}/%2e%2e/%2e%2e/etc/passwd`, { host: own.host }) >= 400, true);
+    assert.equal(await ask("GET", `${files}/.canvas/comments.json`, { host: own.host }) >= 400, true);
+  } finally { await made.close(); }
+});
+
+test("what a page wrote and someone undid in the same moment is told to the page", { timeout: 20_000 }, async () => {
+  const dir = await fresh(), was = board(), heard = [];
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), was); await writeFile(join(dir, "c.dc.html"), was);
+  const made = await serve(new Folder(dir)), { port, origin } = new URL(made.url), stop = new AbortController();
+  try {
+    const lines = (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream());
+    const hears = (async () => { let text = ""; for await (const more of lines) { text += more; const ends = text.split("\n\n"); text = ends.pop(); for (const one of ends) if (one.startsWith("event: files")) heard.push(JSON.parse(one.slice(one.indexOf("data: ") + 6)).files); } })().catch(() => undefined);
+    const { files } = await (await fetch(`${origin}/api/state`)).json(), wrote = was.replace("</", "！</");
+    const said = await (await fetch(`${origin}/api/save`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ files: [{ path: "a.dc.html", text: wrote, base: files["a.dc.html"].hash, from: was }, { path: "b.dc.html", text: was, base: null }, { path: "c.dc.html", text: null, base: files["c.dc.html"].hash }] }) })).json();
+    assert.equal(said.ok, true, JSON.stringify(said));
+    await writeFile(join(dir, "a.dc.html"), was); await rm(join(dir, "b.dc.html")); await writeFile(join(dir, "c.dc.html"), was);
+    const last = path => heard.filter(all => path in all).at(-1)?.[path];
+    for (let i = 0; i < 100 && !(last("b.dc.html") === null && last("a.dc.html")?.text === was && last("c.dc.html")?.text === was); i++) await new Promise(done => setTimeout(done, 50));
+    assert.equal(last("b.dc.html"), null, "the board that is gone"); assert.equal(last("a.dc.html")?.text, was, "the text that is as before"); assert.equal(last("c.dc.html")?.text, was, "the board that is back");
+    stop.abort(); await hears;
+  } finally { await made.close(); }
+});
+

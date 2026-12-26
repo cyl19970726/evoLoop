@@ -1,5 +1,7 @@
 # evoLoop 领域合同
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[项目数据](project-data.md) ｜ 下一页：[存储](storage.md)
+
 这一页是各合同的参考：TaskStore、DocumentStore、RoleRegistry、SessionRuntime、Coordinator、ScheduleStore 等对外承诺什么——有哪些对象和状态，谁能改什么，命令和查询返回什么，失败时保证什么。要查“某个对象的某条规则”，先在[合同怎样配合](#合同怎样配合)里找到它属于哪个合同，再进对应的一节。每节按同一顺序写：负责什么 → 对象与状态 → 命令与查询 → 不变量与失败保证 → 代码位置。
 
 字段、状态、错误码以 `packages/contracts`、`packages/core` 和 `packages/adapter-postgres/schema/` 的迁移为准。表结构与事务实现见[存储设计](storage.md)，对象之间的关系和文档沉淀见[项目数据](project-data.md)，系统整体见[架构总览](overview.md)，用户行为见[产品定义](../product/definition.md)，各项能力验证到哪一步见[阶段路线](../roadmap.md#当前基线)。工作台与项目业务 skill＋CLI 经同一套 API 使用这些合同。

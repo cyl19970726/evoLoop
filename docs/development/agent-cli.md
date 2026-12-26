@@ -1,5 +1,7 @@
 # Agent CLI：按固定依据工作与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[组织复盘观察期修复](organization-review-period-repair.md) ｜ 下一页：[调度质量指标](scheduling-metrics.md)
+
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
 ## 把算出来的结果画成页面（预览与发布）
@@ -43,10 +45,10 @@ node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，
 
 ## 画给人看（画布）
 
-要把一件事画出来、并排几个方案、做能点的界面原型，用项目技能 `evoloop-canvas`（`.agents/skills/evoloop-canvas/SKILL.md`）。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
+要把一件事画出来、并排几个方案、做能点的界面原型，用画布。它是独立的程序，在 `apps/canvas`，画法和命令写在 `apps/canvas/SKILL.md`；席位从项目技能 `evoloop-canvas` 用它，那里另写了放在哪、怎么存成文档、怎么挂任务。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
 
 ```bash
-C=.agents/skills/evoloop-canvas/canvas.mjs
+C=apps/canvas/bin/canvas.mjs    # 人和智能体都用这一条
 D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
 node $C new $D --title "退款改版"
 node $C add $D Main.dc.html --title "退款要走三步"
@@ -55,7 +57,7 @@ node $C check $D          # 裁掉、叠住、太小、看不清
 node $C said $D           # 人在墙上说的话
 ```
 
-它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome。定稿用 `pack` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
+它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome（`CANVAS_CHROME` 可指定）。定稿用技能里的 `pack.mjs` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
 
 ## 先发现能力，再读任务
 
@@ -307,7 +309,7 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 **验证阶梯。** 读回用 HTTP 的 `GET /api/projects/PROJECT/ladder`（项目读权限）：`{ available, source:{commit}, levels:[{ key, name, status, evidenceStages:[{id, shortName}] }] }`。路线图读的是**该项目登记的仓库**，不是协调器部署目录：对登记仓库用只读 `git`（不联网、不 fetch）读 `refs/remotes/origin/main`，没有就取 `refs/heads/main`，上面的 `docs/roadmap.md`，`source.commit` 写读到的提交；登记了多个仓库时按登记顺序取第一个读得到且有“阶段／要交付什么”表头的。每级的 `status` 是路线图“各阶段现在在哪”表里同级“现在的状态”的第一句；`evidenceStages` 是 `ladder_keys` 含这一级的阶段，按到期日排（没有到期日的在后），没有短名的写 deliverable 首行。没有登记仓库、仓库里没有这份文件、或没有表头，返回 `available:false, levels:[]`，这是“没有”，不是错误；仓库没有 main 分支引用或读文件出错回 409 `LADDER_UNREADABLE`（“阶梯读不到”）。路线图提交到仓库后下一次读就跟上，不用重启；裸仓库由同步更新，所以到页面的延迟等于仓库同步间隔。旧的 `/milestones` 不变。
 
-**阶段的里程碑投影。** 读回用 HTTP 的 `GET /api/projects/PROJECT/stages/milestones`，可加 `?timeZone=Asia/Tashkent`（IANA 名，缺省 UTC，未知名字回 400 INVALID_INPUT）；返回 `stages`（每个阶段的 `status`、`statusLabel`、`dueOn`、`tasks` 个数、`latestReview`、`inMainTable`）、`tasksNoStage`（`unowned`、`declared`）、`currentStageId` 与 `currentNote`。这是只读接口，改阶段仍用 `stage.*` 命令；旧的 `/milestones` 不变。
+**阶段的里程碑投影。** 读回用 HTTP 的 `GET /api/projects/PROJECT/stages/milestones`，可加 `?timeZone=Asia/Tashkent`（IANA 名；不带就用[项目的时区](runtime-operations.md#项目的时区)，项目没写用 UTC；未知名字回 400 INVALID_INPUT）；返回 `stages`（每个阶段的 `status`、`statusLabel`、`dueOn`、`tasks` 个数、`latestReview`、`inMainTable`）、`tasksNoStage`（`unowned`、`declared`）、`currentStageId` 与 `currentNote`。这是只读接口，改阶段仍用 `stage.*` 命令；旧的 `/milestones` 不变。
 
 原 Task 关联的阶段已经回看时，`task.start` 会明确拒绝。需要同一任务承接新一轮工作，先读取 Task/阶段与 `command schema task.update`，核对正文、验收和权限，再以当前 expectedVersion、完整任务字段和理由提交 `task.update`：省略 `stageId` 保留原关联，显式 `stageId: null` 解除关联，或指定本项目的 active 阶段。显式调整要求 write＋review；实际变更限 todo，无在途或结果未知运行，新非空关联须有 consumer/evidence/stopCondition。旧阶段与旧关联保留。已确认 rejected 的启动记录不改写；范围或关联调整后的新启动是新意图，使用新 operationId，不能把它当作未知结果重试。
 
