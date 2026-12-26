@@ -26,7 +26,7 @@ export function TodayWork({ id, now, onOpenTask }: { /** TeamMember.id */ id: st
   return (
     <section aria-label={`${member.name}今天的活`} className="flex flex-col gap-2">
       <h2 className="flex items-baseline gap-2.5"><b className="text-[15px] font-semibold">{member.name}今天的活</b>{day && <span className="text-label text-text-secondary">{counted(tasks.length, !day.whole)}</span>}{day && <Age read={places} />}</h2>
-      {!day ? <p role="status" className="text-label text-warning">没读到</p> : (
+      {!day ? <p role="status">没读到</p> : (
         <ul className="overflow-hidden rounded-lg border border-line-strong bg-card">
           {tasks.map(({ id: taskId, title }) => {
             const task = stand.get(taskId);

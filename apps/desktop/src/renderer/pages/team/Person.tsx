@@ -22,7 +22,7 @@ import { useGiven } from "./given";
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
   <section aria-label={name} className="flex flex-col gap-2"><h3 className="text-label font-semibold text-text-secondary">{name}</h3>{children}</section>
 );
-const Missed = ({ words }: { words: string }) => <p role="status" className="text-label text-warning">{words}</p>;
+const Missed = ({ words }: { words: string }) => <p role="status">{words}</p>;
 
 /** Somebody's own words, of any length: the beginning, and all of it when asked for. */
 function Words({ text }: { text: string }) {
@@ -109,8 +109,8 @@ function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMem
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
     const said = words.trim(), content = `关于“${member.name}”：${said}`;
-    if (!said || pressed.current || kept !== null || !lead.chat) return;
-    if (offline) { setTrouble("离线，这句还没发，留在框里。"); return; }
+    // With no connection the words stay in the box: the head of the page says it, and the button is dimmed.
+    if (!said || pressed.current || kept !== null || !lead.chat || offline) return;
     if (content.length > most) { setTrouble("太长了，删短一点。"); return; }
     pressed.current = true; setTrouble(null); setWent(false); setDoubt(false);
     const target = lead.chat, whenBusy = lead.state === "blocked" ? "queue" as const : "interject" as const;
@@ -125,9 +125,9 @@ function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMem
   const there = <button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex flex-none items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button>;
   return (
     <form onSubmit={event => void send(event)} className="flex-none px-5 pb-4 pt-2">
-      {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
+      {trouble && <p role="alert" className="pb-1.5">{trouble}</p>}
       {kept && <p role="status" className="flex min-w-0 gap-1 pb-1.5 text-label text-text-secondary"><span className="flex-none">{offline || doubt ? "还没确认收到：" : "正在发："}</span><span className="truncate text-foreground">{kept.said[0]}</span>{doubt && there}</p>}
-      {went && !words && <p role="status" className="pb-1.5 text-label text-text-secondary">放进跟{lead.name}的对话里了{there}</p>}
+      {went && !words && <p role="status" className="pb-1.5 text-label">放进跟{lead.name}的对话里了{there}</p>}
       <div className="flex flex-col gap-2 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         <textarea aria-label={`想让${member.name}改什么`} rows={2} value={words} placeholder="想让它改什么，直接说" onChange={event => { setWords(event.target.value); setTrouble(null); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) void send(event); }}

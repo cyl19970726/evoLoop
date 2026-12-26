@@ -9,6 +9,7 @@ const bars = (page: any, name: string) => row(page, name).locator("[aria-label*=
 const toTeam = async (page: any) => { await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click(); await page.getByRole("heading", { name: "团队", level: 1 }).waitFor({ timeout: 5_000 }); };
 const box = (of: any) => of.evaluate((element: Element) => { const { left, right, top, bottom, width } = element.getBoundingClientRect(); return { left, right, top, bottom, width }; });
 const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).backgroundColor);
+const ink = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
 const token = (page: any, name: string) => page.evaluate((name: string) => { const probe = document.createElement("i"); probe.style.backgroundColor = `var(${name})`; document.body.append(probe); const seen = getComputedStyle(probe).backgroundColor; probe.remove(); return seen; }, name);
 
 test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, async t => {
@@ -109,7 +110,8 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const half = { ...day, data: { ...day.data, whole: false, turns: [turnOf("h", member("开发甲", 5).sessionId!, "9:24", null, 401, "成员计数修复", "10:30"), turnOf("s", member("A 群助手", 2).sessionId!, "10:01", null)] } };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, "resource:teamDay": half } });
     await toTeam(page);
-    await page.getByText("没读全，正在接着读").waitFor({ timeout: 5_000 });
+    const goesOn = page.getByRole("status", { name: "今天的还没读全" });
+    await goesOn.waitFor({ timeout: 5_000 }); assert.deepEqual([await goesOn.innerText(), await goesOn.getAttribute("title")], ["", "今天的还没读全"], "a sign, and words when it is pointed at");
     assert.equal(await bars(page, "开发甲").getAttribute("title"), "成员计数修复，09:24 到 10:30");
     const track = await box(row(page, "开发甲").locator("div").first());
     assert.ok((await box(bars(page, "开发甲"))).right < track.left + track.width * 0.4);
@@ -119,10 +121,10 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.equal(await bars(page, "开发乙").last().getAttribute("aria-label"), "停住 2 小时，12:36 到 现在");
     // The rest came: the same page goes on.
     await push(page, "resource:teamDay", day);
-    await page.getByText("没读全，正在接着读").waitFor({ state: "detached", timeout: 3_000 });
+    await goesOn.waitFor({ state: "detached", timeout: 3_000 });
     // Not read at all: the lines stay, and it is said that the day is missing.
     await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
-    await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 });
+    await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(page.getByText("今天各段没读到")), await token(page, "--text"));
     assert.equal(await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").count(), 20);
     // Tried again: still not here. Then it is.
     await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "checking", error: null });
@@ -148,11 +150,16 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
   });
 
   await t.test("without a connection nothing is said to be going on", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
     await toTeam(page);
     await push(page, "link", { state: "offline", since: at("14:40"), heardAt: at("14:40"), error: { code: "UNREACHABLE", message: "连不上" } });
     await page.waitForFunction(() => document.querySelector("section[aria-label=谁在做什么] li[aria-label=开发甲]")!.textContent!.includes("离线"), undefined, { timeout: 3_000 });
     assert.equal(await colour(bars(page, "开发甲").last()), await token(page, "--idle"));
+    // Words to the lead wait in their box; the head of the page has said why already.
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click();
+    const one = page.getByRole("region", { name: "开发甲这个人" }), say = one.getByRole("textbox", { name: "想让开发甲改什么" });
+    await say.fill("交之前自己跑一遍"); assert.equal(await one.getByRole("button", { name: "发送" }).isDisabled(), true); await say.press("Enter"); await page.waitForTimeout(100);
+    assert.deepEqual([await say.inputValue(), await one.getByRole("alert").count(), (await sent("chat.send")).length], ["交之前自己跑一遍", 0, 0]);
   });
 
   await t.test("in a window of 900 all four columns are there, and no name is written where it does not fit", async t => {
@@ -185,6 +192,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "服务不知道备份在哪", false], ["unknown", "备份好没好读不出来", false]] as const) {
       await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
       assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--border-strong"));
+      if (state === "unknown") for (const n of [0, 1]) assert.deepEqual([await ink(card(n).locator("b")), await ink(card(n).locator("svg"))], [await token(page, "--text"), await token(page, "--warning")], "only the sign is coloured");
     }
     // Not read again: the last that was read, and since when it says nothing new.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30") }, { freshness: "failed", readAt: at("13:10"), error: { code: "UNREACHABLE", message: "连不上" } });
@@ -200,7 +208,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await tell(null, { state: "ok", lastGoodAt: at("5:30") }); await part.getByText("磁盘").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await part.getByRole("listitem").count(), 1);
     await tell(null, null); await part.waitFor({ state: "detached", timeout: 3_000 });
     await push(page, "resource:health", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
-    await part.getByText("磁盘和备份没读到").waitFor({ timeout: 3_000 });
+    await part.getByText("磁盘和备份没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(part.getByText("磁盘和备份没读到")), await token(page, "--text"));
     await tell({ freeBytes: 9 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -20) });
     await part.getByText("21 天没有好的备份了").waitFor({ timeout: 3_000 });
     for (const width of [760, 800, 900, 960, 1100]) {
@@ -233,6 +241,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     // Refused: the words stay, and it is said why.
     await page.evaluate(() => { (window as any).fails = { "chat.send": { code: "FORBIDDEN", message: "没有发话的权限。" } }; });
     await say.press("Enter"); await one.getByRole("alert").getByText("没有发话的权限。").waitFor({ timeout: 3_000 });
+    assert.equal(await ink(one.getByRole("alert")), await token(page, "--text"));
     assert.equal(await say.inputValue(), "交之前自己跑一遍");
     await page.evaluate(() => { (window as any).fails = null; });
     // Written down here is not yet with the service: it is said to be on its way, also when the page was left meanwhile, and not to be said twice.
@@ -254,6 +263,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
     const before = (await sent("chat.send")).length; await say.fill("交之前自己跑一遍"); await say.press("Enter"); await one.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 });
     assert.equal(await say.inputValue(), ""); assert.equal(await one.getByRole("alert").count(), 0); assert.equal((await sent("chat.send")).length, before + 1);
+    assert.equal(await ink(one.getByText("放进跟统筹的对话里了")), await token(page, "--text"));
     const { target, content, whenBusy } = (await sent("chat.send")).at(-1);
     assert.deepEqual([target, content, whenBusy], [{ sessionKey: `owned:${uuid(200)}` }, "关于“开发甲”：交之前自己跑一遍", "interject"]);
     // Another name: that one instead, and nothing of the first is carried over. The keyboard closes it and is back at the name.
