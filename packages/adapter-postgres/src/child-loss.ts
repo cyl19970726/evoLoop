@@ -248,17 +248,26 @@ export async function recordChildLoss(db: Queryable, value: { projectId: string;
 export interface ChildLossSenderNotice { messageId: string; sessionId: string; senderSessionId: string; noticeMessageId: string; noticeOperationId: string; lostAt: string }
 
 /** SQL: a fixed UUID (version 8, RFC variant, as command schemas require) derived from `kind` and the text `expr`. */
-const derivedUuidSql = (kind: string, expr: string) => {
+export const derivedUuidSql = (kind: string, expr: string) => {
   if (!/^[a-z-]+$/.test(kind)) throw new Error("kind must be plain");
   const h = `md5('${kind}:'||${expr})`;
   return `(substr(${h},1,8)||'-'||substr(${h},9,4)||'-8'||substr(${h},14,3)||'-8'||substr(${h},18,3)||'-'||substr(${h},21,12))::uuid`;
 };
 
 /**
- * Interrupted messages whose Session the system got going again after a loss, sent from an agent Session of the team, whose sender has not been
- * told yet. The sending Session is the one the message was recorded as sent from (`session_message_sender`, migration 204; through an agent
- * seat, its seat message), never a Session that merely belongs to the same actor: whoever reserved a Session is its actor, and that may be a
- * person who sent the message as themselves. A message with no such record (a person, a script) is never answered this way. The notice's ids
+ * SQL, joined to a message `m`: `sender`, the ready agent Session of the team it was sent from. That is the one the message was recorded as
+ * sent from (`session_message_sender`, migration 204; through an agent seat, its seat message), never a Session that merely belongs to the
+ * same actor: whoever reserved a Session is its actor, and that may be a person who sent the message as themselves. A message with no such
+ * record (a person, a script) has no row, so it is never answered.
+ */
+export const MESSAGE_SENDER_SESSION_SQL = `JOIN LATERAL (SELECT x.project_id,x.session_id FROM session_message_sender ms
+        JOIN runtime_session x ON x.project_id=ms.project_id AND x.session_id=ms.sender_session_id AND x.state='ready'
+        WHERE ms.project_id=m.project_id AND x.session_id<>m.session_id AND (ms.message_id=m.message_id
+          OR ms.message_id IN (SELECT sm.message_id FROM agent_seat_message sm WHERE sm.project_id=m.project_id AND sm.session_message_id=m.message_id))
+        LIMIT 1) sender ON ${teamSessionSql("sender.project_id", "sender.session_id")}`;
+
+/**
+ * Interrupted messages whose Session the system got going again after a loss, whose sending Session has not been told yet. The notice's ids
  * are derived from the interrupted message, so it is posted once however often this is read. `skip`: messages given up on or waiting a retry.
  */
 export async function listChildLossSenderNotices(db: Queryable, projectId: string, skip: readonly string[] = []): Promise<ChildLossSenderNotice[]> {
@@ -267,14 +276,9 @@ export async function listChildLossSenderNotices(db: Queryable, projectId: strin
     FROM session_recovery_decision d
     JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.cause_id AND m.state='failed'
     JOIN session_attention a ON a.project_id=d.project_id AND a.event_id=d.cause_id AND a.cause='connection_unavailable'
-    JOIN LATERAL (SELECT x.project_id,x.session_id FROM session_message_sender ms
-        JOIN runtime_session x ON x.project_id=ms.project_id AND x.session_id=ms.sender_session_id AND x.state='ready'
-        WHERE ms.project_id=m.project_id AND x.session_id<>m.session_id AND (ms.message_id=m.message_id
-          OR ms.message_id IN (SELECT sm.message_id FROM agent_seat_message sm WHERE sm.project_id=m.project_id AND sm.session_message_id=m.message_id))
-        LIMIT 1) sender ON true
+    ${MESSAGE_SENDER_SESSION_SQL}
     WHERE d.project_id=$1 AND d.actor_id='system:runtime-recovery' AND d.created_at > now() - interval '7 days'
       AND NOT (m.message_id = ANY($2::uuid[]))
-      AND ${teamSessionSql("sender.project_id", "sender.session_id")}
       AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=d.project_id AND n.message_id=${derivedUuidSql("child-loss-sender-message", "m.message_id::text")})
     ORDER BY d.created_at LIMIT 20`, [projectId, skip])).rows;
   return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),

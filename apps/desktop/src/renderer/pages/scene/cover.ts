@@ -29,7 +29,8 @@ export const drawn = () => new Promise<void>(done => requestAnimationFrame(() =>
 export function useUnderDialogs(covered = false): void {
   const [floating, setFloating] = useState(false);
   useEffect(() => {
-    const look = () => setFloating(!!document.querySelector("[role=dialog],[role=alertdialog]"));
+    // A question marked `data-held` has put the view away itself (the preview's, before it opens an address outside).
+    const look = () => setFloating(!!document.querySelector("[role=dialog]:not([data-held]),[role=alertdialog]"));
     // They are put at the end of the body and taken from it.
     const observer = new MutationObserver(look);
     observer.observe(document.body, { childList: true });

@@ -61,11 +61,18 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const decisions = useResource("decisions"), teamRead = useResource("team"), workRead = useResource("openWork"), closingsRead = useResource("closings");
   const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap");
   const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
-  const now = useNow(), zone = useZone(), today = dayOf(now, zone);
+  // With no zone heard of, no day is called today.
+  const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null;
+  const isToday = (at: string) => !!zone && dayOf(at, zone) === today;
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
   const past = turned(closings, now, zone), link = useLink().state;
+  // What was read by another zone says the zone itself may have changed since it was read: both are asked again.
+  const rezoned = !!zone && [closings?.zone, mapRead.data?.timeZone].some(other => !!other && other !== zone);
   useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
+  useEffect(() => {
+    if (rezoned) for (const name of ["zone", "goalMap", "closings"] as const) void ask("resource.refresh", { spaceId, ref: { name } });
+  }, [rezoned, zone, link, spaceId]);
 
   const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null, trust = useTrust(decisions);
   const waiting = open ? waitingInOrder(open) : [];
@@ -88,12 +95,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // the two readings may disagree for a while, and a Task must be in one place or the other.
   const asCard = carded(open), yours = new Set([...askedIds, ...(mapRead.data?.tasks ?? []).filter(task => forThePerson(task) && asCard.has(task.id)).map(task => task.id)]);
   const inProgress = work?.tasks.filter(task => task.state === "in_progress") ?? [];
-  const closed = closings && !past ? closings : null;
+  const closed = closings && zone && !past ? closings : null;
   // Where a Task stands is the goal map's to say; of one done today, a map that does not yet have it closed is from before.
   const closedStanding = (id: string) => mapRead.data?.tasks.find(item => item.id === id && item.closed) ?? null;
   // 今天上线的: what stands as used since today, or was closed today and stands as used; then what was only closed today.
   const closedToday = new Set(closed?.tasks.map(task => task.id));
-  const usedToday = (mapRead.data?.tasks ?? []).filter(task => task.place === "used" && (closedToday.has(task.id) || !!task.since && dayOf(task.since, zone) === today))
+  const usedToday = (mapRead.data?.tasks ?? []).filter(task => task.place === "used" && (closedToday.has(task.id) || !!task.since && isToday(task.since)))
     .sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const onSeen = useCallback((id: string) => setSeen(before => before.has(id) ? before : new Set(before).add(id)), []);
@@ -147,12 +154,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.
-  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today);
+  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => isToday(item.at));
   const late = useElsewhere().filter(item => item.spaceId === spaceId);
   const said = new Map<string, { id: string; title: string; answer: string; at: number }>();
   for (const item of answeredToday ?? []) said.set(item.id, { id: item.id, title: item.title, answer: item.answer ?? "", at: Date.parse(item.at) });
-  for (const item of answeredHere(spaceId)) if (!said.has(item.id) && dayOf(item.at, zone) === today) said.set(item.id, { id: item.id, title: item.question, answer: item.answer, at: item.at });
-  for (const item of late) if (dayOf(item.at, zone) === today) said.set(item.id, { id: item.id, title: item.title, answer: `已经定了：${item.answer}`, at: item.at });
+  for (const item of answeredHere(spaceId)) if (!said.has(item.id) && zone && dayOf(item.at, zone) === today) said.set(item.id, { id: item.id, title: item.question, answer: item.answer, at: item.at });
+  for (const item of late) if (zone && dayOf(item.at, zone) === today) said.set(item.id, { id: item.id, title: item.title, answer: `已经定了：${item.answer}`, at: item.at });
   const cards = useCards(waiting, asks, ready, stops.filter(stop => stop.member.chat), releases, among, rowIds.map(taskKey));
   // A row that says where its Task went stays long enough to be read, and while the person is among the cards.
   useEffect(() => {
@@ -215,7 +222,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
-  const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday ? [["今天定过", said.size]] : []] as Array<[string, number]>;
+  const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
   const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);

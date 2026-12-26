@@ -38,6 +38,7 @@ export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string
   ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
 
 export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
+  /** Where this computer is; the runner's own place when not said. */ timezoneId?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
   /** The Document handed in: its words, and the pictures attached to that revision. `html`: it is of web format, or these of them are. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean | string[] };
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
@@ -189,7 +190,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   const { closing, problems } = held(t);
   closing.push(() => server.close());
-  const context = await (await browser()).newContext({ viewport: { width: 1280, height: 800 } }); closing.push(() => context.close());
+  const context = await (await browser()).newContext({ viewport: { width: 1280, height: 800 }, ...scene.timezoneId ? { timezoneId: scene.timezoneId } : {} }); closing.push(() => context.close());
   const page = await context.newPage();
   page.on("pageerror", (error: Error) => problems.push(error.message));
   const spaceId = "a".repeat(32);

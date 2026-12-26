@@ -6,7 +6,7 @@
  */
 import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
 import type { TerminalPush, TerminalRunning } from "./terminal";
-import { previewPath, previewPort, previewRect, type PickedElement, type PreviewState, type PreviewStill } from "./preview";
+import { previewPath, previewPort, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
@@ -309,6 +309,8 @@ export const requestSchemas = {
   "webdoc.hide": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   "webdoc.retry": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   "webdoc.still": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /** Opens the page on show in the person's own browser. No address goes with it. `agreed`: they were asked, and said yes to the page they pressed on. */
+  "preview.outside": z.strictObject({ spaceId, sessionId: z.uuid(), agreed: z.boolean() }),
   /** Terminals (contracts/terminal.ts). What is typed and the size go over the connection that watching made. */
   "terminal.list": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "terminal.open": z.strictObject({ spaceId, sessionId: z.uuid(), open: terminalOpenRequest }),
@@ -385,6 +387,7 @@ export interface RequestValues {
   "webdoc.hide": null;
   "webdoc.retry": null;
   "webdoc.still": PreviewStill | null;
+  "preview.outside": PreviewOutside;
   "terminal.list": TerminalList;
   "terminal.open": Terminal;
   "terminal.close": null;

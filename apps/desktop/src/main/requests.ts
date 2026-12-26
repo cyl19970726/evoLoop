@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
+import { previewOpener } from "./preview-outside";
 
 type Parsed<N extends RequestName> = z.output<(typeof requestSchemas)[N]>;
 type Handlers = { [N in RequestName]: (input: Parsed<N>) => Reply<RequestValues[N]> | Promise<Reply<RequestValues[N]>> };
@@ -19,8 +20,9 @@ export function externalAddress(value: string): string | null {
 
 const placeOf = ({ page, id }: { page: string; id?: string | undefined }) => id ? `${page}:${id}` : page;
 
-/** Every request a page can make, checked before anything is done with it. */
-export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>) {
+/** Every request a page can make, checked before anything is done with it. `openPreview`: what the preview shows, whose address only this side knows. */
+export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void> = async () => undefined) {
+  const outside = previewOpener(client, openPreview);
   const inSpace = <T>(spaceId: string, work: (space: NonNullable<ReturnType<Client["opened"]>>) => T): Reply<T> => {
     const space = client.opened(spaceId);
     return space ? { ok: true, value: work(space) } : { ok: false, error: gone };
@@ -98,6 +100,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "webdoc.hide": input => inSpace(input.spaceId, () => { client.webdoc?.hide(input); return null; }),
     "webdoc.retry": input => inSpace(input.spaceId, () => { client.webdoc?.retry(input); return null; }),
     "webdoc.still": async input => client.opened(input.spaceId) ? { ok: true, value: await client.webdoc?.still(input) ?? null } : { ok: false, error: gone },
+    "preview.outside": ({ spaceId, sessionId, agreed }) => outside(spaceId, sessionId, agreed),
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {

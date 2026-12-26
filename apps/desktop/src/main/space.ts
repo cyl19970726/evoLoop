@@ -9,7 +9,7 @@ import type { GoalMap, GoalMapTask } from "../shared/goal-map";
 import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
-import { isLocal } from "./address";
+import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
 import { readWebdoc, type WebdocRead } from "./webdoc-source";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
@@ -77,6 +77,8 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
+  /** How often the project's zone is asked for again. */
+  zoneMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
   /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
@@ -92,7 +94,13 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }];
+/**
+ * What is counted by the day of the project's zone: read again when the zone turns out to be another. The zone is the service's set-up too, and
+ * changed while it is up: it is asked for again now and then, and when the window is seen again.
+ */
+const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }];
+const zoneEveryMs = 300_000;
 /**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
  * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
@@ -125,6 +133,7 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
+  private readonly zoneClock: ReturnType<typeof setInterval>;
   private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
@@ -167,6 +176,7 @@ export class Space {
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
     this.item(mapRef);
+    this.zoneClock = setInterval(() => this.refresh({ name: "zone" }), deps.zoneMs ?? zoneEveryMs);
   }
   /** The person opened this project, or went to another. The connection stays. */
   setInFront(inFront: boolean): void {
@@ -176,7 +186,7 @@ export class Space {
     if (inFront) this.chats.interrupted();
   }
   /** The window can be seen again. */
-  now(): void { this.chats.now(); }
+  now(): void { this.chats.now(); this.refresh({ name: "zone" }); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
@@ -190,6 +200,7 @@ export class Space {
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
     if (this.day) clearTimeout(this.day);
+    clearInterval(this.zoneClock);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -363,6 +374,9 @@ export class Space {
       if (!resourceFits(ref.name, body)) throw this.unfit(ref.name);
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
+      if (ref.name === "zone" && item.held && (item.held.data as ResourceTypes["zone"]).timeZone !== (body as ResourceTypes["zone"]).timeZone) {
+        for (const other of dated) { store.keep(() => store.markStale(other.name, refKey(other), null), false); this.touched(other, 0); }
+      }
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
       const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };

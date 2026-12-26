@@ -18,6 +18,13 @@ export const RATE_LIMIT_RETRY_DELAYS_MS:readonly number[]=[0.5,1,2,5,10,15,30,30
 /** A Session whose gate such a failure closed (a Task Run, or a message past its last try) is opened again after this wait. */
 export const RATE_LIMITED_GATE_WAIT_MS=2*MINUTE;
 
+/** A gate closed by a message that never began is opened again this long after it closed. */
+export const NEVER_BEGAN_GATE_WAIT_MS=5*MINUTE;
+/** So often in the hour before a gate closed; the next one stays for a person. */
+export const NEVER_BEGAN_OPENINGS_AN_HOUR=2;
+/** A gate closed longer ago than this stays for a person, although the outcome of its message is clear by now. */
+export const SETTLED_GATE_MAX_AGE_MS=24*60*MINUTE;
+
 /** Who a release or a resume made by the system itself is recorded under. No token can carry this name's authority. */
 export const PROVIDER_RECOVERY_ACTOR='system:provider-recovery';
 /**

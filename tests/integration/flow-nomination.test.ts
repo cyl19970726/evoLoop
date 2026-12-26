@@ -3,7 +3,7 @@
 // take effect is refused with the correct form, never silently an ordinary message.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,13 +12,15 @@ import pg from "pg";
 import { runner } from "node-pg-migrate";
 import type { Principal } from "@evoloop/contracts";
 import { mergeReviewFacts } from "../../apps/coordinator/src/merge-review.js";
+import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
+import { nominatorClass } from "../../apps/coordinator/src/session-messages/sender.js";
 import { flowProject } from "./flow-fixture.js";
 
 const seats = [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
   { name: "architecture", actorId: "architect" }];
 
-async function nominationProject(t: Parameters<typeof flowProject>[0], leaderActors: string[] = []) {
-  const p = await flowProject(t, { seats, leader: "leader", leaderActors, flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+async function nominationProject(t: Parameters<typeof flowProject>[0], leaderActors: string[] = [], nominator?: (projectId: string, actorId: string) => Promise<"leader" | "requirements" | null>) {
+  const p = await flowProject(t, { seats, leader: "leader", leaderActors, ...(nominator ? { nominator } : {}), flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
     patchFlow: text => text.replace("to: [check, check-2]", "to: [check]")
       .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict") });
   const post = async (content: string, taskId: string | null, as: Principal = p.owner) => {
@@ -103,6 +105,23 @@ test("a nomination that cannot take effect is refused with the correct form and 
   assert.equal((await p.pool.query("SELECT count(*)::int n FROM session_message_review_nomination WHERE project_id=$1", [p.projectId])).rows[0].n, 0);
   // Talking about a nomination is not one.
   assert.equal((await p.post("已向架构席发送“要求架构审核 local/duration#1”，等结论。", taskId)).status, "applied");
+});
+
+test("while the section that names the Leader is wrong, a nomination is refused with that and nothing is sent; a message without one goes as before", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-nominator-")), file = join(directory, "integrations.json");
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // As the coordinator asks it: from the private configuration as it stands at the message.
+  const p = await nominationProject(t, [], async (projectId, actorId) => nominatorClass([{ actorId: "owner", projectIds: [projectId] }], await loadIntegrations(file, { allowedRoots: null }), projectId, actorId));
+  const right = { leaderResultNotices: { enabled: true, targets: [{ projectId: p.projectId, sessionId: p.sessions["leader"], receiverRoleId: randomUUID(), receiverActorId: "owner", senderActorId: "notifier" }] } };
+  const put = (content: unknown) => writeFile(file, JSON.stringify(content)), line = "要求架构审核 local/duration#1", taskId = await p.createTask();
+  await put({ leaderResultNotices: { ...right.leaderResultNotices, targets: "not this" } });
+  const refused = await p.post(line, taskId);
+  assert.deepEqual([refused.status, refused.stored], ["rejected", null], JSON.stringify(refused)); assert.match(refused.message!, /leaderResultNotices/);
+  assert.equal((await p.post("先看看这个。", taskId)).status, "applied");
+  await put(right);
+  const sent = await p.post(line, taskId);
+  assert.deepEqual([sent.status, sent.notices], ["applied", undefined], sent.message);
+  assert.equal((await p.workflow.getSessionMessageRecord(p.owner, p.projectId, sent.messageId))?.reviewNominatorClass, "leader");
 });
 
 test("the same line from someone who may not nominate is delivered as ordinary text, and the result says it nominated nothing", async t => {

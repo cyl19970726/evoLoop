@@ -14,6 +14,7 @@ import { WorkflowService } from "@evoloop/core";
 import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { gitMergeFacts } from "../../apps/coordinator/src/completion/merge-facts.js";
+import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
 import { completionBoundaryFact } from "../../apps/workbench/src/features/workflow/acceptanceConventionPresentation.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -168,6 +169,23 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   assert.equal((await facts({ projectId, repository, pullRequest: 12, head: "e".repeat(40) })).state, "unreadable");
   // A project with no registered repository cannot be read at all.
   assert.equal((await gitMergeFacts(() => [])({ projectId, repository, pullRequest: 12, head: headSha })).state, "unreadable");
+
+  // With `repositories` wrong at the start of the service a Task that names a PR is read as ever, and does not close: whether it is merged is not known, and it says why.
+  const integrations = join(dir, "..", `${projectId}.json`); writeFileSync(integrations, JSON.stringify({ repositories: "not this" }));
+  t.after(() => rmSync(integrations, { force: true }));
+  const started = await loadIntegrations(integrations, { allowedRoots: null });
+  const unread = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha },
+    mergeFacts: gitMergeFacts(() => started.repositories), requireCompletionBoundary: true });
+  const inMain = git("rev-parse", "main"), wrongSection = randomUUID();
+  yes(await run(owner, { ...base, taskId: wrongSection, completionBoundary: "merged" }));
+  yes(await run(owner, { type: "task.start", taskId: wrongSection, expectedVersion: 1, reason: "Start" }));
+  const there = yes(await run(owner, { type: "delivery.record", taskId: wrongSection, expectedVersion: 2, artifactRef: "https://github.com/owner/repo/pull/44", artifactRevision: inMain, contentHash: "e".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "d" }));
+  yes(await run(consumer, { type: "observation.record", taskId: wrongSection, deliveryId: there.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "ok", reason: "c", conditionResults: [{ number: 1, result: "passed" }] }));
+  const seen = (await unread.getTask(owner, projectId, wrongSection)).completion;
+  assert.equal(seen?.met, null, "neither merged nor not merged"); assert.match(seen!.reason, /repositories.*写错了/);
+  const closing = { type: "task.close", taskId: wrongSection, expectedVersion: there.version, deliveryId: there.revisionId, acceptanceResult: "met", acceptanceEvidence: "ok", reason: "Close" };
+  assert.match(refused(await unread.execute(owner, { ...closing, projectId, operationId: randomUUID() } as Command), "MERGE_FACT_UNREADABLE"), /repositories.*写错了/);
+  assert.equal((await service.getTask(owner, projectId, wrongSection)).completion?.met, true); yes(await run(owner, closing));
 
   // `delivered` closes on the Delivery alone, with no repository read.
   const plain = randomUUID();

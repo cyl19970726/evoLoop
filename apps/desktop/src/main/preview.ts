@@ -6,7 +6,7 @@ import { BrowserWindow, WebContentsView, type Session, type WebContents } from "
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
-import type { PreviewHost } from "./preview-host";
+import type { PreviewHost, PreviewPage } from "./preview-host";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 
@@ -27,6 +27,8 @@ interface Entry {
   place: { rect: PreviewRect; width: number | null } | null;
   /** The port the pane last asked for. The page may move itself to another one of the session's, and is left there. */
   asked: number | null;
+  /** Whether the page that came last came over https. */
+  secure: boolean;
   /** Wanted on screen; each change of mind outdates what is still being made for the one before. */
   shown: boolean; turn: number;
   refusal: string | null; used: number; gone: boolean;
@@ -68,7 +70,7 @@ export class Previews implements PreviewHost {
   private entry(spaceId: string, sessionId: string): Entry {
     const key = `${spaceId}:${sessionId}`;
     let entry = this.entries.get(key);
-    if (!entry) this.entries.set(key, entry = { spaceId, sessionId, state: noPreview, listeners: new Set(), made: null, view: null, proxy: null, partition: null, place: null, asked: null, shown: false, turn: 0, refusal: null, used: 0, gone: false });
+    if (!entry) this.entries.set(key, entry = { spaceId, sessionId, state: noPreview, listeners: new Set(), made: null, view: null, proxy: null, partition: null, place: null, asked: null, secure: false, shown: false, turn: 0, refusal: null, used: 0, gone: false });
     return entry;
   }
   private found(spaceId: string, sessionId: string): Entry | undefined { return this.entries.get(`${spaceId}:${sessionId}`); }
@@ -144,6 +146,11 @@ export class Previews implements PreviewHost {
     const entry = this.found(spaceId, sessionId);
     if (!entry?.view || !entry.shown) return;
     this.put(entry); entry.view.setVisible(true);
+  }
+
+  page(spaceId: string, sessionId: string): PreviewPage | null {
+    const entry = this.found(spaceId, sessionId);
+    return entry?.view && entry.state.state === "ready" && entry.state.port !== null ? { secure: entry.secure, port: entry.state.port, path: entry.state.path } : null;
   }
 
   async still(spaceId: string, sessionId: string): Promise<PreviewStill | null> {
@@ -261,6 +268,7 @@ export class Previews implements PreviewHost {
     });
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
+      if (entry.view === view) entry.secure = url.startsWith("https:");
       say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
