@@ -32,7 +32,7 @@
 | `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |
 | `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
 | `apps/hub` | Hub 进程：独立的 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份（见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求)）；可托管工作台的构建产物 | 保存 Task、Document 正文或 Session 的原生记录；和协调服务共用数据库；因为是 Hub 管理员就自动获得项目权限 | `fastify`、`pg`；不依赖任何工作区包 |
-| `apps/canvas` | 画布：一面和智能体共用的墙，每块画板是一个 HTML 文件（DEC-078）。自己是一个完整的程序，也是一个 skill：把这个文件夹单独拷走，有 Node 和浏览器就能用 | 认识 evoLoop：除了 README 里的下载地址，哪里都不出现它；不依赖任何工作区包，也没有工作区依赖它。放在哪、怎么存成文档、怎么挂任务，写在 `.agents/skills/evoloop-canvas`，那里的 `canvas.mjs` 把命令原样转过来 | 没有依赖；截图和自查用本机的 Chrome |
+| `apps/canvas` | 画布：一面和智能体共用的墙，每块画板是一个 HTML 文件（DEC-078）。自己是一个完整的程序，也是一个 skill：把这个文件夹单独拷走，有 Node 和浏览器就能用 | 认识 evoLoop：除了 README 里的下载地址，哪里都不出现它；不依赖任何工作区包，也没有工作区依赖它。放在哪、怎么存成文档、怎么挂任务，写在 `.agents/skills/evoloop-canvas`；人和智能体用的是同一条命令 `apps/canvas/bin/canvas.mjs` | 没有依赖；截图和自查用本机的 Chrome |
 
 **contracts 里唯一允许的计算。** 服务端和浏览器必须得出同一个结果、又不依赖任何平台的纯计算，放在 contracts 里由两边共用，免得各写一份后结论不一致。这类函数只读入参，不读时钟、存储或网络，新加的要在 `packages/contracts/test/` 里配单测。现有的是：`role-skills.ts` 的 `decideSkill`（技能是否被选中及理由）、`task-attention.ts` 的 `taskAttentionSource`（任务关注的来源），以及 `scheduling.ts` 的每日规则推算 `scheduleZoneFormat`、`scheduleWallClock`、`dailyRuleInstant`（core 的到期计算和工作台的“下次时间”预览共用）。新增前先确认它确实需要两边一致，否则放在 core。
 

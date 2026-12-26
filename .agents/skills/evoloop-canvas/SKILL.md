@@ -10,10 +10,10 @@ description: 一面能拖、能放大、能圈着说话的墙，每块画板是�
 **先读 [apps/canvas/SKILL.md](../../../apps/canvas/SKILL.md)**：一轮怎么走、怎么画人才看得懂、怎么自查、人说了话怎么接。那是画布自己的说明书，谁都能用。这里只写 evoLoop 多出来的事。
 
 ```bash
-C=.agents/skills/evoloop-canvas/canvas.mjs    # 画布的命令全在这里，另加一条 pack
-D=.local/canvas/名字                          # 画布目录
+C=apps/canvas/bin/canvas.mjs    # 画布只有这一条命令，在仓库根目录运行
+D=.local/canvas/名字            # 画布目录
 node $C new $D --title "这张画布讲什么"
-node $C open $D                               # 回一个地址，给人看
+node $C open $D                 # 回一个地址，给人看
 ```
 
 ## 放在哪
@@ -32,7 +32,7 @@ node $C open $D                               # 回一个地址，给人看
 2. 用你的绑定 CLI 看自己是谁、项目是哪个（见 `evoloop-onboarding`），再做导入请求：
 
    ```bash
-   node $C pack $D --project PROJECT_UUID --author ACTOR_ID --out 私有目录/import.json
+   node .agents/skills/evoloop-canvas/pack.mjs $D --project PROJECT_UUID --author ACTOR_ID --out 私有目录/import.json
    evoloop request document.import --project PROJECT_UUID --file 私有目录/import.json
    ```
 
