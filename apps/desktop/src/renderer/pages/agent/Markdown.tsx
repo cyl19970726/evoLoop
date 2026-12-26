@@ -5,7 +5,7 @@
 import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { Check, Copy, FileText } from "lucide-react";
-import { ask } from "../../data/hooks";
+import { ask } from "../../data/store";
 import { localAddress } from "../scene/address";
 import { Changed, OpenFile } from "./context";
 import { linkedFile, namedFile } from "./files";

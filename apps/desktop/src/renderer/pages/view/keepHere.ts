@@ -1,5 +1,5 @@
 /** Copying and keeping a picture through the main process of the application. */
-import { ask } from "../../data/hooks";
+import { ask } from "../../data/store";
 import type { Keep } from "./keep";
 
 export const keepHere: Keep = {

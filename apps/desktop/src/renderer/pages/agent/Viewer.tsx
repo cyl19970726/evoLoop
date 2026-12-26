@@ -1,5 +1,5 @@
 /** The pictures of a message, over the window: looked at as on the right half, and gone through with the arrows. */
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { TimelineMediaRef } from "@evoloop/contracts/session-media";
 import type { SessionKey } from "@evoloop/contracts/session-work";
@@ -16,7 +16,7 @@ import type { Size } from "../view/zoom";
 /** A picture is called what its author wrote for it, never by its file name; a copy kept on the computer has the name. */
 export type Named = TimelineMediaRef & { caption: string };
 
-export default function Viewer({ sessionKey, pictures, start, onClose }: { sessionKey: SessionKey; pictures: Named[]; start: number; onClose: () => void }) {
+export default function Viewer({ sessionKey, pictures, start, from, onClose }: { sessionKey: SessionKey; pictures: Named[]; start: number; /** What opened it. */ from: RefObject<HTMLElement | null>; onClose: () => void }) {
   const { id: spaceId } = useSpace();
   const [at, setAt] = useState(start), [natural, setNatural] = useState<{ of: string; size: Size } | null>(null);
   const item = pictures[at]!, called = item.caption || "图片";
@@ -31,10 +31,9 @@ export default function Viewer({ sessionKey, pictures, start, onClose }: { sessi
 
   const dialog = useRef<HTMLDivElement>(null), close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
     close.current?.focus();
-    return () => before?.focus();
-  }, []);
+    return () => from.current?.focus();
+  }, [from]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -51,11 +50,13 @@ export default function Viewer({ sessionKey, pictures, start, onClose }: { sessi
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose, step]);
-  // A press beside the picture closes; on a button, on the picture or in the line of tools it does what it says.
-  const press = (event: MouseEvent) => { if (!(event.target as Element).closest("button, img, [data-keep]")) onClose(); };
+  // A press beside the picture closes; on a button, on the picture or in the line of tools it does what it says. It has to begin there too: words
+  // marked in the line of tools, let go outside it, are not that press.
+  const beside = (target: EventTarget) => !(target as Element).closest("button, img, [data-keep]"), began = useRef(false);
+  const press = (event: MouseEvent) => { if (began.current && beside(event.target)) onClose(); };
   const arrow = "absolute top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-raised text-foreground hover:bg-selected";
   return createPortal(
-    <div ref={dialog} role="dialog" aria-modal="true" aria-label={called} onClick={press} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
+    <div ref={dialog} role="dialog" aria-modal="true" aria-label={called} onPointerDown={event => { began.current = beside(event.target); }} onClick={press} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
       <div data-keep="" className="flex min-h-14 flex-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
         <p className="min-w-0 truncate text-small">{called}</p>
         <Measures size={size} bytes={item.byteSize} />
