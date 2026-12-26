@@ -6,11 +6,12 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUp, Check, ChevronRight, X } from "lucide-react";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
-import { joinedAt, joinedWords, triedOf } from "../../../shared/person";
+import { checkedLast, joinedAt, joinedWords, triedOf } from "../../../shared/person";
 import { vendorOf, type TeamMember } from "../../../shared/team";
 import { ask, useDraft, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { notThere, useTrust } from "../trust";
 import { Face } from "./Face";
+import { useGiven } from "./given";
 
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
   <section aria-label={name} className="flex flex-col gap-2"><h3 className="text-label font-semibold text-text-secondary">{name}</h3>{children}</section>
@@ -55,6 +56,20 @@ function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: numbe
         ))}
       </ul>
     </Part>
+  );
+}
+
+/** Nobody is to pass their own work: who looked at it last is said where it can be seen. One without a name is not written by a number. */
+function Checked({ id, now, me }: { id: string; now: number; me: string | undefined }) {
+  const members = useResource("team").data?.members, { map, sessions } = useGiven(id, now), last = map && sessions ? checkedLast(map, sessions) : null;
+  const name = last && (last.id === me ? "你" : last.name);
+  if (!name) return null;
+  return (
+    <p className="flex h-10 items-center gap-2.5 rounded-lg border border-line-strong bg-card px-3.5">
+      <span className="flex-none text-text-secondary">最近谁验它</span>
+      {last.id !== me && <Face id={members?.find(each => each.name === name)?.id ?? last.id} name={name} size="small" />}
+      <b className="min-w-0 truncate font-semibold">{name}</b>
+    </p>
   );
 }
 
@@ -119,6 +134,7 @@ export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMe
           <button type="button" onClick={() => onOpenAgent(member.id)} className="h-[30px] flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
           <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={15} aria-hidden="true" /></button>
         </header>
+        <Checked id={member.id} now={now} me={me?.actorId} />
         {role ? duty && <Part name="管什么"><Words key={duty} text={duty} /></Part> : missed && <Part name="管什么"><Missed words="没读到" /></Part>}
         <Can member={member} zone={zone} now={now} />
         {children}

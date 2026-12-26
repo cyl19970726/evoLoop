@@ -21,6 +21,7 @@ import { Face } from "./Face";
 import { Person } from "./Person";
 import { RunsOn } from "./RunsOn";
 import { TodayWork } from "./TodayWork";
+import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
 
 const columns = "grid grid-cols-[minmax(96px,158px)_minmax(150px,1.9fr)_minmax(110px,1fr)_36px] gap-x-[18px] px-4";
@@ -150,12 +151,12 @@ export function TeamPage({ person, onPerson, onOpenAgent, onOpenTask, onToday }:
         </button>
       )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" className="text-caption text-warning">没读全，正在接着读</span>}</PageHead>
       <div ref={body} className="flex min-h-0 flex-1">
-        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /></Person> : (
+        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
               {standing(stops)}
               {all}
-              {one ? <TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /> : <RunsOn now={now} zone={zone} />}
+              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <RunsOn now={now} zone={zone} />}
             </div>
           </div>
         )}

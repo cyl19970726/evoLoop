@@ -251,6 +251,36 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await page.getByRole("heading", { name: "开发甲", level: 1 }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("the last seven days of one: really used and handed over apart, with its Session of before; who looked last; nothing where the service does not say whose it was", async t => {
+    const scene = aDay(), id = uuid(107), team = (scene.resources["resource:team"] as any).data, map = scene.resources["resource:goalMap"] as any;
+    team.members = team.members.map((each: any) => each.id === id ? { ...each, roleId: uuid(307) } : each);
+    const seat = read({ detail: { seat: { createdAt: at("9:00", -20), current: { seq: 2, startedAt: at("13:20") } }, segments: [{ seq: 2, sessionKey: `owned:${uuid(207)}`, from: at("13:20"), to: null }, { seq: 1, sessionKey: `owned:${uuid(290)}`, from: at("9:00", -20), to: at("13:20") }], olderSeq: null }, held: [], unconfirmed: [] });
+    const one = (n: number, place: string, since: string, more: object = {}) => ({ ...map.data.tasks[0], id: uuid(n), title: `活 ${n}`, place, since, lastSessionId: uuid(290), checkedBy: null, ...more });
+    const tasks = [one(451, "used", at("10:00", -5)), one(452, "used", at("11:00", -5)), one(453, "handed_over", at("12:00", -5)), one(454, "used", at("9:30"), { lastSessionId: uuid(207), checkedBy: { id: "person", name: "负责人", at: at("9:20") } }), one(455, "used", at("10:00", -6)),
+      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { lastSessionId: uuid(205) })];
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, decisions: scene.decisions, resources: { ...scene.resources, [`resource:seat:${id}`]: seat, "resource:goalMap": { ...map, data: { ...map.data, tasks } } } });
+    await toTeam(page); await row(page, "独立体验").getByRole("button", { name: /独立体验/ }).click();
+    const who = page.getByRole("region", { name: "独立体验这个人" }), week = page.getByRole("region", { name: "这周" });
+    await week.waitFor({ timeout: 5_000 });
+    assert.match((await week.innerText()).replace(/\s+/g, " "), /^这周真用过 3 件 交了 1 件，1 件在返工 真用过 交了 3 五 六 日 一 二 三 1 四$/);
+    assert.deepEqual(await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["五 2 1", "六 0 0", "日 0 0", "一 0 0", "二 0 0", "三 0 0", "四 1 0"].map(text => { const [name, used, handed] = text.split(" "); return `周${name}，真用过 ${used} 件，交了 ${handed} 件`; }));
+    // As high as there are many, and what was only handed over is not full green.
+    const bars = await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => [...each.querySelectorAll("[aria-hidden] > span")].map(bar => [bar.className, bar.getBoundingClientRect().height])));
+    assert.deepEqual(bars.map((day: unknown[]) => day.length), [2, 0, 0, 0, 0, 0, 1]);
+    assert.deepEqual([bars[0]![0]![0], bars[0]![1]![1] / bars[6]![0]![1]], ["goal-stripes", 2]);
+    assert.match((await who.getByText("最近谁验它").locator("..").innerText()).replace(/\s+/g, " "), /复盘$/);
+    // The person looked last: that is 你. One without a name is not written by a number.
+    const looked = (by: object) => push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [one(451, "used", at("10:00"), { checkedBy: by })] } });
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: true, actorId: "person", identityKind: "human" }));
+    await looked({ id: "person", name: "负责人", at: at("9:20") }); await who.getByText("你", { exact: true }).waitFor({ timeout: 3_000 });
+    await looked({ id: "agent-7", name: null, at: at("9:20") }); await who.getByText("最近谁验它").waitFor({ state: "detached", timeout: 3_000 });
+    // From a service that does not say whom it was given to: not that it did nothing.
+    await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: tasks.map(({ lastSessionId: _, checkedBy: __, ...rest }: any) => rest) } });
+    await week.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "resource:goalMap", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+    await week.getByText("没读到").waitFor({ timeout: 3_000 });
+  });
+
   await t.test("one agent in a window of 900 takes the place of the list; what was not read is not said to be nothing", async t => {
     const scene = aDay(), failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }, gone = { ...failed, error: { code: "HTTP_404", message: "" } };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, [`resource:role:${uuid(105)}`]: failed, [`resource:roleTrials:${uuid(105)}`]: failed }, decisions: scene.decisions });
