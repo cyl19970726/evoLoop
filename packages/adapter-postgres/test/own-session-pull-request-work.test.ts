@@ -153,9 +153,11 @@ async function look(one: Opened, over: Partial<PullRequestDetails> = {}, times =
   // One with nobody to try it, or merged without ever being registered, shows none.
   if (!at) return at;
   // Wherever it waits for the Leader, that he was told is said when he was, and only then; and what he got gives the reason that is shown.
-  const said = toldNow.filter(words => words.now.includes(`/pull/${one.number}`)), another = at.why?.endsWith("由这个 PR 的另一个会话接着，走到哪看那边。"), why = at.why?.replace("已经告诉组长。", "") ?? "";
+  const said = toldNow.filter(words => words.now.includes(`/pull/${one.number}`)), another = at.why?.endsWith("由这个 PR 的另一个会话接着，走到哪看那边。");
+  // Which page it was does not make it another reason.
+  const reason = (words: string) => words.replace("已经告诉组长。", "").replace(/（[^（）]*\.tsx[^（）]*）/g, ""), why = reason(at.why ?? "");
   assert.equal(at.why?.endsWith("已经告诉组长。") ?? false, at.step === "leader" && said.length > 0 && !another, `${at.step}: ${at.why}`);
-  if (at.step === "leader") for (const words of said) assert.ok(!words.now.includes(why) || words.got.includes(why), `he was told something else than: ${why}`);
+  if (at.step === "leader") for (const words of said) assert.ok(!reason(words.now).includes(why) || reason(words.got).includes(why), `he was told something else than: ${why}`);
   return at;
 }
 const shown = async (one: Opened) => (await service.get(owner, projectId, one.id)).work!;
@@ -453,8 +455,8 @@ test("the Session was ended: another one on the same branch goes on, told by the
   await setState(third, "failed"); let over = await look(second, {}, 2, 60 * MINUTE); assert.equal(over.step, "leader"); assert.match(over.why!, /没建起来[^]*重试/); assert.equal(told.length, 1);
   await setState(third, "preparing"); await ended(await ready(one, last!.id, last!.sessionId)); over = await look(second, {}, 3, 60 * MINUTE);
   assert.deepEqual([(await all()).length, over.step], [3, "leader"]); assert.match(over.why!, /另开过一个会话，也结束了/);
-  // Each of the three is looked at, and the Leader hears of the one thing once.
-  await look(third, {}, 2, 60 * MINUTE); await look(one, {}, 2, 60 * MINUTE); assert.equal(told.length, 1);
+  // Each of the three is looked at, and the Leader hears of the one thing once for each reason: it was never made, and then that one is over too.
+  await look(third, {}, 2, 60 * MINUTE); await look(one, {}, 2, 60 * MINUTE); assert.equal(told.length, 2); assert.match(told[0]!.words, /没建起来/); assert.match(told[1]!.words, /另开过一个会话，也结束了/);
 });
 
 test("ended after it had heard: what it pushed is tried, another goes on where nothing was, and the one that is over takes no step of the other's", async () => {

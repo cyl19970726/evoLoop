@@ -124,7 +124,7 @@ interface Look { record: OwnSessionRecord; project: OwnSessionsProject; pr: Pull
   told: boolean; next: ContinueSession;
   /** He was told of anything, or had been. */
   leaderTold: boolean;
-  /** Who has it now is only known at a later look: a Turn was seen over for the first time, or whether it merges is still being worked out. */
+  /** Who has it now is only known at a later look: a Turn was seen over for the first time, the commit turned out to be one that was sent back, or whether it merges is still being worked out. */
   unsure: boolean }
 
 const checksOf = (pr: PullRequestDetails): Checks => pr.checks.some(check => check.status === "failure" || check.status === "cancelled") ? "failed"
@@ -534,8 +534,8 @@ export class PullRequestWork {
    */
   private async act(look: Look, principal: Principal, task: TaskNow | null, command: Record<string, unknown> & { type: string }): Promise<TaskNow | null> {
     const { record, seen, url } = look, { projectId } = record;
-    // The guard against handing in again what was sent back: nothing is wrong, another commit is waited for.
-    const waits = () => { seen.refusedHead = look.pr.headRefOid; return null; };
+    // The guard against handing in again what was sent back: nothing is wrong, another commit is waited for. Learnt only now, as after a restart, whose it is comes with the next look.
+    const waits = () => { if (seen.refusedHead !== look.pr.headRefOid) look.unsure = true; seen.refusedHead = look.pr.headRefOid; return null; };
     const asked = createHash("sha256").update(JSON.stringify(command)).digest("hex"), before = this.refused.get(asked);
     const troubled = async (why: string, leader: [about: string, words: string] | undefined) => {
       look.trouble = { step: task ? "leader" : "not_registered", why };
