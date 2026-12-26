@@ -15,7 +15,7 @@ const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "ut
 const body = "导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n";
 /** What `gh pr view` answers of it from now on. */
 const says = (number: number, check: string) => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
-  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable: "MERGEABLE", files: [{ path: "src/money.js" }], changedFiles: 1,
+  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable: "MERGEABLE", files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
   statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check }] }));
 const calls = () => existsSync(at("gh/calls")) ? readFileSync(at("gh/calls"), "utf8").trim().split("\n") : [];
 const tasks = async () => Number((await rows("SELECT count(*) AS n FROM task WHERE project_id=$1", [projectId]))[0]!.n);
@@ -81,6 +81,7 @@ test("somebody is: it becomes a Task, and once the checks passed twice the teste
   await until("its Session was told of the check", () => heard(red.sessionId), value => value.some(words => /检查没过.*unit/.test(words)));
   const registered = await until("the other is registered", () => work(green.id), value => !!value?.taskId);
   assert.equal(registered!.step, "checks_running");
+  assert.deepEqual(registered!.size, { files: 1, added: 7, removed: 2 });
   const [task] = await rows("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [projectId, registered!.taskId]);
   assert.equal(task!.state, "in_progress");
   // The one from before is looked at as soon as the service is up, when the tester's Session is not there yet to be given anything: registered a minute later.
