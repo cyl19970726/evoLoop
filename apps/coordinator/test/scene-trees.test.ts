@@ -58,3 +58,20 @@ test("a git that was ended by a signal says which, and which command it was", as
     error instanceof GitError && error.code === null && /^git end: ended by SIGTERM/.test(error.message));
   await assert.rejects(git(["rev-parse", "--verify", "nothing"], { cwd: w.wt }), /^GitError: git rev-parse: fatal: /);
 });
+
+test("a git that takes too long is ended with what it started; one that is over, with nobody left, is not: its number may be somebody else's", async t => {
+  const w = sceneWorld(t), sent: unknown[] = [], state = { taken: false }, kill = process.kill.bind(process);
+  t.mock.method(process, "kill", (pid: number, signal?: string | number) => { if (signal !== 0) sent.push(signal); return state.taken || kill(pid, signal); });
+  const run = (script: string, timeoutMs: number) => assert.rejects(git(["-c", `alias.long=!${script}`, "long"], { cwd: w.wt, timeoutMs }), new RegExp(`^GitError: git long: no answer within ${timeoutMs} ms$`));
+  // Holds what git writes to, from a group of its own, after git is over.
+  const away = `"${process.execPath}" -e 'require("node:child_process").spawn("sleep", ["3"], { detached: true, stdio: "inherit" }).unref()'`;
+  const since = Date.now();
+  await run("sleep 30", 300); assert.deepEqual(sent.splice(0), ["SIGKILL"]);
+  // Git is over, and what it left in its group is not.
+  await run("sleep 30 &", 700); assert.deepEqual(sent.splice(0), ["SIGKILL"]); assert.ok(Date.now() - since < 5_000);
+  await run(away, 2_000); assert.deepEqual(sent.splice(0), []);
+  // The last of them ended a while after git did, and the number was given out since.
+  const taken = setTimeout(() => { state.taken = true; }, 2_000);
+  try { await run(`sleep 0.6 & ${away}`, 2_400); } finally { clearTimeout(taken); state.taken = false; }
+  assert.deepEqual(sent, []);
+});

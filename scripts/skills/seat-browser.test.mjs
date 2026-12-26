@@ -239,12 +239,14 @@ test("attached to an app that is open: the same commands act on it, and close le
     const other = await open(port, "two");
     await assert.rejects(seat("shot"), /another one answers there now/);
     await seat("close"); await seat("attach", String(other.port));
-    const before = Date.now(); await assert.rejects(seat("login", inside, "--token-file", join(home, "quit")), /cannot tell whether it is signed in[^]*closed/); await ended(other.app); assert.ok(Date.now() - before < 30_000, "waited for one that is gone");
+    // Nobody is told to close it and try again: that would hand the token over once more, or let go of an app that is signed in.
+    const unsure = (still, when) => error => { assert.match(error.stderr, /^error: cannot tell whether it is signed in[^\n]*closed[^\n]*\n$/, when); assert.equal(error.stderr.includes("still on the sign-in page just before"), still, when); return true; };
+    const before = Date.now(); await assert.rejects(seat("login", inside, "--token-file", join(home, "quit")), unsure(false)); await ended(other.app); assert.ok(Date.now() - before < 30_000, "waited for one that is gone");
     // It falls over in the middle of Enter itself, or of the last question: the token is handed over all the same.
     for (const when of ["quit at Enter", "quit when asked why"]) {
       const { app: falls, port: at } = await open(0, when.replaceAll(" ", "-")); await writeFile(join(home, "token"), when);
       await seat("close"); await seat("attach", String(at));
-      await assert.rejects(seat("login", inside, "--token-file", join(home, "token")), /cannot tell whether it is signed in[^]*closed/, when); await ended(falls);
+      await assert.rejects(seat("login", inside, "--token-file", join(home, "token")), unsure(when === "quit when asked why", when)); await ended(falls);
     }
     const third = await open(0, "three");
     await seat("reset"); assert.ok(await appOn(third.port), "reset ends its own browser only"); assert.match(await seat("status"), /not running/);
