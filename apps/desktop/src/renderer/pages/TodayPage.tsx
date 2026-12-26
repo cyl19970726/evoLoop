@@ -116,10 +116,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   useEffect(() => cameBack(spaceId), [spaceId]);
   // A number is given only when everything it counts was read.
   const workWhole = !!work && !work.more && !!team && workRead.freshness !== "failed" && teamRead.freshness !== "failed";
-  const doneWhole = !!closed && !closed.more && closingsRead.freshness !== "failed";
+  // What is used and still open is read off the goal map, so the count of what went live rests on both.
+  const doneWhole = !!closed && !closed.more && closingsRead.freshness !== "failed" && !!mapRead.data && !mapRead.data.truncated && mapTrust !== "old";
   // A day that turned without a connection, or with the new day unreadable: the block stays and says so.
   const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
   const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
+  const shippedMissed = closedMissed || missed(mapRead), shippedOld = closedOld || stale(mapRead), shippedMore = closed?.more === true || mapRead.data?.truncated === true;
   const { stops, released } = useStops();
   // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
   const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
@@ -136,7 +138,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   // An agent whose Task waits for the person is not also listed as being at something.
-  const owners = new Set(inProgress.map(task => task.owner));
+  // One whose Task went live is at something else now: it is listed as that.
+  const owners = new Set(inProgress.filter(task => !liveIds.has(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
   // The number is of what is listed; how many of those stand, and for whom, is said beside it.
   const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
@@ -187,7 +190,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
   const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
-  const busySide = busy || shipped.length > 0 || closed?.more === true || closedMissed || closedOld || saidToday.length > 0;
+  const shippedSide = shipped.length > 0 || shippedMore || shippedMissed || shippedOld;
+  const busySide = busy || shippedSide || saidToday.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
 
   return (
@@ -226,9 +230,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           {standing.length > 0 && <Section name="停住了"><StoppedList stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
-              {(shipped.length > 0 || closed?.more || closedOld || closedMissed) && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
-                {shipped.length > 0 && <Shipped items={shippedShown} details={known} onSeen={onSeen} />}
-                {closedMissed ? <Missed /> : closedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={closed?.more === true} open={allDone} onToggle={() => setAllDone(value => !value)} />}
+              {shippedSide && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
+                {shipped.length > 0 && <Shipped items={shippedShown} details={known} now={now} onSeen={onSeen} />}
+                {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
