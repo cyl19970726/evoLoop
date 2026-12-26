@@ -101,15 +101,82 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     const before = await tops();
     await rest(page, "改好了");
     assert.deepEqual(await tops(), before);
-    const over = async (text: string) => {
-      const lines = await sentence(page, text).locator(".select-text").first().boundingBox(), at = await bar(page).boundingBox();
-      return at!.y + at!.height <= lines!.y + 2 || at!.y >= lines!.y + 20;
-    };
-    assert.ok(await over("改好了"), "above the block");
+    // The lines of words that the bar lies on: of its own sentence only those under the first, of the others none.
+    const covered = (on: any, text: string) => on.evaluate((own: string) => {
+      const at = document.querySelector("[data-bar]")!.getBoundingClientRect(), found: string[] = [];
+      for (const element of document.querySelectorAll("[data-said]")) {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange();
+        let first = true;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent!.trim() || node.parentElement!.closest("[data-bar]")) continue;
+          range.selectNodeContents(node);
+          for (const line of range.getClientRects()) {
+            const lies = line.bottom > at.top + 0.5 && line.top < at.bottom - 0.5 && line.right > at.left && line.left < at.right;
+            if (lies && (first || !element.textContent!.includes(own))) found.push(node.textContent!);
+            first = false;
+          }
+        }
+      }
+      return found;
+    }, text);
+    assert.deepEqual(await covered(page, "改好了"), [], "in the gap above it");
     await page.mouse.move(5, 5);
     await bar(page).waitFor({ state: "detached", timeout: 3_000 });
     await rest(page, "登录页太高了");
-    assert.ok(await over("登录页太高了"), "the one at the very top: below it, or at what is in sight");
+    assert.deepEqual(await covered(page, "登录页太高了"), [], "the one at the very top");
+    // Two answers in a row, the first reaching the far side: the smallest gap there is.
+    const two = await open(t, dist, { clock, chat: chatOf([words("q", "说说看"), answer("c", "这一段写得很长。".repeat(40)), answer("d", "接着说。")], [turn()]) });
+    await settled(two.page);
+    await rest(two.page, "接着说");
+    assert.deepEqual(await covered(two.page, "接着说"), [], "between one answer and the next");
+  });
+
+  await t.test("a block of code is copied by its own button, the same way, and says so when the system does not take it", async t => {
+    const { page } = await open(t, dist, { clock, chat: conversation() });
+    await watchCopies(page);
+    const button = page.locator("figure button");
+    await button.click();
+    assert.deepEqual(await copies(page), [{ "text/plain": 'const height = "100vh";' }]);
+    assert.equal(await button.innerText(), "已复制");
+    await page.evaluate(() => { document.execCommand = () => false; });
+    await button.click();
+    assert.equal(await button.innerText(), "没复制成");
+  });
+
+  await t.test("marked words keep their bar while the conversation moves: new words come in, it is scrolled away and back", async t => {
+    const lines = (count: number) => Array.from({ length: count }, (_, n) => words(`w${n}`, `第 ${n} 句话在这里`));
+    /** From the bar down to the first marked line, and where that line is. */
+    const where = (on: any) => on.evaluate(() => {
+      const line = getSelection()!.getRangeAt(0).getBoundingClientRect(), at = document.querySelector("[data-picked]")?.getBoundingClientRect();
+      return { gap: at ? Math.round(line.top - at.bottom) : null, top: Math.round(line.top) };
+    });
+    const arrive = (on: any) => push(on, "chat", { kind: "patches", patches: [1, 2, 3].map(n => ({ op: "entry", sessionKey, entry: answer(`n${n}`, `新来的第 ${n} 段。`), before: null })) });
+    const followed = (on: any, from: number) => on.waitForFunction((was: number) => {
+      const line = getSelection()!.getRangeAt(0).getBoundingClientRect(), at = document.querySelector("[data-picked]")?.getBoundingClientRect();
+      return !!at && line.top < was && Math.round(line.top - at.bottom) === 6;
+    }, from, { timeout: 3_000 });
+    // A long one, which scrolls to stay at its end; a short one, whose words move up with nothing scrolling.
+    for (const count of [30, 2]) {
+      const { page } = await open(t, dist, { clock, chat: chatOf(lines(count), [turn()]) });
+      await settled(page);
+      await mark(page, `第 ${count - 2} 句话`);
+      await marked(page).waitFor({ timeout: 3_000 });
+      const before = await where(page);
+      assert.equal(before.gap, 6);
+      await arrive(page);
+      await page.getByText("新来的第 3 段。").waitFor({ timeout: 3_000 });
+      await followed(page, before.top);
+      if (count === 2) continue;
+      await page.mouse.wheel(0, -700);
+      await marked(page).waitFor({ state: "detached", timeout: 3_000 });
+      assert.equal(await page.evaluate(() => window.getSelection()!.toString()), "第 28 句话", "still marked");
+      await page.mouse.wheel(0, 700);
+      await marked(page).waitFor({ timeout: 3_000 });
+      await still(page);
+      assert.equal((await where(page)).gap, 6);
+      await page.evaluate(() => window.getSelection()!.removeAllRanges());
+      await marked(page).waitFor({ state: "detached", timeout: 3_000 });
+    }
   });
 
   await t.test("the keyboard reaches it: a stop on the sentence, the bar at once, Esc takes it away", async t => {
