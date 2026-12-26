@@ -9,6 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
+import { outOfReach } from "./git.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
@@ -316,8 +317,8 @@ export class SceneService implements TurnStarts {
   /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
   async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
     const place = this.ownPlace(projectId, sessionId);
-    // Without a working tree nothing is at work in it, and its record of the steps cannot be read any more.
-    if (!place || !existsSync(place.worktree)) return [];
+    // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
+    if (!place || !existsSync(place.worktree) && !await outOfReach(place.worktree)) return [];
     const settling = place.marks.doings.settling(Date.now());
     const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
     if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");

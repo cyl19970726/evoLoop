@@ -3,7 +3,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, truncateSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -25,6 +25,7 @@ import { unpushed, workingState } from "../../../apps/coordinator/src/own-sessio
 import { ownSessionEntries } from "../../../apps/coordinator/src/own-sessions/composition.ts";
 import { loadIntegrations } from "../../../apps/coordinator/src/configuration.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
+import { SceneService } from "../../../apps/coordinator/src/scene/service.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
 import { registerOwnSessionRoutes } from "../../../apps/coordinator/src/own-sessions/routes.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
@@ -427,13 +428,79 @@ exec '${real}' "$@"
   assert.equal(saved(), "要留底");
 });
 
-test("2b a Session whose working directory somebody removed can be ended; its branch stays", async () => {
-  const { view, tree } = await started("目录被人删了");
-  rmSync(tree, { recursive: true, force: true });
-  await finishWith(view.id, "plain");
+test("2b a Session whose working directory somebody removed can be ended; what only its git directory still holds is counted and kept", async () => {
+  const library = join(directory, "lib2b");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n");
+  git(library, "add", "-A"); git(library, "commit", "-m", "lib");
+  // The service's own record of the steps, which lives in the working directory's git, is asked what still runs.
+  const at = new Map<string, string>();
+  const scene = new SceneService({ root: join(directory, "copies-2b"), session: async (_p, id) => at.has(id) ? { cwd: at.get(id)! } : null,
+    own: (_p, id) => at.has(id) ? { worktree: at.get(id)!, base: "main" } : null, isOwner: async () => true, canWrite: () => true, lock: () => () => {},
+    busy: async () => null, others: async () => [], ownDirectories: () => [], turnDiff: async () => ({ reason: "" }), commands: async () => [],
+    redact: text => text, now: () => new Date().toISOString(), note: () => {} });
+  const before = service;
+  service = new OwnSessionService({ ...deps, hooks: { leftRunning: (project, session) => scene.leftRunning(project, session) } });
+  try {
+    const branch = await started("目录被人删了");
+    at.set(branch.view.sessionId, branch.tree);
+    rmSync(branch.tree, { recursive: true, force: true });
+    await finishWith(branch.view.id, "plain");
+    assert.equal((await drive(branch.view.id)).state, "ended");
+    assert.ok(git(repository, "branch", "--list", branch.view.branch!));
+
+    const look = await started("只看，提交了，目录被人删了", { mode: "look" });
+    at.set(look.view.sessionId, look.tree);
+    writeFileSync(join(look.tree, "README.md"), "只有它指着\n");
+    git(look.tree, "commit", "-am", "on no branch");
+    const commit = git(look.tree, "rev-parse", "HEAD");
+    git(look.tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub2b");
+    writeFileSync(join(look.tree, "sub2b", "lib.txt"), "子模块里没推\n");
+    git(join(look.tree, "sub2b"), "commit", "-am", "only here");
+    rmSync(look.tree, { recursive: true, force: true });
+    const seen = await service.ending(owner, projectId, look.view.id);
+    assert.deepEqual([seen.tree, seen.unpushed, seen.unbranched, seen.submoduleCommits], [null, 1, 1, ["sub2b"]]);
+    await finishWith(look.view.id, "plain");
+    assert.equal((await drive(look.view.id)).state, "ended");
+    assert.equal(git(repository, "rev-parse", `refs/evoloop/commits/${look.view.id}-${commit.slice(0, 12)}`), commit);
+    const back = join(directory, "back2b");
+    git(library, "clone", "-q", library, back);
+    git(back, "fetch", "-q", keptFile(look.view.id, "sub2b", "submodules")!, "+refs/*:refs/back/*");
+    assert.match(git(back, "log", "--all", "--format=%s"), /^only here$/m);
+    for (const { view } of [branch, look]) assert.ok(!git(repository, "worktree", "list").includes(`/trees/${view.id} `), "the worktree is still registered");
+  } finally { service = before; scene.close(); }
+});
+
+test("2c a working directory that is only out of reach is not taken for one somebody removed", async () => {
+  const trees = join(directory, "trees"), away = join(directory, "trees-away");
+  const gone = () => renameSync(trees, away), back = () => renameSync(away, trees);
+  const { view, tree } = await started("盘没挂上");
+  writeFileSync(join(tree, "README.md"), "没提交\n");
+  gone();
+  try { await assert.rejects(finishWith(view.id, "plain"), (error: unknown) => code("INVALID_STATE")(error) && /工作目录现在读不到/.test((error as Error).message)); }
+  finally { back(); }
+  // It goes while the ending is under way: nothing is taken for ended, and it goes on when the directory is there again.
+  await finishWith(view.id, "discard");
+  const held = await drive(view.id, { beforeClosed: gone });
+  try {
+    assert.equal(held.state, "ending");
+    assert.match(held.problem!, /工作目录现在读不到.*什么都没删，会再试/);
+  } finally { back(); }
   assert.equal((await drive(view.id)).state, "ended");
-  assert.ok(!git(repository, "worktree", "list").includes(`/trees/${view.id} `), "the worktree is still registered");
-  assert.ok(git(repository, "branch", "--list", view.branch!));
+  assert.equal(git(repository, "show", `refs/evoloop/discarded/${view.id}:README.md`), "没提交");
+
+  // Shown as removed, then put back: what is in it was never shown.
+  const put = await started("删了又放回来");
+  writeFileSync(join(put.tree, "README.md"), "没给人看过\n");
+  renameSync(put.tree, `${put.tree}-aside`);
+  await finishWith(put.view.id, "plain");
+  renameSync(`${put.tree}-aside`, put.tree);
+  await service.kick(projectId, put.view.id);
+  const open = await service.get(owner, projectId, put.view.id);
+  assert.equal(open.state, "open");
+  assert.match(open.problem!, /又变了，什么都没删/);
+  assert.ok(existsSync(put.tree));
 });
 
 test("3 what is written after the owner looked is not thrown away unsaid: before the Turn stops, and after the Session closed", async () => {
@@ -474,26 +541,28 @@ test("4 commits on no branch are shown and kept under a ref", async () => {
   assert.ok(refs().split("\n").some(ref => git(repository, "rev-parse", ref) === commit), "no ref points at the commit");
 });
 
-test("4b changes a rebase put aside when it stopped at a conflict are counted with those commits, and kept", async () => {
-  const { view, tree } = await started("变基撞了冲突");
-  writeFileSync(join(tree, "README.md"), "这条分支改的\n");
-  writeFileSync(join(tree, "notes.txt"), "记着\n");
-  git(tree, "add", "-A"); git(tree, "commit", "-m", "on the branch");
-  git(tree, "checkout", "-q", "--detach", "origin/main");
-  writeFileSync(join(tree, "README.md"), "别处改的\n");
-  git(tree, "commit", "-am", "elsewhere"); git(tree, "branch", "elsewhere-4b"); git(tree, "checkout", "-q", view.branch!);
-  assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 0);
-  // Not committed when the rebase begins; git gives it back only when the rebase is over.
-  writeFileSync(join(tree, "notes.txt"), "没提交，被收起来了\n");
-  assert.throws(() => git(tree, "rebase", "--autostash", "elsewhere-4b"));
-  assert.equal(readFileSync(join(tree, "notes.txt"), "utf8").includes("没提交"), false);
-  assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 1);
-  await finishWith(view.id, "discard");
-  assert.equal((await drive(view.id)).state, "ended");
-  const kept = refs().split("\n").filter(ref => ref.startsWith(`refs/evoloop/commits/${view.id}-`));
-  assert.deepEqual(kept.map(ref => git(repository, "show", `${ref}:notes.txt`)), ["没提交，被收起来了"]);
-  git(repository, "branch", "-D", "elsewhere-4b");
-});
+for (const [doing, words] of [["rebase", "变基"], ["merge", "合并"]] as const)
+  test(`4b changes a ${doing} put aside when it stopped at a conflict are counted with those commits, and kept`, async () => {
+    const elsewhere = `elsewhere-4b-${doing}`;
+    const { view, tree } = await started(`${words}撞了冲突`);
+    writeFileSync(join(tree, "README.md"), "这条分支改的\n");
+    writeFileSync(join(tree, "notes.txt"), "记着\n");
+    git(tree, "add", "-A"); git(tree, "commit", "-m", "on the branch");
+    git(tree, "checkout", "-q", "--detach", "origin/main");
+    writeFileSync(join(tree, "README.md"), "别处改的\n");
+    git(tree, "commit", "-am", "elsewhere"); git(tree, "branch", elsewhere); git(tree, "checkout", "-q", view.branch!);
+    assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 0);
+    // Not committed when it begins; git gives it back only when it is over.
+    writeFileSync(join(tree, "notes.txt"), "没提交，被收起来了\n");
+    assert.throws(() => git(tree, doing, "--autostash", elsewhere));
+    assert.equal(readFileSync(join(tree, "notes.txt"), "utf8").includes("没提交"), false);
+    assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 1);
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+    const kept = refs().split("\n").filter(ref => ref.startsWith(`refs/evoloop/commits/${view.id}-`));
+    assert.deepEqual(kept.map(ref => git(repository, "show", `${ref}:notes.txt`)), ["没提交，被收起来了"]);
+    git(repository, "branch", "-D", elsewhere);
+  });
 
 test("4c a branch that was there before: commits on it that no remote branch has are not pushed", async () => {
   git(repository, "branch", "kept-local", "origin/main");
@@ -508,6 +577,16 @@ test("4c a branch that was there before: commits on it that no remote branch has
   assert.equal((await service.ending(owner, projectId, view.id)).unpushed, 0);
   await finishWith(view.id, "plain");
   assert.equal((await drive(view.id)).state, "ended");
+  // Pushed once, then merged as one commit and deleted there: what was on it cannot be told from what was not pushed, and is not said to be.
+  git(repository, "branch", "gone-there", "kept-local");
+  git(repository, "config", "branch.gone-there.remote", "origin"); git(repository, "config", "branch.gone-there.merge", "refs/heads/gone-there");
+  git(repository, "push", "origin", ":kept-local");
+  const again = join(directory, "again-4c"), tip = git(repository, "rev-parse", "gone-there");
+  git(repository, "worktree", "add", again, "gone-there");
+  assert.equal(await unpushed(again, "gone-there", tip, true), 0);
+  git(again, "config", "branch.gone-there.merge", "refs/heads/main");
+  assert.equal(await unpushed(again, "gone-there", tip, true), 1, "its counterpart is there: another branch");
+  git(repository, "worktree", "remove", again);
   // Where git knows of no remote there is nothing they could be missing from: those since the start are counted, as of a new branch.
   const alone = join(directory, "alone-4c");
   mkdirSync(alone); git(alone, "init", "-b", "main");
@@ -1026,6 +1105,32 @@ test("18 commits only a submodule's git directory holds are listed and saved, ho
   });
 });
 
+test("18b what a rebase inside a submodule put aside is listed and saved with it", async () => {
+  const library = join(directory, "lib18b");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n"); writeFileSync(join(library, "notes.txt"), "记着\n");
+  git(library, "add", "-A"); git(library, "commit", "-m", "lib");
+  git(library, "checkout", "-q", "-b", "other"); writeFileSync(join(library, "lib.txt"), "别处\n"); git(library, "commit", "-am", "other");
+  git(library, "checkout", "-q", "main"); writeFileSync(join(library, "lib.txt"), "这边\n"); git(library, "commit", "-am", "main");
+  const { view, tree } = await started("子模块里变基停住");
+  git(tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub18b"); git(tree, "commit", "-am", "子模块");
+  const sub = join(tree, "sub18b");
+  assert.deepEqual((await service.ending(owner, projectId, view.id)).submoduleCommits, []);
+  writeFileSync(join(sub, "notes.txt"), "没提交，被收起来了\n");
+  assert.throws(() => git(sub, "rebase", "--autostash", "origin/other"));
+  // Nothing else in it is only here.
+  git(sub, "checkout", "-q", "-f", "origin/main");
+  assert.deepEqual((await service.ending(owner, projectId, view.id)).submoduleCommits, ["sub18b"]);
+  await finishWith(view.id, "discard");
+  assert.equal((await drive(view.id)).state, "ended");
+  const back = join(directory, "back18b");
+  git(library, "clone", "-q", library, back);
+  git(back, "fetch", "-q", keptFile(view.id, "sub18b", "submodules")!, "+refs/*:refs/back/*");
+  const aside = git(back, "for-each-ref", "--format=%(refname)", "refs/back/evoloop/aside");
+  assert.equal(git(back, "show", `${aside}:notes.txt`), "没提交，被收起来了");
+});
+
 test("19 a submodule inside a submodule, under a name with a slash, after both checkouts are gone", async () => {
   const make = (name: string) => {
     const at = join(directory, name);
@@ -1075,6 +1180,7 @@ test("14b files where a submodule was not checked out are named before they go, 
   git(library, "init", "-b", "main");
   writeFileSync(join(library, "lib.txt"), "原样\n"); writeFileSync(join(library, ".gitignore"), "*.key\n");
   git(library, "add", "-A"); git(library, "commit", "-m", "lib");
+  git(library, "update-index", "--add", "--cacheinfo", `160000,${git(library, "rev-parse", "HEAD")},deep`); git(library, "commit", "-m", "a pointer");
   git(repository, "-c", "protocol.file.allow=always", "submodule", "add", library, "mods/with space");
   git(repository, "-c", "protocol.file.allow=always", "submodule", "add", library, "mods/plain");
   git(repository, "commit", "-am", "two submodules"); git(repository, "push", "origin", "main");
@@ -1086,14 +1192,23 @@ test("14b files where a submodule was not checked out are named before they go, 
     writeFileSync(join(tree, "mods/plain/empty/draft.txt"), "写错了地方\n");
     git(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "mods/with space");
     writeFileSync(join(tree, "mods/with space/my.key"), "被忽略的\n");
+    writeFileSync(join(tree, "mods/with space/deep/draft.txt"), "写错了地方\n");
     writeFileSync(join(tree, "mods/with space/lib.txt"), "改了\n");
     const seen = await service.ending(owner, projectId, view.id);
-    assert.deepEqual(seen.ignored.names, ["mods/plain/", "mods/with space/my.key"]);
+    assert.deepEqual(seen.ignored.names, ["mods/plain/", "mods/with space/deep/", "mods/with space/my.key"]);
     assert.equal(seen.changes!.files, 1);
     assert.deepEqual(seen.repositories, []);
     await finishWith(view.id, "discard");
     assert.equal((await drive(view.id)).state, "ended");
     assert.ok(keptFile(view.id, "mods/with space", "submodules"));
+    // A link in its place goes as an ordinary change, and what it leads to stays.
+    const link = await started("子模块换成链接");
+    rmSync(join(link.tree, "mods/plain"), { recursive: true });
+    symlinkSync(library, join(link.tree, "mods/plain"));
+    assert.deepEqual((await service.ending(owner, projectId, link.view.id)).ignored.names, []);
+    await finishWith(link.view.id, "discard");
+    assert.equal((await drive(link.view.id)).state, "ended");
+    assert.ok(existsSync(join(library, "lib.txt")));
   } finally {
     git(repository, "rm", "-q", "-f", ".gitmodules", "mods/with space", "mods/plain");
     git(repository, "commit", "-m", "drop them"); git(repository, "push", "origin", "main");
