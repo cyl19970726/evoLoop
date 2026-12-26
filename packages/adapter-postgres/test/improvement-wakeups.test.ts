@@ -20,7 +20,8 @@ const schema = `wake_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
 const uow = new PostgresUnitOfWork(pool, { lead: async () => true });
 const projectId = randomUUID(), leadRole = randomUUID(), retroRole = randomUUID(), deskRole = randomUUID();
-const seats = { lead: randomUUID(), retro: randomUUID(), night: randomUUID() };
+/** `early` has the Role `night` has, and is not in the team file. */
+const seats = { lead: randomUUID(), retro: randomUUID(), night: randomUUID(), early: randomUUID() };
 const METHOD = "method-improve-one-thing", MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** The clock starts tomorrow, for the database has times of its own that must not lie after it. */
 let clock = Date.parse(`${new Date(Date.now() + DAY).toISOString().slice(0, 10)}T02:00:00.000Z`);
@@ -32,7 +33,7 @@ let settings: () => Promise<Settings | null> = async () => on;
 const hash = (body: string) => createHash("sha256").update(body).digest("hex");
 const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true,
   decisionSubject: `local-${actorId}`, ...more });
-const lead = who("leader-actor"), retro = who("retro-actor"), night = who("night-actor"), user = who("person", { identityKind: "human" });
+const lead = who("leader-actor"), retro = who("retro-actor"), night = who("night-actor"), early = who("early-actor"), user = who("person", { identityKind: "human" });
 const herald = who("herald", { permissions: ["task", "session"], decisions: false }), people = [lead, retro, night, user, herald];
 const deps: WorkflowDependencies = { uow, clock: { now }, ids: { next: randomUUID }, hasher: { hash }, decisionRequestRecipients: people,
   sessionLineBusinessActor: async (_project, sessionId) => sessionId === seats.night ? "night-actor" : null,
@@ -55,7 +56,7 @@ before(async () => {
     }
     await client.query("COMMIT");
   } finally { client.release(); }
-  for (const [sessionId, roleId, by] of [[seats.lead, leadRole, lead], [seats.retro, retroRole, retro], [seats.night, deskRole, night]] as const) {
+  for (const [sessionId, roleId, by] of [[seats.lead, leadRole, lead], [seats.retro, retroRole, retro], [seats.night, deskRole, night], [seats.early, deskRole, early]] as const) {
     await apply({ type: "runtime.session.reserve", sessionId, roleId, cwd: "/tmp/wake", authorizationScope: `seat:${sessionId}`, sandbox: "danger-full-access", approvalPolicy: "never" }, by);
     await runtime.beginSessionCreate(projectId, sessionId);
     const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)))!;
@@ -153,7 +154,7 @@ async function check(taskId: string) {
 const append = async (taskId: string) => apply({ type: "line.append", sessionId: seats.night, taskId, expectedTaskVersion: (await task(taskId)).version, reason: "派给夜班" });
 const takeOut = async (taskId: string) => { const entry = (await pool.query("SELECT entry_id,version FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND state='queued'", [projectId, taskId])).rows[0];
   await apply({ type: "line.remove", entryId: entry.entry_id, expectedVersion: entry.version, reason: "先拿出来" }); };
-const assign = async (taskId: string, to: "night" | "retro") => apply({ type: "task.assignment.set", taskId, expectedTaskVersion: (await task(taskId)).version, target: { kind: "owned", sessionId: seats[to] },
+const assign = async (taskId: string, to: "night" | "early") => apply({ type: "task.assignment.set", taskId, expectedTaskVersion: (await task(taskId)).version, target: { kind: "owned", sessionId: seats[to] },
   recipientActorId: `${to}-actor`, expectedVersion: (await uow.read(projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId)))?.version ?? 0, reason: "换个人" });
 const conclude = async (taskId: string, result: "good" | "bad") =>
   apply({ type: "task.liveUse.record", taskId, deliveryId: await deliveryOf(taskId), usedAt: now(), where: "交接记录", seen: "这一周重复问了 2 次", result }, retro);
@@ -521,7 +522,7 @@ test("from one to another and back: whoever has it now has it anew", async () =>
   await apply(await start(taskId)); await assign(taskId, "night");
   toMorning(2); assert.deepEqual(names(await told()), ["night"]);
   pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
-  for (const to of ["retro", "night"] as const) {
+  for (const to of ["early", "night"] as const) {
     await assign(taskId, to);
     pass(DAY - MINUTE); assert.deepEqual(await told(), []);
     pass(MINUTE); assert.deepEqual(names(await told()), [to]);
@@ -558,7 +559,7 @@ test("nobody to tell first: the Leader hears why", async () => {
   assert.equal(waits!.to, "lead"); assert.match(waits!.text, /分派了，还没有开工.*手上有它的人点不了/s); assert.doesNotMatch(waits!.text, /派出去/);
   await cancel(assigned);
 
-  const unchecked = await create(text(), { consumer: null });
+  const unchecked = await create(text(), { consumer: undefined });
   await apply(await start(unchecked)); await handIn(unchecked); toMorning(2);
   const [check] = await told();
   assert.equal(check!.to, "lead"); assert.match(check!.text, /没写由谁核/); assert.doesNotMatch(check!.text, /派出去/);
@@ -593,12 +594,12 @@ test("the acceptance is part of what the user says yes to: they see it, another 
   assert.match(await refused("IMPROVEMENT_INCOMPLETE", await start(hidden), user), /手写的验收表/);
   assert.deepEqual(await told(), [], "not asked before it is all there"); await cancel(hidden);
 
-  const taskId = await create(text({ kind: "规矩" }), { acceptance: undefined, acceptanceItems: [{ how: "打开交接页", expect: "第一行就是已经问过什么" }] });
+  const taskId = await create(text({ kind: "规矩" }), { acceptance: undefined, acceptanceItems: [{ how: "打开交接页", expect: "第一行就是已经问过什么" }], notPass: "只改了别的行" });
   const [asked] = await told();
   assert.match(asked!.text, /怎样算完成[^]*第一行就是已经问过什么/); assert.doesNotMatch(asked!.text, /evoloop:acceptance/);
   await answer(asked!.id, "可以改");
   const it = await task(taskId);
-  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "改验收", acceptanceItems: [{ how: "打开交接页", expect: "随便写一行就行" }] });
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "改验收", acceptanceItems: [{ how: "打开交接页", expect: "随便写一行就行" }], notPass: "只改了别的行" });
   await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
   assert.deepEqual(names(await told()), ["user"]);
 });

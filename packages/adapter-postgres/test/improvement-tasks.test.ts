@@ -140,10 +140,12 @@ const confirm = async (taskId: string) => { const assignment = (await workflow.g
   const now = await task(taskId);
   await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读过这一版正文", verdict: "confirm", plan: "照正文改",
     expectedRevisionId: now.currentRevisionId }, night); };
-async function installed(taskId: string, runId?: string) {
+/** `run`: the paper is written in that run, which has to be over before it is handed in. */
+async function installed(taskId: string, run?: { runId: string; end(): Promise<unknown> }) {
   const documentId = randomUUID(), body = "装在夜班的交接页，昨天装的。", saved = await apply({ type: "document.create", documentId, title: "装在哪", body, kind: "discussion" }, night);
+  await run?.end();
   await apply({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult: "passed", technicalEvidence: "看过", reason: "装上了",
-    artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body), ...(runId && { runId }) }, night);
+    artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body), ...(run && { runId: run.runId }) }, night);
   const deliveryId = (await workflow.getTask(lead, projectId, taskId)).deliveries!.at(-1)!.id;
   await apply({ type: "observation.record", taskId, deliveryId, observer: "checker", observerKind: "agent", result: "used", evidence: "去交接页看过", reason: "和正文一样",
     conditionResults: [{ number: 1, result: "passed", seen: "交接页第一行就是已经问过什么" }] }, checker);
@@ -367,8 +369,7 @@ test("found bad: where it is turned on it is to be taken out; where it is not, i
     await runtime.beginDispatch(projectId, runId);
     const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
     await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
-    const deliveryId = await installed(taskId, runId);
-    await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() });
+    const deliveryId = await installed(taskId, { runId, end: () => runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() }) });
     await used(taskId, deliveryId, "bad");
     for (let i = 0; i < 3; i++) await pump.tick();
     const { content } = (await pool.query("SELECT content FROM session_message WHERE project_id=$1 AND content LIKE '%'||$2||'%' ORDER BY created_at DESC LIMIT 1", [projectId, taskId])).rows[0];
