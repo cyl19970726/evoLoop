@@ -144,11 +144,18 @@ test("native question stays bound to its Session and one exact operation, then d
     }, true);
   });
   const cdp = await page.context().newCDPSession(page);
+  const again = async () => {
+    await page.reload();
+    const token = page.getByLabel("访问令牌"), asked = question.getByText("请选择处理方式");
+    await token.or(asked).first().waitFor();
+    if (await token.isVisible()) { await token.fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click(); }
+    await asked.waitFor();
+  };
   for (const rate of [1, 4, 8]) {
     let failed = 0;
     for (let i = 0; i < 10; i++) {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-      await page.reload(); await question.getByText("请选择处理方式").waitFor();
+      await again();
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await openDetails();
       const ok = await page.locator(".native-question-history").waitFor({ timeout: 6000 }).then(() => true, () => false);
@@ -160,7 +167,7 @@ test("native question stays bound to its Session and one exact operation, then d
     console.log(`DIAG-NATIVE rate=${rate} failed=${failed}/10`);
   }
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-  await page.reload(); await question.getByText("请选择处理方式").waitFor();
+  await again();
   await openDetails();
   await page.locator(".native-question-history").waitFor();
   assert.equal(await page.locator(".native-question-history").count(), 1,

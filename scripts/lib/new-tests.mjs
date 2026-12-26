@@ -49,6 +49,7 @@ const once = async (file, { cwd, execArgv, timeout, fileTimeout }) => {
   });
   const hear = message => { said = (said + message).slice(-3000); };
   tests.on("test:stderr", ({ message }) => hear(message));
+  tests.on("test:stdout", ({ message }) => process.stdout.write(message)); // DIAG
   tests.on("test:diagnostic", ({ message }) => { if (/^(Error|Warning):/.test(message)) hear(`${message}\n`); }); // An error thrown after the last test is told here only.
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
   clearTimeout(clock);
