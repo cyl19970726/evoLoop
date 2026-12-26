@@ -2,12 +2,12 @@
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import { RuntimeLocalBusyError, RuntimeServerError } from "@evoloop/adapter-codex-app-server";
+import { RuntimeLocalBusyError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/adapter-codex-app-server";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgSessionMedia } from "@evoloop/adapter-postgres/chat-media";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
@@ -40,7 +40,7 @@ let root = "";
 
 type Handed = { how: "start" | "steer"; sessionId: string; text: string; images: string[]; extras: number };
 const engine = {
-  handed: [] as Handed[], blind: new Set<string>(), refuseSteer: false, busyStarts: 0,
+  handed: [] as Handed[], blind: new Set<string>(), refuseSteer: false, loseAnswer: false, busyStarts: 0,
   turns: new Map<string, Array<{ id: string; status: string; completedAtUtc: string | null }>>(),
   of: (sessionId: string) => engine.handed.filter(value => value.sessionId === sessionId),
 };
@@ -59,6 +59,7 @@ const runtime = {
   steerTurn: async (binding: RuntimeBinding, turnId: string, text: string, _inputId: string, extra?: { images?: string[] }) => {
     if (engine.refuseSteer) throw new RuntimeServerError("turn/steer", 9, -32600, "no active turn to steer");
     engine.handed.push({ how: "steer", sessionId: binding.sessionId, text, images: extra?.images ?? [], extras: 1 });
+    if (engine.loseAnswer) throw new RuntimeUnknownError("turn/steer", null, "the connection closed before the answer");
     return { turnId, itemId: null };
   },
   listTurns: async (binding: RuntimeBinding) => ({ data: engine.turns.get(binding.sessionId) ?? [], nextCursor: null }),
@@ -81,9 +82,7 @@ function coordinator() {
     bindingFor: async (_project, sessionId) => bindingOf(sessionId),
     admission: async (_principal, _project, sessionId) => ({ binding: bindingOf(sessionId), grant: grantFor(sessionId) }),
     attachments: { check: media.checkInputs.bind(media), place: media.placeInputs.bind(media),
-      // Written with the input itself now; the service of before asks for it apart.
-      record: (p: string, i: string, ids: string[]) => (media as unknown as { recordInput(p: string, i: string, ids: string[]): Promise<void> }).recordInput(p, i, ids),
-      idsOf: (p: string, i: string) => media.inputAttachmentIds(p, i), consumed: (p: string, ids: string[], i: string) => media.consumed(p, ids, i) } as never });
+      idsOf: media.inputAttachmentIds.bind(media), consumed: media.consumed.bind(media) } });
   const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID },
     grantFor: async (_item: unknown, session: RuntimeSessionRecord) => grantFor(session.id) } as unknown as ConstructorParameters<typeof SessionMessageService>[0]);
   const failures: unknown[] = [];
@@ -96,7 +95,7 @@ function coordinator() {
     signer: async () => "agent", takesImages: (session: RuntimeSessionRecord) => !engine.blind.has(session.id) } as unknown as SeatServiceDeps);
   /** Everything the queue can send now is sent; an error of the pump itself is an error of the test. */
   const deliver = async () => { for (let time = 0; time < 3; time++) await pump.tick(); assert.deepEqual(failures, []); };
-  return { media, direct, messages, seats, deliver };
+  return { media, direct, messages, seats, deliver, failures };
 }
 let service: ReturnType<typeof coordinator>;
 
@@ -135,6 +134,11 @@ const attached = (value: unknown) => ((value as { attachments?: Array<{ name: st
 const seen = async (paths: string[]) => (await Promise.all(paths.map(path => readFile(path)))).map(bytes => bytes.toString("hex"));
 const hex = (...items: Array<{ bytes: Buffer }>) => items.map(item => item.bytes.toString("hex"));
 
+async function end(sessionId: string, messageId: string, turnId: string) {
+  const at = now();
+  engine.turns.set(sessionId, engine.turns.get(sessionId)!.map(turn => turn.id === turnId ? { ...turn, status: "completed", completedAtUtc: at } : turn));
+  await service.messages.settle(projectId, messageId, { id: turnId, status: "completed", completedAtUtc: at } as Parameters<SessionMessageService["settle"]>[2], "done");
+}
 /** A message whose Turn is under way in the engine too. */
 async function running(sessionId: string) {
   const messageId = randomUUID(), turnId = `turn-${messageId}`;
@@ -144,11 +148,7 @@ async function running(sessionId: string) {
       native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), turnId, "a".repeat(64)]);
   engine.turns.set(sessionId, [{ id: turnId, status: "inProgress", completedAtUtc: null }]);
-  return { messageId, turnId, end: async () => {
-    const at = now();
-    engine.turns.set(sessionId, engine.turns.get(sessionId)!.map(turn => turn.id === turnId ? { ...turn, status: "completed", completedAtUtc: at } : turn));
-    await service.messages.settle(projectId, messageId, { id: turnId, status: "completed", completedAtUtc: at } as Parameters<SessionMessageService["settle"]>[2], "done");
-  } };
+  return { messageId, turnId, end: () => end(sessionId, messageId, turnId) };
 }
 
 before(async () => {
@@ -333,6 +333,66 @@ test("a picture that is gone stops its words, says which one, and holds up nobod
   await assert.rejects(send(seatId, words("cleaned meanwhile", [kept.id])), (error: { code?: string; message?: string }) =>
     error.code === "MEDIA_NOT_STORED" && /here\.png/.test(error.message ?? ""));
   assert.equal(await count(), before);
+});
+
+test("a file that cannot be read stops its words and says so, holds up nobody else, and goes once it can be read", async () => {
+  const a = await session(), seatId = await seatWith(a), busy = await running(a);
+  const log = await upload(a, "log.txt", Buffer.from("all of it")), shot = await upload(a, "shot.png");
+  const first = words("read this", [log.id], "queue"), second = words("see this", [shot.id], "queue");
+  const plain = words("and this one", undefined, "queue");
+  for (const value of [first, second, plain]) await send(seatId, value);
+  for (const item of [log, shot]) await chmod(join(root, projectId, item.id), 0);
+  await busy.end();
+  await service.deliver().catch(() => undefined);
+  assert.deepEqual(engine.of(a).map(handed => /and this one$/.test(handed.text)), [true]);
+  for (const [value, name] of [[first, /log\.txt/], [second, /shot\.png/]] as const) {
+    const waiting = (await reading(seatId, value.messageId)).waiting;
+    assert.deepEqual([waiting?.code, name.test(waiting!.reason)], ["MEDIA_NOT_STORED", true]);
+    assert.doesNotMatch(waiting!.reason, /EACCES|\//);
+  }
+  assert.deepEqual(service.failures.map(error => (error as { code?: string }).code), ["EACCES", "EACCES"], "the log has what the file system said, once for each");
+  service.failures.length = 0;
+  for (const item of [log, shot]) await chmod(join(root, projectId, item.id), 0o600);
+  await end(a, plain.messageId, engine.turns.get(a)![0]!.id);
+  await service.deliver();
+  assert.match(engine.of(a)[1]!.text, /read this\n\n\[附件 log\.txt 已放在 .+\]$/);
+});
+
+test("a copy that broke off half way is made again: the engine never gets half a file", async () => {
+  const a = await session(), seatId = await seatWith(a);
+  await running(a);
+  const log = await upload(a, "log.txt", Buffer.from("line one\nline two")), copies = join(root, projectId, "attachments", a, log.id);
+  await mkdir(copies, { recursive: true });
+  await writeFile(join(copies, "log.txt"), "lin");
+  assert.equal((await send(seatId, words("the whole log", [log.id]))).delivery, "interjected");
+  const placed = /\[附件 log\.txt 已放在 (.+)\]$/.exec(engine.of(a)[0]!.text)![1]!;
+  assert.equal(await readFile(placed, "utf8"), "line one\nline two");
+});
+
+test("words kept for their picture do not hold up what the same person says next", async () => {
+  const sees = await session(), blind = await session(true), seatId = await seatWith(sees);
+  await running(sees);
+  const picture = await upload(sees, "plan.png"), kept = words("look at the plan", [picture.id], "queue"), next = words("and start with the first", undefined, "queue");
+  await send(seatId, kept);
+  await send(seatId, next);
+  await change(seatId, blind);
+  await service.seats.deliverHeld(projectId);
+  await service.deliver();
+  assert.deepEqual((await Promise.all([kept, next].map(value => reading(seatId, value.messageId)))).map(value => [value.state, value.held?.code]),
+    [["held", "IMAGE_INPUT_UNSUPPORTED"], ["sent", undefined]]);
+  assert.match(engine.of(blind)[0]!.text, /and start with the first$/);
+  assert.equal((await send(seatId, words("one more thing"))).state, "sent");
+});
+
+test("a picture whose Turn has it, but whose answer was lost, is not swept as never used", async () => {
+  const a = await session(), seatId = await seatWith(a), { turnId } = await running(a), picture = await upload(a, "seen.png"), value = words("have a look", [picture.id]);
+  engine.loseAnswer = true;
+  try { await send(seatId, value); } finally { engine.loseAnswer = false; }
+  assert.deepEqual([engine.of(a).length, (await reading(seatId, value.messageId)).unconfirmed?.code], [1, "DELIVERY_UNCONFIRMED"]);
+  await new PgDirectInputs(pool).accept(projectId, value.messageId, turnId, null);
+  await pool.query("UPDATE session_media SET created_at=now() - interval '30 days' WHERE project_id=$1 AND media_id=$2", [projectId, picture.id]);
+  await service.media.sweep(90, 7);
+  assert.equal((await pool.query("SELECT state FROM session_media WHERE project_id=$1 AND media_id=$2", [projectId, picture.id])).rows[0].state, "stored");
 });
 
 test("an engine that takes no pictures: refused at once with nothing saved, a file still goes, and the seat says so", async () => {

@@ -38,6 +38,9 @@ const safeName = (name: string) => {
 /** Names the one that is missing: nothing is sent, and the sender has to know which to add again. */
 const missing = (name: string, reason?: string | null) =>
   new DomainError("MEDIA_NOT_STORED", `带的「${name}」${reason ? `没有留下：${reason}` : "已经不在了"}。这句没有送，重新贴一次再发。`);
+/** `cause` is for the log: what the file system said is not for whoever sent it. */
+const unreadable = (name: string, cause: unknown) =>
+  Object.assign(new DomainError("MEDIA_NOT_STORED", `带的「${name}」现在读不出来。这句没有送，重新贴一次再发。`), { cause });
 
 export interface MediaServiceDeps {
   store: PgSessionMedia; files: MediaFiles; uow: UnitOfWork; canWrite: () => boolean;
@@ -296,14 +299,15 @@ export class SessionMediaService {
     if (rows.length !== ids.length) throw new DomainError("MEDIA_NOT_STORED", "带的图或文件有一项已经不在了，没有送。");
     const imagePaths: string[] = [], lines: string[] = [];
     for (const r of rows) {
-      // The engine opens a picture by its path: a file that is not there would be its error, or a picture nobody misses.
+      const lost = (error: NodeJS.ErrnoException): never => { throw error.code === "ENOENT" ? missing(r.name) : unreadable(r.name, error); };
+      // The engine opens a picture by its path: one it cannot open would be its error, or a picture nobody misses.
       if (r.kind === "image") {
-        if (!await this.deps.files.has(r.storageKey!)) throw missing(r.name);
+        await this.deps.files.check(r.storageKey!).catch(lost);
         imagePaths.push(this.deps.files.pathOf(r.storageKey!)); continue;
       }
-      const bytes = await this.deps.files.read(r.storageKey!, MEDIA_LIMITS.fileBytes)
-        .catch((error: NodeJS.ErrnoException) => { throw error.code === "ENOENT" ? missing(r.name) : error; });
-      const target = await this.deps.files.placeAttachment(projectId, sessionId, r.id, safeName(r.name), bytes);
+      const bytes = await this.deps.files.read(r.storageKey!, MEDIA_LIMITS.fileBytes).catch(lost);
+      const target = await this.deps.files.placeAttachment(projectId, sessionId, r.id, safeName(r.name), bytes)
+        .catch((error: unknown) => { throw unreadable(r.name, error); });
       lines.push(`[附件 ${r.name} 已放在 ${target}]`);
     }
     return { imagePaths, note: lines.length ? `\n\n${lines.join("\n")}` : "", ids };

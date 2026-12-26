@@ -40,6 +40,8 @@ export function attachmentBlock(carried: SessionMediaRecord[], takesImages: bool
   if (gone) return { ...seatBlock("MEDIA_NOT_STORED"), reason: `这句话带的「${gone.name}」已经不在了，没有送出。` };
   return takesImages === false && carried.some(item => item.kind === "image") ? seatBlock("IMAGE_INPUT_UNSUPPORTED") : null;
 }
+/** Kept for what they carry, which no waiting changes: what the sender says after them goes on, as it does in a Session's queue. */
+export const letsOthersPass = (held: { code: SeatHoldCode } | null): boolean => held?.code === "MEDIA_NOT_STORED" || held?.code === "IMAGE_INPUT_UNSUPPORTED";
 
 /**
  * A stopped or recovering Session, in the words that fit why. Changing the main Session is suggested only where it helps: when
@@ -65,7 +67,7 @@ export const WAITING: Record<SeatWaitCode, string> = {
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中；话已经排队，恢复好就读。",
   TURN_UNSETTLED: "上一轮中断了，正在核对；话已经排队。",
   RATE_LIMITED: "模型服务一时没有容量，会自动再试。话已经排队，轮到时读。",
-  MEDIA_NOT_STORED: "这句话带的图或文件已经不在了，没有送。撤回它，重新贴一次再发。",
+  MEDIA_NOT_STORED: "这句话带的图或文件不在了，或者读不出来，没有送。撤回它，重新贴一次再发。",
   IMAGE_INPUT_UNSUPPORTED: "这句话带着图，这个会话的引擎现在看不了图，没有送。撤回它，去掉图再发。",
 };
 

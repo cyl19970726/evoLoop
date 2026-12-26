@@ -318,6 +318,22 @@ export class SessionMessagePump {
         : !runtime.startConversationTurn||!runtime.qualifyConversationThread){
         await this.note(message,'EXECUTION_PROFILE_UNVERIFIED: Native Session execution profile verification is unavailable');return;
       }
+      // Looked at before the engine is asked whether it is free: "busy, it will read them" is not true of words that cannot go.
+      const media=this.deps.attachments?.(),carried=await media?.inputAttachmentIds(message.projectId,message.id)??[];
+      const withhold=async(error:unknown)=>{
+        if(!(error instanceof DomainError))throw error;
+        // The queue lets the words behind such a message pass (see listPendingSessionMessages); its sender withdraws it or sends it anew.
+        const reason=`${error.code==='IMAGE_INPUT_UNSUPPORTED'?error.code:'MEDIA_NOT_STORED'}: ${error.message}`;
+        if(error.cause&&message.blockedReason!==reason)this.deps.onError(error.cause);
+        // One already reserved for a retry cannot go back to waiting: it never went, and it fails with what is missing.
+        if(localBusyRetry)await this.deps.service.failBeforeStart(message.projectId,message.id,error.message,undefined,undefined,REFUSED_AT_START_FAILURE_CATEGORY);
+        else await this.note(message,reason);
+      };
+      if(media&&carried.length)try{
+        const declared=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
+        // The start for a Connector receiver has no place for pictures.
+        await media.checkInputs(message.projectId,session.id,carried,!connectorBindingId&&declared?.delivery.imageInput===true,declared?.provider??'');
+      }catch(error){await withhold(error);return;}
       let qualification:{available:boolean;reason:string;fingerprint:string|null};
       try{qualification=connectorBindingId
         ? await runtime.qualifyConnectorReceiver!(binding,connectorBindingId)
@@ -338,23 +354,9 @@ export class SessionMessagePump {
         return;
       }
       // Made ready while nothing is reserved yet: words never go without what they carry, and nothing of them is lost by waiting.
-      const media=this.deps.attachments?.(),carried=await media?.inputAttachmentIds(message.projectId,message.id)??[];
       let prepared:PreparedAttachments|null=null;
-      if(media&&carried.length)try{
-        const declared=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
-        // The start for a Connector receiver has no place for pictures.
-        const takesImages=!connectorBindingId&&declared?.delivery.imageInput===true;
-        await media.checkInputs(message.projectId,session.id,carried,takesImages,declared?.provider??'');
-        prepared=await media.placeInputs(message.projectId,session.id,carried);
-      }catch(error){
-        if(!(error instanceof DomainError))throw error;
-        // The queue lets the words behind such a message pass (see listPendingSessionMessages); its sender withdraws it or sends it anew.
-        const code=error.code==='IMAGE_INPUT_UNSUPPORTED'?error.code:'MEDIA_NOT_STORED';
-        // One already reserved for a retry cannot go back to waiting: it never went, and it fails with what is missing.
-        if(localBusyRetry)await this.deps.service.failBeforeStart(message.projectId,message.id,error.message,undefined,undefined,REFUSED_AT_START_FAILURE_CATEGORY);
-        else await this.note(message,`${code}: ${error.message}`);
-        return;
-      }
+      if(media&&carried.length)try{prepared=await media.placeInputs(message.projectId,session.id,carried);}
+      catch(error){await withhold(error);return;}
       const release=this.deps.lock?.tryAcquire(message.projectId,session.id);
       if(this.deps.lock&&!release){
         await this.note(message,'SESSION_INPUT_BUSY: 另一路输入正在占用此会话，结束后按顺序送达。');

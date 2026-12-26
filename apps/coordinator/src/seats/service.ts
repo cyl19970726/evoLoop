@@ -12,7 +12,7 @@ import type { SeatAssignRequest, SeatAttachmentCode, SeatDetail, SeatHoldCode, S
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage, SeatBlock } from "@evoloop/contracts/seats";
 import { sameIds } from "../direct-input/service.js";
-import { attachmentBlock, noSessionForRestricted, recoveryBlock, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
+import { attachmentBlock, letsOthersPass, noSessionForRestricted, recoveryBlock, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
 /** Records, in the same transaction as the delivery, that the words went into this Session; it refuses when the seat moved
@@ -399,14 +399,14 @@ export class SeatService {
 
   /**
    * One sender's words to one seat go in the order said: send what still waits ahead, then these. Words sent together
-   * therefore all leave at once; only words behind words that cannot go are kept.
+   * therefore all leave at once; only words behind words that cannot go are kept, unless those are kept for what they carry.
    */
   private async inOrder(row: SeatMessageRecord, principal: Principal): Promise<SeatMessageRecord> {
     const lane = (await this.deps.uow.read(row.projectId, reader => seats(reader).heldMessages(row.seatId)))
       .filter(value => value.senderActorId === row.senderActorId);
     for (const ahead of lane.slice(0, Math.max(lane.findIndex(value => value.messageId === row.messageId), 0))) {
       const sent = await this.deliver(ahead, principal, ahead.whenBusy).catch(error => { this.complain(ahead, error); return null; });
-      if (!sent || sent.state === "held") break;
+      if (!sent || sent.state === "held" && !letsOthersPass(sent.held)) break;
     }
     return this.deliver(row, principal, row.whenBusy);
   }
@@ -517,7 +517,8 @@ export class SeatService {
       const row = await store.message(input.messageId) ?? notFound("这句话");
       const seat = await store.get(row.seatId) ?? notFound("这个席位");
       // Words of one sender to one seat keep their order.
-      const queue = (await store.heldMessages(row.seatId)).filter(value => value.senderActorId === row.senderActorId);
+      const queue = (await store.heldMessages(row.seatId)).filter(value => value.senderActorId === row.senderActorId &&
+        (value.messageId === row.messageId || !letsOthersPass(value.held)));
       const earlier = queue.findIndex(value => value.messageId === row.messageId) > 0;
       const block = await this.sessionBlock(reader, seat, config.messagesEnabled);
       const sessionId = seat.currentSessionId;
@@ -690,7 +691,7 @@ export class SeatService {
         } else {
           // As it was said: an interjection still joins the Turn now running, unless an earlier sentence of this lane had to queue.
           const sent = await this.deliver(row, null, queued.has(lane) ? "queue" : row.whenBusy);
-          if (sent.state === "held") stopped.add(lane);
+          if (sent.state === "held") { if (!letsOthersPass(sent.held)) stopped.add(lane); }
           else if (sent.delivery === "posted") queued.add(lane);
         }
       } catch (error) {

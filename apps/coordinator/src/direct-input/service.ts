@@ -241,14 +241,15 @@ export class DirectInputService {
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
+        // Counted as used before it is sent, here and below: an answer that is lost must not leave the files looking unused, and be swept.
+        await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         caller.sending?.();
         const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId,extra);
-        await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
+      await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       caller.sending?.();
       const turn=await runtime.startConversationTurn(binding,input,record.inputId,extra);
-      await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
       await this.deps.observeEffort?.(projectId,record.sessionId,record.inputId,turn,binding.resumeProfile?.reasoningEffort??null).catch(()=>undefined);
       return accepted;
