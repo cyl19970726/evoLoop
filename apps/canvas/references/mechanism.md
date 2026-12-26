@@ -12,7 +12,7 @@ Read the thing itself, the source and the records of real runs, not only what wa
 4. **Where do two parts touch?** At each such place: what is handed over, and what does a mistake there cost? Is it gone with this one answer, or does it stay?
 5. **Who proposes, who decides?** At which steps does a model or a person suggest something, and which step lets it in, by which rule?
 6. **What happens when something turns out wrong?** Follow one mistake to its end. How much stops working with it, and who brings it back?
-7. **How far is each part in truth?** In use, built but never used, half, not there. From the code or from a run, never from a plan.
+7. **How far is each part in truth?** In use, built but never used, written but not merged, half, not there. From the code or from a run, never from a plan. Look through the open pull requests and issues before you write "not there".
 8. **Who notices?** For each thing the system reacts to, a change, a mistake, a date that has passed: does it look by itself, or does somebody have to tell it? A reaction that works well and that nobody sets off is the hole most easily overlooked.
 9. **What does use leave behind?** After it has been used once, is anything in it better or different the next time? Follow that way back to the start and see where it breaks off.
 10. **What would the reader guess wrong?** These answers are the findings, and the findings are the titles.
