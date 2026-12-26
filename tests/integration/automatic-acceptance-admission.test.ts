@@ -663,8 +663,11 @@ test("items no route looks at: a settled one leaves the queue, one nobody can be
     await f.pool.query("UPDATE delivery_acceptance_queue SET recipient=$2 WHERE delivery_id=$1",[item.deliveryId,recipient]);
   const routes=await (await teamRoutes(f))();
   assert.deepEqual(routes.map(r=>r.recipient),["qa"]);
-  await settleUnroutedAcceptance(f.pool,routes); await settleUnroutedAcceptance(f.pool,routes);
   const seen=async (id:string)=>{ const e=await f.entry(id); return [e.state,e.last_reason?.split(":")[0] ?? null]; };
+  // While it is not known who sends for the project, nobody is said to have no Session.
+  await settleUnroutedAcceptance(f.pool,[],[f.projectId]);
+  for (const item of [outside,routed]) assert.deepEqual(await seen(item.deliveryId),["waiting",null]);
+  await settleUnroutedAcceptance(f.pool,routes); await settleUnroutedAcceptance(f.pool,routes);
   assert.deepEqual(await seen(settled.deliveryId),["superseded","已处理或交付已变更"]);
   assert.deepEqual(await seen(outside.deliveryId),["waiting","NO_ROUTE"]);
   assert.deepEqual(await seen(nobody.deliveryId),["waiting","NO_CONSUMER"]);

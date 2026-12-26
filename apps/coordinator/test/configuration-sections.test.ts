@@ -5,7 +5,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { loadIntegrations } from "../src/configuration.js";
+import { loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
 import type { WorkflowService } from "@evoloop/core";
@@ -101,8 +101,17 @@ test("with who may run closed, a right is not known, and is never answered as re
   assert.equal(off.hasRuntimeGrant(grant), false); assert.equal(await off.allowedRuntimeCwd(projectId, directory), false);
 });
 
+test("a service that runs offers no template while their section is wrong, and does not go on with the one from its start", async () => {
+  const path = file(); await put(path, right());
+  const start = await loadIntegrations(path, { allowedRoots: null }), get = templatesAtStart(whatStands(start), () => loadIntegrations(path, { allowedRoots: null }));
+  assert.equal((await get(projectId, templateId))?.template.id, templateId);
+  await put(path, changed("runtime.delegationTemplates", [{ ...template, revision: 0 }]));
+  await assert.rejects(get(projectId, templateId), ConfigurationSectionClosed);
+  await put(path, right()); assert.equal((await get(projectId, templateId))?.template.id, templateId);
+});
+
 test("numbers and switches go on as they last were right, and as not written when they never were", async () => {
-  for (const [key, wrong] of [["sessionStallMinutes", 0], ["alerts", { enabled: true }]] as const) {
+  for (const [key, wrong] of [["sessionStallMinutes", 0], ["alerts", { ...right().alerts, stallMinutes: 0 }]] as const) {
     const path = file(); await put(path, right()); const before = await loadIntegrations(path);
     await put(path, changed(key, wrong));
     for (const _again of [1, 2]) {
@@ -113,6 +122,15 @@ test("numbers and switches go on as they last were right, and as not written whe
     const started = await load(changed(key, wrong));
     assert.deepEqual(started.problems.map(problem => [problem.section, problem.state]), [[key, "unset"]]);
     assert.deepEqual(started[key], key === "alerts" ? undefined : 10);
+  }
+});
+
+test("alerts that were turned off, or whose address was being changed, go nowhere, whatever else is wrong", async () => {
+  const outlet = { kind: "command", argv: ["not a path"] };
+  for (const wrong of [{ enabled: false }, { ...right().alerts, enabled: false, stallMinutes: 0 }, { ...right().alerts, outlet }, { ...right().alerts, outlet: { kind: "command", argv: ["/usr/local/bin/another"] }, stallMinutes: 0 }, "not this"]) {
+    const path = file(); await put(path, right()); await loadIntegrations(path); await put(path, changed("alerts", wrong));
+    const loaded = await loadIntegrations(path);
+    assert.deepEqual([loaded.alerts, loaded.problems.map(problem => [problem.section, problem.state])], [undefined, [["alerts", "unset"]]], JSON.stringify(wrong));
   }
 });
 
@@ -128,6 +146,12 @@ test("the rest of `runtime` stays as it last was right, limits with it, while wh
   await put(path, { ...right(), runtime: { ...without, dailyBudgte: { enabled: true, maxInputTokens: 1 }, grants: [] } });
   const loaded = await loadIntegrations(path);
   assert.equal(loaded.runtime?.dailyBudget?.maxInputTokens, 1000); assert.equal(loaded.hasRuntimeGrant(grant), false, "a right that was taken away is not given back");
+  // Who signs and what limits it are taken from the file as it is now where it says them rightly: only what it does not say is as it was.
+  const [entry] = right().runtime.materialCli;
+  await put(path, { ...right(), runtime: { ...right().runtime, reasoningSummary: "loud", materialCli: [{ ...entry, cliActorId: "another" }], dailyBudget: { enabled: true, maxInputTokens: 5 } } });
+  const now = await loadIntegrations(path);
+  assert.deepEqual(now.problems.map(problem => [problem.section, problem.state]), [["runtime", "previous"]]);
+  assert.deepEqual([now.runtime!.materialCli.map(value => value.cliActorId), now.runtime!.dailyBudget!.maxInputTokens, now.runtime!.contextBudget!.maxInputTokens], [["another"], 5, 100]);
   await put(path, { ...right(), runtime: { ...right().runtime, enabled: false, protocolVersion: "0.1" } });
   assert.equal((await loadIntegrations(path)).runtime?.enabled, false, "turned off is off, whatever is wrong beside it");
   // Both at once: who may run is closed, the rest is as it was.
@@ -178,10 +202,17 @@ test("the report reads the file each time, names what is wrong and what waits fo
   await put(path, right());
   // Alerts are read each time, repositories at the start alone.
   assert.deepEqual(await report(), { state: "partly", sections: [{ section: "repositories", state: "restart" }] });
-  await put(path, changed("staffing", "not this"));
+  await put(path, changed("staffing", { enabled: true, projectIds: [projectId], idleDays: "secret" }));
   assert.deepEqual(await report(), { state: "refused", sections: [{ section: "staffing", state: "wrong" }] });
+  assert.match(lines.at(-1)!, /staffing wrong.*staffing\.idleDays/); assert.doesNotMatch(lines.at(-1)!, /secret/);
   await put(path, "{"); assert.deepEqual(await report(), { state: "refused", sections: [] });
   assert.equal(lines.length, 4);
+  // Right at the start and wrong since: what is read only then is still in use, and /health does not call it closed; what is read each time is closed.
+  const running = configurationReport([], () => loadIntegrations(path, { allowedRoots: null }), () => {});
+  for (const section of CLOSED) {
+    await put(path, changed(section, "not this"));
+    assert.deepEqual((await running()).sections, [{ section, state: ["methodResultReviewers", "repositories", "feishu", "knowledge"].includes(section) ? "as_started" : "closed" }], section);
+  }
   const fine = configurationReport([], () => loadIntegrations(path, { allowedRoots: null }), line => lines.push(line));
   await put(path, right()); assert.deepEqual(await fine(), { state: "ok", sections: [] }); assert.equal(lines.length, 4, "nothing to say");
 });

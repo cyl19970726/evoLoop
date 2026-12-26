@@ -32,15 +32,15 @@
 
 | 写错的是 | 会怎样 |
 | --- | --- |
-| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发 |
-| `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`） |
-| `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`），额度也照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
+| `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`）。`alerts` 写成关的，或者 `outlet` 跟上一份不一样，一律当没写：不再往旧地址发 |
+| `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`）。`materialCli`、`dailyBudget`、`contextBudget`、`blockedVersions` 自己写对了的用新的，文件里找不到的照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
 | `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
 | `groupHarness`、`ownSessions`、`projectTimeZones` | 各有各的规矩：前两个只关自己，时区只去掉写错的那条 |
 
 `runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
 
-**改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。
+**改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。`runtime.grants` 或 `runtime.delegationTemplates` 启动时就写错的，受管编排整个不跑，它名下的活等着，不会换个身份开。
 
 ## 1. Leader 结果通知
 

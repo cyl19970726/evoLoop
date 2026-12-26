@@ -427,6 +427,9 @@ export function useOwnSessions(source: () => readonly OwnSessionRecord[]): void 
 /** The same for the settings of role.yml (./role-composition.ts). */
 export function useRoleCompositions(source: () => readonly RoleComposition[]): void { roleCompositions = source; }
 
+/** The templates as the service read them at its start, and none while their section is wrong: one that is being taken away must not go on because of a slip. */
+export const templatesAtStart = (start: Awaited<ReturnType<typeof loadIntegrations>>, current: () => Promise<Awaited<ReturnType<typeof loadIntegrations>>>) =>
+  async (projectId: string, templateId: string) => { void (await current()).runtime?.delegationTemplates; return start.getDelegationTemplate(projectId, templateId); };
 /** Per file, the numbers and switches as they last were right (./configuration-sections.ts). */
 const lastGood = new Map<string, LastGood>();
 export async function loadIntegrations(path?: string, options: { allowedRoots?: readonly string[] | null } = {}) {

@@ -10,16 +10,21 @@ const CLOSES = new Set(["sessionMessages", "directInputs", "residentQueue", "sch
 const RUNTIME_CLOSES = new Set(["grants", "delegationTemplates", "browserRead"]);
 /** Without a last good one they are not there: ten minutes, and no alert goes out. */
 const KEEPS = new Set(["sessionStallMinutes", "alerts"]);
+/** The alerts go on only to where the file still sends them: whoever turned them off, or was changing the address, does not want them at the old one. */
+const alertsGoOn = (now: unknown, before: unknown): boolean =>
+  isObject(now) && isObject(before) && now.enabled !== false && JSON.stringify(now.outlet) === JSON.stringify(before.outlet);
 /** Without these `runtime` has no limit, or somebody else signs: a mistake in one refuses the file, also while a last good `runtime` is there. */
 const RUNTIME_REFUSES = new Set(["materialCli", "dailyBudget", "contextBudget", "blockedVersions"]);
 /** What the service reads once, at its start: corrected later, it is there after a restart. */
 const READ_AT_START = new Set(["sessionStallMinutes", "scheduling", "methodResultReviewers", "repositories", "feishu", "knowledge", "messageConnectors",
   ...[...RUNTIME_CLOSES].map(key => `runtime.${key}`)]);
+/** Read at the start and never again: wrong while the service runs, what stood there at its start is still in use. */
+const ONLY_AT_START = new Set(["methodResultReviewers", "repositories", "feishu", "knowledge"]);
 
 const INVALID = "Invalid integration configuration";
-/** The whole file is refused. `sections`: where it is wrong, as far as that can be said. */
+/** The whole file is refused. `sections`: where it is wrong, as far as that can be said; `detail`: paths and rules, never values, for the log alone. */
 export class ConfigurationRefused extends Error {
-  constructor(readonly sections: readonly string[] = []) {
+  constructor(readonly sections: readonly string[] = [], readonly detail = "") {
     super(`${INVALID}: check the external file and schema; values are not logged.${sections.length ? ` Wrong: ${sections.join(", ")}.` : ""}`);
     this.name = "ConfigurationRefused";
   }
@@ -50,7 +55,7 @@ export type LastGood = Map<string, unknown>;
 
 /** Reads `raw` section by section. Throws `ConfigurationRefused` when a mistake cannot be kept to its section. */
 export function readSections<S extends z.ZodType>(schema: S, raw: unknown, last: LastGood): { value: z.output<S>; problems: SectionProblem[] } {
-  if (!isObject(raw)) throw new ConfigurationRefused();
+  if (!isObject(raw)) throw new ConfigurationRefused([], "not an object");
   const tried: Record<string, unknown> = { ...raw }, problems: SectionProblem[] = [];
   for (;;) {
     const parsed = schema.safeParse(tried);
@@ -69,16 +74,17 @@ export function readSections<S extends z.ZodType>(schema: S, raw: unknown, last:
     const beyond = [...bySection.keys()].filter(section => !known(section) || problems.some(problem => problem.section === section) ||
       // Not even an object, or never read rightly: nobody can say what it limits.
       section === "runtime" && (!isObject(raw.runtime) || !last.has("runtime")));
-    if (beyond.length) throw new ConfigurationRefused(beyond.filter(Boolean));
+    if (beyond.length) throw new ConfigurationRefused(beyond.filter(Boolean), rules(beyond.flatMap(section => bySection.get(section)!)));
     // The part of `runtime` that closes first: what is left is judged without it.
     const inner = [...bySection].filter(([section]) => section.startsWith("runtime."));
     for (const [section, issues] of inner.length ? inner : bySection) {
       if (section === "runtime") {
         const before = last.get("runtime"), now = tried.runtime as Record<string, unknown>;
-        // With what limits it as it was then: a misspelt limit would read as none.
+        // What the file does say rightly of who may, who signs and what limits it counts. What it does not say is as it was then: a misspelt limit would read
+        // as none.
         if (!isObject(before)) delete tried.runtime;
         else tried.runtime = { ...Object.fromEntries(Object.entries(before).filter(([key]) => !RUNTIME_CLOSES.has(key))),
-          ...Object.fromEntries(Object.entries(now).filter(([key]) => RUNTIME_CLOSES.has(key))),
+          ...Object.fromEntries(Object.entries(now).filter(([key]) => RUNTIME_CLOSES.has(key) || RUNTIME_REFUSES.has(key))),
           // Turned off is turned off, whatever else is wrong beside it.
           ...(now.enabled === false ? { enabled: false } : {}) };
         problems.push({ section, state: "previous", detail: rules(issues, 1) });
@@ -88,7 +94,7 @@ export function readSections<S extends z.ZodType>(schema: S, raw: unknown, last:
         tried.runtime = runtime;
         problems.push({ section, state: "closed", detail: rules(issues, 2) });
       } else {
-        const kept = KEEPS.has(section) && last.has(section);
+        const kept = KEEPS.has(section) && last.has(section) && (section !== "alerts" || alertsGoOn(raw.alerts, last.get("alerts")));
         if (kept) tried[section] = last.get(section); else delete tried[section];
         problems.push({ section, state: kept ? "previous" : KEEPS.has(section) ? "unset" : "closed", detail: rules(issues, 1) });
       }
@@ -120,26 +126,31 @@ export function orWithout<T>(read: () => T, without: T): T {
 /** What /health says about the private configuration: names of sections only, it is open to everyone. */
 export interface ConfigurationState {
   state: "ok" | "partly" | "refused";
-  /** `wrong`: the whole file is refused because of it. `restart`: corrected, and there after a restart. */
-  sections: Array<{ section: string; state: SectionProblem["state"] | "wrong" | "restart" }>;
+  /**
+   * `wrong`: the whole file is refused because of it. `restart`: corrected, and there after a restart. `as_started`: wrong now, and until a restart, which
+   * closes it, still in use as it was when the service started.
+   */
+  sections: Array<{ section: string; state: SectionProblem["state"] | "wrong" | "restart" | "as_started" }>;
 }
 /** Reads the file again at each question. A change is logged once, with paths and rules. */
 export function configurationReport(atStart: readonly SectionProblem[], load: () => Promise<{ problems: readonly SectionProblem[] }>, log: (line: string) => void) {
   let said = "";
   const waiting = atStart.filter(problem => ["closed", "unset"].includes(problem.state) && READ_AT_START.has(problem.section)).map(problem => problem.section);
   return async (): Promise<ConfigurationState> => {
-    let problems: readonly SectionProblem[] = [], result: ConfigurationState;
+    let problems: readonly SectionProblem[] = [], result: ConfigurationState, refusal = "";
     try {
       ({ problems } = await load());
-      const sections: ConfigurationState["sections"] = [...problems.map(({ section, state }) => ({ section, state })),
+      const sections: ConfigurationState["sections"] = [...problems.map(({ section, state }) => ({ section,
+        state: state === "closed" && ONLY_AT_START.has(section) && !waiting.includes(section) ? "as_started" as const : state })),
         ...waiting.filter(section => !problems.some(problem => problem.section === section)).map(section => ({ section, state: "restart" as const }))];
       result = { state: sections.length ? "partly" : "ok", sections };
     } catch (error) {
+      if (error instanceof ConfigurationRefused && error.detail) refusal = ` ${error.detail}`;
       result = { state: "refused", sections: error instanceof ConfigurationRefused ? error.sections.map(section => ({ section, state: "wrong" as const })) : [] };
     }
     const line = result.sections.map(({ section, state }) => `${section} ${state}`).join(", ");
     if (said !== result.state + line) {
-      if (result.state !== "ok") log(`Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}`);
+      if (result.state !== "ok") log(`Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}${refusal}`);
       else if (said) log("Private configuration: every section is right again.");
       said = result.state + line;
     }

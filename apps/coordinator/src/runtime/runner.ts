@@ -14,6 +14,7 @@ import { MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
 import type { SessionProfileRecord } from "@evoloop/contracts/session-assignments";
 import type { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import type { RuntimeGrant } from "../configuration.js";
+import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import type { WorkerIdentity } from "../workers/types.js";
 import { fixedDocumentMaterial, fixedDocumentSummary } from "./materials.js";
 import { buildLightweightInput, type CliBootstrap, type RoleContextReference } from "./lightweight-input.js";
@@ -1412,7 +1413,8 @@ export class RuntimeRunner {
           }
         }
       }
-      catch (error) { if(unstarted)await this.deps.trusted.rejectDispatch(run.projectId, run.id, safePreflightReport(error).summary);
+      // What a closed section of the configuration would give is not known: the Run waits until it is corrected.
+      catch (error) { if(unstarted&&!(error instanceof ConfigurationSectionClosed))await this.deps.trusted.rejectDispatch(run.projectId, run.id, safePreflightReport(error).summary);
         this.recordFault(run.projectId,"run_preflight",error,run.sessionId,run.id);return false; }
       if(continuation&&!sameTask){
         this.recordFault(run.projectId,"run_preflight",null,run.sessionId,run.id,"verification");return false;

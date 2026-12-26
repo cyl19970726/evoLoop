@@ -75,7 +75,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -86,6 +86,7 @@ import { SeatDeliveryPump } from "./seats/pump.js";
 import { SeatService } from "./seats/service.js";
 import { createSenderWriter } from "./session-messages/sender-writer.js";
 import { principalFromAuthEntry, type Principal } from "@evoloop/contracts";
+import type { DocumentSource } from "@evoloop/contracts/sources";
 import { LocalBlobStore } from "@evoloop/adapter-local-blobs";
 import { PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@evoloop/adapter-postgres/chat-media";
 import { MediaFiles } from "./chat-media/files.js";
@@ -261,6 +262,7 @@ setInterval(() => { void refreshTeams(); }, 5000).unref();
 const loadedAtStart = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
 /** What is set up once, here, goes without the sections that are wrong now: corrected, they are there after a restart. */
 const integrations = whatStands(loadedAtStart);
+const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
 const configurationState = configurationReport(loadedAtStart.problems, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -363,7 +365,7 @@ const service = new WorkflowService({
   taskMethods: { describe: name => methodSource.describe(name),
     // With the section wrong it is not known who looks: the Task stays open, and does not close as if nobody did.
     resultReviewer: projectId => loadedAtStart.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
-  mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
+  mergeFacts: gitMergeFacts(() => loadedAtStart.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
   isHumanActor: async (projectId, actorId) => isProjectPerson(await currentIdentity(), projectId, actorId),
   taskTimingAuthority: async (projectId, actorId, roleId, scopeId) => {
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).scheduling;
@@ -424,9 +426,12 @@ const blobsForPrincipal = (principal: Principal) => new LocalBlobStore(blobRoot,
     return runs.some(run => run.projectId === payload.projectId && run.evaluationPacket?.payloadRef === payload.id &&
       run.evaluationPacket.contentHash === payload.contentHash);
   });
-const gitForPrincipal = (principal:Principal) => new GitDocumentSource(integrations.repositories, async ref => isProjectMember(principal, ref.projectId));
+/** With `repositories` wrong at the start nobody can say what is in them; that is not "not there", which some readers write down or refuse a Run for. */
+const gitForPrincipal = (principal:Principal): DocumentSource => closedAtStart("repositories") ? { read: async () => { throw new ConfigurationSectionClosed("repositories"); } }
+  : new GitDocumentSource(integrations.repositories, async ref => isProjectMember(principal, ref.projectId));
 const knowledge = integrations.knowledge;
 const repositoryForPrincipal = (principal: Principal, projectId: string) => {
+  if (closedAtStart("knowledge")) throw new ConfigurationSectionClosed("knowledge");
   if (!knowledge || !knowledgeServesProject(knowledge, projectId)) throw new DomainError("KNOWLEDGE_NOT_CONFIGURED", "当前项目尚未配置外置知识后端。");
   const raw = new OpenVikingKnowledgeRepository({ baseUrl: knowledge.baseUrl, manifestRoot: knowledge.manifestRoot,
     maintainerId: knowledge.maintainerId,
@@ -459,9 +464,11 @@ const runSessionAvailable = async (projectId: string, run: import("@evoloop/cont
     isBoundDynamicSession:(projectId,sessionId)=>isBoundDynamicSession(pool,projectId,sessionId),
     hasRuntimeGrant:integrations.hasRuntimeGrant,allowedRuntimeCwd:integrations.allowedRuntimeCwd,
   });
-const mayStartManaged = integrations.orchestration?.enabled ? managedRuntimeAdmission(pool) : async () => true;
+/** A loop's workers start and are kept under these two: with one of them wrong at the start no loop runs, and none is judged to have lost its grant. */
+const managedSections = ["runtime.grants", "runtime.delegationTemplates"].filter(closedAtStart);
+const mayStartManaged = integrations.orchestration?.enabled ? managedRuntimeAdmission(pool, managedSections[0]) : async () => true;
 const dynamicAdmission = integrations.orchestration?.enabled && runtimeConfig?.enabled
-  ? dynamicRuntimeAdmission(pool, integrations.getDelegationTemplate, clock.now) : null;
+  ? dynamicRuntimeAdmission(pool, templatesAtStart(integrations, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)), clock.now) : null;
 const sessionOrigin = {
   isDynamicSession:(projectId:string,sessionId:string)=>isBoundDynamicSession(pool,projectId,sessionId),
   networkAccessForSession:(spec:Parameters<NonNullable<typeof dynamicAdmission>["networkAccessForSession"]>[0]) =>
@@ -912,20 +919,22 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
 // routes (beside a team route of the same recipient or Session they send only declared-consumer items; the very same route
 // sends both). Both existing in a project is logged once per change.
 let flowRouteLog = "";
-const acceptanceRoutes = async () => {
+const mergedAcceptanceRoutes = async () => {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), declared: await listDeclaredRecipients(pool), legacy: current.automaticAcceptance,
     senders: current.flowCheckSenders,
-    // The last to be asked: without it a project that names no other sender sends nothing.
-    leaderSenders: orWithout(() => current.leaderResultNotices?.targets ?? [], []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })) });
-  const log = JSON.stringify([merged.overridden, merged.unsent]);
+    // The last to be asked: while it is wrong a project that names no other sender sends nothing, and nobody writes down that there is none.
+    leaderSenders: orWithout(() => (current.leaderResultNotices?.targets ?? []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })), null) });
+  const log = JSON.stringify([merged.overridden, merged.unsent, merged.undecided]);
   if (log !== flowRouteLog) {
     flowRouteLog = log;
     for (const projectId of merged.overridden) console.log(`Flow routes send check items and automaticAcceptance routes declared-consumer items for project ${projectId}, where both name a recipient or Session.`);
-    for (const projectId of merged.unsent) console.error(`Acceptance routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
+    for (const projectId of merged.unsent) console.error(merged.undecided.includes(projectId) ? `Acceptance routes for project ${projectId} wait for their sender: the section leaderResultNotices is wrong.`
+      : `Acceptance routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
   }
-  return merged.routes;
+  return merged;
 };
+const acceptanceRoutes = async () => (await mergedAcceptanceRoutes()).routes;
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
   principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
@@ -954,7 +963,7 @@ const acceptanceTimer=setInterval(()=>{
   const escalate = Date.now() - flowEscalatedAt >= 60_000;
   if (escalate) flowEscalatedAt = Date.now();
   void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
-    ...(escalate ? [escalateFlowChecks(pool), acceptanceRoutes().then(routes => settleUnroutedAcceptance(pool, routes))] : [])])
+    ...(escalate ? [escalateFlowChecks(pool), mergedAcceptanceRoutes().then(merged => settleUnroutedAcceptance(pool, merged.routes, merged.undecided))] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});
@@ -1465,9 +1474,7 @@ const collaboration = new CollaborationRunner({ store: deliveryStore, workflow: 
   ...(feishu?.enabled && feishu.pollEnabled ? { pollIntervalMs: feishu.pollIntervalMs } : {}),
 });
 await collaboration.start();
-/** Its workers start and are kept under these two: with one of them wrong no loop runs, and none is judged to have lost its grant. */
-const managedSections = loadedAtStart.problems.filter(problem => problem.state === "closed" && ["runtime.grants", "runtime.delegationTemplates"].includes(problem.section));
-if (integrations.orchestration?.enabled && managedSections.length) console.error(`Managed loops do not run until the configuration is corrected and the service restarted: ${managedSections.map(problem => problem.section).join(", ")}.`);
+if (integrations.orchestration?.enabled && managedSections.length) console.error(`Managed loops do not run until the configuration is corrected and the service restarted: ${managedSections.join(", ")}.`);
 const managed = managedSections.length ? null : setupManagedLoops({pool, workflow: service, runtime: runner, integrations, credentials,
   runSessionAvailable,
   referenceDependencies: principal => createReferenceDependencies({uow,gitForPrincipal,
@@ -1900,7 +1907,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   },
   references: {uow, gitForPrincipal, knowledgeForPrincipal: (principal, projectId) => repositoryForPrincipal(principal, projectId), runSessionAvailable},
   scheduling,
-  schedulingGrants: (projectId, actorId) => schedulingGrantsFor(integrations.scheduling, projectId, actorId),
+  schedulingGrants: (projectId, actorId) => schedulingGrantsFor(loadedAtStart.scheduling, projectId, actorId),
   collaboration: { runner: collaboration, store: deliveryStore, consumerId: "feishu", hasGrant: hasFeishuGrant },
   documents: { uow, blobsForPrincipal },
   knowledge: { repositoryForPrincipal, blobsForPrincipal },

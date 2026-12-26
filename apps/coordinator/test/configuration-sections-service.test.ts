@@ -3,12 +3,13 @@ import "../../../scripts/test-database-guard.mjs";
 // The real service with one section of its private configuration wrong: it starts and runs, the rest works, and /health names the section
 // (src/configuration-sections.ts). Needs `npm run build:packages`.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { before, test } from "node:test";
-import { at, mine, ok, origin, restart, service, serviceLog, until } from "./own-session-harness.js";
+import { at, mine, ok, origin, projectId, restart, service, serviceLog, until } from "./own-session-harness.js";
 
-const right = () => JSON.parse(readFileSync(at("right.json"), "utf8"));
+const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
 const put = (content: unknown) => writeFileSync(at("integrations.json"), JSON.stringify(content), { mode: 0o600 });
 const configuration = async () => { const reply = await fetch(`${origin}/health`); assert.equal(reply.status, 200); return (await reply.json() as { configuration: unknown }).configuration; };
 let words = 0;
@@ -22,14 +23,24 @@ const own = async () => {
   return sessionId as string;
 };
 const wrong = () => ({ ...right(), repositories: "not this", runtime: { ...right().runtime, grants: "not this" } });
-const closed = (state: string) => ({ state: "partly", sections: [{ section: "repositories", state }, { section: "runtime.grants", state }] });
-before(() => writeFileSync(at("right.json"), readFileSync(at("integrations.json"))));
+const closed = (repositories: string, grants = repositories) => ({ state: "partly", sections: [{ section: "repositories", state: repositories }, { section: "runtime.grants", state: grants }] });
+/** Reads a file of the registered repository, through the section that names it. */
+const reads = async () => {
+  const path = "src/money.js", commit = execFileSync("git", ["-C", at("app"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  return mine("/references/git", { operationId: randomUUID(), referenceId: randomUUID(), repositoryId: "app", path, commit, contentHash: createHash("sha256").update(readFileSync(at(`app/${path}`))).digest("hex") });
+};
+before(async () => {
+  put({ ...file("integrations.json"), repositories: [{ projectId, repositoryId: "app", root: at("app"), allowedPaths: ["src/"] }] });
+  writeFileSync(at("right.json"), readFileSync(at("integrations.json"))); await restart();
+});
 
-test("wrong while the service runs: an own Session is opened and goes on, and only what the two sections are for is refused", async () => {
+test("wrong while the service runs: an own Session is opened and goes on, what the closed section is for is refused, and what is read only at the start is told as still in use", async () => {
   assert.deepEqual(await configuration(), { state: "ok", sections: [] });
   const { pid } = service(); put(wrong());
-  assert.deepEqual(await configuration(), closed("closed"));
+  assert.deepEqual(await configuration(), closed("as_started", "closed"));
   await own(); assert.equal(service().pid, pid);
+  const read = await reads(); assert.equal(read.status, 200, JSON.stringify(read.body));
+  const models = await mine("/runtime/models"); assert.equal(models.status, 503); assert.match(models.body.message, /runtime\.grants/);
 });
 
 test("wrong at the start: the service starts all the same, own Sessions work, its state is told, and corrected it says what waits for a restart", async () => {
@@ -38,6 +49,7 @@ test("wrong at the start: the service starts all the same, own Sessions work, it
   await own();
   assert.equal((await ok("/runtime")).available, true);
   const models = await mine("/runtime/models"); assert.equal(models.status, 503); assert.equal(models.body.code, "CONFIGURATION_SECTION_CLOSED"); assert.match(models.body.message, /runtime\.grants/);
+  const read = await reads(); assert.deepEqual([read.status, read.body.code], [503, "CONFIGURATION_SECTION_CLOSED"]); assert.match(read.body.message, /repositories/);
   put(right()); assert.deepEqual(await configuration(), closed("restart"));
   await restart(); assert.deepEqual(await configuration(), { state: "ok", sections: [] }); assert.equal((await mine("/runtime/models")).status, 200);
 });
