@@ -2,12 +2,12 @@
 // Can one built release read what another one runs on? Asked before the service is switched back: a version refuses the whole private configuration, or the
 // whole identity file, for one section it does not know, and then does not start. It is asked with the versions' own code, each in a process of its own.
 //   node scripts/release/can-read.mjs --older SOURCE --newer SOURCE [--integrations FILE] [--identities FILE]
-//   env: EVOLOOP_DATABASE_URL for the team files; EVOLOOP_MACHINE_DIR as the service has it, or the directories this machine allows are not looked at
-// The last line it prints is JSON, one entry for each of the three:
+//   env: EVOLOOP_DATABASE_URL for the team files and the settings of the Roles; EVOLOOP_MACHINE_DIR as the service has it, or the directories this machine allows are not looked at
+// The last line it prints is JSON, one entry for each of the four:
 //   said      "read", "unread" or "not looked at", which is not "read"
 //   starts    with "unread": whether the older version would start all the same, without those sections
 //   sections  which ones, by their outermost name alone: a name further in can be that of a group or a person. Never what stands in them, nor the words
-//             of an error, which can quote it.
+//             of an error, which can quote it. A Role and its project are named by their identifiers, as the service's own log does.
 //   both      what the newer version cannot read either, so that going back changes nothing about it
 //   roots     that the directories this machine allows were not looked at. A service that belongs to no Hub has none
 //   compared  false: the newer version gave no answer, so what the older one goes without may have been missing all along
@@ -70,24 +70,39 @@ async function identitiesOf(source, path) {
   }
 }
 
+async function rowsOf(source, url, sql) {
+  const { Client } = createRequire(join(source, "packages/adapter-postgres/package.json"))("pg"), client = new Client({ connectionString: url, connectionTimeoutMillis: 5000, query_timeout: 15_000 });
+  client.on("error", () => undefined);
+  try { await client.connect(); await client.query("BEGIN READ ONLY"); return (await client.query(sql)).rows; } finally { await client.end().catch(() => undefined); }
+}
+const outermost = ({ issues }) => unique(issues.flatMap(({ path, code, keys }) => path.length ? [String(path[0])] : code === "unrecognized_keys" ? keys : []));
+
 /** Every version of the team file of every project that it cannot read: the seats read them all, and what was written once stays in the history. */
 async function teamsOf(source, url) {
   const { teamSchema } = await part(source, "packages/contracts/dist/team-spec.js"); if (!teamSchema) throw coded("teamSchema is not there");
-  const { Client } = createRequire(join(source, "packages/adapter-postgres/package.json"))("pg"), client = new Client({ connectionString: url, connectionTimeoutMillis: 5000, query_timeout: 15_000 });
-  client.on("error", () => undefined); let rows;
-  try {
-    await client.connect(); await client.query("BEGIN READ ONLY");
-    ({ rows } = await client.query("SELECT project_id, version, spec, version = max(version) OVER (PARTITION BY project_id) AS current FROM team_revision ORDER BY project_id, version"));
-  } finally { await client.end().catch(() => undefined); }
+  const rows = await rowsOf(source, url, "SELECT project_id, version, spec, version = max(version) OVER (PARTITION BY project_id) AS current FROM team_revision ORDER BY project_id, version");
   // A project whose team was taken away has none in its newest version.
   return { unread: rows.flatMap(({ project_id, version, spec, current }) => {
     const parsed = spec === null ? { success: true } : teamSchema.safeParse(spec); if (parsed.success) return [];
-    return [{ row: `${project_id} ${version}`, current, sections: unique(parsed.error.issues.flatMap(({ path, code, keys }) => path.length ? [String(path[0])] : code === "unrecognized_keys" ? keys : [])) }];
+    return [{ row: `${project_id} ${version}`, current, sections: outermost(parsed.error) }];
+  }) };
+}
+
+/** The settings of a Role (`skills`, `can`, `runtime` and `needs` of role.yml) that it cannot read, as they stand now: a version uses no older ones. */
+async function rolesOf(source, url) {
+  const rows = await rowsOf(source, url, "SELECT project_id, role_id, spec FROM role_settings_current WHERE spec IS NOT NULL ORDER BY project_id, role_id");
+  // One from before there were any has nothing to lose where none are kept.
+  if (!rows.length) return { unread: [] };
+  const { roleSettingsSpecSchema } = await part(source, "packages/contracts/dist/role-settings.js"); if (!roleSettingsSpecSchema) throw coded("roleSettingsSpecSchema is not there");
+  return { unread: rows.flatMap(({ project_id, role_id, spec }) => {
+    const parsed = roleSettingsSpecSchema.safeParse(spec); if (parsed.success) return [];
+    const row = `Role ${role_id} in project ${project_id}`, names = outermost(parsed.error);
+    return [{ row, sections: (names.length ? names : ["all"]).map(name => `${name} of ${row}`) }];
   }) };
 }
 
 async function answer({ ask: source, integrations, identities }) {
-  for (const [what, given, look] of [["configuration", integrations, configurationOf], ["identities", identities, identitiesOf], ["teams", process.env.EVOLOOP_DATABASE_URL, teamsOf]]) {
+  for (const [what, given, look] of [["configuration", integrations, configurationOf], ["identities", identities, identitiesOf], ["teams", process.env.EVOLOOP_DATABASE_URL, teamsOf], ["roles", process.env.EVOLOOP_DATABASE_URL, rolesOf]]) {
     if (!given) continue;
     // The code of an error and not its words: they can hold a path, an address or a part of the file. Each is written as soon as it is known.
     const found = await look(source, given).catch(error => ({ failed: String(error.code ?? error.name) }));
@@ -125,11 +140,13 @@ function configuration(older, newer) {
 }
 const identities = older => older.failed ? notLookedAt(older.failed) : older.notJson ? { said: "unread", starts: false, sections: [], why: NOT_JSON }
   : older.refused ? { said: "unread", starts: false, sections: older.refused.map(at => `entry ${at}`) } : read([]);
-function teams(older, newer) {
+/** What stands in the database, row by row. `where` says more of the rows that only the older version cannot read. */
+function fromDatabase(older, newer, where = () => ({})) {
   if (older.failed) return notLookedAt(older.failed);
   const same = new Set((newer.unread ?? []).map(({ row }) => row)), beyond = older.unread.filter(({ row }) => !same.has(row)), names = rows => unique(rows.flatMap(({ sections }) => sections));
-  return beyond.length ? { said: "unread", starts: true, sections: names(beyond), why: beyond.some(({ current }) => current) ? "in the version in use" : "in the history", ...comparedTo(newer) } : read(names(older.unread));
+  return beyond.length ? { said: "unread", starts: true, sections: names(beyond), ...where(beyond), ...comparedTo(newer) } : read(names(older.unread));
 }
+const whichTeams = beyond => ({ why: beyond.some(({ current }) => current) ? "in the version in use" : "in the history" });
 
 const { values } = parseArgs({ options: { older: { type: "string" }, newer: { type: "string" }, ask: { type: "string" }, integrations: { type: "string" }, identities: { type: "string" } } });
 if (values.ask) { await answer(values); process.exit(0); }
@@ -141,5 +158,6 @@ console.log(JSON.stringify([
   { what: "configuration", ...(values.integrations ? configuration(older("configuration"), newer("configuration")) : notLookedAt("config.backup.integrations is not set")),
     ...(process.env.EVOLOOP_MACHINE_DIR?.trim() ? {} : { roots: "not looked at: EVOLOOP_MACHINE_DIR is not set" }) },
   { what: "identities", ...(values.identities ? identities(older("identities")) : notLookedAt("config.identityFile is not set")) },
-  { what: "teams", ...(process.env.EVOLOOP_DATABASE_URL ? teams(older("teams"), newer("teams")) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
+  { what: "teams", ...(process.env.EVOLOOP_DATABASE_URL ? fromDatabase(older("teams"), newer("teams"), whichTeams) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
+  { what: "roles", ...(process.env.EVOLOOP_DATABASE_URL ? fromDatabase(older("roles"), newer("roles")) : notLookedAt("EVOLOOP_DATABASE_URL is not set")) },
 ]));
