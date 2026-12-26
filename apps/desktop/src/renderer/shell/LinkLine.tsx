@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LinkView } from "../../shared/bridge";
 import { ask, useResource, useSpace, useZone } from "../data/hooks";
 import { computerZone, readTime, zoneName } from "../../shared/day";
+import { useTrust } from "../pages/trust";
 
 /** A break shorter than this is a blip: it says "reconnecting". Longer: it says how old what is on screen is. */
 const blipMs = 10_000;
@@ -9,7 +10,7 @@ const blipMs = 10_000;
 /** Nothing while all is well. Otherwise one line above the account, never over the page: that the link is down, or that the times are this computer's. */
 export function LinkLine({ link }: { link: LinkView }) {
   const { id } = useSpace();
-  const zone = useZone(), written = useResource("zone");
+  const zone = useZone(), written = useResource("zone"), lately = useTrust(written);
   const since = link.state === "offline" ? Date.parse(link.since) : null;
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -22,7 +23,7 @@ export function LinkLine({ link }: { link: LinkView }) {
   if (link.state === "connecting") return null;
   // Said only on the service's own word just now that none is written: offline, only that is said.
   if (link.state === "online") {
-    return written.freshness === "current" && written.data && !written.data.timeZone
+    return lately === "fresh" && written.data && !written.data.timeZone
       ? <Line words={`项目没定时区，按这台电脑的：${zoneName(computerZone())}`} /> : null;
   }
   const words = link.state === "stopped" ? link.error.message

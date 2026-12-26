@@ -69,6 +69,10 @@ test("with none written the times are this computer's; written and read again, d
   assert.equal(await told.count(), 0);
   await push(page, "link", { state: "online", chat: true });
   await told.waitFor({ timeout: 5_000 });
+  // Being asked again, as it is every few minutes, takes nothing back: the line does not come and go.
+  await push(page, "resource:zone", { data: { timeZone: null }, readAt: "2026-12-25T16:00:00Z", freshness: "checking", error: null });
+  await stood(page);
+  assert.equal(await told.count(), 1);
   // The copy kept from before is not the service saying so now.
   await push(page, "resource:zone", { data: { timeZone: null }, readAt: "2026-12-25T16:00:00Z", freshness: "saved", error: null });
   await told.waitFor({ state: "detached", timeout: 5_000 });
