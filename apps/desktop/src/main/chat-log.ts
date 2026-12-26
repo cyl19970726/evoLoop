@@ -10,7 +10,7 @@ const unresolved = (entry: WorkspaceEntry): boolean => entry.kind === "notice" &
  * A figure the service drew goes with whatever time it was drawn at, and can come long before the words around it: that it is here says nothing of
  * where a page goes.
  */
-const figure = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "publishedPage";
+export const figure = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "publishedPage";
 /** The saved message or direct input an entry shows, if any. */
 export const inputIdOf = (entry: WorkspaceEntry): string | null =>
   entry.kind !== "message" || entry.role !== "input" ? null : entry.clientId ?? (entry.origin?.kind === "message" ? entry.origin.id : null);
@@ -143,8 +143,9 @@ export class ChatLog {
       const known = this.byKey.get(entryKey(entry));
       if (!known) { if (at < 0) waiting.push(entry); else { this.insert(at, [entry]); at += 1; } continue; }
       let index = this.indexOf(known);
-      // Read again where it stands; what else the page holds goes by the words.
-      if (figure(entry)) { this.replace(index, newer(known, entry)); continue; }
+      // Read again where it stands; what else the page holds goes by the words. One that stands just where the reading has got to, with at most
+      // other figures between, is passed, or what the page says after it would go before it.
+      if (figure(entry)) { this.replace(index, newer(known, entry)); if (at >= 0 && index >= at && this.native.slice(at, index).every(figure)) at = index + 1; continue; }
       if (waiting.length) { this.insert(index, waiting); index += waiting.length; waiting = []; }
       this.replace(index, newer(known, this.honest(entry)));
       at = Math.max(at, index + 1);
