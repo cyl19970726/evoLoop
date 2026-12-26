@@ -757,7 +757,8 @@ export async function buildServer(options: {
       ...(config.materialCli&&!config.materialCli.exact&&config.roleActorId&&config.materialCli.actorId!==config.roleActorId?["material_cli_actor_mismatch"]:[]),
       ...(config.materialCli?.exact&&config.materialCli.writer===false?["material_cli_actor_not_writer"]:[]),
       ...(!config.skills.length?["role_skill"]:[]),
-      ...(!roleStands?["role_inactive"]:[]),
+      // A Session it already has goes on by what was accepted last; one more is bound only to a Role with nothing left to decide (role.bindSession).
+      ...(!roleStands||!bound&&role.state!=="trial"&&role.state!=="active"?["role_inactive"]:[]),
       ...(session&&!actualFull?["session_execution_profile_restricted"]:[]),
       ...(session&&!activationReady?[`execution_profile_${executionProfile!.activationState}`]:[]),
       ...(session&&!recoveryReady?[recoveryUnavailable||!recovery?.gate?"recovery_unavailable":

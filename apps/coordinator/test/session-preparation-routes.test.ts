@@ -53,14 +53,14 @@ test("existing Session requires its actual full profile, open recovery and match
     nativeThreadId:"thread",nativeSessionId:"native",operationId:revisionId,
     executionProfile:null as Record<string,unknown>|null};
   const gate={phase:"open",version:1,causeId:null,decisionOperationId:null};
-  let cliActor="agent",accepted=true;
+  let cliActor="agent",accepted=true,linked=true;
   let displayName: string | null = "Agent";
   const empty=async()=>[];
   const service={getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,getRole:async()=>role,getRuntimeSession:async()=>current,
     getLastStandingRoleRevision:async()=>accepted?{state:"active",proposal:role.proposal}:null,
     getSessionRecovery:async()=>({gate,executionProfile:current.executionProfile,partial:false,nextAction:"normal_work"}),
     getRuntimeSessionProfile:async()=>({version:1,displayName,purpose:"Work"}),
-    listRoleSessionBindings:async()=>[{sessionId}],listRoleRevisions:empty,listRoleReviews:empty,listRoleHandoffs:empty,
+    listRoleSessionBindings:async()=>linked?[{sessionId}]:[],listRoleRevisions:empty,listRoleReviews:empty,listRoleHandoffs:empty,
     listSchedules:empty,listScheduleRevisions:empty,listScheduleOccurrences:empty,
     listRoles:async()=>({items:[],nextCursor:null})} as unknown as WorkflowService;
   const app=await buildServer({service,credentials:[{token,actorId:"lead",projectIds:[projectId],
@@ -83,7 +83,14 @@ test("existing Session requires its actual full profile, open recovery and match
       const now=await read();
       assert.deepEqual([now.readyForTasks,now.missing.includes("role_inactive")],[ready,!ready],`${state} ${before}`);
     }
-    role.state="active";accepted=true;
+    // One more Session is not taken on until the revision is decided (role.bindSession refuses it), so its preparation stops here and may be run again.
+    accepted=true;linked=false;
+    for(const [state,waits] of [["candidate",true],["deferred",true],["active",false],["trial",false]] as const){
+      role.state=state;
+      const {missing}=await read();
+      assert.deepEqual([missing.includes("role_inactive"),missing.includes("role_binding")],[waits,true],state);
+    }
+    role.state="active";linked=true;
     displayName=null;
     const identityOnly=await read();
     assert.equal(identityOnly.readyForTasks,false);
