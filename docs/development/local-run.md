@@ -338,7 +338,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 | 钩子 | 必须做到 | 失败时 |
 | --- | --- | --- |
-| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲。服务[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)的时候没有要等的，`release-drain.mjs start` 直接退出 0 | 尚未停服，什么都没改 |
+| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲。服务[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)的时候，`release-drain.mjs start` 不等：排空没开就在库里替它开（要给 `EVOLOOP_DATABASE_URL`），还有在途的就停下，列出是哪几件 | 尚未停服，什么都没改 |
 | `stop`（必填） | 协调服务已停止、其他写者已暂停后才退出 0；**退出前**对外端口已释放、协调服务持有的数据库租约（advisory lock）已释放，可以重试到超时再失败；已经停了再调用也要退出 0。自动恢复和回滚也先调用它，以停掉可能还在跑的新版本 | 服务状态不明，自动恢复旧版本 |
 | `repoint-cli`（可选） | 把**每个身份**的 CLI 包装指向 `EVOLOOP_RELEASE_CURRENT_LINK`，退出 0 前逐个调用一次只读命令确认可用 | 自动恢复旧版本 |
 | `start`（必填） | 启动 `EVOLOOP_RELEASE_CURRENT_LINK` 指向的版本，**端口开始监听且协调服务拿到租约**后才退出 0；回滚和恢复时用来启动旧版本 | 自动恢复旧版本 |

@@ -1,6 +1,7 @@
 // What a release needs from drain mode (docs/architecture/deployment.md §2): start the drain, wait until the instance
 // reports it is drained, and after stopping the coordinator wait until its process has really let go of the database
 // lock before taking a backup. Pure of I/O details so the timing rules are tested without an instance.
+import { randomUUID } from "node:crypto";
 
 /** The coordinator holds this advisory lock for as long as it may write (apps/coordinator/src/lease.ts). */
 export const coordinatorLockKey = 731209842;
@@ -26,12 +27,42 @@ export async function waitForDrained({ status, sleep, now = Date.now, timeoutMs,
   }
 }
 
+/** Every Run and message Turn in flight by its name, as far as the maintainer is told: at most 50 of each, and none of the owner's own Sessions. */
+export function listInFlight({ inFlight: { counts, runs, messageTurns } }) {
+  const unnamed = counts.total - runs.length - messageTurns.length;
+  return [...runs.map(run => `  Run ${run.runId} (${run.state}): project ${run.projectId}, Task ${run.taskId}, Session ${run.sessionId}`),
+    ...messageTurns.map(turn => `  message ${turn.messageId} (${turn.state}): project ${turn.projectId}, Session ${turn.sessionId}`),
+    ...(unnamed > 0 ? [`  ${unnamed} more that are not named here: in own Sessions, or past the first 50`] : [])].join("\n");
+}
+
 /**
- * A service that found its database newer than itself writes nothing and runs no engine as long as it runs (docs/architecture/deployment.md, 发布脚本的边界), so there is
- * nothing to wait for; and it refuses the drain as it does every write, which would keep out the very release that is the way on. Only what it says of itself
- * counts: a service that may not write for another reason can take up work again.
+ * A service that found its database newer than itself writes nothing and runs no engine as long as it runs (docs/architecture/deployment.md, 发布脚本的边界), so what is
+ * in flight does not end while it is waited for; and it refuses the drain as it does every write, which would keep out the very release that is the way on.
+ * Only what it says of itself counts: a service that may not write for another reason can take up work again.
  */
 export const readOnlyForGood = health => health?.status === "unavailable" && health?.readOnly?.reason === "database_is_newer" ? health.readOnly.migrations ?? [] : null;
+
+/**
+ * Turns the drain on in the database of a service that can only be read, as the service would do it, and records who and why. Only in the database that service
+ * reads (`said` is what it said of the drain), and only while nothing else may write there: whoever may takes up work, and is to be asked instead.
+ * Resolves with what the service says of it then; the drain is on for the release only once that service sees it.
+ */
+export async function turnDrainOnInDatabase({ client, said, actorId, reason, record, status }) {
+  if ((await client.query("SELECT pg_try_advisory_lock($1) AS held", [coordinatorLockKey])).rows[0].held !== true)
+    throw new Error("Stopped: a service that may write is running on this database (it holds the coordinator lock). Start the drain there, or stop it first. Nothing was changed.");
+  await client.query("BEGIN");
+  try {
+    const row = (await client.query("SELECT state,version,changed_at FROM instance_drain WHERE singleton FOR UPDATE")).rows[0];
+    if (!row || Number(row.version) !== said.version || new Date(row.changed_at).toISOString() !== said.changedAt || row.state !== "active")
+      throw new Error("Stopped: the drain in EVOLOOP_DATABASE_URL is not the one the service reads. Either that is another database, or it was changed just now. Nothing was changed.");
+    await record(client, { state: "draining", version: said.version + 1, action: "start", actorId, reason: reason.trim(), eventId: randomUUID() });
+    await client.query("COMMIT");
+  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  const now = await status();
+  if (now.holding !== true || now.version !== said.version + 1 || now.actorId !== actorId)
+    throw Object.assign(new Error(`Stopped: the drain was turned on in EVOLOOP_DATABASE_URL (version ${said.version + 1}), but the service does not see it (${now.state}, version ${now.version}). That is another database, a copy of its own perhaps; it is on there now, and not here.`), { status: now });
+  return now;
+}
 
 /** Wait until no session holds the coordinator's lock: the port freeing is not enough, the old process may still be closing children. */
 export async function waitForLockRelease({ holders, sleep, now = Date.now, timeoutMs, pollMs = 1000, log = () => {} }) {

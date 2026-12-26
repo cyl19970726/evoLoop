@@ -2,6 +2,7 @@
 // whoever may write. A built service on a database of its own, with an own Session open and an engine it must not start.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import test from "node:test";
 import pg from "pg";
 import { unknownMigrations } from "@evoloop/adapter-postgres";
 import { readOnlyUrl } from "../src/lease.ts";
-import { connect, mine, ok, origin, restart, rows, service, serviceLog, until, wait } from "./own-session-harness.ts";
+import { connect, mine, ok, origin, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
 
 const later = "998_what_comes_later", harmless = "999_one_more_column_older_code_runs";
 const applied = (name: string) => rows("INSERT INTO pgmigrations(name,run_on) VALUES($1,now())", [name]);
@@ -48,6 +49,10 @@ test("a migration it does not know: everything can be read, nothing is written, 
   assert.deepEqual(engines(), [], "an engine runs that nothing can be saved of");
   const client = await connect();
   try { assert.equal((await client.query("SELECT pg_try_advisory_lock(731209842) AS free")).rows[0].free, true, "it keeps out the service that may write"); } finally { await client.end(); }
+  // The way on is a release: it does not wait for the Turn that was at work, which nothing brings to its end here, and says so.
+  const release = spawnSync(process.execPath, [fileURLToPath(new URL("../../../scripts/release-drain.mjs", import.meta.url)), "start", "--reason", "the way on"],
+    { encoding: "utf8", timeout: 30_000, env: { PATH: process.env.PATH, EVOLOOP_API_URL: origin, EVOLOOP_TOKEN: tokens.owner } });
+  assert.deepEqual([release.status, release.stdout], [2, ""], release.stderr); assert.match(release.stderr, /older than its database \(998_what_comes_later\)[^]*Stopped:[^]*1 more that are not named here: in own Sessions/);
   assert.equal(service().exitCode, null);
 });
 
