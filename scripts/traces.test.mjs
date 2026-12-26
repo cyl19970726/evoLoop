@@ -43,6 +43,25 @@ test("it stays shut without a configuration, does not take a folder from the com
   writeFileSync(join(root, "broken.json"), '{"token":"hunter22x"'); const broken = []; await main(["--config", join(root, "broken.json"), "scan"], { log: text => broken.push(text), warn: text => broken.push(text) }); assert.deepEqual(broken, ["配置文件不是 JSON"]);
 });
 
+test("the list shows typed and pasted words apart, picks by a word, says once how many may come from a link, and can be had whole", async t => {
+  const { root, run } = setUp(t), more = "aaaaaaaa-0000-4000-8000-000000000002", said = (n, content, extra) => line(n, { sessionId: more, type: "user", origin: { kind: "human" }, message: { content }, ...extra }).replace("bbbbbbbb", "cccccccc");
+  writeFileSync(join(root, "records", "one", `${more}.jsonl`), said(4, '<pasted_content id="k">\n第一行\n硬盘满了\n</pasted_content id="k">', { mayBeFromLink: true }) + said(5, `硬盘呢${"远".repeat(400)}内存`, { mayBeFromLink: true }) + said(6, "别的"));
+  const found = await run("find", "--said-by", "owner", "--words"); assert.equal(found.status, 0, found.err);
+  assert.match(found.out, /   贴的：第一行\n {9}硬盘满了/); assert.match(found.out, /   说的：别的/); assert.doesNotMatch(found.out, /没有字/); assert.doesNotMatch(found.out, /带进来的）/); assert.match(found.out, /\n\n其中 2 段可能是从链接带进来的。$/);
+  assert.deepEqual(JSON.parse((await run("find", "--said-by", "owner", "--json")).out).hits.map(hit => hit.mayBeFromLink), [false, true, true, false]);
+  const place = /位置 (\S+0002:0\S+)/.exec(found.out)[1]; assert.match((await run("read", place)).out, /使用者（可能是从链接带进来的）贴进来的：/);
+  const disk = await run("find", "--said-by", "owner", "--has", "硬盘"); assert.match(disk.out, /找到 2 段/); assert.match(disk.out, /只比开口那句话/); assert.match(disk.out, /   贴的：第一行/); assert.doesNotMatch(disk.out, /列出来的后面/);
+  assert.match((await run("find", "--said-by", "owner", "--has", "内存")).out, /这个词在列出来的后面，打开能看到/); assert.doesNotMatch((await run("find", "--said-by", "owner", "--has", "别的")).out, /其中/);
+  const third = "aaaaaaaa-0000-4000-8000-000000000003", many = Array.from({ length: 60 }, (_, i) => `${JSON.stringify({ sessionId: third, cwd: "/work/alpha", uuid: `dddddddd-0000-4000-8000-0000000000${10 + i}`, timestamp: `2026-12-21T00:${String(i).padStart(2, "0")}:00.000Z`, type: "user", origin: { kind: "human" }, message: { content: "好" } })}\n`); writeFileSync(join(root, "records", "one", `${third}.jsonl`), many.join(""));
+  assert.match((await run("find", "--said-by", "owner")).out, /找到 64 段，按时间排，这是第 1 页，共 2 页，加 --all 一次列完。/); const whole = (await run("find", "--said-by", "owner", "--all")).out; assert.match(whole, /找到 64 段，按时间排。/); assert.match(whole, /\n64\. /);
+  for (const args of [["find", "--has", "硬盘"], ["find", "--said-by", "owner", "--has", " "], ["find", "--said-by", "owner", "--all", "--page", "2"], ["read", place, "--all"], ["scan", "--has", "硬盘"]]) assert.equal((await run(...args)).status, 2, args.join(" "));
+});
+
+test("a page says how many there are and how to have them all, and counts only its own from a link", () => {
+  const hits = [{ bytes: 1, mayBeFromLink: true }, { bytes: 1 }], text = findText({ coverage: { source: "甲" }, notes: [], total: 120, page: 2, pages: 3, hits });
+  assert.match(text, /找到 120 段，按时间排，这是第 2 页，共 3 页，加 --all 一次列完。/); assert.match(text, /这一页里有 1 段可能是从链接带进来的。$/);
+});
+
 test("each thing left out is said in words", () => {
   const all = coverageLines({ source: "没收 Codex 的", sessions: 3, subagents: 2, gone: 1, badLines: 4, waiting: 5, waitingBytes: 3 * 1024 ** 3, full: 6, contested: 7, unplaced: 8, missingFolders: 9, unreadable: 10, droppedBefore: "2026-11-01T00:00:00.000Z" }).join("\n");
   for (const words of ["5 个文件没看完（3.0 GB）", "6 个文件没收进来", "2026-11-01 以前", "1 个的原文件没了", "7 个会话两格都要收", "8 个会话看不出", "9 个文件夹读不到", "10 处打不开", "4 行坏了"]) assert.ok(all.includes(words), words);

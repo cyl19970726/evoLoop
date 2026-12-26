@@ -35,6 +35,7 @@ import { HubConnector } from "./hub/connector.js";
 import { gitMergeFacts, mirrorsOf } from "./completion/merge-facts.js";
 import { HandoverPump } from "./completion/handover-pump.js";
 import { LiveUseReminder } from "./completion/live-use-reminder.js";
+import { ImprovementPump } from "./improvement-tasks/pump.js";
 import { CloseReadyPump } from "./completion/close-ready-pump.js";
 import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
@@ -76,7 +77,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -280,7 +281,12 @@ const loadedAtStart = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FI
 /** What is set up once, here, goes without the sections that are wrong now: corrected, they are there after a restart. */
 const integrations = whatStands(loadedAtStart);
 const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
-const configurationState = configurationReport(loadedAtStart.problems, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), line => console.warn(line));
+const configurationState = configurationReport(loadedAtStart.problems, async () => {
+  const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  // Without the identity file nobody gets in at all: that is not said of this configuration.
+  const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
+  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : []] };
+}, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
 // A mistake in the ownSessions section turns that feature off only; say once what to correct.
@@ -361,7 +367,8 @@ const service = new WorkflowService({
   reviewNominatorClass: async (projectId, actorId) => nominatorClass(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, actorId),
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
-  improvementTasks: async projectId => improvementSettings(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId),
+  improvementTasks: async projectId => { const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return improvementSettings(loaded, projectId, loaded.improvementTasks.length ? await currentIdentity() : []); },
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
@@ -1052,6 +1059,25 @@ const handoverPump = new HandoverPump({
   record: (projectId, after) => service.recordHandovers(projectId, after),
   remind: projectId => liveUseReminder.remind(projectId),
   canWrite: lease.canWrite, pollIntervalMs: 30_000, onError: () => console.error("Handover check needs source reconciliation.") });
+/** The identity 改进任务 are written about in, as the identity file has it now. */
+const improvementSender = async (sender: string) => (await currentIdentity()).find(p => p.actorId === sender) ?? null;
+const reachableBy = async (projectId: string, sender: string, sessionId: string | null) => {
+  const who = sessionId && await improvementSender(sender);
+  return who && mayAccessSession(who, projectId, sessionId) ? sessionId : null; };
+const improvementPump = new ImprovementPump({ pool,
+  projects: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).improvementTasks.filter(entry => entry.senderActorId).map(entry => entry.projectId),
+  watch: projectId => service.improvementWatch(projectId),
+  session: async (projectId, id, sender) => reachableBy(projectId, sender, await managedSessionOf(reminderSession, projectId, id)),
+  leaderSession: async (projectId, sender) => { const target = await leaderNoticeSession.target(projectId);
+    const id = target && await reachableBy(projectId, sender, target.sessionId);
+    return id ? { id, ready: await leaderNoticeSession.ready(projectId, id) } : null; },
+  post: async (projectId, sender, sessionId, content, messageId, operationId) =>
+    postAttentionMessage(service, await improvementSender(sender), projectId, sessionId, content, messageId, operationId),
+  command: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);
+    if (!who) throw new Error("improvementTasks names a senderActorId that is not in the identity file");
+    return service.execute(localDecisionPrincipal(who), { ...command, projectId, operationId } as import("@evoloop/contracts").Command); },
+  now: clock.now, canWrite: lease.canWrite, pollIntervalMs: 300_000,
+  onError: error => console.error(`Improvement tasks round: ${error instanceof Error ? error.message : "unknown error"}`) });
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
@@ -1695,7 +1721,7 @@ loops.watch("engine", runner, "pump"); loops.watch("managedLoops", managed?.runn
 loops.watch("acceptance", acceptanceLoop, "tick"); loops.watch("sessionMessages", messagePump, "tick"); loops.watch("sessionLine", sessionLinePump, "tick");
 loops.watch("connectorIngress", connectorIngress, "tick"); loops.watch("residentQueue", residentQueue, "tick"); loops.watch("seats", seatPump, "nudge");
 loops.watch("ownSessions", ownSessions, "tick"); loops.watch("ordinarySubmissions", ordinarySealPump, "cycle"); loops.watch("supersededMessages", supersededMessagesPump, "tick");
-loops.watch("leaderResults", leaderResultNoticePump, "tick"); loops.watch("closeReady", closeReadyPump, "tick"); loops.watch("handover", handoverPump, "tick");
+loops.watch("leaderResults", leaderResultNoticePump, "tick"); loops.watch("closeReady", closeReadyPump, "tick"); loops.watch("handover", handoverPump, "tick"); loops.watch("improvementTasks", improvementPump, "tick");
 loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAttention", sessionAttentionPump, "tick"); loops.watch("opsAlerts", opsAlertPump, "tick");
 loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
 loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
@@ -1970,7 +1996,7 @@ const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
   // First of all: from here on nobody waits for the writer's lock. The steps below wait for those who do.
   lease.leaving();
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
+  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop(); improvementPump.stop();
     await ownSessions.stop(); await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); unfollowScene(); scene.close(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
@@ -2001,7 +2027,7 @@ endTaken = () => {
 };
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); if (!databaseIsNewer) void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); if (!databaseIsNewer) void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); improvementPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

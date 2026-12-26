@@ -293,7 +293,11 @@ async function drainForRollback({ config, cwd, env, runner, log }) {
 const saidOfDrain = drain => `The drain ${drain === "on" ? "is on" : "may be on"}: the release or the switch back asked for it, ${drain === "on" ? "and nothing was started since" : "and whether the wait came that far, or a start hook has lifted it since, is not known here. Ask: node scripts/release-drain.mjs status"}. No new work starts while it lasts. Once a service that can write runs and is checked, lift it: node scripts/release-drain.mjs release --reason TEXT`;
 
 const CAN_READ = join(repoRoot, "scripts/release/can-read.mjs");
-const WHAT = { configuration: "the private configuration", identities: "the identity file", teams: "the team files" };
+const WHAT = { configuration: "the private configuration", identities: "the identity file", teams: "the team files", roles: "the Role settings" };
+/** What becomes of a version that starts all the same, where that is more than going without the section. */
+const STARTS = { teams: "start, and fail wherever it reads the team", roles: "start, and fail wherever it reads the Role settings of that project, also to change them or to start a Session for that Role; what its `can` holds back may be let through" };
+/** Without a `can` nothing is held back: whoever takes it out does at once what the refusal is there to prevent. */
+const TAKE_OUT = { roles: " Of a `can` take out only the categories it does not know, never the whole of it: a Role without a `can` uses every grant its members have, at once." };
 /**
  * Whether the release `older` can read what `newer` runs on, by its own code (can-read.mjs). Never throws: what could not be looked at is said, and is
  * neither read nor unread. `unread` and `unknown` are the words for what it cannot read and what was not looked at, null when there is none of it: the
@@ -315,7 +319,7 @@ async function canRead({ config, older, newer, env, processEnv, runner, log }) {
   const unknown = blank.length ? `NOT LOOKED AT: ${blank.map(({ what, why }) => `${WHAT[what]} (${why})`).join(", ")}. Whether the version before can read that is not known.` : null;
   if (unknown) log(`WARN can-read: ${unknown}`);
   const words = reads.filter(({ said }) => said === "unread").map(({ what, sections, why, starts, compared }) =>
-    `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : what === "teams" ? "start, and fail wherever it reads the team" : "start and go without"}${compared === false ? ", which may be so for the newer one too: that one gave no answer" : ""}`);
+    `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : STARTS[what] ?? "start and go without"}${compared === false ? ", which may be so for the newer one too: that one gave no answer" : ""}`);
   return { reads, unread: words.length ? words.join(". ") : null, unknown };
 }
 
@@ -386,7 +390,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
   for (const step of steps) {
     const argv = commandFor(step, config, ctx);
     const action = step === "prepare" ? `git worktree add --detach ${sourceDir} ${ref}` : step === "switch" ? `link ${config.currentLink} -> ${releaseDir}` : argv ? argv.join(" ") : "(skipped)";
-    const extra = step === "build" ? "; then write build-info.json (commit, builtAt) in the source directory" : step === "post-check" ? (config.skipVersionCheck ? "; then NO version check (config.skipVersionCheck)" : "; then GET /api/version must report the release commit") : step === "preflight" && previous ? "; then say whether the version before can read the configuration, the identity file and the team files" : "";
+    const extra = step === "build" ? "; then write build-info.json (commit, builtAt) in the source directory" : step === "post-check" ? (config.skipVersionCheck ? "; then NO version check (config.skipVersionCheck)" : "; then GET /api/version must report the release commit") : step === "preflight" && previous ? "; then say whether the version before can read the configuration, the identity file, the team files and the Role settings" : "";
     log(`${execute ? "RUN " : "PLAN"} ${step}: ${action}${extra}`);
     if (!execute) {
       if (config.skillSync && step === "stop") log("PLAN skill-sync: after successful wait-idle and stop, update eligible workspaces");
@@ -590,9 +594,9 @@ async function rollbackRelease({ config, id, execute = false, allowUnread = fals
   if (current !== resolve(releaseDir)) throw new Error(`Cannot roll back ${id}: the current link points at ${current ?? "nothing"}, not at this release (${releaseDir}). It may already have been rolled back or replaced by a later release.`);
   if (!(await exists(state.previous))) throw new Error(`Cannot roll back ${id}: the previous release directory ${state.previous} no longer exists.`);
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
-  log(`${execute ? "RUN " : "PLAN"} rollback can-read: whether ${state.previous} can read the configuration, the identity file and the team files as they are now`);
+  log(`${execute ? "RUN " : "PLAN"} rollback can-read: whether ${state.previous} can read the configuration, the identity file, the team files and the Role settings as they are now`);
   const asked = execute ? await canRead({ config, older: env.EVOLOOP_RELEASE_SOURCE, newer: config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir, env, processEnv, runner, log }) : null;
-  if (asked?.unread && !allowUnread) throw new Error(`Cannot roll back ${id}: the version before cannot read all that is there now. ${asked.unread}. Nothing was stopped. Take those sections out first; what is in the history of the team files stays there. To go back all the same: --allow-unread.`);
+  if (asked?.unread && !allowUnread) throw new Error(`Cannot roll back ${id}: the version before cannot read all that is there now. ${asked.unread}. Nothing was stopped. Take out first what that version does not know; what is in the history of the team files stays there.${asked.reads.map(({ what, said }) => said === "unread" && TAKE_OUT[what] || "").join("")} To go back all the same: --allow-unread.`);
   if (asked?.unread) log(`WARN rollback can-read: going back all the same (--allow-unread). ${asked.unread}`);
   const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [], ...(asked ? { reads: asked.reads } : {}) };
   // Written before anything is stopped and after every step: one that is broken off half way is in the record too, without `endedAt`. Whole or not at
