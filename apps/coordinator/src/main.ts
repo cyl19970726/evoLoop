@@ -1371,7 +1371,7 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 // With an alert outlet the operations on-call gets a lost child first (ops-alerts/pump.ts, child_loss_block); the requirements Session or Leader
-// hears of it only if the alert has not got through by then. Without an outlet nothing waits.
+// hears of it if the alert has not got through by then, or if it is not over half an hour after it did. Without an outlet nothing waits.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never, { onCallFirstMs: async () => {
     const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE).catch(() => null))?.alerts;
     return alerts?.enabled ? Math.max(60_000, 2 * alerts.pollIntervalMs) : 0;

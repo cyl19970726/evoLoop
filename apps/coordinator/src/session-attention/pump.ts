@@ -157,9 +157,9 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
             AND ${executionLossNoticeSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", minAge: "$7" })}
-            -- Once the operations on-call has this loss (the current span's child_loss_block alert got through the outlet), nobody else is told: the
-            -- requirements Session or the Leader may run on the same broken runtime, and would only turn it into a question for the owner.
-            -- With an outlet configured the on-call is given $6 ms first; without one ($6 = 0), or while its delivery fails, it comes here.
+            -- For half an hour from when the operations on-call has this loss (the current span's child_loss_block alert got through the outlet), nobody
+            -- else is told: the requirements Session or the Leader may run on the same broken runtime. What is not over by then comes here too.
+            -- With an outlet configured the on-call is given $6 ms to get the alert; without one ($6 = 0), or while its delivery fails, it comes here.
             AND ${childLossOldChannelSql("a", { recoverable: "$3::text[]", hold: "$4", undatedHold: "$5", first: "$6", minAge: "$7" })}
         END AS active,
         a.loss_reason,CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN ${childLossWhySql("a")} END AS loss_why
