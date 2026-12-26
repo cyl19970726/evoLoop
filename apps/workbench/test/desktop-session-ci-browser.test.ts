@@ -726,23 +726,31 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await line.getByRole("button", { name: "接着结束" }).count(), 0);
   });
 
-  await t.test("the longest of its yellow lines folds without leaving a word or two on the second", async t => {
-    const problem = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
-    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { problem })]) } });
+  await t.test("none of its yellow lines folds with only a word or two on its last row", async t => {
+    const said = ["推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "推上去了，但 PR 可能已经关了或者合了。", "推上去了，但后来又改了 1 个文件，还没推。",
+      "推上去了，但后来又有新的提交，还没推。", "PR 没更新成：推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "PR 没更新成：推送没成功，GitHub 上还是旧的一版。",
+      "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。", "没建成 PR：推送没成功，GitHub 上还是旧的一版。"];
+    const stuck = (problem: string, version: number) => read([session(5, "核对口径", { problem, version })]);
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": stuck(said[0]!, 1) } });
     await page.setViewportSize({ width: 1440, height: 900 });
     await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
     await enter(page, "核对口径");
-    const said = page.getByRole("status").filter({ hasText: "查不到 PR" });
-    await said.waitFor({ timeout: 5_000 });
-    const widths = await said.evaluate((element: Element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const rows = new Map<number, number>();
-      for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
-      return [...rows.values()];
-    });
-    assert.ok(widths.length === 2 && widths[1]! >= widths[0]! * 0.5, `two rows, the second not a word or two: ${widths}`);
-    assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "balance");
+    for (const [index, problem] of said.entries()) {
+      await push(page, "resource:ownSessions", stuck(problem, 1 + index));
+      const line = page.getByRole("status").filter({ hasText: problem });
+      await line.waitFor({ timeout: 5_000 });
+      const widths = await line.evaluate((element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const rows = new Map<number, number>();
+        for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
+        return [...rows.values()];
+      });
+      // Three characters of this size are some 40px.
+      assert.ok(widths.length === 1 || widths.at(-1)! >= 45, `${problem} ${widths}`);
+      assert.equal(await line.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "pretty");
+      if (index === 0) assert.equal(widths.length, 2, "the longest of them folds here, or nothing is measured");
+    }
   });
 
   await t.test("one that only looks says so at its head and opens on the code, not on an empty list of changes", async t => {

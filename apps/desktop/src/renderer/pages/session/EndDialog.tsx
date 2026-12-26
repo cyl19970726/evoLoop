@@ -63,7 +63,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
         <DialogDescription className="sr-only">结束前要处理的事</DialogDescription>
         {/* Why it is open again after ending was asked: what changed, to be looked at before it is asked once more. */}
-        {session.problem && session.state !== "failed" && <p role="status" className="text-balance text-label text-warning">{session.problem}</p>}
+        {session.problem && session.state !== "failed" && <p role="status" className="text-pretty text-label text-warning">{session.problem}</p>}
         {working && <p role="status" className="text-label text-warning">它正在干活，结束会打断它。</p>}
         {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
         {!stands ? <p role="status" className="text-text-secondary">{trouble ?? "正在看还有什么没处理"}</p> : <>
