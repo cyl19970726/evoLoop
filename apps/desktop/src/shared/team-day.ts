@@ -37,29 +37,39 @@ const going = new Set(["running", "processing"]);
 
 /** The turns after some more events of the same day, oldest first. `start`: when the day began, for what was going on before it did. */
 export function withEvents(turns: readonly DayTurn[], events: readonly SchedEvent[], start: string): DayTurn[] {
-  const all = new Map(turns.map(turn => [turn.id, turn]));
+  // The last of each: words put back for want of room are tried again under the same id, and make another one.
+  const all = [...turns], places = new Map(all.map((turn, place) => [turn.id, place]));
   for (const { kind, at, sessionId, taskId, subject, prior, next } of events) {
     // Words put into a Turn that is going on begin none (`message.inserted`).
     if (!sessionId || kind === "message.inserted" || !["run", "message", "input"].includes(subject.kind)) continue;
-    const { id } = subject, old = all.get(id), begun = old && !old.waits;
-    const put = (more: Partial<DayTurn> & Pick<DayTurn, "from" | "to">) =>
-      all.set(id, { id, sessionId, taskId: taskId ?? old?.taskId ?? null, title: subject.title ?? old?.title ?? null, last: at, ...more });
+    const { id } = subject, place = places.get(id), old = place === undefined ? undefined : all[place];
+    const put = (more: Partial<DayTurn> & Pick<DayTurn, "from" | "to">, another = false) => {
+      const turn = { id, sessionId, taskId: taskId ?? old?.taskId ?? null, title: subject.title ?? old?.title ?? null, last: at, ...more };
+      if (place === undefined || another) places.set(id, all.push(turn) - 1); else all[place] = turn;
+    };
     if (kind === "task.run_requested") put({ from: at, to: null, waits: true });
     // Words said straight in are written as an input when their Turn begins, and as a message, under the same id, from then on.
-    else if (kind === "message.started" || next && going.has(next)) put({ from: begun ? old.from : prior === "unknown" ? start : at, to: null });
+    else if (kind === "message.started" || next && going.has(next)) {
+      // On again after nobody knew of it: the same one. With nothing told of it today, it is from before the day.
+      if (prior === "unknown") put({ from: !old ? start : old.waits ? at : old.from, to: null });
+      else put({ from: at, to: null }, !!old?.to);
+    }
     // Nobody knows whether it goes on. What is drawn ends here, also when that is settled hours later.
-    else if (next === "unknown") { if (begun || prior && going.has(prior)) put({ from: old?.from ?? start, to: at }); }
-    else if (prior && going.has(prior)) put({ from: old?.from ?? start, to: at });
-    else if (old?.waits) { if (next === "completed") put({ from: old.from, to: at }); else if (subject.kind === "run") all.delete(id); }
+    else if (prior && going.has(prior)) put({ from: old && !old.waits ? old.from : start, to: at });
+    else if (old?.waits && next === "unknown") put({ from: old.from, to: null, waits: true });
+    // Done, and its beginning was never told: that it was is all that is known.
+    else if (old?.waits && next === "completed") { const then = prior === "unknown" ? old.last : at; put({ from: then, to: then }); }
   }
-  return [...all.values()];
+  return all;
 }
 
 /** `now`: goes on. `waits`: for the person. */
-export interface Stretch { from: number; to: number; look: "done" | "now" | "waits" | "stopped"; taskId: string | null; title: string | null }
-/** `at`: up to when it is known what goes on. */
+export interface Stretch { from: number; to: number; look: "done" | "now" | "waits" | "stopped"; taskId: string | null; title: string | null;
+  /** Since when they wait or stand still, where that is from before the day. */
+  began?: number }
+/** `at`: up to when it is known what goes on. `whole`: the day was read to its end; else nothing without an end is known to go on. */
 export interface Standing {
-  start: number; at: number;
+  start: number; at: number; whole: boolean;
   /** Whether a Session of theirs is at work now. */
   works(sessionId: string): boolean;
   /** Since when they wait for the person. `holds`: with a question in the middle of a Turn, which goes no further meanwhile. */
@@ -74,9 +84,9 @@ const without = (one: Stretch, other: { from: number; to: number }): Stretch[] =
   : [...other.from > one.from ? [{ ...one, to: other.from }] : [], ...other.to < one.to ? [{ ...one, from: other.to }] : []];
 
 /** The bars of one agent, in order, none over another. */
-export function stretchesOf(turns: readonly DayTurn[], { start, at, works, asks, stopped }: Standing): Stretch[] {
+export function stretchesOf(turns: readonly DayTurn[], { start, at, whole, works, asks, stopped }: Standing): Stretch[] {
   const drawn = turns.filter(turn => !turn.waits).flatMap((turn): Stretch[] => {
-    const goes = turn.to === null && works(turn.sessionId), from = Math.max(Date.parse(turn.from), start);
+    const goes = whole && turn.to === null && works(turn.sessionId), from = Math.max(Date.parse(turn.from), start);
     const to = goes ? at : Date.parse(turn.to ?? turn.last);
     return to < start || from > at ? [] : [{ from, to: Math.max(from, to), look: goes ? "now" : "done", taskId: turn.taskId, title: turn.title }];
   }).sort((a, b) => a.from - b.from || a.to - b.to);
@@ -93,7 +103,9 @@ export function stretchesOf(turns: readonly DayTurn[], { start, at, works, asks,
   }, []);
   const mark = (since: number, look: "waits" | "stopped") => {
     const from = Math.min(at, Math.max(since, start));
-    bars = [...bars.flatMap(bar => without(bar, { from, to: Infinity })), { from, to: at, look, taskId: null, title: null }];
+    // What they were at before that is over.
+    bars = [...bars.flatMap(bar => without(bar, { from, to: Infinity })).map((bar): Stretch => bar.look === "now" ? { ...bar, look: "done" } : bar),
+      { from, to: at, look, taskId: null, title: null, ...since < from && { began: since } }];
   };
   // A decision asked for holds nobody: they wait only once they are at nothing else.
   if (asks && (asks.holds || !bars.some(bar => bar.look === "now"))) mark(asks.holds ? asks.since : Math.max(asks.since, bars.at(-1)?.to ?? 0), "waits");
@@ -119,10 +131,6 @@ export function hoursOf({ from, to }: { from: number; to: number }, width: numbe
   for (let at = from; at === from || x(at) + room / 2 <= width; at += step * hourMs) hours.push({ at, text: clockTime(at, zone) });
   return hours;
 }
-
-/** The Task whose Turn a Session was last in. Null: none today, or it was only answering somebody. */
-export const lastTaskOf = (turns: readonly DayTurn[], sessionId: string): string | null =>
-  turns.filter(turn => turn.sessionId === sessionId && !turn.waits).reduce<DayTurn | null>((last, turn) => last && last.from > turn.from ? last : turn, null)?.taskId ?? null;
 
 /**
  * What is being done about a stop: what was written on the Task it stopped in, once it had stopped. What was written before is about

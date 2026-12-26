@@ -81,7 +81,7 @@ export interface ResourceTypes {
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
   /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
-  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true };
+  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; /** The Task it stopped in. Null: none. Left out: not read. */ causeTaskId?: string | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true };
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */

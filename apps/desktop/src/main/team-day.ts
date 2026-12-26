@@ -1,5 +1,7 @@
 /** The day of the team: read from the start once, and from then on only what is new (`shared/team-day.ts`). */
+import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { SeatDetail } from "@evoloop/contracts/seats";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SchedEvent, SchedEventsPage, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import { computerZone, dayOf, midnightOf } from "../shared/day";
@@ -52,21 +54,38 @@ async function ownersOf(api: Api, projectId: string, sessions: string[], roles: 
   return owners;
 }
 
+/**
+ * What began before midnight and still goes on has no beginning among the day's events. The board says who is at what, but counts what has not begun,
+ * or what nobody knows of any more, as well, and gives when a Run was asked for: so the record of each says whether it goes on.
+ */
+async function fromBefore(api: Api, projectId: string, board: WorkBoardSnapshot, start: string): Promise<DayTurn[]> {
+  const turns = await Promise.all(board.sessions.map(async ({ sessionId, current }): Promise<DayTurn[]> => {
+    if (!current?.startedAt || Date.parse(current.startedAt) >= Date.parse(start)) return [];
+    const run = current.kind === "run";
+    try {
+      const state = run ? (await api.read<Pick<RuntimeRunRecord, "state">>(projectPath(projectId, `/runtime/runs/${current.id}`))).state
+        : (await api.read<{ message: Pick<SessionMessageRecord, "state"> }>(projectPath(projectId, `/session-messages/${current.id}`))).message.state;
+      const waits = state === "requested" || state === "dispatching";
+      return waits || state === "running" || state === "processing"
+        ? [{ id: current.id, sessionId, from: current.startedAt, to: null, last: board.observedAt, taskId: current.taskId, title: current.taskTitle, ...waits && { waits } }] : [];
+    } catch (error) { if (error instanceof ServiceError && error.status === 404) return []; throw error; }
+  }));
+  return turns.flat();
+}
+
 /** `before`: the copy on this computer. */
 export async function readTeamDay(api: Api, projectId: string, written: string | null, before: TeamDay | null, now = new Date()): Promise<TeamDay> {
   const zone = written ?? computerZone(), day = dayOf(now, zone), start = midnightOf(now, zone).toISOString();
   const kept = before?.day === day && before.zone === zone ? before : null;
-  // What began before midnight and still goes on has no beginning among the day's events.
   const board = kept ? null : await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board"));
-  const carried = (board?.sessions ?? []).flatMap(({ sessionId, current }): DayTurn[] => current?.startedAt && Date.parse(current.startedAt) < Date.parse(start)
-    ? [{ id: current.id, sessionId, from: current.startedAt, to: null, last: board!.observedAt, taskId: current.taskId, title: current.taskTitle }] : []);
+  const carried = board ? await fromBefore(api, projectId, board, start) : [];
   const after = kept?.after ?? { task: null, message: null };
   const [task, message] = await Promise.all([readOn(api, projectId, "task", start, after.task), readOn(api, projectId, "message", start, after.message)]);
   const failed = [task, message].find(part => part.error !== undefined);
   // Nothing new came of it: what is here stays as it was, and is said to be from before.
   if (failed && !task.events.length && !message.events.length) throw failed.error;
   const turns = withEvents(kept?.turns ?? carried, [...task.events, ...message.events], start), owners = kept?.owners ?? {};
-  const unknown = [...new Set(turns.map(turn => turn.sessionId))].filter(id => !(id in owners));
-  return { day, zone, turns, owners: { ...owners, ...await ownersOf(api, projectId, unknown, new Map(board?.sessions.map(session => [session.sessionId, session.roleId]))) },
-    after: { task: task.after, message: message.after }, whole: task.whole && message.whole };
+  const sessions = [...new Set(turns.map(turn => turn.sessionId))], unknown = sessions.filter(id => !(id in owners));
+  const found = { ...owners, ...await ownersOf(api, projectId, unknown, new Map(board?.sessions.map(session => [session.sessionId, session.roleId]))) };
+  return { day, zone, turns, owners: found, after: { task: task.after, message: message.after }, whole: task.whole && message.whole && sessions.every(id => id in found) };
 }

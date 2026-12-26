@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
-import { axisOf, lastTaskOf, seenTo, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
+import { axisOf, seenTo, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf, readTime, turned } from "../../../shared/day";
 import { ask, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -40,10 +40,10 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 }
 
 /** One line for each that stands still, before everything else. */
-function Standing({ stop, taskId, members, zone, now, onOpenAgent }: { stop: Stop; taskId: string | null; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
+function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
   const { actorId } = useSpace(), { member } = stop, why = (stop.why ?? stop.cause)?.replace(/[。.]$/u, ""), lead = members.find(each => each.lead);
   // Who sees to it, how, and when it is looked at again: only what was written down since it stopped.
-  const seen = seenTo(useResourceIf("taskFollowUp", taskId).data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
+  const seen = seenTo(useResourceIf("taskFollowUp", stop.taskId).data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
   const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now ? "" : "，还没有新的"}` : "";
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
@@ -62,16 +62,20 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
   const forYou = useForYou();
   const [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
-  // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so.
-  const past = turned(dayRead.data, clock, zone), day = past || !zone ? null : dayRead.data;
-  useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "teamDay" } }); }, [past, link, spaceId]);
+  // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so. What was
+  // read by another zone says that the zone itself may have changed since it was read.
+  const past = turned(dayRead.data, clock, zone), day = past || !zone ? null : dayRead.data, rezoned = past && dayRead.data?.zone !== zone;
+  useEffect(() => { if (past) for (const name of rezoned ? ["zone", "teamDay"] as const : ["teamDay"] as const) void ask("resource.refresh", { spaceId, ref: { name } }); }, [past, rezoned, zone, link, spaceId]);
+  // It could not be read, and is not here yet: also while it is tried again.
+  const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
+  useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
   const team = teamRead.data;
   if (!team) return <><PageHead title="团队" /><NothingYet read={teamRead} thing="团队" /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
-  // What goes on is known up to the last reading when there is no connection, and up to the last event that came when the day was not read to its end.
-  const known = !day ? now : day.whole ? offline ? readAt : now : Math.max(start, ...day.turns.map(turn => Date.parse(turn.last)));
+  // With no connection it is known up to the last reading what goes on.
+  const known = day && offline ? readAt : now;
   const waiting = sessionsWaitingForYou(decisions), asked = decisions ? waitingInOrder(stillWaiting(decisions, new Date(now))) : [];
   const ownerOf = (turn: DayTurn) => team.members.find(member => member.sessionIds.includes(turn.sessionId))?.id ?? day?.owners[turn.sessionId];
   const turns = new Map<string, DayTurn[]>();
@@ -81,12 +85,11 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
     const one = asked.find(item => { const session = waitingSession(item); return !!session && member.sessionIds.includes(session); }) ?? null;
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     const works = (session: string) => session !== member.sessionId || member.state === "working";
-    const at = theirs.filter(turn => turn.to === null && !turn.waits && works(turn.sessionId)).sort((a, b) => a.from.localeCompare(b.from)).at(-1) ?? null;
-    return { member, turns: theirs, stop, asked: one, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, works,
-      asks: one && { since: Date.parse(waitingSince(one)), holds: one.kind === "turn" }, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
+    const at = !day?.whole ? null : theirs.filter(turn => turn.to === null && !turn.waits && works(turn.sessionId)).sort((a, b) => a.from.localeCompare(b.from)).at(-1) ?? null;
+    return { member, turns: theirs, stop, asked: one, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, whole: day.whole, works,
+      asks: one && (one.kind === "turn" || member.state !== "working") ? { since: Date.parse(waitingSince(one)), holds: one.kind === "turn" } : null, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
   });
   const axis = axisOf(rows.map(row => row.bars), start, now);
-  const missed = !day && (dayRead.freshness === "failed" || dayRead.freshness === "saved") ? "今天各段没读到" : day && !day.whole ? "没读全，正在接着读" : null;
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -94,13 +97,13 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
         <button type="button" onClick={onToday} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
           <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
         </button>
-      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{missed && <span role="status" className="text-caption text-warning">{missed}</span>}</PageHead>
+      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" className="text-caption text-warning">没读全，正在接着读</span>}</PageHead>
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-7 py-4">
-          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} taskId={lastTaskOf(day?.turns ?? [], stop.sessionId)} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
+          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
           <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
             <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
-              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone && <Hours axis={axis} width={room} fits={fits} zone={zone} />}</div><span>现在</span><span className="text-right">件数</span>
+              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-warning" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
             </div>
             <ul>
               {rows.map(row => {

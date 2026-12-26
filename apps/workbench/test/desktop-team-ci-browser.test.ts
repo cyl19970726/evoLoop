@@ -58,6 +58,11 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));
     assert.match(await row(page, "开发乙").innerText(), /停住了/);
     assert.equal(await page.getByRole("main").getByRole("button", { name: /接着做|放行/ }).count(), 0, "nothing is decided here");
+    // Since last night: the line above and the bar say the same, though the bar can only begin with the day.
+    const recovery = aDay().resources[`resource:recovery:${uuid(206)}`] as any;
+    await push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, gate: { ...recovery.data.gate, blockedSince: at("22:42", 0) } } });
+    await said.getByText("停了 16 小时").waitFor({ timeout: 3_000 });
+    assert.equal((await still.innerText()).trim(), "停住 16 小时"); assert.equal(await still.getAttribute("aria-label"), "停住 16 小时，12月31日 22:42 到 现在");
     await said.getByRole("button").click();
     await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
   });
@@ -85,13 +90,17 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
 
   await t.test("read to the half only: said, and what is not known to go on is not drawn up to now", async t => {
     const scene = aDay(), day = scene.resources["resource:teamDay"] as ReturnType<typeof read> & { data: any };
-    const half = { ...day, data: { ...day.data, whole: false, turns: [turnOf("h", member("开发甲", 5).sessionId!, "9:24", null, 401, "成员计数修复", "10:30")] } };
+    const half = { ...day, data: { ...day.data, whole: false, turns: [turnOf("h", member("开发甲", 5).sessionId!, "9:24", null, 401, "成员计数修复", "10:30"), turnOf("s", member("A 群助手", 2).sessionId!, "10:01", null)] } };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, "resource:teamDay": half } });
     await toTeam(page);
     await page.getByText("没读全，正在接着读").waitFor({ timeout: 5_000 });
     assert.equal(await bars(page, "开发甲").getAttribute("title"), "成员计数修复，09:24 到 10:30");
     const track = await box(row(page, "开发甲").locator("div").first());
     assert.ok((await box(bars(page, "开发甲"))).right < track.left + track.width * 0.4);
+    // The end of a word that is not read yet is not where the last of a Task was told; what they are at now is not known either; who stands still is.
+    assert.equal(await bars(page, "A 群助手").getAttribute("title"), "回一句话，10:01 到 10:01");
+    assert.match(await row(page, "开发甲").innerText(), /运行中\s*1$/);
+    assert.equal(await bars(page, "开发乙").last().getAttribute("aria-label"), "停住 2 小时，12:36 到 现在");
     // The rest came: the same page goes on.
     await push(page, "resource:teamDay", day);
     await page.getByText("没读全，正在接着读").waitFor({ state: "detached", timeout: 3_000 });
@@ -99,6 +108,27 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
     await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 });
     assert.equal(await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").count(), 20);
+    // Tried again: still not here. Then it is.
+    await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "checking", error: null });
+    await page.waitForTimeout(100);
+    assert.equal(await page.getByText("今天各段没读到").count(), 1);
+    await push(page, "resource:teamDay", day);
+    await page.getByText("今天各段没读到").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("the day of yesterday, or of another zone, is not today's: it is said that today's is being read, and it is asked for", async t => {
+    const scene = aDay(), day = scene.resources["resource:teamDay"] as any, asked = (names: string[], all: any[]) => names.map(name => all.filter(item => item.ref.name === name).length > 0);
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, "resource:teamDay": { ...day, freshness: "checking", data: { ...day.data, day: "2025-12-31" } } } });
+    await toTeam(page);
+    await page.getByText("正在读今天各段").waitFor({ timeout: 5_000 });
+    assert.equal(await bars(page, "开发甲").count(), 0);
+    assert.deepEqual(asked(["teamDay", "zone"], await sent("resource.refresh")), [true, false]);
+    await push(page, "resource:teamDay", { ...day, data: { ...day.data, zone: "America/Los_Angeles" } });
+    await page.waitForTimeout(200);
+    assert.equal(await page.getByText("正在读今天各段").count(), 1);
+    assert.deepEqual(asked(["teamDay", "zone"], await sent("resource.refresh")), [true, true]);
+    await push(page, "resource:teamDay", day);
+    await page.getByText("正在读今天各段").waitFor({ state: "detached", timeout: 3_000 });
   });
 
   await t.test("without a connection nothing is said to be going on", async t => {
@@ -125,6 +155,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { "resource:team": read({ members: [{ ...member("开发甲", 1), sessionId, chat: { sessionKey } }] }), "resource:teamDay": { data: null, readAt: null, freshness: "checking", error: null } } });
     await toTeam(page);
     assert.equal(await row(page, "开发甲").count(), 1);
+    assert.equal(await page.getByText("正在读今天各段").count(), 1);
     assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
   });
 });

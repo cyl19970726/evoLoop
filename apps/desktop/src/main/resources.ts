@@ -1,7 +1,9 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
@@ -51,9 +53,18 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
-  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+  const causeTaskId = view.gate?.phase === "blocked" ? await taskOfCause(api, projectId, view.gate) : undefined;
+  return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
 };
+/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure. */
+async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
+  if (!causeId || causeKind !== "run" && causeKind !== "message") return null;
+  try {
+    return causeKind === "run" ? (await api.read<Pick<RuntimeRunRecord, "taskId">>(projectPath(projectId, `/runtime/runs/${causeId}`))).taskId
+      : (await api.read<{ message: Pick<SessionMessageRecord, "context"> }>(projectPath(projectId, `/session-messages/${causeId}`))).message.context?.taskId ?? null;
+  } catch { return undefined; }
+}
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
   for (let tries = 1; ; tries += 1) {
