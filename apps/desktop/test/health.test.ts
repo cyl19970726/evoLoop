@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { backupIsOld, gigabytes, type HostHealth } from "../src/shared/health";
 import { client, see, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
-const ref = { name: "health" } as const, gib = 1024 ** 3, at = "2026-12-23T21:30:00.000Z";
+const ref = { name: "health" } as const, gib = 1024 ** 3, at = "2026-01-01T03:00:00.000Z";
 type Fake = Awaited<ReturnType<typeof service>>;
 const says = (from: Fake, free: number, backup: object = { state: "ok", lastGoodAt: at }) => { from.health = { loops: {}, disk: { freeBytes: free * gib, minimumBytes: 10 * gib }, backup, gateway: { state: "off", at: null } }; };
 const asked = (from: Fake) => from.requests.filter(path => path === "/health").length;

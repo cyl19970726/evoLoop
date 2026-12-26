@@ -1,13 +1,11 @@
 // A made-up day of twenty agents, for the tests of 团队 and for the pictures of it.
-import type { DayTurn, TeamDay } from "../../desktop/src/shared/team-day";
-import type { TeamMember } from "../../desktop/src/shared/team";
 import { read, uuid } from "./desktop-pages-harness";
 
 /** `9:05` on the day of the tests, by the clock of the project. */
 export const at = (time: string, day = 1): string => { const [hour, minute, second = "0"] = time.split(":"); return new Date(Date.UTC(2026, 0, day, Number(hour) - 8, Number(minute), Number(second))).toISOString(); };
-export const member = (name: string, n: number, more: Partial<TeamMember> = {}): TeamMember =>
+export const member = (name: string, n: number, more: Record<string, unknown> = {}) =>
   ({ id: uuid(100 + n), name, roleId: uuid(100 + n), chat: { sessionKey: `owned:${uuid(200 + n)}` }, sessionId: uuid(200 + n), state: "idle", sessionIds: [uuid(200 + n)], ...more });
-export const turnOf = (id: string, sessionId: string, from: string, to: string | null, task: number | null = null, title: string | null = null, last = to ?? from): DayTurn =>
+export const turnOf = (id: string, sessionId: string, from: string, to: string | null, task: number | null = null, title: string | null = null, last = to ?? from) =>
   ({ id, sessionId, from: at(from), to: to && at(to), last: at(last), taskId: task && uuid(task), title });
 const runs = { gpt: { provider: "codex", model: "gpt-5.6" }, claude: { provider: "claude", model: "claude-opus-5-6" }, kimi: { provider: "claude", model: "kimi-k2" }, deepseek: { provider: "claude", model: "deepseek-v4" } } as const;
 
@@ -34,7 +32,7 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
       return turnOf(`h${one}-${n}`, of(8 + one), clock(from), clock(to), n % 4 ? 420 + one * 3 + n % 3 : null, n % 4 ? ["剪一条短视频", "写今天的文案", "核对选题"][n % 3]! : null); })).flat().filter(turn => !night || turn.sessionId !== of(8)),
     ...night ? [{ ...turnOf("n", of(8), "0:00", null, 440, "跨零点的活"), from: at("23:10", 0) }] : [],
   ];
-  const day: TeamDay = { day: "2026-01-01", zone: "Asia/Shanghai", turns, owners: { [uuid(290)]: uuid(107), [uuid(291)]: null }, after: { task: 900, message: 900 }, whole: true };
+  const day = { day: "2026-01-01", zone: "Asia/Shanghai", turns, owners: { [uuid(290)]: uuid(107), [uuid(291)]: null }, after: { task: 900, message: 900 }, whole: true };
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
     resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
       "resource:health": read({ disk: { freeBytes: 9.97 * 1024 ** 3, minimumBytes: 10 * 1024 ** 3 }, backup: { state: "ok", lastGoodAt: at("5:30") } }),
