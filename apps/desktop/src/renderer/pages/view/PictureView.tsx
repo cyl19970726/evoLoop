@@ -52,10 +52,12 @@ export function Stage({ zoom, size, url, alt, image, onSize, children }: StagePr
     <div ref={zoom.frame} data-picture-stage="" onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onClick={press} onDoubleClick={twice}
       className={`relative min-h-0 flex-1 touch-none overflow-hidden ${zoom.movable ? dragging ? "cursor-grabbing" : "cursor-grab" : ""}`}>
       {/* There as soon as there is an address, out of sight until its size is known: of some pictures only the picture itself can say it. */}
-      {url && <div className="picture-ground absolute left-1/2 top-1/2" style={{ width: size ? size.w * zoom.scale : undefined, height: size ? size.h * zoom.scale : undefined,
+      {url && <div className="absolute left-1/2 top-1/2" style={{ width: size ? size.w * zoom.scale : undefined, height: size ? size.h * zoom.scale : undefined,
         visibility: zoom.ready ? undefined : "hidden", transform: `translate(calc(-50% + ${zoom.offset.x}px), calc(-50% + ${zoom.offset.y}px))` }}>
+        {/* A pixel inside the picture's edges: drawn to them, it shows as a line beside a picture that covers it. */}
+        <span aria-hidden="true" className="picture-ground absolute inset-px" />
         <img ref={image} src={url} alt={alt} draggable={false} onLoad={event => { const { naturalWidth: w, naturalHeight: h } = event.currentTarget; if (w && h) onSize?.({ w, h }); }}
-          className="block size-full max-w-none select-none" />
+          className="relative block size-full max-w-none select-none" />
       </div>}
       {children}
     </div>
@@ -64,7 +66,7 @@ export function Stage({ zoom, size, url, alt, image, onSize, children }: StagePr
 
 export function ZoomTools({ zoom }: { zoom: Zoom }) {
   return (
-    <div className="flex items-center">
+    <div className="flex flex-wrap items-center justify-end">
       <IconButton compact label="缩小" icon={<Minus aria-hidden="true" />} disabled={!zoom.canOut} onClick={zoom.zoomOut} />
       <span aria-label="现在的大小" className="w-12 text-center text-label tabular-nums">{zoom.percent}%</span>
       <IconButton compact label="放大" icon={<Plus aria-hidden="true" />} disabled={!zoom.canIn} onClick={zoom.zoomIn} />
@@ -113,8 +115,8 @@ export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name
     say("id" in done ? { kind: "saved", id: done.id } : { kind: "failed", message: done.message });
   };
   return (
-    <div className="flex flex-wrap items-center gap-x-2">
-      <div className="flex items-center">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2">
+      <div className="flex flex-wrap items-center justify-end">
         <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />
         <IconButton compact label="存一份" icon={<Download aria-hidden="true" />} disabled={!bytes} onClick={() => void save()} />
       </div>

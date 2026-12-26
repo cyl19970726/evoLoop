@@ -60,11 +60,12 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
       <div data-keep="" className="flex min-h-14 flex-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
         <p className="min-w-0 truncate text-small">{called}</p>
         <Measures size={size} bytes={item.byteSize} />
-        <span className="flex-1" />
-        <ZoomTools zoom={zoom} />
-        <span aria-hidden="true" className="h-5 border-l border-line-strong" />
-        <KeepTools key={item.mediaId} keep={keepHere} name={item.name} size={size} bytes={shown?.bytes ?? null} image={() => image.current} />
-        <IconButton ref={close} compact label="关闭" icon={<X aria-hidden="true" />} onClick={onClose} />
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <ZoomTools zoom={zoom} />
+          <span aria-hidden="true" className="h-5 border-l border-line-strong" />
+          <KeepTools key={item.mediaId} keep={keepHere} name={item.name} size={size} bytes={shown?.bytes ?? null} image={() => image.current} />
+          <IconButton ref={close} compact label="关闭" icon={<X aria-hidden="true" />} onClick={onClose} />
+        </div>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Stage zoom={zoom} size={size} url={shown?.url ?? null} alt={called} image={image} onSize={next => setNatural({ of: item.mediaId, size: next })}>

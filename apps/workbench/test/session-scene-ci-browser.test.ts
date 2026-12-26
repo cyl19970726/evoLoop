@@ -1473,6 +1473,27 @@ test("files: a picture whose size the service could not read is still shown, at 
   assert.ok(Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10) < 100, "fitted by the size the picture itself gives");
 });
 
+test("files: in a column too narrow for them in a line, no control of a picture leaves the column", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png", "wide.png"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  // The narrowest the panel gets beside the chat.
+  await page.setViewportSize({ width: 420 + 331, height: 700 });
+  const column = (await shown.boundingBox())!;
+  assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
+  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
+    if (!await control.isVisible()) continue;
+    const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
+    assert.ok(at.x >= column.x - 0.5 && at.x + at.width <= column.x + column.width + 0.5, `${name} at ${at.x}+${at.width}, column ${column.x}+${column.width}`);
+  }
+  // The arrows stay; the small pictures, which would be cut, are put away.
+  assert.equal(await strip.getByRole("button", { name: "下一张" }).isVisible(), true);
+  assert.equal(await strip.getByRole("button", { name: "tall.png" }).isVisible(), false);
+});
+
 test("files: the strip goes through the pictures of a folder without reading those not looked at; a newer picture keeps the size chosen", { skip, timeout: 60_000 }, async t => {
   const { page, choose, asked, view } = await files(t, {
     "tree:": folder("src", "shots"), "tree:shots": folder("icon.png", "tall.png", "wide.png", "note.md"),

@@ -22,11 +22,13 @@ function Frame({ path, byteSize, extra, picture }: { path: string; byteSize: num
       <div className="flex min-h-11 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-1 pl-4 pr-2.5">
         <h3 className="min-w-0 truncate text-small font-semibold" title={path}>{nameOf(path)}</h3>
         <Measures size={picture.size} bytes={byteSize} />
-        <span className="flex-1" />
-        <ZoomTools zoom={zoom} />
-        <span aria-hidden="true" className="h-5 border-l border-line-strong" />
-        <KeepTools key={picture.url ?? ""} keep={keep} name={nameOf(path)} size={picture.size} bytes={picture.bytes} image={() => image.current} />
-        {extra}
+        {/* Where there is no room the tools take a line of their own, all together. */}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <ZoomTools zoom={zoom} />
+          <span aria-hidden="true" className="h-5 border-l border-line-strong" />
+          <KeepTools key={picture.url ?? ""} keep={keep} name={nameOf(path)} size={picture.size} bytes={picture.bytes} image={() => image.current} />
+          {extra}
+        </div>
       </div>
       <Stage zoom={zoom} size={picture.size} url={picture.url} alt={nameOf(path)} image={image} onSize={picture.onSize}>{picture.failed}</Stage>
     </section>

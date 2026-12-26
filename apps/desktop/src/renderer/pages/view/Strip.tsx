@@ -26,9 +26,10 @@ export default function Strip({ sessionId, paths, chosen, choose }: { sessionId:
   const step = (by: number) => choose(paths[(at + by + paths.length) % paths.length]!);
   useEffect(() => { current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [chosen]);
   return (
-    <nav aria-label="同一个文件夹里的图" className="flex flex-none items-center justify-center gap-2 border-t border-border px-2 py-2">
+    <nav aria-label="同一个文件夹里的图" className="@container flex flex-none items-center justify-center border-t border-border px-2 py-2">
       <IconButton compact label="上一张" icon={<ChevronLeft aria-hidden="true" />} onClick={() => step(-1)} />
-      <div className="flex min-w-0 gap-1.5 overflow-x-auto">
+      {/* In a column with no room for one of them beside the arrows, they are put away: the arrows and the name above still say. */}
+      <div className="flex min-w-0 gap-1.5 overflow-x-auto px-2 @max-[11rem]:hidden">
         {paths.map(path => {
           const known = seen(lookedAt(sessionId, path));
           return (
