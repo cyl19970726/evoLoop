@@ -38,6 +38,15 @@ export interface GoalMapTask {
   useDueAt: string | null;
   /** 现在做这件事的会话（队伍行或指派给的那个），页面拿它开对话、认出是谁在做；没有是 null。 */
   sessionId: string | null;
+  /** 最后派给的会话：任务关了、派工收回了也留着，数一个人做完几件用它。从没派给过会话的是 null。旧版服务没有这一格，没有就别数。 */
+  lastSessionId?: string | null;
+  /**
+   * 现在有没有人在做：执行在跑、派给的会话正在为它跑一轮，或者使用者自己开的会话拿着它。`doing` 而这里是 false：开了工，现在没人在做
+   * （被停下、没派人、派了没接、排着队、跑完没交）。旧版服务没有这一格，不能当成没人在做。
+   */
+  working?: boolean;
+  /** 最近一次看过当前交付、记了结论的是谁，什么时候；`name` 是 null：查不到名字。没有交付、没人看过是 null。旧版服务没有这一格。 */
+  checkedBy?: { id: string; name: string | null; at: string } | null;
   /** 当前交付指向的 PR 链接；交付不是 PR 或还没有交付是 null。是否已合并这里不说。 */
   pullRequest: string | null;
   /** 先要办完的任务 id；没有是空的。旧版服务没有这个字段。 */
@@ -54,7 +63,7 @@ export interface GoalMapStage {
   statusLabel: string;
   /** 这个目标“现在在这”的一站：已接受、没回看里到期最早的。每个目标最多一个。 */
   current: boolean;
-  /** 到期待回看，且现在登录的这个人能做回看。 */
+  /** 等回看（到期了，或者里面的任务都关了；`stageAwaitsReview`），且现在登录的这个人能做回看。 */
   reviewForYou: boolean;
 }
 
