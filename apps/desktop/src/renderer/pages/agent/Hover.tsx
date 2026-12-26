@@ -38,10 +38,9 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
   // Whatever scrolls, what the pointer is on moves away from under it; words being marked are what is being done.
   useEffect(() => {
     const marked = () => { if (window.getSelection()?.toString()) gone(); };
-    const moved = () => { drop(); setScrolled(value => value + 1); };
-    document.addEventListener("scroll", moved, { capture: true, passive: true });
+    document.addEventListener("scroll", drop, { capture: true, passive: true });
     document.addEventListener("selectionchange", marked);
-    return () => { still(); document.removeEventListener("scroll", moved, { capture: true }); document.removeEventListener("selectionchange", marked); };
+    return () => { still(); document.removeEventListener("scroll", drop, { capture: true }); document.removeEventListener("selectionchange", marked); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -51,8 +50,11 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
       // Typing begins: from anywhere but the bar, which takes Enter and Space as its own.
       else if (!event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.keyCode === 229) && !root.current?.contains(event.target as Node)) gone();
     };
+    // Only the one whose bar is up counts scrolls, to take its place again.
+    const moved = () => setScrolled(value => value + 1);
     document.addEventListener("keydown", key, true);
-    return () => document.removeEventListener("keydown", key, true);
+    document.addEventListener("scroll", moved, { capture: true, passive: true });
+    return () => { document.removeEventListener("keydown", key, true); document.removeEventListener("scroll", moved, { capture: true }); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
@@ -62,8 +64,7 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
     if (!shown || !element) return;
     const top = element.getBoundingClientRect().top, edge = element.closest('[role=region][aria-label="对话"]')?.getBoundingClientRect().top ?? 0;
     setPlace(top - edge >= 26 ? { bottom: "calc(100% - 8px)" } : top < edge ? { top: edge - top + 4 } : { top: "calc(100% - 8px)" });
-    // Scrolled under the keyboard's stop, the place is taken again; `scrolled` counts only while the bar is up.
-  }, [shown, shown && scrolled]);
+  }, [shown, scrolled]);
 
   /** What it says, as words and, where it is drawn, as formatted. */
   const read = (): { html: string | null; text: string } => {
