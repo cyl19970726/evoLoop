@@ -7,7 +7,7 @@ import type { OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 
 /** null: not come to yet. */
-export type StepMark = "done" | "now" | "red" | "yours" | null;
+export type StepMark = "done" | "now" | "red" | "yours" | "stop" | null;
 export type StepTone = "working" | "yours" | "done" | "idle";
 export interface WorkShown { words: string; tone: StepTone; marks: StepMark[] }
 
@@ -36,8 +36,11 @@ export function workShown(work: Pick<OwnSessionWork, "step" | "failures" | "why"
     trying: () => shown((versions ?? 0) > 1 ? "在试新的一版" : `${who ?? ""}在试`, "working", "done", "now"),
     fixing: () => working ? shown(`在改${times}`, "working", "done", "red") : shown(`没过${times}`, "idle", "done", "red"),
     // The Leader has it for much else than three failures: cancelled, not seen, the checks never passing, nobody to speak as.
-    leader: () => work.failures >= TRIES ? shown("组长在看", "working", "done", "red") : shown("停住了", "idle", versions ? "done" : null),
-    to_merge: () => shown("试过了，等合并", "working", "done", "done", "now"),
+    // Stopped at the trial where something was handed in, before it where nothing was; which is not known until the Task is read.
+    leader: () => work.failures >= TRIES ? shown("组长在看", "working", "done", "red")
+      : versions === null ? shown("停住了", "idle") : versions ? shown("停住了", "idle", "done", "stop") : shown("停住了", "idle", "stop"),
+    // The service names nobody who merges it and has told nobody to.
+    to_merge: () => shown("试过了，还没定谁来合", "idle", "done", "done", "stop"),
     asks_owner: () => shown("等你一句", "yours", "done", "done", "yours"),
     // With a why, it was merged without the trial having come out right.
     to_install: () => shown("合了，等装上", "working", "done", work.why ? null : "done", "now"),

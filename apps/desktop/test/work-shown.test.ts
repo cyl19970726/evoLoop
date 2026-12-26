@@ -20,7 +20,8 @@ test("each step has its words and its four marks: made, tried, out, used", () =>
   ["not_registered", {}, "还没登记成任务", "idle", ["done", null, null, null]],
   ["checks_running", {}, "在跑检查", "working", ["now", null, null, null]],
   ["trying", {}, "独立体验在试", "working", ["done", "now", null, null]],
-  ["to_merge", {}, "试过了，等合并", "working", ["done", "done", "now", null]],
+  // The service names nobody to merge it and tells nobody to: it stands there, and nobody is at it.
+  ["to_merge", {}, "试过了，还没定谁来合", "idle", ["done", "done", "stop", null]],
   ["asks_owner", {}, "等你一句", "yours", ["done", "done", "yours", null]],
   ["to_install", {}, "合了，等装上", "working", ["done", "done", "now", null]],
   ["owner_only", {}, "装上了，只有你看得到", "done", ["done", "done", "done", null]],
@@ -45,8 +46,10 @@ test("在改 is said only while the session is doing something", () => rows([
 test("what is not sure is neither ticked nor drawn as failed", () => rows([
   // Three times sent back: the one time the Leader is certainly looking, and the trial certainly failed.
   ["leader", { failures: 3 }, "组长在看", "working", ["done", "red", null, null]],
-  ["leader", { failures: 2 }, "停住了", "idle", ["done", null, null, null]],
-  ["leader", { versions: 0 }, "停住了", "idle", none],
+  // Stopped: at the trial where something was handed in, before it where nothing was, and nowhere while that is not known.
+  ["leader", { failures: 2 }, "停住了", "idle", ["done", "stop", null, null]],
+  ["leader", {}, "停住了", "idle", ["done", "stop", null, null]],
+  ["leader", { versions: 0 }, "停住了", "idle", ["stop", null, null, null]],
   ["leader", { versions: null }, "停住了", "idle", none],
   // Said why: the checks are not running, or it was merged without the trial having come out right.
   ["checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }, "还没到试", "idle", ["now", null, null, null]],

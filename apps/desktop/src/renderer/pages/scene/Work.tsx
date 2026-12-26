@@ -13,7 +13,6 @@ import { Asks, useTaskAsks } from "../task/Asks";
 import { deliveryOf, type Facts } from "../task/model";
 import type { Mark } from "../task/results";
 import { knownName } from "../task/side";
-import { useSteadyRead } from "./steady";
 import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
@@ -26,6 +25,7 @@ function Dot({ mark, label }: { mark: StepMark; label: string }) {
   if (mark === "done") return <span role="img" aria-label={`${label}：完`} className={`${ring} border-(--role-green) text-(--role-green)`}><Check size={11} aria-hidden="true" /></span>;
   if (mark === "red") return <span role="img" aria-label={`${label}：没过`} className={`${ring} border-destructive bg-destructive text-background`}><X size={11} aria-hidden="true" /></span>;
   if (mark === "now") return <span role="img" aria-label={`${label}：在做`} className={`${ring} border-running`}><i className="size-[7px] rounded-full bg-running" /></span>;
+  if (mark === "stop") return <span role="img" aria-label={`${label}：停在这`} className={`${ring} border-idle`}><i className="size-[7px] rounded-full bg-idle" /></span>;
   if (mark === "yours") return <span role="img" aria-label={`${label}：等你`} className={`${ring} border-warning`}><i className="size-[7px] rounded-full bg-warning" /></span>;
   return <span role="img" aria-label={`${label}：还没到`} className={`${ring} border-line-strong`} />;
 }
@@ -53,7 +53,6 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const name = (id: string) => knownName(id, space.actorId, members);
   const tester = detail?.proposal?.consumer ?? null, who = tester ? name(tester) : null;
   const view = workShown(work, who, detail ? detail.deliveries?.length ?? 0 : null, own.activity);
-  const branch = useSteadyRead("scene.changes", { range: "branch" }).data;
   const asks = useTaskAsks(work.taskId ?? "");
 
   const when = (at: string) => shortDay(at, zone);
@@ -72,9 +71,6 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const { rows, twice } = detail ? triedOf(detail, installedAt) : { rows: [], twice: false };
 
   const pr = own.pullRequest!;
-  // What is read here is the branch against where it left the main line: merged, that is nothing at all, and cut short, it is not the whole.
-  const counted = branch && !branch.unavailable && !branch.truncated && !work.mergedAt && pr.state !== "merged" ? branch.files : null;
-  const sum = counted ? counted.reduce((all, file) => ({ added: all.added + file.added, removed: all.removed + file.removed }), { added: 0, removed: 0 }) : null;
   const member = tester ? members.find(each => each.roleId === tester || each.sessionIds.includes(tester)) : undefined;
   const watch = (work.step === "trying" || work.step === "to_use") && member && onOpenAgent;
   // Used, the Task is closed and there is nowhere left to say it was wrong.
@@ -83,26 +79,28 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const before = behind.has(work.step) && rows.some(row => row.ofLast);
 
   return (
-    <section aria-label="任务" className="flex min-h-0 flex-1 flex-col">
+    <section aria-label="任务" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <header className="border-b border-border px-5 pb-4 pt-3.5">
-          <div className="flex min-w-0 items-baseline gap-3">
-            <h2 className="min-w-0 truncate text-body font-semibold">
-              {work.taskId && onOpenTask ? <button type="button" className="max-w-full truncate hover:underline" onClick={() => onOpenTask(work.taskId!)}>{detail?.task.title ?? own.title}</button>
-                : detail?.task.title ?? own.title}
-            </h2>
-            <button type="button" className="flex-none font-mono text-label text-text-secondary hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}</button>
-            {view && <p role="status" className={`ml-auto flex flex-none items-center gap-1.5 text-small ${online ? tones[view.tone].text : "text-text-secondary"}`}>
-              <i aria-hidden="true" className={`size-[7px] rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线，没读到最新的"}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div className="flex min-w-0 flex-auto items-baseline gap-3">
+              <h2 className="min-w-0 text-body font-semibold wrap-anywhere">
+                {work.taskId && onOpenTask ? <button type="button" className="text-left hover:underline" onClick={() => onOpenTask(work.taskId!)}>{detail?.task.title ?? own.title}</button>
+                  : detail?.task.title ?? own.title}
+              </h2>
+              <button type="button" className="flex-none font-mono text-label text-text-secondary hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}</button>
+            </div>
+            {view && <p role="status" className={`ml-auto flex min-w-0 items-center gap-1.5 text-small ${online ? tones[view.tone].text : "text-text-secondary"}`}>
+              <i aria-hidden="true" className={`size-[7px] flex-none rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线，没读到最新的"}
             </p>}
           </div>
-          {view && work.step !== "not_registered" && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
+          {view && work.step !== "not_registered" && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4 @max-[280px]:grid-cols-1 @max-[280px]:gap-2">
             {view.marks.map((mark, at) => (
-              <li key={stepNames[at]} className="relative flex min-w-0 flex-col items-center gap-1.5 text-center">
-                {at > 0 && <i aria-hidden="true" className={`absolute right-[calc(50%+17px)] top-[9px] h-px w-[calc(100%-34px)] ${mark ? "bg-(--role-green)" : "bg-line-strong"}`} />}
+              <li key={stepNames[at]} className="relative flex min-w-0 flex-col items-center gap-1.5 text-center @max-[280px]:flex-row @max-[280px]:items-start @max-[280px]:text-left">
+                {at > 0 && <i aria-hidden="true" className={`absolute right-[calc(50%+17px)] top-[9px] h-px w-[calc(100%-34px)] @max-[280px]:hidden ${mark ? "bg-(--role-green)" : "bg-line-strong"}`} />}
                 <Dot mark={mark} label={stepNames[at]!} />
                 <span className="text-small font-semibold">{stepNames[at]}</span>
-                <span className={`min-h-[18px] max-w-full truncate px-1 text-label ${mark === "red" ? "text-destructive" : "text-text-secondary"}`}>{mark ? notes[at] : ""}</span>
+                <span className={`min-h-[18px] max-w-full px-1 text-label wrap-anywhere @max-[280px]:min-w-0 @max-[280px]:flex-1 ${mark === "red" ? "text-destructive" : "text-text-secondary"}`}>{mark ? notes[at] : ""}</span>
               </li>
             ))}
           </ol>}
@@ -114,30 +112,31 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           </div>}
           {work.taskId && !detail && <p role="status" className="text-small text-text-secondary">{read.error ? "任务没读到" : "任务还没读到"}</p>}
           {!!rows.length && <>
-            {before && <p className="border-t border-border py-2 text-small text-text-secondary">上次交付试出来的</p>}
-            {twice && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
+            {before && <p className="border-t border-border py-2 text-small text-text-secondary">最近一次试出来的</p>}
+            {twice && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground @max-[280px]:hidden"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
             <ul aria-label="逐条">
               {rows.map(row => (
-                <li key={row.key} className="flex items-start gap-3 border-t border-border py-3">
+                <li key={row.key} className={`flex items-start gap-3 border-t border-border py-3 ${twice ? "@max-[280px]:flex-wrap" : ""}`}>
                   {!twice && <span className="pt-0.5"><Seen mark={row.marks[0]!} /></span>}
-                  <span className="min-w-0 flex-1">
+                  <span className={`min-w-0 flex-1 wrap-anywhere ${twice ? "@max-[280px]:basis-full" : ""}`}>
                     <span className="block select-text font-semibold">{row.how}</span>
                     {row.words && <span className={`block select-text whitespace-pre-wrap pt-0.5 text-small ${row.failed ? "text-destructive" : "text-text-secondary"}`}>{row.words}</span>}
                   </span>
-                  {twice && row.marks.map((mark, at) => <span key={at} className="flex w-11 flex-none justify-center pt-0.5"><Seen mark={mark} /></span>)}
+                  {twice && row.marks.map((mark, at) => <span key={at} className="flex w-11 flex-none justify-center gap-1.5 pt-0.5 @max-[280px]:w-auto">
+                    <span aria-hidden="true" className="hidden text-label text-muted-foreground @max-[280px]:inline">{at ? "上线后" : "合并前"}</span><Seen mark={mark} />
+                  </span>)}
                 </li>
               ))}
             </ul>
           </>}
-          <p className="flex items-center gap-3 border-t border-border pt-3 text-small">
+          {/* No count of files or lines: what can be read here is the branch with what is not committed or pushed, not the pull request. 改动 has it. */}
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-3 text-small">
             <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={12} aria-hidden="true" /></button>
-            {counted && <span className="flex-none text-text-secondary">{counted.length} 个文件</span>}
-            {sum && <span className="ml-auto flex-none font-mono text-label"><span className="text-(--role-green)">+{sum.added}</span> <span className="text-destructive">−{sum.removed}</span></span>}
-            <button type="button" className={`flex-none text-text-secondary hover:text-foreground ${sum ? "" : "ml-auto"}`} onClick={toChanges}>看改动</button>
+            <button type="button" className="ml-auto flex-none text-text-secondary hover:text-foreground" onClick={toChanges}>看改动</button>
           </p>
         </div>
       </div>
-      {(watch || port !== null || wrong) && <div className="flex flex-none justify-end gap-2 border-t border-border px-5 py-3">
+      {(watch || port !== null || wrong) && <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
         {watch && <Button variant="secondary" size="compact" onClick={() => onOpenAgent!(member!.id)}>去看它试</Button>}
         {port !== null && <Button variant="secondary" size="compact" onClick={() => openPreview(port)}>打开网页</Button>}
         {wrong && <Button variant="secondary" size="compact" onClick={() => onOpenTask!(work.taskId!)}>我用着不对</Button>}

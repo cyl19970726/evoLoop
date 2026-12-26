@@ -61,24 +61,22 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const rows = panel.getByRole("list", { name: "逐条" }).getByRole("listitem");
     assert.deepEqual((await rows.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)),
       [["键盘弹出来，按钮还看得见", "横过来拿还是挡住"], ["手机宽 390，按钮不超出", "按钮右边离屏幕 24"]]);
-    assert.match(await panel.innerText(), /1 个文件/);
-    assert.match(await panel.innerText(), /\+24\s+−9/);
     // At rest nobody is changing it.
     await push(page, "resource:ownSessions", read([session({ work: work("fixing", { failures: 2 }), version: 2 })]));
     await panel.getByRole("status").filter({ hasText: "没过，第 2 次" }).waitFor({ timeout: 5_000 });
-    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    assert.equal(await panel.getByText("最近一次试出来的").count(), 0);
     // Stopped for something other than three failures: what was tried is said to be of the delivery before.
     await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "看了两次，还有没看成的。已经告诉组长。" }), version: 3 })]));
     await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：还没到", "真用过：还没到"]);
-    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    assert.deepEqual(await marks(panel), ["做：完", "试：停在这", "上线：还没到", "真用过：还没到"]);
+    assert.equal(await panel.getByText("最近一次试出来的").count(), 1);
     await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }), version: 4 })]));
     await panel.getByRole("status").filter({ hasText: "还没到试" }).waitFor({ timeout: 5_000 });
-    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    assert.equal(await panel.getByText("最近一次试出来的").count(), 1);
     // Handed in again and not tried yet: what shows is of the one before that, and each line says so itself.
     await push(page, `resource:task:${taskId}`, read({ ...detail, deliveries: [delivery(1), delivery(2), delivery(3)] }));
     await panel.getByText("前一版：", { exact: false }).first().waitFor({ timeout: 5_000 });
-    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    assert.equal(await panel.getByText("最近一次试出来的").count(), 0);
     // And the time the one before was tried is not put under the trial of this one.
     await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 5 })]));
     await panel.getByRole("status").filter({ hasText: "在试新的一版" }).waitFor({ timeout: 5_000 });
@@ -135,6 +133,52 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.equal(await panel.getByText("上线后").count(), 0);
     assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
     await panel.getByRole("button", { name: "看改动" }).waitFor();
+  });
+
+  await t.test("the foot says no number of files or lines: what is read here holds what was never pushed", async t => {
+    // Three files went with the pull request and four more are only on this computer. The read of the changes gives all seven alike.
+    const made = scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] }));
+    made.sceneReads["changes:branch"].files = Array.from({ length: 7 }, (_, n) => ({ path: `src/f${n}.ts`, change: "modified", added: 1, removed: 0, patch: null, patchTruncated: false }));
+    const { page } = await open(t, dist, made);
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("button", { name: "看改动" }).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+  });
+
+  await t.test("tried and nobody named to merge it: said in grey, and marked as standing there", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]])] })));
+    const panel = await toTab(page, "任务");
+    const status = panel.getByRole("status").filter({ hasText: "试过了，还没定谁来合" });
+    await status.waitFor({ timeout: 5_000 });
+    assert.match(await status.getAttribute("class"), /text-text-secondary/);
+    assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：停在这", "真用过：还没到"]);
+    // With room, the four steps stand in one row.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const steps = panel.getByRole("list", { name: "走到哪" }).getByRole("listitem");
+    assert.equal((await steps.first().boundingBox())!.y, (await steps.last().boundingBox())!.y);
+  });
+
+  await t.test("at the smallest window nothing of it is cut off or lies off to the side", async t => {
+    const good: Array<[string, string?]> = [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]];
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, good)] })));
+    await page.setViewportSize({ width: 760, height: 480 });
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("status").first().waitFor({ timeout: 5_000 });
+    // What is inside is no wider than what holds it, wherever that is not left to run over.
+    const cut = () => panel.evaluate((root: Element) => [root, ...root.querySelectorAll("*")]
+      .filter(each => each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).overflowX !== "visible").map(each => (each as HTMLElement).innerText.slice(0, 40)));
+    assert.deepEqual(await cut(), []);
+    const [button, frame] = [await panel.getByRole("button", { name: "看改动" }).boundingBox(), await panel.boundingBox()];
+    assert.ok(button!.x + button!.width <= frame!.x + frame!.width + 0.5, "看改动 is inside the panel");
+    // What is said of it goes under the name.
+    const [name, said] = [await panel.getByRole("heading").boundingBox(), await panel.getByRole("status").first().boundingBox()];
+    assert.ok(said!.y >= name!.y + name!.height - 1, "the words of where it stands are under the name");
+    // Two columns as well, once installed and looked at again.
+    await push(page, `resource:task:${taskId}`, read(task({ deliveries: [delivery(1)], observations: [looked(1, 1, good), { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "正式站上横过来就挡住"]]), createdAt: at(40) }] })));
+    await push(page, "resource:ownSessions", read([session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: at(20) }), version: 2 })]));
+    await panel.getByText("上线后").first().waitFor({ timeout: 5_000 });
+    assert.deepEqual(await cut(), []);
   });
 
   await t.test("after the merge and looked at again there are two columns, and the task is gone into from its name", async t => {
