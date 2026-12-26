@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatTarget } from "../src/shared/bridge";
 import { applyChat, entryPatches } from "../src/shared/chat";
-import { ChatLog, newer } from "../src/main/chat-log";
+import { ChatLog, entryKey, newer } from "../src/main/chat-log";
 import { requestHandler } from "../src/main/requests";
 import { Store } from "../src/main/store";
 import { answer, minute, said, step, turn, uuid, type FakeService } from "./fixture/service";
@@ -502,4 +502,81 @@ test("pictures: the bytes of one, and a plain no for what is not a picture, is t
   await from.close();
   await seeLink(app, spaceId).until(item => item.state === "offline");
   assert.equal((await get(uuid(1))).error!.code, "OFFLINE");
+});
+
+test("away while more than a page was said, a figure among it: every line is there on coming back, in its order", async t => {
+  const { from, chat } = await open(t, 31);
+  const record = from.chats.get(sessionKey)!, line = (n: number) => answer(`a${n}`, `t${Math.floor(n / 10)}`, `第 ${n} 句`);
+  const figure = { id: "page:p1", turnId: "t3", nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "图", state: "completed", origin: null,
+    author: { kind: "session", id: null, label: "Agent" }, occurredAt: minute(3), observedAt: minute(3), freshness: "persisted", truncated: false } as WorkspaceEntry;
+  // As the service gives it where the words have no time of their own: the figure goes at the end of the newest page, however long ago it was drawn.
+  record.native.push(figure);
+  from.drop();
+  await chat.until(item => bodies(item).at(-1) === "图", "drawn while this was at the end");
+  for (let n = 31; n <= 60; n += 1) { record.native.splice(-1, 0, line(n)); from.send({ kind: "chat.item", ...frame, turnId: `t${Math.floor(n / 10)}`, entry: line(n) as never }); }
+  await chat.until(item => bodies(item).at(-1) === "第 60 句", "what was said since comes after it");
+  const said = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, n) => `第 ${first + n} 句`);
+  for (let n = 61; n <= 150; n += 1) record.native.splice(-1, 0, line(n));
+  from.drop();
+  await chat.until(item => bodies(item).includes("第 150 句") && item.freshness === "current", "back again");
+  assert.deepEqual(bodies(chat.last), [...said(0, 30), "图", ...said(31, 150)]);
+});
+
+test("a reading that brings only a figure neither lets go of what is here nor reads again and again", async t => {
+  const figure = { id: "page:p1", turnId: null, nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "图", state: "completed", origin: null,
+    author: { kind: "session", id: null, label: "Agent" }, occurredAt: minute(3), observedAt: minute(3), freshness: "persisted", truncated: false } as WorkspaceEntry;
+  const { from, chat } = await open(t, 5);
+  const record = from.chats.get(sessionKey)!, reads = () => from.requests.filter(path => path.includes("/timeline")).length;
+  record.native.push(figure);
+  from.drop();
+  await chat.until(item => bodies(item).includes("图") && item.freshness === "current", "the figure is here");
+  const whole = bodies(chat.last);
+  // The record can be read and holds no words; the figure still comes with it.
+  record.native.splice(0, record.native.length, figure);
+  from.drop();
+  await chat.until(item => item.freshness !== "current", "gone");
+  await chat.until(item => item.freshness === "current", "back");
+  assert.deepEqual(bodies(chat.last), whole, "what is here stays");
+  const before = reads();
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(reads(), before, "and is not read over and over");
+});
+test("a figure says nothing of where a page goes: it can come long before the words around it", () => {
+  const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => answer(`a${from + n}`, "t", `第 ${from + n} 句`));
+  const figure = { id: "page:p1", turnId: "t", nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "", state: "completed", origin: null,
+    author: { kind: "session", id: null, label: "Agent" }, occurredAt: minute(1), observedAt: minute(1), freshness: "persisted", truncated: false } as WorkspaceEntry;
+  const shown = (log: ChatLog) => log.native.map(entry => entry === figure || entry.id === figure.id ? "图" : (entry as { body: string }).body);
+  const said = (from: number, to: number) => lines(from, to).map(entry => (entry as { body: string }).body);
+  // Read up to 60 with the figure after 30; the newest page is far on and carries the figure too.
+  const log = new ChatLog();
+  log.merge([...lines(0, 30), figure, ...lines(31, 60)], "end");
+  const newest = [...lines(101, 150), figure];
+  assert.equal(log.touches(newest), false, "only the figure is known there: what lies between is still to be read");
+  log.merge(lines(51, 100), "end");
+  log.merge(newest, "end");
+  assert.deepEqual(shown(log), [...said(0, 30), "图", ...said(31, 150)]);
+  // Further up, of a copy that has the figure after its words: what is above goes above.
+  const late = new ChatLog();
+  late.merge([...lines(101, 150), figure], "end");
+  late.merge([...lines(51, 100), figure], "above");
+  assert.deepEqual(shown(late), [...said(51, 150), "图"]);
+  // A figure right where the reading has got to: what the page says after it comes after it here too.
+  const next = new ChatLog();
+  next.merge([...lines(0, 3), figure], "end");
+  next.merge([...lines(2, 4), figure, ...lines(5, 6)], "end");
+  assert.deepEqual(shown(next), [...said(0, 4), "图", ...said(5, 6)]);
+  const other = { ...figure, id: "page:p2", body: "图二" } as WorkspaceEntry;
+  const after = new ChatLog();
+  after.merge([...lines(0, 0), figure, other], "end");
+  after.merge([...lines(0, 0), { ...other }, ...lines(1, 1)], "end");
+  assert.deepEqual(shown(after), [...said(0, 0), "图", "图二", ...said(1, 1)]);
+  const between = new ChatLog();
+  between.merge([...lines(0, 0), figure, ...lines(2, 2)], "end");
+  between.merge([...lines(0, 0), figure, ...lines(1, 2)], "end");
+  assert.deepEqual(shown(between), [...said(0, 0), "图", ...said(1, 2)]);
+  // Words cut off above what was read are not in the reading because they were not read, not because they were given up.
+  const half = answer("half", "t", "写到一半", { state: "interrupted" }), third = new ChatLog();
+  third.merge([figure, half, ...lines(1, 3)], "end");
+  third.dropGivenUp(new Set([entryKey(half)]), [figure, ...lines(2, 3)], { entries: [], freshness: "live", cursor: "", resetRequired: false, turns: [], activeTurnId: null } as never, false);
+  assert.ok(third.entry(entryKey(half)));
 });
