@@ -1067,10 +1067,12 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
   assert.match(soon.held!.reason, /会自动恢复/);
   // A service that can only be read says at the seat, and of what waits in the Session, that another version has to come first.
-  const reading = new SeatService({ ...deps, canWrite: () => false, readOnly: true }), waits = /只能看，要等装上新版，会话才会恢复/;
+  const reading = new SeatService({ ...deps, canWrite: () => false, readOnly: true }), waits = /只能看，要等装上新版才会恢复/;
   const shown = (await reading.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason;
   assert.match(shown, waits); assert.doesNotMatch(shown, /自动恢复/); assert.match((await seats.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason, /会自动恢复/);
   assert.match((await reading.message(owner, projectId, limitedSeat, behind)).waiting!.reason, waits);
+  // What was kept at the seat while the service could still write has the words of then.
+  const keptWords = (await reading.message(owner, projectId, limitedSeat, soon.messageId)).held!; assert.match(keptWords.reason, waits); assert.doesNotMatch(keptWords.reason, /自动恢复/); assert.deepEqual({ ...keptWords, reason: "" }, { ...soon.held, reason: "" });
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
   const spent = await session(), spentSeat = await register("out of quota", spent);

@@ -28,7 +28,7 @@ const everything = async () => {
   return held;
 };
 const open = (text: string) => mine("/own-sessions", { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-/** A seat of the team whose Session stopped a moment ago because the model service had no room. */
+/** A seat of the team whose Session stopped a moment ago because the model service had no room, and a message that waits in it. */
 const seatWithoutRoom = async () => {
   const [role] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1 LIMIT 1", [projectId]), sessionId = randomUUID(), messageId = randomUUID(), seatId = randomUUID();
   await rows(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
@@ -41,6 +41,9 @@ const seatWithoutRoom = async () => {
   await rows("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
   await rows("INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at) VALUES($1,$2,$3,'席位',1,$4,$5,'t','t',now())", [projectId, seatId, role!.role_id, sessionId, randomUUID()]);
   await rows("INSERT INTO agent_seat_tenure(project_id,seat_id,seq,session_id,started_at,actor_id,reason,source,operation_id) VALUES($1,$2,1,$3,now(),'t','t','register',$4)", [projectId, seatId, sessionId, randomUUID()]);
+  const behind = randomUUID(); await rows(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,blocked_reason,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'somebody','behind it','queued','RECOVERY_BLOCKED: 模型服务一时没有容量，会话暂停着，会自动恢复。恢复后，话会按先后顺序自动送过去。',1,now(),now())`, [projectId, behind, randomUUID(), sessionId]);
+  return { sessionId, behind };
 };
 const engines = () => spawnSync("pgrep", ["-P", String(service().pid)], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
 
@@ -48,15 +51,18 @@ test("a migration it does not know: everything can be read, nothing is written, 
   await until("an engine", async () => engines().length, count => count > 0);
   const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
   await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
-  let before: Record<string, unknown> = {};
-  await restart(async () => { await seatWithoutRoom(); await applied(later); before = await everything(); }, reply => reply.status === 503);
+  let before: Record<string, unknown> = {}, stopped!: Awaited<ReturnType<typeof seatWithoutRoom>>;
+  await restart(async () => { stopped = await seatWithoutRoom(); await applied(later); before = await everything(); }, reply => reply.status === 503);
   const said = await health();
   assert.deepEqual([said.status, said.body.status, said.body.readOnly], [503, "unavailable", { reason: "database_is_newer", migrations: [later] }]);
   assert.match(serviceLog(), new RegExp(`数据库比这个服务新.*${later}`));
   assert.equal((await mine("/goals?limit=1")).status, 200);
   assert.equal((await ok(`/own-sessions/${opened.body.id}`)).id, opened.body.id);
   // A seat whose Session the service would open again by itself: here it cannot, and it says what has to come first.
-  const [seat] = await ok("/seats"); assert.match(seat.blocked.reason, /没有容量.*只能看，要等装上新版，会话才会恢复/); assert.doesNotMatch(seat.blocked.reason, /自动恢复/);
+  const [seat] = await ok("/seats"); assert.match(seat.blocked.reason, /没有容量.*只能看，要等装上新版才会恢复/); assert.doesNotMatch(seat.blocked.reason, /自动恢复/);
+  // So does what waits in that Session, although the words were saved while the service could write.
+  const key = encodeURIComponent(`owned:${stopped.sessionId}`), waiting = [(await ok(`/session-work/${key}/messages`)).items.find((one: any) => one.id === stopped.behind), (await ok(`/session-messages/${stopped.behind}`)).message, (await ok(`/session-work/${key}/timeline`)).pending.find((one: any) => one.id === `message:${stopped.behind}`)];
+  for (const one of waiting) assert.match(one.blockedReason, /^RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。$/);
   const refused = await open("再开一个");
   assert.deepEqual([refused.status, refused.body.code], [503, "UNAVAILABLE"]); assert.match(refused.body.message, /数据库比这个服务新.*装上新的那一版/);
   // Longer than any of its loops waits between two rounds that matter here.

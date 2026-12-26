@@ -3,7 +3,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
@@ -297,7 +297,7 @@ export class SeatService {
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
       content: row.content, context: row.context, state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
-      held: row.state === "held" ? row.held : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+      held: row.state === "held" ? row.held && { ...row.held, reason: whileReadOnly(row.held.reason, this.deps.readOnly) } : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
   private read(projectId: string, row: SeatMessageRecord) {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));

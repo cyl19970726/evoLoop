@@ -1,6 +1,6 @@
 import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
-import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -63,7 +63,7 @@ const messageContent = (item: AcceptanceRelayRecord, pieces = "") =>
 export class AcceptanceRelayService {
   constructor(private readonly deps: {
     pool: Pool; workflow: WorkflowService; messages: SessionMessageService;
-    principals(): Promise<Principal[]>; canWrite(): boolean;
+    principals(): Promise<Principal[]>; canWrite(): boolean; /** Only readable until another version is installed. */ readOnly?: boolean;
     leaderSession(projectId: string): Promise<string | null>;
     qualify(input: { taskId: string; taskRevisionId: string; projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string | null>;
     /** Capability gaps for one exact Session and sender. Read-only; no grant is created here. */
@@ -235,7 +235,7 @@ export class AcceptanceRelayService {
       LEFT JOIN task_acceptance_observation_link l ON l.project_id=a.project_id AND l.relay_id=a.relay_id
       LEFT JOIN consumer_observation o ON o.project_id=l.project_id AND o.observation_id=l.observation_id
       WHERE a.project_id=$1 AND a.task_id=$2 ORDER BY a.created_at DESC,a.relay_id DESC LIMIT 50`, [projectId,taskId]);
-    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:r.message_blocked_reason ?? null,
+    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:whileReadOnly(r.message_blocked_reason as string | null, this.deps.readOnly) ?? null,
       processingState:r.processing_state ?? null, nativeTurnId:r.native_turn_id ?? null,
       readActorId:r.read_actor_id ?? null, humanReadAt:r.human_read_at ? new Date(r.human_read_at).toISOString() : null,
       observationId:r.observation_id ?? null, observationOperationId:r.observation_operation_id ?? null,

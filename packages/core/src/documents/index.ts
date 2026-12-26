@@ -104,7 +104,8 @@ export async function importDocumentPayload(
         throw error;
       }
       if (!(await deps.blobs.verify(prepared))) throw new DomainError("INVALID_COMMAND", "Document resource failed verification");
-      await deps.blobs.publish(prepared);
+      try { await deps.blobs.publish(prepared); }
+      catch (error) { throw error instanceof Error && /already belongs to another payload/.test(error.message) ? usedNumber() : error; }
       registrations.push({ ...part.payload, documentId: command.documentId, revisionId: command.revisionId,
         role: part.role, relativePath: part.path });
     }
@@ -131,10 +132,10 @@ export async function importDocumentPayload(
   });
 }
 
-/** 23505 is a number used before: the revision's, or that of one of its resources, which belongs to the one revision it came with. */
-const refusedByStorage = (error: PersistenceRejectedError): DomainError => error.sqlState === "23505"
-  ? new DomainError("ALREADY_EXISTS", "这次导入用的编号已经用过，什么都没有写入：revisionId、payloadRef 和每个资源的 blobId 各归一份修订，再导一次要全部换成新的")
-  : new DomainError("STORAGE_REJECTED", error.message);
+/** A number used before: the revision's, or that of one of its resources, which belongs to the one revision it came with. This refusal is on record, so its operationId is used too. */
+const usedNumber = () => new DomainError("ALREADY_EXISTS",
+  "这次导入用的编号已经用过，这份文档没有写入。先看以前用这些编号导的是不是就是它；要再导一份，operationId、revisionId、payloadRef 和每个资源的 blobId 都要换成新的");
+const refusedByStorage = (error: PersistenceRejectedError): DomainError => error.sqlState === "23505" ? usedNumber() : new DomainError("STORAGE_REJECTED", error.message);
 function rejection(operationId: string, error: DomainError): CommandResult {
   return { status: "rejected", operationId, code: error.code, message: error.message,
     ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) };

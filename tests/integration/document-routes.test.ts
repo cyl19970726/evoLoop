@@ -77,9 +77,12 @@ test("authenticated document route uploads fixed bytes and reports damaged origi
   const import_ = (payload: unknown) => app.inject({ method: "POST", url: endpoint, headers: { authorization: `Bearer ${token}` }, payload: payload as object });
   const used = await import_(again);
   assert.deepEqual([used.statusCode, used.json().status, used.json().code], [409, "rejected", "ALREADY_EXISTS"], used.body);
-  assert.match(used.json().message, /编号已经用过.*什么都没有写入.*blobId/); assert.doesNotMatch(used.json().message, /SQLSTATE|document_/);
+  assert.match(used.json().message, /编号已经用过.*没有写入.*operationId、.*blobId/); assert.doesNotMatch(used.json().message, /SQLSTATE|document_/);
   assert.deepEqual((await import_(again)).json(), used.json());
   await assert.rejects(workflow.getDocument(principal, projectId, again.command.documentId), { code: "NOT_FOUND" });
+  // Changed since, and under the same resource number: the store of files refuses that before the database is asked, and it is the same answer.
+  const edited = Buffer.from(`${bytes.toString("utf8")}\n改过`), changed = { command: { ...again.command, operationId: randomUUID(), source: { ...command.source, contentHash: hash(edited), size: edited.length } }, uploads: [{ blobId: mainId, base64: edited.toString("base64") }] };
+  const other = await import_(changed); assert.deepEqual([other.statusCode, other.json().code, other.json().message], [409, "ALREADY_EXISTS", used.json().message], other.body); assert.deepEqual((await import_(changed)).json(), other.json());
   const freshId = randomUUID(), renumbered = await import_({ command: { ...again.command, operationId: randomUUID(), source: { ...command.source, payloadRef: freshId } }, uploads: [{ blobId: freshId, base64: bytes.toString("base64") }] });
   assert.equal(renumbered.statusCode, 200, renumbered.body);
   await writeFile(join(root, "objects", hash(bytes)), "corrupted");

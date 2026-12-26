@@ -236,27 +236,37 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
  * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
  * opens this gate by itself, for want of room; `settled`: it does so because the outcome of what closed it is clear by now; `unreleasable`: what else a release is refused for, a failed Task claim awaiting a retry decision
  * or unconfirmed model settings; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
- * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts. `readOnly`: the service that says it can only
- * be read until another version is installed (its database is newer), so nothing here opens by itself.
+ * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts. `readOnly`: see whileReadOnly.
  */
-export function recoveryHold(value: { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
+export function recoveryHold(value: RecoveryGate & { readOnly?: boolean }): RecoveryHold | null {
+  const held = holdOf(value);
+  return held && { ...held, reason: whileReadOnly(held.reason, value.readOnly) };
+}
+/**
+ * What recoveryHold says of a gate the service opens by itself, also where it was saved as a waiting reason, as it is where the service can only be read
+ * until another version is installed (its database is newer): nothing opens by itself there. Without the word Session, for the desktop app shows such a
+ * sentence as written (apps/desktop, pages/agent/words.ts).
+ */
+export const whileReadOnly = <T extends string | null | undefined>(words: T, readOnly: boolean | undefined): T => !readOnly || !words ? words
+  : words.replace(/会话暂停着，会自动恢复。|(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, said => `${said.startsWith("会话暂停") ? "先停着。" : ""}这个服务现在只能看，要等装上新版才会恢复。`) as T;
+interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
-  childLossReleasing?: boolean; readOnly?: boolean }): RecoveryHold | null {
+  childLossReleasing?: boolean }
+function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (!value.phase || value.phase === "open") return null;
   const after = "恢复后，话会按先后顺序自动送过去。";
-  const byItself = (words: string) => value.readOnly ? "这个服务现在只能看，要等装上新版，会话才会恢复。" : words;
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
   if (value.providerHold) return { ...wait("PROVIDER_HELD", value.providerHold === "authentication_failed"
     ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true };
   if (value.phase === "awaiting_acceptance") return wait("RECOVERY_IN_PROGRESS", "会话在等交付验收。", "验收通过后，话会按先后顺序自动送过去。");
   if (value.phase !== "blocked") return wait("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
-  if (value.settled) return wait("RECOVERY_BLOCKED", value.settled === "completed" ? `上一轮已经做完了，${byItself("会话会自动恢复。")}`
-    : `上一轮没有跑起来，${byItself("会话几分钟内会自动恢复。")}那条消息没有做，也不会重发，需要的话请再说一次。`);
+  if (value.settled) return wait("RECOVERY_BLOCKED", value.settled === "completed" ? "上一轮已经做完了，会话会自动恢复。"
+    : "上一轮没有跑起来，会话几分钟内会自动恢复。那条消息没有做，也不会重发，需要的话请再说一次。");
   if (value.causeState === "unknown") return wait("RECOVERY_BLOCKED", "会话停住了：上一轮结果不明，要先核对。", "核对清楚后，话才能按先后顺序送过去。");
-  if (value.selfReleasing) return { ...wait("RECOVERY_BLOCKED", `模型服务一时没有容量，会话暂停着${value.readOnly ? "。" : "，"}${byItself("会自动恢复。")}`), providerWide: true };
+  if (value.selfReleasing) return { ...wait("RECOVERY_BLOCKED", "模型服务一时没有容量，会话暂停着，会自动恢复。"), providerWide: true };
   // The interrupted message itself is not sent again (only a service without room is a case for that): its sender says it again if needed.
-  if (value.childLossReleasing) return wait("RECOVERY_BLOCKED", `Codex 引擎进程断开，打断了上一轮；${byItself("引擎接上后会话会自动恢复。")}被打断的那一轮不会重做（消息不重发，Run 不重跑），需要的话请再说一次。`);
+  if (value.childLossReleasing) return wait("RECOVERY_BLOCKED", "Codex 引擎进程断开，打断了上一轮；引擎接上后会话会自动恢复。被打断的那一轮不会重做（消息不重发，Run 不重跑），需要的话请再说一次。");
   if (value.unreleasable) return wait("RECOVERY_BLOCKED", value.unreleasable === "retry_decision"
     ? "会话停住了：一项任务失败了，要先在会话页决定是否重试。" : "会话停住了：它的模型设置还没确认，要先在会话页核对。",
     "处理好以后，话会按先后顺序送过去。");
