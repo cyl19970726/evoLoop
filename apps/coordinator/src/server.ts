@@ -1002,7 +1002,7 @@ export async function buildServer(options: {
   }, (projectId, sessions) => dispatchOfSessions(options.sessionUsability, projectId, sessions));
   if (options.sessionWork && options.sessionMessages) registerSessionMessageRoutes(app, {
     workflow: options.service, observation: options.sessionWork, messages: options.sessionMessages,
-    ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
+    ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}), readOnly: !!options.newerMigrations?.length,
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins

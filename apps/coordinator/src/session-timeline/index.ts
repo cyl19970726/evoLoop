@@ -4,7 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { UnitOfWork } from '@evoloop/contracts/ports';
 import { DomainError } from '@evoloop/contracts/ports';
 import type { NativeInputSource } from '@evoloop/contracts/native-input';
-import { waitCodeOf, type SessionMessageRecord, type SessionMessageProcessing } from '@evoloop/contracts/session-messages';
+import { waitCodeOf, whileReadOnly, type SessionMessageRecord, type SessionMessageProcessing } from '@evoloop/contracts/session-messages';
 import type { SessionTarget } from '@evoloop/contracts/session-work';
 import type { NativeWorkspacePage, SessionTimelinePage, SessionTurnChanges, WorkspaceFileChange, WorkspaceEntry, WorkspaceLiveRead,
   WorkspaceMessage, WorkspaceOrigin, WorkspaceRuntimeUpdate, WorkspaceTurn, NativeWorkspaceReadOptions } from '@evoloop/contracts/session-timeline';
@@ -243,7 +243,7 @@ export class SessionTimelineService {
   private unsubscribeUpdate:()=>void;
   private unsubscribeDisconnect:()=>void;
   constructor(private readonly deps:{uow:UnitOfWork; observation:SessionObservationService; runner?:WorkspaceHistoryOwner;
-    directInputs?:DirectInputLookup; enrich?:TimelineEnricher}){
+    directInputs?:DirectInputLookup; enrich?:TimelineEnricher; /** Only readable until another version is installed. */ readOnly?:boolean}){
     this.unsubscribeUpdate=deps.runner?.onWorkspaceUpdate(event=>this.accept(event))??(()=>{});
     this.unsubscribeDisconnect=deps.runner?.onWorkspaceDisconnect(()=>this.disconnect())??(()=>{});
   }
@@ -596,7 +596,7 @@ export class SessionTimelineService {
     const live=await this.decorateLive(principal,scope,this.liveRead(principal,scope),inputReading);
     const pendingById=new Map<string,WorkspaceMessage>();
     for(const m of page.messages.items)if(!displayed.has(m.id))
-      pendingById.set(m.id,messageEntry(m,processing.get(m.id)?.nativeTurnId??null,processing.get(m.id)));
+      pendingById.set(m.id,messageEntry({...m,blockedReason:whileReadOnly(m.blockedReason,this.deps.readOnly)},processing.get(m.id)?.nativeTurnId??null,processing.get(m.id)));
     for(const [turnId,source] of associations.found)if(source.kind==='message'&&!displayed.has(source.messageId)){
       const message=associations.messages.get(source.messageId);
       if(message)pendingById.set(message.id,messageEntry(message,turnId));

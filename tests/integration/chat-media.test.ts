@@ -322,6 +322,9 @@ test("PR status: fresh reads come from the cache, old ones are read again once, 
   const missing = await none.status(f.projectId, 99);
   assert.equal(missing.snapshot, null);
   assert.match(missing.error!, /没有登记仓库/);
+  // With that section wrong when the service started, nobody knows what is registered.
+  const closed = await new PullRequestService({ store: new PgPullRequests(f.pool), source, canWrite: () => true, roots: () => [], repositoriesClosed: true, mayReadTask: async () => undefined }).status(f.projectId, 99);
+  assert.equal(closed.snapshot, null); assert.match(closed.error!, /repositories 这一段写错了.*重启/); assert.doesNotMatch(closed.error!, /没有登记/);
   await assert.rejects(prs.one(f.taskOnly.permissions.length ? { ...f.taskOnly, permissions: [] } : f.taskOnly, f.projectId, 12), refused("FORBIDDEN"));
   // Only numbers some delivery names can be looked up: any other number never reaches the host and leaves no row.
   const before = calls;

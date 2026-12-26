@@ -208,11 +208,12 @@ export function props(html) {
 export function search(html, needle, { exact = false } = {}) {
   if (!needle) return [];
   const doc = parse(html), out = /** @type {Array<{ id: string, start: number, end: number, before: string, hit: string, after: string }>} */ ([]);
-  const want = exact ? needle : needle.toLowerCase();
+  // A wide space, as Chinese is set with, is a space as good as the one on the keys.
+  const plain = (/** @type {string} */ text) => (exact ? text : text.toLowerCase()).replace(/\s/g, " "), want = plain(needle);
   const look = (/** @type {El} */ el) => {
     for (const kid of el.kids) {
       if (kid.type === "el") { if (!kid.raw && kid.tag !== "helmet") look(kid); continue; }
-      const text = exact ? kid.text : kid.text.toLowerCase(), raw = exact ? escapeText(needle) : escapeText(want), holes = [...kid.text.matchAll(/\{\{[\s\S]*?\}\}/g)];
+      const text = plain(kid.text), raw = escapeText(want), holes = [...kid.text.matchAll(/\{\{[\s\S]*?\}\}/g)];
       for (let at = text.indexOf(raw); at >= 0; at = text.indexOf(raw, at + raw.length)) {
         const end = at + raw.length;
         // Names inside a hole are the script's, not words a reader sees.

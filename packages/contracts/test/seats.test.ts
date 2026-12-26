@@ -1,4 +1,4 @@
-import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN } from "@evoloop/contracts/session-messages";
+import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -70,6 +70,22 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
   for (const phase of ["retrying", "reworking", "message_pending"])
     assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
+});
+
+test("where the service can only be read nothing goes on by itself, and nobody is told that it will", () => {
+  const cases = [{ settled: "completed" }, { settled: "never_began" }, { selfReleasing: true }, { childLossReleasing: true }] as const;
+  for (const one of cases) {
+    const soon = recoveryHold({ phase: "blocked", ...one })!, now = recoveryHold({ phase: "blocked", ...one, readOnly: true })!;
+    assert.match(soon.reason, /会自动恢复/); assert.doesNotMatch(now.reason, /自动恢复/); assert.match(now.reason, /只能看，要等装上新版才会恢复。/);
+    assert.doesNotMatch(now.reason, /会话|放行|插话/, "the desktop app would show only that it stopped");
+    // Only that is said otherwise: what came of the last Turn, and that its words are not sent again.
+    assert.equal(now.reason.slice(0, 9), soon.reason.slice(0, 9)); assert.equal(/再说一次/.test(now.reason), /再说一次/.test(soon.reason)); assert.deepEqual({ ...now, reason: "" }, { ...soon, reason: "" });
+  }
+  assert.deepEqual(recoveryHold({ phase: "blocked", readOnly: true }), recoveryHold({ phase: "blocked" }));
+  // Also where the words were saved, with a code before them and what follows after them; and only there.
+  const saved = `RECOVERY_BLOCKED: ${recoveryHold({ phase: "blocked", selfReleasing: true })!.reason}恢复后，话会按先后顺序自动送过去。`;
+  assert.equal(whileReadOnly(saved, false), saved); assert.equal(whileReadOnly(null, true), null); assert.equal(whileReadOnly("MESSAGE_GRANT_MISSING: x", true), "MESSAGE_GRANT_MISSING: x");
+  assert.equal(whileReadOnly(saved, true), "RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。");
 });
 
 test("a release is offered only when it would do something", () => {

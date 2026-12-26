@@ -1,46 +1,68 @@
 ---
 name: canvas
-description: 一面能拖、能放大、能圈着说话的墙，每块画板是一个 HTML 文件。要把一件事讲清楚、画界面原型、并排几个方案、画流程和结构图，或使用者说“画出来”“出个图”“用画布”“图文并茂”时用它。人在墙上改的字、挪的位置、说的话，都会回到你手里。任何智能体都能用，在浏览器里打开，不要登录。
+description: 一面能拖、能放大、能圈着说话的墙，每块画板是一个 HTML 文件。要把一件事讲清楚、画界面原型、并排几个方案、画流程和结构图，或使用者说“画出来”“出个图”“用画布”“图文并茂”时用它。人在墙上改的字、挪的位置、说的话，都会回到你手里。任何智能体都能用，在浏览器里打开，不要登录。 A wall of boards for explaining, comparing, prototyping and drawing flows or structures.
 ---
 
-# 画布
+# Canvas
 
-一张画布是一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件。你写文件，人在浏览器里看；两边随时都能改，改动会合到一起。
+A canvas is a folder: `canvas.json` says where each board is, and each board is one HTML file. You write files, the person looks at them in a browser. Either of you can change things at any time, and the changes come together.
+
+**Write to the person, on the boards and in answers, in the person's own language.** This page is in English for you; the program answers in Chinese.
 
 ```bash
-C=<本 SKILL.md 所在目录>/bin/canvas.mjs   # 要有 Node 24；截图和自查还要有 Chrome
-D=画布目录                                # 放哪都行；`new` 说“会跟着 git 提交”而你不想，就换到 git 不收的地方
-node $C new $D --title "这张画布讲什么"
-node $C add $D Main.dc.html --title "这一块的结论" --w 1280 --h 720
-node $C open $D                           # 回一个 http://127.0.0.1:… 的地址，给人看
+C=<the folder of this SKILL.md>/bin/canvas.mjs   # needs Node 24; pictures and the check also need Chrome
+D=<the canvas folder>                            # anywhere; if `new` says it will go along into git and you do not want that, put it where git does not look
+node $C new $D --title "what this canvas is about"
+node $C add $D Main.dc.html --title "what this board finds" --w 1280 --h 720
+node $C open $D                                  # prints an address, http://127.0.0.1:…, for the person
 ```
 
-## 一轮怎么走
+## One round
 
-1. **先想清楚要让人看懂什么。** 列出几块、每块的结论各是什么，再动手。怎么画见 [references/drawing.md](references/drawing.md)，画之前读一遍。
-2. **先开给人看，再填。** 用 `add` 把几块的位置和标题先摆上，`open`，然后一块一块写。人能看着它长出来。
-3. **写文件。** 直接写、直接改 `.dc.html`，开着的网页自己会变。写法见 [references/format.md](references/format.md)。
-4. **自查，过了才说画好了。**
-   - `check`：程序挑出裁掉的字、叠住的字、太小、看不清、没填上的空位。“必须改”的改到没有为止。
-   - `shot --wall` 和 `shot 第几块`：**用看图工具真的打开图看**，再用自己的话说看到了什么。没看过的截图不算查过。
-   - 换一双没有背景的眼睛读一遍：每块只看标题和图，能不能说出它讲了什么。
-5. **留一版**：`keep 画布目录 "改了什么"`。人能把两版并排看，也能退回去。
-6. **听人说。** 人在墙上点一处说的话，用 `said` 看，`wait` 等；改完用 `answer 画布目录 第几条 "改了什么" --done` 回在原处。人说“这个”“这里”的时候，先 `view`，它告诉你人正看着哪块、点着什么。“第几块”是标题开头的编号（“67 · …”）；标题没编号的，按墙上写的那个数。命令里也这么填。
+1. **Know what the person should understand.** List the boards, one sentence of finding for each. Copy out the figures that matter and the decisions the person has to make, line by line, and check the finished drawing against that list. If something that would change the result is open and the person is there, ask one question made from their material; otherwise decide, and say in one line what you assumed.
+2. **Read before you draw**, all that apply:
+   - [drawing.md](references/drawing.md): how a thing is made clear. Always.
+   - [looks.md](references/looks.md): how it is made to look good. Always. Open [looks/all.png](references/looks/all.png) with your image tool, choose ONE look for the whole wall, and read the source of that one sample.
+   - [diagrams.md](references/diagrams.md): FIRST for structures, layers and flows. Without it these come out as a page of small pale boxes.
+   - [format.md](references/format.md): how the files are written. Before your first board, and for anything people can click.
+3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write one after the other. The person can watch it grow.
+4. **Write files.** Write and change the `.dc.html` files directly; the open page follows by itself. To put a board into an area or behind another one, `add` and `move` take `--in AREA` and `--after BOARD`; `list` shows areas and boards, and in which boards a word stands.
+5. **Check it before you say it is done.**
+   - `check` finds words cut off, overlapping, running over the edge of their card, too small or too pale, empty places left in, lines and words that are covered, and boards of nothing but boxes and words. Work until nothing is marked “必须改”. Where it says “整个看不见”, it is right if you cannot find the thing in the picture: look which one it means.
+   - `shot --wall` and `shot BOARD`: **open the pictures with your image tool and look**, then say in your own words what you see. A picture you did not open is not a check. After a change, take it anew.
+   - Let somebody read it who knows nothing of it: with only titles and pictures, can they say what each board tells?
+6. **Keep a version**: `keep D "what changed"`. The person can look at two side by side with the changes ringed. `diff` tells which words and places changed, `shot --version N` shows how it was, `restore` goes back. Boards nobody needs go with `remove`; their words stay in the versions.
+7. **Listen, and answer in place.** See below.
 
-## 开给人看
+## When the person has spoken
 
-- `open` 之后把地址给人。你手边有浏览器面板就在那里打开；没有就加 `--show`，在默认浏览器里开。
-- 人点“存出去”，文件留在画布目录的 `.canvas/out/`；普通浏览器里还会照常下载一份。
-- 页面断开 8 小时后自己关；再 `open` 还是原来的地址。`stop` 随时关。
+- `said` gives what the person said by pointing at the wall, `wait` waits for the next thing. Each is given once. If nobody speaks in time, the exit code is 3.
+- "This one", "here": run `view` first. It tells which board they are looking at and what they have selected.
+- "Board 67" is the number at the start of a title (“67 · …”); where titles have none, the number written on the wall. The commands take the same.
+- If a change takes a while, answer first and then change. Do not leave them waiting.
+- **What they speak of is all you change.** Everything else keeps its words, places, sizes and colours. If you think more should change, say so, and leave it. Afterwards `answer D N "what changed" --done`, naming every board you touched.
+- "That is fine" gets one line in return, and no `stop`: they may still be looking.
 
-## 人改了之后
+## Showing it
 
-人会自己改字、挪东西、删东西。**动手改一块之前先重新读那个文件**，在它现在的样子上改，不要拿你记得的旧稿整份盖上去。人正在写的那一处，以人写完的为准；所以改完再读一遍，看你要的还在不在。
+- Give the person the address `open` prints. If you have a browser panel, open it there; if not, add `--show`, and it opens in their own browser.
+- What they save with “存出去” lies in `.canvas/out/` of the canvas folder; an ordinary browser downloads it as well.
+- The service ends by itself 8 hours after the last page is gone; `open` gives the same address again. `stop` waits until the page is closed, `stop --now` does not.
 
-## 给没有这个程序的人
+## After the person has changed something
 
-`export 画布目录 --format folder --out 新文件夹`：`index.html` 是一页从上到下的图，谁都能打开；`canvas/` 里是画布本身，能再 `open`。只要图用 `--format png` 或 `pdf`。
+People change words, move things and take things away. **Read the file again before you change a board**, and work on it as it is now; never write your remembered version over it. Where they are writing at this moment, what they write stands, so read once more after your change and see whether yours is there.
 
-## 只在本机
+A script that made a drawing is not run again once a person has touched it: it writes the old state. From then on change the board's file itself.
 
-服务只听 `127.0.0.1`，画板跑在隔开的框里，碰不到别的页面，也出不了本机（Google 字体除外）。画布里不放密钥和口令；要公开的地方，画的是编的数据，不放真名、真订单。
+The commands tell you once what a person has changed. If you write over their words with an old version, the program puts theirs back and tells you. If you do mean to change them, write it a second time and it counts.
+
+## Passing it on
+
+They have this program too and will change it: `export D --format zip --out away.zip`; they unpack it and `open`. When theirs comes back, **do not put it over yours**. `merge D back.zip --by NAME` keeps what both changed. Where both changed one place, yours stays, theirs is kept as a version, and it is listed: ask the person. Boards that cannot be read are left alone on both sides and listed too; pictures that were replaced lie in `.canvas/replaced/`. What was said does not go along unless you add `--words`.
+
+They do not have it: `export D --format folder --out NEW_FOLDER`. Its `index.html` is one page of pictures from top to bottom that anybody can open, and `canvas/` is the canvas itself. For pictures alone, `--format png` or `pdf`.
+
+## Only on this machine
+
+The service listens on `127.0.0.1` only. Boards run in closed frames: they reach no other page and nothing outside this machine, except Google Fonts. No keys or passwords in a canvas. What will be public shows made-up data, no real names and no real orders.
