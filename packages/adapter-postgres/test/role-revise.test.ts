@@ -266,8 +266,8 @@ test("the daily copies of a Lead wait for the one before them, also while a revi
   await make("11"); await make("12");
   assert.deepEqual(await seen(), [true, waits, [["12", false, false]]]);
   await run({ type: "role.revise", expectedVersion: 2, proposal: proposal(first, { title: "No Lead" }), reason: "make it a business Role" });
-  await make("13");
-  assert.deepEqual(await seen(), [true, waits, [["12", false, false], ["13", false, false]]], "a revision waits to be accepted");
+  await make("13"); await dispatchDueDailyTasks(store, workflow, projectId, reviewer, roleId, taskTimingScopeId(taskId), "2026-11-13T00:00:00.000Z");
+  assert.deepEqual(await seen(), [true, waits, [["12", false, false], ["13", false, false]]], "a revision waits to be accepted: nothing is sent, nothing is closed");
   await run({ type: "role.decide", expectedVersion: 3, decision: "reject", reason: "it stays the Lead" });
   await run({ type: "role.review", expectedVersion: 4, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
   assert.deepEqual(await seen(), [true, waits, [["12", false, false], ["13", false, false]]], "on its way out");
