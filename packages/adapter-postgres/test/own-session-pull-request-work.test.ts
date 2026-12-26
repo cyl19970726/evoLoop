@@ -680,10 +680,11 @@ test("it waits for the Leader: that he was told is said once he was, not when th
     state.hears = "later"; assert.deepEqual(await look(one, {}, 2), nobody);
     state.hears = "told"; assert.deepEqual(await look(one, {}, 2), { ...nobody, why: `${nobody.why}已经告诉组长。` });
   } finally { state.hears = "told"; }
-  // Cancelled by the Leader himself, or none of the service's identities can be used: nobody was told.
+  // None of the service's identities can be used, or the Leader himself cancelled it: of that nobody was told, whatever he was told before.
+  state.speaker = "owner"; try { const no = await look(one); assert.equal(no.step, "leader"); assert.match(no.why!, /发话身份/); assert.doesNotMatch(no.why!, /已经告诉/); } finally { state.speaker = "notices"; }
+  await look(one);
   await apply("lead", { type: "task.cancel", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "不做了" });
   let at = await shown(one); assert.match(at.why!, /后来动了/); at = await look(one); assert.deepEqual([at.step, at.why], ["leader", "任务取消了，要接着做得由组长重开。"]);
-  const other = await opened(); await look(other); state.speaker = "owner"; try { at = await look(other); assert.equal(at.step, "leader"); assert.match(at.why!, /发话身份/); } finally { state.speaker = "notices"; }
 });
 
 test("nothing was pushed for what was said twice, but the Session is at something else by then: the Leader is told once that is over too, and only of what is so then", async () => {
@@ -699,6 +700,8 @@ test("nothing was pushed for what was said twice, but the Session is at somethin
     at = await look(one); assert.deepEqual([at.step, told.length], ["leader", 1], about); assert.match(at.why!, /说了两次，没有推新的提交/);
     // He knows by now: what it is at after that takes nothing back.
     const before = await written(one); over = await atSomethingElse(one); assert.deepEqual([await look(one, {}, 3), await written(one)], [at, before], about);
+    // Nor does a restart meanwhile: on the work list it stays his, and he is not told again.
+    restart(); await look(one, {}, 4); assert.deepEqual([await written(one), told.length], [before, 1], about);
     // It does push while it is at something else, and nobody is told.
     await over(); at = await look(one, { checks: green, headRefOid: sha() }, 3); assert.deepEqual([at.step, told.length], ["trying", 1], about);
   }
