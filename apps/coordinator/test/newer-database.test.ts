@@ -16,18 +16,22 @@ const later = "998_what_comes_later", harmless = "999_one_more_column_older_code
 const applied = (name: string) => rows("INSERT INTO pgmigrations(name,run_on) VALUES($1,now())", [name]);
 const taken = (name: string) => rows("DELETE FROM pgmigrations WHERE name=$1", [name]);
 const health = async () => { const reply = await fetch(`${origin}/health`); return { status: reply.status, body: await reply.json() as Record<string, any> }; };
-/** What every table holds. */
+/** What every table holds, read one after another on one connection. */
 const everything = async () => {
-  const tables = await rows<{ name: string }>("SELECT format('%I.%I',schemaname,tablename) AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1");
-  assert.ok(tables.length > 50);
-  return Object.fromEntries(await Promise.all(tables.map(async ({ name }) => [name, (await rows(`SELECT md5(coalesce(string_agg(t::text,E'\\n' ORDER BY t::text),'')) AS sum FROM ${name} t`))[0]!.sum])));
+  const client = await connect(), held: Record<string, unknown> = {};
+  try {
+    const tables = (await client.query<{ name: string }>("SELECT format('%I.%I',schemaname,tablename) AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1")).rows;
+    assert.ok(tables.length > 50);
+    for (const { name } of tables) held[name] = (await client.query(`SELECT md5(coalesce(string_agg(t::text,E'\\n' ORDER BY t::text),'')) AS sum FROM ${name} t`)).rows[0].sum;
+  } finally { await client.end(); }
+  return held;
 };
 const open = (text: string) => mine("/own-sessions", { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
 const engines = () => spawnSync("pgrep", ["-P", String(service().pid)], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
 
 test("a migration it does not know: everything can be read, nothing is written, no engine runs, and /health says which one", async () => {
   await until("an engine", async () => engines().length, count => count > 0);
-  const opened = await open("看一下"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
   await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
   let before: Record<string, unknown> = {};
   await restart(async () => { await applied(later); before = await everything(); }, reply => reply.status === 503);
