@@ -726,11 +726,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await line.getByRole("button", { name: "接着结束" }).count(), 0);
   });
 
+  /** What the service writes in yellow beside a Session. */
+  const said = ["推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "推上去了，但 PR 可能已经关了或者合了。", "推上去了，但后来又改了 1 个文件，还没推。",
+    "推上去了，但后来又有新的提交，还没推。", "PR 没更新成：推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "PR 没更新成：推送没成功，GitHub 上还是旧的一版。",
+    "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。", "没建成 PR：推送没成功，GitHub 上还是旧的一版。"];
+  const stuck = (problem: string, version: number) => read([session(5, "核对口径", { problem, version })]);
+
   await t.test("none of its yellow lines folds with only a word or two on its last row", async t => {
-    const said = ["推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "推上去了，但 PR 可能已经关了或者合了。", "推上去了，但后来又改了 1 个文件，还没推。",
-      "推上去了，但后来又有新的提交，还没推。", "PR 没更新成：推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "PR 没更新成：推送没成功，GitHub 上还是旧的一版。",
-      "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。", "没建成 PR：推送没成功，GitHub 上还是旧的一版。"];
-    const stuck = (problem: string, version: number) => read([session(5, "核对口径", { problem, version })]);
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": stuck(said[0]!, 1) } });
     await page.setViewportSize({ width: 1440, height: 900 });
     await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
@@ -762,6 +764,42 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       // Folded the plain way, the last row holds one character and its full stop.
       assert.ok(rows.length === 2 && rows[1]! > 2, `${problem} ${rows}`);
       assert.equal(await line.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "pretty");
+    }
+  });
+
+  await t.test("none of its yellow lines is broken between two characters of Chinese, and none runs out of its box", async t => {
+    const long = "没建成 PR：写不进 apps/desktop/src/renderer/pages/session/ANameWithNoPlaceToBreakItAnywhereAtAllForTheLineToHold.tsx。";
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": stuck(said[0]!, 1) } });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    for (const [index, problem] of [...said, long].entries()) {
+      await push(page, "resource:ownSessions", stuck(problem, 1 + index));
+      const line = page.getByRole("status").filter({ hasText: problem });
+      await line.waitFor({ timeout: 5_000 });
+      // At sixteen widths, whichever fonts this machine has.
+      const found = await line.evaluate((element: HTMLElement) => {
+        const range = document.createRange(), text = element.firstChild as Text, broken: string[] = [];
+        let rows = 0, out = false;
+        element.style.flex = "none";
+        for (let width = 200; width <= 500; width += 20) {
+          element.style.width = `${width}px`;
+          out ||= element.scrollWidth > element.clientWidth;
+          for (let at = 0, top = -Infinity; at < text.length; at += 1) {
+            range.setStart(text, at);
+            range.setEnd(text, at + 1);
+            const box = range.getBoundingClientRect();
+            if (box.top - top <= box.height / 2) continue;
+            top = box.top;
+            rows += 1;
+            if (at && /\p{Script=Han}{2}/u.test(text.data.slice(at - 1, at + 1))) broken.push(`${width}: ${text.data.slice(Math.max(0, at - 3), at)}｜${text.data.slice(at, at + 3)}`);
+          }
+        }
+        element.style.flex = element.style.width = "";
+        return { rows, out, broken };
+      });
+      assert.deepEqual([found.broken, found.out], [[], false], problem);
+      assert.ok(found.rows > 16, "it folded somewhere, or nothing is measured");
     }
   });
 
