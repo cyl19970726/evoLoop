@@ -160,18 +160,38 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     const timer = setTimeout(() => setLeft(null), 4_000);
     return () => clearTimeout(timer);
   }, [departed, among]);
+  // Once the person has done something here, nothing is moved or taken from under their hands.
+  useEffect(() => {
+    const theirs = () => { restored.current = true; }, types = ["wheel", "pointerdown", "keydown"] as const;
+    for (const type of types) window.addEventListener(type, theirs, { capture: true, passive: true });
+    return () => { for (const type of types) window.removeEventListener(type, theirs, { capture: true }); };
+  }, []);
   // Once, when there is something to scroll: the lists come from what was read before, a moment after the page.
   useLayoutEffect(() => {
     const page = scroll.current;
-    if (restored.current || !left || !page || !open || !mapRead.data) return;
-    const row = page.querySelector<HTMLElement>(left.shipped ? `[data-shipped="${left.taskId}"]` : `[data-task="${left.taskId}"]`);
-    // A row of 今天上线的 is there once what was closed today is read; until then there is nothing to scroll to.
-    if (left.shipped && !row && !closed) return;
+    if (restored.current || !left || !page) return;
+    if (!left.shipped) {
+      if (!open || !mapRead.data) return;
+      restored.current = true;
+      page.scrollTop = left.top;
+      if (left.keyboard) page.querySelector<HTMLElement>(`[data-task="${left.taskId}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    // A row of 今天上线的 needs neither the decisions nor the map to be read, only not to be on their way: what they bring stands above it.
+    if ([decisions, mapRead, closingsRead].some(read => !read.data && read.freshness === "checking")) return;
+    // Behind 还有 by now: the list is opened.
+    if (!allDone && shipped.findIndex(item => item.id === left.taskId) >= doneShown) { setAllDone(true); return; }
+    const row = page.querySelector<HTMLElement>(`[data-shipped="${left.taskId}"]`);
+    if (!row) {
+      // Waited for while what lists it is being read again; found not to be there, nothing is moved.
+      if (!past && closingsRead.freshness !== "checking" && mapRead.freshness !== "checking") restored.current = true;
+      return;
+    }
     restored.current = true;
     page.scrollTop = left.top;
     // What stands above it may have grown or gone meanwhile: the row itself is what has to be in sight.
-    if (left.shipped) row?.scrollIntoView({ block: "nearest" });
-    if (left.keyboard) row?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
+    if (left.keyboard) row.focus({ preventScroll: true });
   });
   const taskRow = (key: string): TaskRow | null => {
     const id = key.slice("task:".length), task = mapRead.data?.tasks.find(item => item.id === id), detail = details.get(id);
