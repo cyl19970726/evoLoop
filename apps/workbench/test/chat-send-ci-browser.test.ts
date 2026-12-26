@@ -242,6 +242,19 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         } });
         n.addEventListener("scroll", () => log.push([now(), "scroll", Math.round(d.get!.call(n)), "c", n.clientHeight, "h", n.scrollHeight, fold()]), { passive: true });
         n.addEventListener("wheel", e => log.push([now(), "wheel", (e as WheelEvent).deltaY]), { passive: true });
+        n.addEventListener("keydown", e => log.push([now(), "key", (e as KeyboardEvent).key]));
+        // When the heights change, and whose.
+        let last = "";
+        const tick = () => { const size = `${n.scrollHeight}/${n.clientHeight}/${Math.round(n.getBoundingClientRect().top)}`; if (size !== last) { last = size; log.push([now(), "size h/c/y", size, fold()]); } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+        const heights = new WeakMap<Element, number>();
+        const watch = new ResizeObserver(entries => { for (const { target } of entries) {
+          const h = Math.round(target.getBoundingClientRect().height), was = heights.get(target); heights.set(target, h);
+          if (was !== undefined && was !== h) log.push([now(), "grew", (target as HTMLElement).dataset.workspaceEntry ?? target.getAttribute("class")?.slice(0, 50) ?? target.tagName, was, h]);
+        } });
+        const seen = new WeakSet<Element>();
+        const add = () => n.querySelectorAll(":scope > *, [data-workspace-entry]").forEach(e => { if (!seen.has(e)) { seen.add(e); watch.observe(e); } });
+        add(); new MutationObserver(add).observe(n, { childList: true, subtree: true });
       });
       const probe = () => page.evaluate(() => {
         const n = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
@@ -282,6 +295,19 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
           await page.waitForTimeout(1500); at.push(["end", await probe()]);
         } catch (error) { at.push(String(error).slice(0, 200)); }
         await say(`HUMAN rate=${rate} down=900 up=80`, at); await say(`HUMAN-LOG rate=${rate}`, await take());
+      }
+      // No wheel at all: page keys, while the card folds and after.
+      for (const rate of [1, 0.1]) {
+        const at: unknown[] = [];
+        try {
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await toEnd(); await page.mouse.wheel(0, -99999); await page.waitForTimeout(600); await take();
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+          await list.focus(); await page.keyboard.press("PageDown"); await page.waitForTimeout(120); await page.keyboard.press("PageDown"); await page.waitForTimeout(120); await page.keyboard.press("PageDown");
+          at.push(["keys", await probe()]); await page.waitForTimeout(2500); at.push(["rest", await probe()]);
+          await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); await page.waitForTimeout(400); at.push(["up", await probe()]);
+        } catch (error) { at.push(String(error).slice(0, 200)); }
+        await say(`KEYS rate=${rate}`, at); await say(`KEYS-LOG rate=${rate}`, await take());
       }
       for (const [rate, gap, steps] of [[1, 16, 12], [1, 60, 8], [0.1, 200, 8]] as const) {
         const seen: unknown[] = [];
