@@ -102,7 +102,7 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
               })}
               {spoken && under(spoken)}
               {before && <div role="cell" className="col-span-full flex gap-2.5 rounded-md bg-selected px-2.5 py-1.5">
-                <span className="flex-none text-label text-muted-foreground">上线前看到</span>
+                <span className="flex-none text-label text-muted-foreground">{before.result === "failed" ? "上线前没过" : "上线前看到"}</span>
                 <span className="min-w-0 select-text whitespace-pre-wrap break-words">{name(before.by)}{before.words && `：${before.words}`}</span>
               </div>}
             </div>

@@ -108,10 +108,15 @@ test("once out, only said not to be seen: it is not seen, with the last words of
   const table = gone([tried("d1", 2, [saw("passed", "看到了"), "notChecked", "passed"]), tried("d1", 12, [saw("notChecked", "手边没有"), "notChecked", "passed"], "other"),
     tried("d1", 13, [saw("notChecked", "手机上没开过"), "notChecked", "passed"], "third")]);
   assert.deepEqual(cells(table), [["unseen"], ["unseen"], ["passed"]]);
-  assert.deepEqual(dots(table), [{ at: at(13), words: "手机上没开过", before: { words: "看到了", by: "me" } }, { at: at(13), words: "", before: null }, null]);
+  assert.deepEqual(dots(table), [{ at: at(13), words: "手机上没开过", before: { words: "看到了", by: "me", result: "passed" } }, { at: at(13), words: "", before: null }, null]);
   // It stands under its condition with no words of why as well.
   assert.deepEqual(table.rows[1]!.seen, { column: 0, words: "", by: "third", mark: "unseen" });
   assert.deepEqual([table.passed, table.unseen], [1, 2]);
+});
+
+test("what had not passed until it went out is not told as seen: it is kept as not passed, with why", () => {
+  const table = gone([tried("d1", 2, ["failed", { result: "failed", seen: "金额换行了" }, "passed"]), tried("d1", 12, ["notChecked", "notChecked", "passed"], "other")]);
+  assert.deepEqual(dots(table).map(dot => dot?.before), [{ words: "不是这样", by: "me", result: "failed" }, { words: "金额换行了", by: "me", result: "failed" }, undefined]);
 });
 
 test("nobody since, or not out yet: as it was, with the dot where nobody has ever seen it", () => {

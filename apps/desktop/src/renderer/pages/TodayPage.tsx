@@ -35,7 +35,7 @@ function useNow(): number {
   return now;
 }
 
-/** Rows shown before "还有". The used ones are read one by one for what was seen of them, so only those shown are. */
+/** Rows shown before "还有". The done ones are read one by one for what was seen of them and what could not be, so only those shown are. */
 const doingShown = 8, doneShown = 24, saidShown = 3;
 
 /** Under a list: opens the rows read and not shown, where they are. `more`: there are further ones that were not read. */

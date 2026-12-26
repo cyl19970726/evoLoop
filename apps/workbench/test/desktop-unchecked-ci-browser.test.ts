@@ -62,6 +62,11 @@ test("today and the Task's page say one thing of what could not be looked at onc
   await records.getByText("试过，有 1 条没看成", { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await records.getByText("试过，通过", { exact: true }).count(), 1, "the one before the handover, which looked at everything");
 
+  // What had not passed before it went out is not said to have been seen.
+  await push(page, resource, made([looked(2, tester, "failed", "金额换行了"), looked(6, tester, "notChecked", why)]));
+  await row.getByText("上线前没过", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(await under(), [`没看成 开发乙：${why}`, "上线前没过 开发乙：金额换行了"]);
+
   // Somebody has looked: both turn green.
   await push(page, resource, made([...before, looked(8, tester, "passed", "手机上看过了")]));
   await left.getByRole("tab", { name: "验收 过了", exact: true }).waitFor({ timeout: 5_000 });

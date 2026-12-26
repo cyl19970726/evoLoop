@@ -9,9 +9,9 @@ export interface Column { deliveryId: string; current: boolean }
 export interface Seen { column: number; words: string; by: string; mark: Mark }
 /**
  * The yellow dot of the delivery that stands: when it was last said it could not be looked at, and in what words. `before`: what had been seen of it
- * until it went out, where only what was said since left it unseen.
+ * until it went out, and whether it had passed then, where only what was said since left it unseen.
  */
-export interface Dot { at: string; words: string; before: { words: string; by: string } | null }
+export interface Dot { at: string; words: string; before: { words: string; by: string; result: "passed" | "failed" } | null }
 /**
  * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `dot`: null unless the delivery
  * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed` and `unseen` count that delivery.
@@ -46,7 +46,7 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
       if (column.current && decides?.result.result === "notChecked") {
         const before = out.length ? said.filter(one => one.at <= since! && one.result.result !== "notChecked").at(-1) : undefined;
         dot = { at: decides.at, words: decides.result.seen ?? "",
-          before: before ? { words: before.result.seen ?? (before.result.result === "failed" ? before.result.reason : ""), by: before.by } : null };
+          before: before ? { words: before.result.seen ?? (before.result.result === "failed" ? before.result.reason : ""), by: before.by, result: before.result.result === "failed" ? "failed" : "passed" } : null };
       }
       // No record of it: to be tried, of the delivery that stands now; of an earlier one the condition was not yet written.
       if (!decides) return { mark: column.current ? "untried" as const : null, words: undefined, by: "" };
