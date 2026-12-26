@@ -248,6 +248,9 @@ test("while the agent is busy the words are interjected, or queued and said to b
   assert.equal(interjected.length, 1);
   capability = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: now() };
   assert.equal((await send(seatId, "and this")).waiting?.code, "STEER_NOT_GRANTED");
+  // Whether there is a grant is not known while its section is wrong: only that the agent is busy is said.
+  capability = { ...capability, reasonCode: "CONFIGURATION_SECTION_CLOSED" };
+  assert.equal((await send(seatId, "and that")).waiting?.code, "SESSION_BUSY");
 });
 
 test("interjecting goes through the real direct input service, and a refused one is queued once", async () => {
