@@ -50,14 +50,17 @@ const themeStyle = `<style id="evoloop-theme">:root{color-scheme:light dark;--bg
  * ten times a second. Opened by itself (the command line's preview), it says nothing.
  */
 export const PAGE_SCROLLING = "evoloop-scrolling";
-const scrollWord = `<script>(()=>{if(parent===window)return;let at=-100;const say=e=>{if(!e.isTrusted||performance.now()-at<100)return;at=performance.now();parent.postMessage({type:"${PAGE_SCROLLING}"},"*")};for(const kind of["wheel","touchmove"])addEventListener(kind,say,{capture:true,passive:true})})()</script>`;
-export function withTheme(html: string): string {
-  const added = themeStyle + scrollWord;
-  const head = /<head[^>]*>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + added + html.slice(head.index + head[0].length);
-  const doc = /<html[^>]*>/i.exec(html);
-  if (doc) return html.slice(0, doc.index + doc[0].length) + `<head>${added}</head>` + html.slice(doc.index + doc[0].length);
-  return added + html;
+const scrollWord = `<script>(()=>{const up=parent,clock=performance;if(up===window)return;let at=-100;const say=e=>{if(!e.isTrusted||clock.now()-at<100)return;at=clock.now();up.postMessage({type:"${PAGE_SCROLLING}"},"*")};for(const kind of["wheel","touchmove"])addEventListener(kind,say,{capture:true,passive:true})})()</script>`;
+/**
+ * Where a document begins: white space, comments and a doctype, then its `<html>` and `<head>` if it opens with them. A `<head` further on, in a
+ * script's words for one, is not the page's head.
+ */
+const opening = /^(?:\s|<!--[\s\S]*?-->|<!doctype[^>]*>)*(?:(<html(?=[\s/>])[^>]*>)(?:\s|<!--[\s\S]*?-->)*)?(<head(?=[\s/>])[^>]*>)?/i;
+/** The page as it is shown: `first`, then the theme and the word of scrolling, at the head of the document. Never before a doctype. */
+export function withTheme(html: string, first = ""): string {
+  const added = first + themeStyle + scrollWord;
+  const [begun, root, head] = opening.exec(html)!;
+  return begun + (root && !head ? `<head>${added}</head>` : added) + html.slice(begun.length);
 }
 /** Directives of the page origin's policy; the preview applies the ones a <meta> can carry so the author sees the same refusals. */
 export const PAGE_CSP = ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:", "font-src data:", "media-src data:", "connect-src 'none'", "form-action 'none'", "base-uri 'none'"];

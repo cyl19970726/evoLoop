@@ -98,8 +98,11 @@ test("in its frame, a page says that the reader is scrolling on it: only that, a
     const heard = new Map<string, (event: { isTrusted: boolean }) => void>(), options: unknown[] = [], sent: unknown[] = [];
     let now = 0;
     const window = {};
-    runInNewContext(script, { window, parent: framed ? { postMessage: (...message: unknown[]) => sent.push(message) } : window, performance: { now: () => now },
-      addEventListener: (kind: string, listener: (event: { isTrusted: boolean }) => void, how: unknown) => { heard.set(kind, listener); options.push(how); } });
+    const globals: Record<string, unknown> = { window, parent: framed ? { postMessage: (...message: unknown[]) => sent.push(message) } : window, performance: { now: () => now },
+      addEventListener: (kind: string, listener: (event: { isTrusted: boolean }) => void, how: unknown) => { heard.set(kind, listener); options.push(how); } };
+    runInNewContext(script, globals);
+    // A page may call something of its own `parent`, a tree or a graph for one: what was there when the page began is what is told.
+    globals.parent = {}; globals.performance = null;
     const move = (kind: string, at: number, isTrusted = true) => { now = at; heard.get(kind)?.({ isTrusted }); };
     return { heard, options, sent, move };
   };
@@ -111,6 +114,21 @@ test("in its frame, a page says that the reader is scrolling on it: only that, a
   assert.deepEqual(JSON.parse(JSON.stringify(page.sent)), [[{ type: "evoloop-scrolling" }, "*"], [{ type: "evoloop-scrolling" }, "*"]]);
   // Opened by itself (the command line's preview), there is nobody around to tell.
   assert.equal(inside(false).heard.size, 0);
+});
+
+test("a page's own words and scripts stay as written: what is added goes only where the document begins", () => {
+  // Neither `<header>` nor a `<head>` written out in a script is the page's head: a `</script>` put there would cut that script off.
+  for (const page of ["<div id=a></div><script>a.innerHTML=`<header>Title</header>`</script>", "<script>const shell = '<head><title></title></head>';</script>"]) {
+    assert.ok(withTheme(page).endsWith(page), page);
+    assert.ok(withTheme(page).startsWith('<style id="evoloop-theme">'), page);
+  }
+  const whole = '<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><meta charset="utf-8"></head><body></body></html>';
+  assert.ok(withTheme(whole).startsWith('<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><style id="evoloop-theme">'));
+  assert.ok(withTheme("<html><body></body></html>").startsWith('<html><head><style id="evoloop-theme">'));
+  // Nothing is put before a doctype: it would be read as none.
+  assert.ok(withTheme('<!doctype html><meta charset="utf-8"><p>x</p>').startsWith('<!doctype html><style id="evoloop-theme">'));
+  // The command line's preview puts its policy in the same place, ahead of the rest.
+  assert.ok(withTheme("<html><head></head></html>", "<meta policy>").startsWith('<html><head><meta policy><style id="evoloop-theme">'));
 });
 
 test("PR numbers and checks map from what the host reports", () => {
