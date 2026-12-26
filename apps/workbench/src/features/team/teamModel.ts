@@ -377,16 +377,18 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
   if (idle.length) {
     const first = idle[0]!;
     const held = first.tasks.length;
-    const only = held === 1 ? first.tasks[0]! : null;
+    // With the read not whole, the tasks listed are some of what it holds: no count, and no single task to point at.
+    const only = held === 1 && !first.unread ? first.tasks[0]! : null;
     const onlyLater = only ? agreed(only) : null;
     const longestHeld = held ? spanText(Math.max(...first.tasks.map(task => waitedMs(task) ?? 0))) : "";
     rows.push({
       kind: "idle", word: `闲了 ${spanText(first.idleMs!)}`, wordTone: "waiting", people: idle, duties: [],
       who: idle.length === 1 ? first.name : `${first.name}等 ${idle.length} 个`,
-      lead: !held ? first.unread ? "" : "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
+      lead: first.unread ? held ? `手上的任务没读全，读到的最久已等 ${longestHeld}，` : ""
+        : !held ? "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
       rest: !held ? first.unread ?? "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
         : onlyLater ? `约好 ${clockText(onlyLater, now)} 再看。接下来是统筹的事：现在派它去做，或者照约定等。` : "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。",
-      link: held === 1 ? { label: "看这项任务", to: { kind: "task", taskId: first.tasks[0]!.taskId } } : { label: "看它", to: { kind: "agent", key: first.key } },
+      link: only ? { label: "看这项任务", to: { kind: "task", taskId: only.taskId } } : { label: "看它", to: { kind: "agent", key: first.key } },
     });
   }
   // Work sent back and left for more than a day: what somebody holds, and what nobody took back (the task list counts both under 被打回).
