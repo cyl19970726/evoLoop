@@ -295,19 +295,27 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  await t.test("in a narrow window the two ways stay beside the send button and nothing is pushed out of the box", async t => {
+  await t.test("down to a chat 320 wide the two ways stay beside the send button and nothing leaves the box", async t => {
     const { page } = await open(t, dist, { chat: working, resources: said(true) });
     await enter(page, "核对口径");
     await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
-    for (const width of [1280, 840, 700, 620, 580]) {
-      await page.setViewportSize({ width, height: 800 });
-      const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
-      assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${width} something is wider than the box`);
+    const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+    const width = () => form.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
+    for (const wanted of [1192, 600, 400, 360, 320]) {
+      // The window is made whatever size leaves the chat this wide.
+      for (let tries = 0, viewport = 1280; tries < 6 && await width() !== wanted; tries += 1) {
+        viewport += wanted - await width();
+        await page.setViewportSize({ width: viewport, height: 800 });
+      }
+      assert.equal(await width(), wanted);
+      assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${wanted} something is wider than the box`);
       assert.equal(await ways(page).getByRole("radio").count(), 2);
-      const send = await page.getByRole("button", { name: "发送" }).boundingBox(), pair = await ways(page).boundingBox();
-      assert.ok(Math.abs((send!.y + send!.height / 2) - (pair!.y + pair!.height / 2)) < 4, `at ${width} the send button left their line`);
-      assert.ok(send!.x + send!.width <= width, `at ${width} the send button is out of sight`);
-      assert.ok((await page.getByRole("group", { name: "谁在答" }).boundingBox())!.width > 0);
+      const outer = (await form.boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, pair = (await ways(page).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (pair.y + pair.height / 2)) < 4, `at ${wanted} the send button left the line of the two ways`);
+      assert.ok(send.x + send.width <= outer.x + outer.width && pair.x >= outer.x, `at ${wanted} a button is out of the box`);
+      const who = page.getByRole("group", { name: "谁在答" });
+      assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
+      for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
     }
   });
 
