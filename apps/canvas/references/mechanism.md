@@ -2,7 +2,7 @@
 
 Read this first when somebody asks what the architecture of a thing is, how it works, what layers it needs, or whether it is sound. Such walls fail in one way above all: they draw what stands around the subject. Screens of the product, a list of what exists, what each term means. All of it may be right, and the reader still cannot say how the thing works.
 
-## Before any board: eight questions
+## Before any board: ten questions
 
 Read the thing itself, the source and the records of real runs, not only what was written about it. Write one or two lines under each question, and where you found it. A question you cannot answer sends you back to the source, not to the drawing.
 
@@ -13,7 +13,9 @@ Read the thing itself, the source and the records of real runs, not only what wa
 5. **Who proposes, who decides?** At which steps does a model or a person suggest something, and which step lets it in, by which rule?
 6. **What happens when something turns out wrong?** Follow one mistake to its end. How much stops working with it, and who brings it back?
 7. **How far is each part in truth?** In use, built but never used, half, not there. From the code or from a run, never from a plan.
-8. **What would the reader guess wrong?** These answers are the findings, and the findings are the titles.
+8. **Who notices?** For each thing the system reacts to, a change, a mistake, a date that has passed: does it look by itself, or does somebody have to tell it? A reaction that works well and that nobody sets off is the hole most easily overlooked.
+9. **What does use leave behind?** After it has been used once, is anything in it better or different the next time? Follow that way back to the start and see where it breaks off.
+10. **What would the reader guess wrong?** These answers are the findings, and the findings are the titles.
 
 ## Choose the boards
 
@@ -35,6 +37,7 @@ The usual ones, in this order. Leave out those that have nothing to say about yo
 | The way in | How does one thing get from arrival to being kept | steps from left to right, a row for each of those who act: program, model, person, gate |
 | The smallest thing kept | What is it made of, what does each part of it rest on | one large, with lines to its parts |
 | When it is wrong | What stops, what is told, what comes back | one mistake, followed from left to right |
+| Coming back | What does use leave behind, and how does it get in again | a ring: the same thing before and after one round, with what has been added |
 | In use | How does the real work use all this, step by step | the work itself, large; the layer used at each step as a small mark |
 | The verdict | What is right, half done, missing; what comes first and why | a row for each layer, in the order of the first board |
 
@@ -53,6 +56,10 @@ It is good when the reader can **predict** with it. Try it: ask something the bo
 
 So the board shows the thing at work on one case, and what changes, not the names of its virtues.
 
-## The test at the end
+## Two tests at the end
 
-Write five what-if questions with their answers, taken from the eight above, before the drawing is begun. When it is done, give the pictures and the five questions to somebody who knows nothing of the subject. Fewer than four right: change the drawing, not the questions.
+**Readers who know nothing.** Write what-if questions with their answers, five or more, taken from the ten above, before the drawing is begun, and keep them from whoever draws. When it is done, give two readers the pictures and the questions, nothing else. One wrong in five: change the drawing, not the questions.
+
+Ask them also what they would still like to know and where two boards say different things. That is worth more than the marks. What they ask and no board answers is often a part of the mechanism that you left out: look it up in the source, and draw it.
+
+**Somebody who knows it well.** Give the page of facts, not the pictures, to whoever looks after the thing, and ask for a short list: which sentence is wrong, what it should be, in which file and line. Check that list against the source too before you take it over. What was read in the code but never run is marked so on the board.
