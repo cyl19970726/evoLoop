@@ -126,9 +126,6 @@ export class PgOwnSessions implements OwnSessionStore {
   }
   questions(id: string) { return questionsOf(this.client, this.projectId, id); }
   asks(messageId: string) { return questionAsks(this.client, this.projectId, messageId); }
-  async answersGroup(sessionId: string) {
-    return (await this.client.query("SELECT 1 FROM message_group WHERE project_id=$1 AND session_id=$2 AND state<>'retired'", [this.projectId, sessionId])).rows.length > 0;
-  }
   async addQuestion(v: OwnSessionQuestionRecord) { this.scope(v.projectId); await addQuestion(this.client, v); }
   settleQuestion(v: OwnSessionQuestionNow) { this.scope(v.projectId); return settleQuestion(this.client, v); }
 

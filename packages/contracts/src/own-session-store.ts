@@ -58,7 +58,7 @@ export interface OwnSessionWord {
 export interface OwnSessionQuestionRecord {
   projectId: string; id: string; ownSessionId: string; seatId: string;
   /** The words at the seat. */
-  teamMessageId: string; toGroup: boolean; text: string; documents: OwnSessionQuestionDocument[]; askedAt: string;
+  teamMessageId: string; text: string; documents: OwnSessionQuestionDocument[]; askedAt: string;
   outcome: OwnSessionQuestionOutcome | null; answer: string | null; answeredBy: string | null; answeredAt: string | null; mixed: boolean;
 }
 /** A question and where its words are now. `outcome` and what goes with it are read from the Turn as long as they are not written down. */
@@ -102,8 +102,6 @@ export interface OwnSessionReader {
    * place that knows: what opens the Turn, what releases a stop, and what may be put into a running Turn all go by it.
    */
   asks(messageId: string): Promise<"team" | "group" | null>;
-  /** Whether a seat's Session answers a chat group. */
-  answersGroup(sessionId: string): Promise<boolean>;
 }
 export interface OwnSessionStore extends OwnSessionReader {
   unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]>;

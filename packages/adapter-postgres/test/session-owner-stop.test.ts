@@ -239,7 +239,7 @@ test("a question put to it from an own Session while it stops releases nothing; 
     const kept = randomUUID();
     await query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,content,when_busy,state,delivery,session_id,session_message_id,ordered_at,version,created_at,updated_at)
       VALUES($1,$2,$3,$4,'owner','one question','queue','sent','posted',$5,$6,now(),1,now(),now())`, [projectId, seatId, kept, randomUUID(), id, messageId]);
-    await query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,to_group,content,asked_at) VALUES($1,$2,$3,$4,$5,false,'one question',now())`,
+    await query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,content,asked_at) VALUES($1,$2,$3,$4,$5,'one question',now())`,
       [projectId, randomUUID(), own, seatId, kept]);
   };
   const first = await running(id);

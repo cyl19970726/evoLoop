@@ -12,8 +12,11 @@ const iso = (value: Date | string): string => value instanceof Date ? value.toIS
 /** A reply is kept up to this length, and one that is cut off there does not say so (core, settleSessionMessage). */
 const KEPT_REPLY = 65_536;
 
-/** `$1` project, `$2` message ID: the words of a question, by their ID at the seat or in whichever Session the seat gave them to. */
-const ASKED = `SELECT q.to_group OR EXISTS (SELECT 1 FROM session_message m JOIN message_group g ON g.project_id=m.project_id AND g.session_id=m.session_id
+/**
+ * `$1` project, `$2` message ID: the words of a question, by their ID at the seat or in whichever Session the seat gave them to, and
+ * whether the Session they are in answers a chat group.
+ */
+const ASKED = `SELECT EXISTS (SELECT 1 FROM session_message m JOIN message_group g ON g.project_id=m.project_id AND g.session_id=m.session_id
     WHERE m.project_id=$1 AND m.message_id=$2 AND g.state<>'retired') AS to_group FROM own_session_question q WHERE q.project_id=$1 AND (q.team_message_id=$2
   OR EXISTS (SELECT 1 FROM agent_seat_message s WHERE s.project_id=q.project_id AND s.message_id=q.team_message_id AND s.session_message_id=$2))`;
 /** Whether these words are a question put to the team, and to whom (OwnSessionReader.asks). */
@@ -23,7 +26,7 @@ export async function questionAsks(db: Db, projectId: string, messageId: string)
 }
 
 const record = (r: QueryResultRow): OwnSessionQuestionRecord => ({ projectId: r.project_id, id: r.question_id, ownSessionId: r.own_session_id,
-  seatId: r.seat_id, teamMessageId: r.team_message_id, toGroup: r.to_group, text: r.content, documents: r.documents, askedAt: iso(r.asked_at),
+  seatId: r.seat_id, teamMessageId: r.team_message_id, text: r.content, documents: r.documents, askedAt: iso(r.asked_at),
   outcome: r.outcome, answer: r.answer, answeredBy: r.answered_by, answeredAt: r.answered_at ? iso(r.answered_at) : null, mixed: r.mixed });
 
 const NOW = `SELECT q.*,seat.name,s.state AS seat_state,s.version AS seat_version,s.held_code,s.session_id,s.session_message_id,s.updated_at AS seat_at,
@@ -79,8 +82,8 @@ export async function openQuestions(db: Db): Promise<OwnSessionQuestionNow[]> {
   return (await db.query(`${NOW} WHERE q.outcome IS NULL ORDER BY q.project_id,q.asked_at,q.question_id`)).rows.map(now);
 }
 export async function addQuestion(db: Db, v: OwnSessionQuestionRecord): Promise<void> {
-  await db.query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,to_group,content,documents,asked_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [v.projectId, v.id, v.ownSessionId, v.seatId, v.teamMessageId, v.toGroup, v.text, JSON.stringify(v.documents), v.askedAt]);
+  await db.query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,content,documents,asked_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [v.projectId, v.id, v.ownSessionId, v.seatId, v.teamMessageId, v.text, JSON.stringify(v.documents), v.askedAt]);
 }
 /** Writes down how it ended, once, and tells the owner's clients with it, as `announce` does. */
 export async function settleQuestion(db: Db, v: OwnSessionQuestionNow): Promise<void> {

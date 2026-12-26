@@ -78,7 +78,7 @@ export class OwnSessionQuestionService {
         if (own.state === "kept") { if (!await records.update({ ...own, state: "open", problem: null, version: own.version + 1, lastAt: at })) fail("VERSION_CONFLICT", "这个会话刚刚变过，再发一次。"); }
         else await records.announce(id);
         await records.addQuestion({ projectId, id: request.id, ownSessionId: id, seatId: seat.seatId, teamMessageId,
-          toGroup: !!seat.currentSessionId && await records.answersGroup(seat.currentSessionId), text: request.text, documents: request.documents, askedAt: at,
+          text: request.text, documents: request.documents, askedAt: at,
           outcome: null, answer: null, answeredBy: null, answeredAt: null, mixed: false });
         await records.addOperation({ operationId: request.operationId, ownSessionId: id, action: "ask", requestHash, createdAt: at });
       }).catch((error: unknown) => { if (!(error instanceof AskedAlready)) throw error; });
