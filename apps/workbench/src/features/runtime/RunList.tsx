@@ -142,7 +142,7 @@ export function Receipts({ label, load }: { label: string; load(): Promise<Runti
 }
 
 /** Re-read the same native turn page by page; a partial read changes nothing and keeps the reason and cursor. */
-export function Reconcile({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
+function Reconcile({ context, run }: { context: MutationContext; run: RuntimeRunRecord }) {
   const [reason, setReason] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [partial, setPartial] = useState<RuntimeReconcilePartial | null>(null);
@@ -165,11 +165,10 @@ export function Reconcile({ context, run }: { context: MutationContext; run: Run
           setMessage("尚未定位该运行，运行记录没有修改。可沿同一版本、理由和游标继续核对。"); setDetail(undefined);
         } else {
           if ("status" in result || result.projectId !== context.projectId || result.id !== run.id || result.sessionId !== run.sessionId
-            || result.nativeTurnId !== run.nativeTurnId || result.version < run.version) throw new Error("核对响应与当前运行不符");
-          // Same version: what was read is what is recorded, and the service has noted the review. Another press would only note another.
-          setAttempted(true); setMessage(result.version === run.version ? "核对过了，和记下的一样。" : "终态观察已核对，请阅读运行回执中的新记录。"); setDetail(undefined); context.onChanged();
+            || result.nativeTurnId !== run.nativeTurnId || result.version <= run.version) throw new Error("核对响应与当前运行不符");
+          setAttempted(true); setMessage("终态观察已核对，请阅读运行回执中的新记录。"); setDetail(undefined); context.onChanged();
         }
-      } catch (cause) { setMessage(`${errorText(cause)}。请先回读当前状态与运行回执，确认结果后再操作。`); setDetail(diagnosticOf(cause)); context.onChanged(); }
+      } catch (cause) { setAttempted(true); setMessage(`${errorText(cause)}。请先回读当前状态与运行回执，确认结果后再操作。`); setDetail(diagnosticOf(cause)); }
       finally { setBusy(false); }
     }}>
       <p className={mutedText}>仅回读同一原生一轮；保留旧观察并登记修正，不再启动工作，也不自动关闭任务。</p>

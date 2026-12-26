@@ -11,9 +11,6 @@ export interface SubmissionOutcome { applied: boolean; message: string; detail?:
   /** The service's code for a refusal, when it sent one (the agent page tells each kind of refusal apart by it). */
   code?: string | null }
 
-/** What a check that read the service and found no record of an operation says, where the page cannot send the very command again. */
-export const operationNotFoundText = "没查到这次操作的记录。可能没送到，也可能还在路上。先看那件事做成没有；没做成，关掉这个标签页再做一次。";
-
 export function resultOutcome(result: CommandResult): SubmissionOutcome {
   if (result.status !== "rejected")
     return { applied: true, message: "已保存，正在读取持久记录。", detail: null, failed: false, stale: false, unconfirmed: false };

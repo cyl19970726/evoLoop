@@ -15,7 +15,7 @@ import { providerHoldReadFailure } from "./providerHoldNotice";
 import { useProviderHolds } from "../shared/providerHolds";
 import { usePresentSections } from "../shared/emptySections";
 import { useKnowledgeConfigured } from "../features/knowledge/knowledgeNav";
-import { clearRecoveryIntents, forgetRecoveryIntent, isSpecialOperation, rememberRecoveryIntent, verifyRecoveryOperation } from "./recoveryIntent";
+import { clearRecoveryIntents, forgetRecoveryIntent, isSpecialOperation, rememberRecoveryIntent } from "./recoveryIntent";
 
 import { readRoute, href, type Route } from "../shared/ui/shared";
 import { clearKnowledgeReturnsOnLogin, rememberKnowledgeSource } from "../shared/ui/returnRoute";
@@ -202,14 +202,6 @@ export function App() {
     forgetRecoveryIntent(operationId);
     replaceReceipts(removeReceipt(receiptsRef.current, operationId));
   }
-  async function confirmReadBack(operation: Operation): Promise<boolean> {
-    const receipt = receiptsRef.current.find(item => item.operationId === operation.id);
-    if (!receipt) return true; // Checked and released elsewhere already.
-    const verdict = await verifyRecoveryOperation(receipt, operation);
-    if (verdict !== "match" && verdict !== "scoped-match") return false;
-    finishKnown(operation.id);
-    return true;
-  }
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (!receiptsRef.current.length && !document.querySelector('[data-dirty="true"]')) return;
@@ -284,7 +276,7 @@ export function App() {
     setToken(value); setSession(next);
   }} />;
   const principal = scopedPrincipal(session.principal, projectId);
-  const context: MutationContext = { token, projectId: projectId ?? "", principal, blocked: visibleReceipts.some(r => r.projectId === projectId), onAttempt: beginAttempt, onKnown: finishKnown, onReadBack: confirmReadBack, onChanged: changed };
+  const context: MutationContext = { token, projectId: projectId ?? "", principal, blocked: visibleReceipts.some(r => r.projectId === projectId), onAttempt: beginAttempt, onKnown: finishKnown, onChanged: changed };
   async function logout() {
     if (document.querySelector('[data-dirty="true"]') && !await askConfirm({ title: "退出并清除草稿？", description: "还有未提交的草稿。退出会清除本页草稿。",
       confirmLabel: "退出并清除草稿", cancelLabel: "先不退出", danger: true })) return;
