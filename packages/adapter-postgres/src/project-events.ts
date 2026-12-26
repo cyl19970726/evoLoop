@@ -62,6 +62,15 @@ export async function readProjectEvents(db: Db, projectId: string, after: number
   return { rows, cursor: rows.at(-1)?.event.seq ?? after, head, reset: null, more: found.length > limit };
 }
 
+/**
+ * Reports a Session's state once more, as it is at the commit: something its readers show has changed that no table holds. Clients of any age
+ * read the Session again on it. Nothing is written for a Session that does not exist.
+ */
+export async function repeatSessionState(db: Db, projectId: string, sessionId: string): Promise<void> {
+  await db.query(`SELECT project_event_emit(project_id,'session.state','session',session_id,NULL,'unknown',session_id,NULL)
+    FROM runtime_session WHERE project_id=$1 AND session_id=$2`, [projectId, sessionId]);
+}
+
 /** Deletes events older than `days`, batch by batch. Returns how many went. */
 export async function purgeProjectEvents(db: Db, days: number, batch = 5000): Promise<number> {
   for (let total = 0;;) {

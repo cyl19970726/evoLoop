@@ -24,6 +24,7 @@ import type { SessionSteerLock } from "./session-steer-lock.js";
 import { errorCode, redact } from "../session-messages/error-line.js";
 import { PreflightError, safePreflightReport } from "./preflight-report.js";
 import type { NativeInputBridge } from "./native-input.js";
+import type { EngineTroubles } from "./engine-troubles.js";
 import type { NativeObservationBridge } from "./native-observation.js";
 import { lookupKnownTurn } from "./turn-lookup.js";
 import type { ReadDocumentOriginal } from "./materials.js";
@@ -195,7 +196,7 @@ export class RuntimeRunner {
     nativeInputs?: NativeInputBridge;
     /** One line per failed or recovered profile activation, already redacted; the key groups repeats for throttling. */
     logProfileActivation?: (key: string, line: string) => void;
-    nativeObservation?: NativeObservationBridge;
+    nativeObservation?: NativeObservationBridge; engineTroubles?: EngineTroubles;
     /** True as soon as this service may write; false when it will not any more (it stops). */
     whenWritable?(): Promise<boolean>;
     principals: Principal[]; canWrite(): boolean; allowedCwd(projectId: string, cwd: string): Promise<boolean>;
@@ -563,6 +564,7 @@ export class RuntimeRunner {
   private attachRuntime(): void {
     this.deps.nativeInputs?.attach(this.runtime);
     this.deps.nativeObservation?.attach(this.runtime);
+    this.deps.engineTroubles?.attach(this.runtime);
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
       for(const projectId of this.projects())
@@ -805,6 +807,7 @@ export class RuntimeRunner {
         const codexSessions = sessions.filter(session => sessionProvider(session) === "codex");
         await this.deps.nativeInputs?.pump(projectId, codexSessions);
         await this.deps.nativeObservation?.pump(projectId, codexSessions);
+        await this.deps.engineTroubles?.pump(projectId, codexSessions);
         this.clearFault(projectId);
       } catch (error) { this.recordFault(projectId,"project_scan",error); }
     }
@@ -1725,6 +1728,7 @@ export class RuntimeRunner {
     this.deps.nativeInputs?.detach();
     await this.deps.nativeObservation?.drain();
     this.deps.nativeObservation?.detach();
+    await this.deps.engineTroubles?.stop();
   }
 }
 

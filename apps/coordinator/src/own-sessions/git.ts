@@ -295,6 +295,14 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
   const from = remote ?? baseCommit;
   return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
 }
+/**
+ * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
+ * cannot be read. After a push to an address instead of `origin` this copy is an old one, and commits that are there count here all the same.
+ */
+export async function aheadOfRemote(cwd: string, branch: string): Promise<number | null> {
+  const count = await attempt(cwd, ["rev-list", "--count", `refs/remotes/origin/${branch}..refs/heads/${branch}`]);
+  return count === null ? null : Number(count);
+}
 
 // ---- git directories that go with the worktree: its submodules', checked out or not ----
 // The rule: whatever git directory is removed with the worktree, the commits in it that its remote lacks are listed and saved.
@@ -557,6 +565,8 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
   } else await rm(cwd, { recursive: true, force: true });
 }
 
+/** Why the remote is not at the local head: what it has is an older one of ours. */
+export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
 /**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
  * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
@@ -575,13 +585,13 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
+    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
   }
   let found: Array<{ number: number; url: string; state: string }>;
   try {
     found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
       { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
-  } catch { return nothing("查不到 PR（gh 没装、没登录或读不到）。", "unread"); }
+  } catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread"); }
   const first = found[0];
   return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark, pushed: null } : nothing("这条分支还没有开着的 PR。", "none");
 }
