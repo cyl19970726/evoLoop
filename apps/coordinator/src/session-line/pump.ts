@@ -4,7 +4,7 @@ import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { isPassingWait, waitCodeOf } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { WorkflowService } from "@evoloop/core";
+import { IMPROVEMENT_METHOD, type WorkflowService } from "@evoloop/core";
 import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
@@ -240,10 +240,11 @@ export class SessionLinePump {
     const detail = await wf.getTask(lead, projectId, entry.taskId);
     const task = detail.task;
     // A rework entry carries the delivery and observation that sent the Task back; the texts to the Session quote them.
-    const rework = (d: typeof detail): ReworkSource | null => {
+    const rework = async (d: typeof detail): Promise<ReworkSource | null> => {
       if (entry.source !== "rework" || !entry.reworkDeliveryId) return null;
       if (entry.reworkLiveUseId) return { deliveryId: entry.reworkDeliveryId, observationId: null, observation: null,
-        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null } };
+        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null,
+          takeOut: d.revision.method === IMPROVEMENT_METHOD && await wf.improvementOn(projectId) } };
       return entry.reworkObservationId ? { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId,
         observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null } : null;
     };
@@ -289,7 +290,7 @@ export class SessionLinePump {
       if (!await wf.getSessionMessageRecord(lead, projectId, entry.messageId!)) {
         const posted = await step({ type: "session.message.post", projectId, operationId: lineIntentId("message-op", entry.id, String(entry.attempt), String(entry.stepTry)),
           messageId: entry.messageId!, target: { kind: "owned", sessionId: entry.sessionId }, context: { taskId: entry.taskId, taskRevisionId: task.currentRevisionId },
-          content: confirmationRequest(task.title, projectId, task.id, task.version, assigned?.version ?? 1, rework(detail)) });
+          content: confirmationRequest(task.title, projectId, task.id, task.version, assigned?.version ?? 1, await rework(detail)) });
         if (posted.kind !== "ok") return;
       }
       await step({ type: "line.advance", projectId, operationId: lineIntentId("advance-confirm", entry.id, String(entry.attempt), String(entry.version)),
@@ -364,7 +365,7 @@ export class SessionLinePump {
     }
     const reserved = await step({ type: "runtime.run.reserve", projectId, operationId: entry.reserveOperationId!, runId, taskId: entry.taskId,
       sessionId: entry.sessionId, expectedVersion: current.version,
-      input: runInstruction(current.title, projectId, current.id, rework(await wf.getTask(lead, projectId, entry.taskId))) });
+      input: runInstruction(current.title, projectId, current.id, await rework(await wf.getTask(lead, projectId, entry.taskId))) });
     if (reserved.kind !== "ok") return;
     await step({ type: "line.started", projectId, operationId: lineIntentId("started", entry.id, String(entry.attempt), String(entry.version)),
       entryId: entry.id, expectedVersion: entry.version, runId });

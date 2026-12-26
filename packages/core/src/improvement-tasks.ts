@@ -107,11 +107,16 @@ export function improvementGaps(task: Improvement, plan: { dueAt: string } | nul
   return tooEarly ? [...task.gaps, "哪天看（liveUsePlan 的日子要在哪天装以后）"] : task.gaps;
 }
 
-/** What was agreed to: the whole text but the date it goes in, which may still move. Anything else that changes has to be agreed to again. */
+/**
+ * What was agreed to: the whole text, with the acceptance table in it, but the date it goes in, which may still move. Anything else that changes has to be
+ * agreed to again.
+ */
 export function agreedText(content: string): string {
-  const text = authored(content), moves = dateLine(partsOf(text))?.at;
+  const text = content.replace(/\r\n?/g, "\n").trimEnd(), moves = dateLine(partsOf(text))?.at;
   return text.split("\n").map((line, at) => at === moves ? "" : line).join("\n").trimEnd();
 }
+/** The same with what is accepted: written as a paragraph, it stands beside the text and not in it. */
+export const agreedTo = (task: { content: string; acceptance: string }): string => JSON.stringify([agreedText(task.content), task.acceptance.trim()]);
 
 export type SeatKind = "lead" | "cognition" | "other";
 /** Whose seat it is, by its Role. Null when the Role says neither: it may be the Leader's, so it is never taken for another. */

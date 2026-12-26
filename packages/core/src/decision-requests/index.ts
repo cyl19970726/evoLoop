@@ -112,13 +112,15 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
 
 const OWNER_SUBJECT_MAX = 240, BRIEF_QUESTION_MAX = 96, BRIEF_FACT_MAX = 100, QUESTION_MAX = 4000;
 const cut = (value: string, max: number) => value.length <= max ? value : value.slice(0, max - 1) + "…";
-/** What the owner reads first: the Task's name and the reviewer's own reason, without lines that only make sense to an Agent. */
-function ownerBrief(title: string, reason: string): DecisionReaderBrief {
+/** What the user reads first about a Task: what is asked with its name, and up to three facts, without lines that only make sense to an Agent. */
+export function briefAbout(asks: string, title: string, facts: readonly string[]): DecisionReaderBrief {
   const clean = (value: string) => value.replace(/\s+/gu, " ").trim();
   const name = technicalReference.test(title) ? "" : clean(title);
-  return { question: cut(name ? `架构审核要你定：${name}` : "架构审核有一件事要你定", BRIEF_QUESTION_MAX),
-    facts: reason.split(/[\r\n。；]+/u).map(clean).filter(line => line && !technicalReference.test(line)).slice(0, 3).map(line => cut(line, BRIEF_FACT_MAX)) };
+  return { question: cut(name ? `${asks}：${name}` : asks, BRIEF_QUESTION_MAX),
+    facts: facts.map(clean).filter(line => line && !technicalReference.test(line)).slice(0, 3).map(line => cut(line, BRIEF_FACT_MAX)) };
 }
+const ownerBrief = (title: string, reason: string): DecisionReaderBrief => { const brief = briefAbout("架构审核要你定", title, reason.split(/[\r\n。；]+/u));
+  return brief.question === "架构审核要你定" ? { ...brief, question: "架构审核有一件事要你定" } : brief; };
 
 /**
  * A 要使用者定 verdict asks the project owner, in the same transaction: one open request, in the owner's 待我决定 like
