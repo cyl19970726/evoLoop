@@ -278,15 +278,17 @@ export async function syncRunningSkills({ config, id, execute = false, log = con
   return execute ? withReleaseLock(config, operation) : operation();
 }
 
+/** `drain`: what this leaves behind. Nothing here lifts it, as nothing does after a release: that is for whoever has checked the service that runs then. */
 async function drainForRollback({ config, cwd, env, runner, log }) {
   try {
     await runner(config.hooks["wait-idle"], { cwd, env });
-    return new Date().toISOString();
+    return { completedAt: new Date().toISOString(), drain: "on" };
   } catch (error) {
     log(`WARN rollback wait-idle: ${error.message}; workspace updates will be skipped`);
-    return null;
+    return { completedAt: null, drain: "may be on" };
   }
 }
+const saidOfDrain = drain => `The drain ${drain === "on" ? "is on, and" : "may be on, and then"} stays on: the switch back asked for it before it stopped anything, and no new work starts while it lasts. Once a service that can write runs and is checked, lift it: node scripts/release-drain.mjs release --reason TEXT`;
 
 // One owner at a time for release state, the current link, and the rollback directory.
 async function withReleaseLock(config, operation) {
@@ -505,10 +507,10 @@ async function recoverOldService({ config, state, execute, env, log, runner, fet
   if (!state.previous) return { result: "not possible: no previous release was recorded" };
   const prevEnv = { ...env, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous };
   const steps = [];
-  const skills = {};
+  const skills = {}, left = {};
   let step = "stop";
   try {
-    if (config.skillSync && !waitIdleCompletedAt) waitIdleCompletedAt = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log });
+    if (config.skillSync && !waitIdleCompletedAt) ({ completedAt: waitIdleCompletedAt, drain: left.drain } = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log }));
     await runner(config.hooks.stop, { cwd: state.previous, env }); steps.push("stop");
     if (config.skillSync) skills.skillSync = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log,
       stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: new Date().toISOString() }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });
@@ -517,12 +519,12 @@ async function recoverOldService({ config, state, execute, env, log, runner, fet
     step = "start"; await runner(config.hooks.start, { cwd: state.previous, env: prevEnv }); steps.push("start");
     step = "post-check"; await runner(config.hooks["post-check"], { cwd: state.previous, env: prevEnv }); steps.push("post-check");
     if (config.skillSync) skills.skillVerification = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log, verify: true });
-    return { result: "restored", ...skills, steps, at: new Date().toISOString() };
+    return { result: "restored", ...left, ...skills, steps, at: new Date().toISOString() };
   } catch (error) {
     const service = RUNS_OLD.has(step) ? { service: await askService(config, fetchHealth) } : {};
     log(`RECOVERY FAILED after ${steps.join(", ") || "no step"}: ${error.message}. ${service.service?.readOnly ? saidOf(service.service) : "The service may be down or the new version may still be running; restore it by hand."}`);
-    return { result: "failed", ...skills, steps, failedAt: step, ...service, error: error.message, at: new Date().toISOString() };
-  }
+    return { result: "failed", ...left, ...skills, steps, failedAt: step, ...service, error: error.message, at: new Date().toISOString() };
+  } finally { if (left.drain) log(saidOfDrain(left.drain)); }
 }
 
 // Rollback restores CODE only: stop, point the link at the previous release, start, check.
@@ -559,7 +561,12 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
   if (config.skillSync) {
     const sourceDir = config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir;
     log(`${execute ? "RUN " : "PLAN"} rollback wait-idle: drain the running release before skill sync`);
-    if (execute) waitIdleCompletedAt = await drainForRollback({ config, cwd: sourceDir, env: { ...env, EVOLOOP_RELEASE_DIR: releaseDir, EVOLOOP_RELEASE_SOURCE: sourceDir }, runner, log });
+    if (execute) {
+      // Before it is asked for: a wait can be long, and one that is broken off leaves the drain on.
+      attempt.drain = "may be on"; await save();
+      ({ completedAt: waitIdleCompletedAt, drain: attempt.drain } = await drainForRollback({ config, cwd: sourceDir, env: { ...env, EVOLOOP_RELEASE_DIR: releaseDir, EVOLOOP_RELEASE_SOURCE: sourceDir }, runner, log }));
+      await save();
+    }
   }
   for (const step of ["stop", "switch", "repoint-cli", "start", "post-check"]) {
     const argv = commandFor(step, config, { id, releaseDir: state.previous });
@@ -579,6 +586,7 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
       if (RUNS_OLD.has(step)) attempt.service = await askService(config, fetchHealth);
       attempt.endedAt = new Date().toISOString();
       log(`FAILED rollback ${step}: ${error.message}. ${attempt.steps.includes("switch") ? `The code is switched back to ${state.previous}.` : "The code is not switched: the current link still points at this release."}${attempt.service ? ` ${saidOf(attempt.service)}` : attempt.steps.includes("stop") ? " The service is stopped, and nothing was started." : ""}`);
+      if (attempt.drain) log(saidOfDrain(attempt.drain));
       await save();
       throw error;
     }
@@ -591,6 +599,7 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
   }
   if (execute) {
     attempt.endedAt = new Date().toISOString();
+    if (attempt.drain) log(saidOfDrain(attempt.drain));
     await save();
   }
 }

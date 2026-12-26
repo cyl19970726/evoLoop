@@ -348,7 +348,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动；等空闲那步没过，排空可能已经开了，会留着。修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。切回的旧版本[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)，也算恢复失败，记录和日志会写明是这一种，列出它不认识的迁移。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
 
-**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。配了 `skillSync` 的，切回会自己先跑一次 `wait-idle`，两处就多一项 `drain`：`on` 是跑过了，排空开着；`may be on` 是没跑完，或者跑着的时候断开了，可能开着。切回不会解除它，开着的时候不开新活；日志里也说这一句。等能写的服务起来、核对过，用 `release-drain.mjs release` 解除。没有这一项，不等于排空没开：平常发布走到 `wait-idle` 开的，也要自己解除。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
 
 ### 装之前演练一遍
 
@@ -360,9 +360,9 @@ EVOLOOP_TEST_PG_ROOT=/私有/临时库 EVOLOOP_PG_BIN_DIR=/PostgreSQL18/bin \
 ```
 
 - **不碰正在用的库。** 它只收导出文件，没有填库地址的地方；`scripts/backup.mjs` 备份目录里的 `db.dump` 就能用。临时库自己起，目标不是测试库就拒绝；调用者环境里的库地址和令牌不会传给新版本。
-- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务、问题等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
+- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
 - **新版本在拷贝上起来，只能看。** 能写的服务一起来，会照库里记的进程号收拾上次没关好的终端；拷贝里记的，就是这台电脑上真开着的那些。所以演练往拷贝里加一个谁都不认识的迁移名，让新版本[只能看](../architecture/deployment.md#发布脚本的边界)。它认不认这一条，先在一个空库上试：不认的，不拿拷贝起，写没过。起来以后，它说不认识的必须正好只有加的那一个；多出来的，是库里有、新版本没有的迁移。
-- **有两样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么。读得出也只说明没报错，内容对不对它不管。
+- **有三样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么；“等我决定的”那一页（`decisions-for-me`）里指名问某个人的那几样，演练用的身份没人问，要人决定的问题另外一个个读。读得出也只说明没报错，内容对不对它不管。
 - **屏幕上只有过没过。** 哪一件、报什么错，写在 `--details` 指的文件里（默认是 `EVOLOOP_TEST_PG_ROOT` 里的 `rehearsal.json`，每次换掉上一次的，权限 600；已经有的别的文件不动）。里面有项目里的编号，也会有接口答的话和服务日志，别发出去。
 - 退出码：0 过了，1 有没过的，2 没做成。备份里一件任务都没有，读了等于没读，算没做成。中途被停下，临时的库、目录和服务都收掉；被 `kill -9` 或者断电的收不掉，自己去看 `EVOLOOP_TEST_PG_ROOT` 下的 `rehearse-*`，那是一整份数据的拷贝。
 

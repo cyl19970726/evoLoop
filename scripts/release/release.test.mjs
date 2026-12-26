@@ -701,9 +701,15 @@ test("K3. dry run, stopped-window sync, read-only post-check and rollback on tem
 
   git(clean, "checkout", "-q", "main");
   atHooks.length = 0;
-  await rollback({ ...options, execute: true, runner });
+  const heard = [];
+  let asked;
+  await rollback({ ...options, execute: true, log: line => heard.push(line), runner: async (argv, opts) => {
+    if (argv[0] === "wait") asked = (await stateOf(root, id)).rollbacks.at(-1).drain; return runner(argv, opts);
+  } });
   assert.deepEqual(atHooks, [["wait", next], ["stop", next], ["start", old], ["check", old]]);
   const back = (await stateOf(root, id)).rollbacks.at(-1);
+  // It turned the drain on for that and turned nothing off: whoever switched back has to know.
+  assert.deepEqual([asked, back.drain], ["may be on", "on"]); assert.match(heard.at(-1), /^The drain is on, and stays on: .*release-drain\.mjs release/);
   assert.equal(back.skillSync.commit, old);
   assert.deepEqual(back.skillSync.workspaces.map(row => [row.from, row.to]), [[next, old], [old, old]]);
   assert.equal(git(clean, "rev-parse", "main"), next, "rollback preserves the base branch");
@@ -721,8 +727,15 @@ test("K3. dry run, stopped-window sync, read-only post-check and rollback on tem
   const { recovery } = await stateOf(root, id);
   assert.equal(recovery.result, "restored");
   assert.deepEqual(atHooks.slice(-4), [["wait", next], ["stop", next], ["start", old], ["check", old]]);
-  assert.equal(recovery.skillSync.commit, old);
+  assert.equal(recovery.skillSync.commit, old); assert.equal(recovery.drain, "on");
   assert.deepEqual(recovery.skillVerification.workspaces[0].differentFiles, []);
+
+  // The hook that did not get to the end of its wait may have turned it on all the same, and that is said also where the way back fails.
+  git(clean, "checkout", "-q", "main"); await run({ ...options, execute: true, runner }); heard.length = 0;
+  await assert.rejects(rollback({ ...options, execute: true, log: line => heard.push(line), runner: async (argv, opts) => {
+    if (argv[0] === "wait" || argv[0] === "start") throw new Error(`no ${argv[0]}`); return runner(argv, opts);
+  } }), /no start/);
+  assert.equal((await stateOf(root, id)).rollbacks.at(-1).drain, "may be on"); assert.match(heard.at(-1), /^The drain may be on, and then stays on: /);
 });
 
 test("release retention deletes only superseded and safely failed releases, with the previous worktree still usable for rollback", async t => {
