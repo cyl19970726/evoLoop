@@ -38,7 +38,7 @@ test("a migration it does not know: everything can be read, nothing is written, 
   const said = await health();
   assert.deepEqual([said.status, said.body.status, said.body.readOnly], [503, "unavailable", { reason: "database_is_newer", migrations: [later] }]);
   assert.match(serviceLog(), new RegExp(`数据库比这个服务新.*${later}`));
-  assert.equal((await mine("/work-index?limit=1")).status, 200);
+  assert.equal((await mine("/goals?limit=1")).status, 200);
   assert.equal((await ok(`/own-sessions/${opened.body.id}`)).id, opened.body.id);
   const refused = await open("再开一个");
   assert.deepEqual([refused.status, refused.body.code], [503, "UNAVAILABLE"]); assert.match(refused.body.message, /数据库比这个服务新.*装上新的那一版/);
