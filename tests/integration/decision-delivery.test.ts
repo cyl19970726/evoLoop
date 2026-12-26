@@ -8,11 +8,12 @@ import { resolve } from "node:path";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { dueDecisionDeliveries } from "@evoloop/adapter-postgres/decision-delivery";
 import { readDecisionRequest, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
-import { DecisionDeliveryPump } from "../../apps/coordinator/src/decision-delivery/pump.js";
+import { DecisionDeliveryPump, decisionMessageText } from "../../apps/coordinator/src/decision-delivery/pump.js";
 import { postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
 import { SessionMessagePump } from "../../apps/coordinator/src/session-messages/pump.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -62,7 +63,13 @@ async function fixture(t: TestContext) {
     assert.equal(created.status, "applied", JSON.stringify(created));
     return requestId;
   };
-  return { pool, workflow, projectId, roleId, session, leaderSession, owner, agent, roaming, send, pump, posts, messagesTo, delivery, ask, addSession,
+  /** As a version that took a default for anything left it: open, with a time and a default, and not a routine matter. */
+  const askedBefore = async (category: string | null, expiresAt: string, defaultAnswer: string, who = agent) => {
+    const requestId = await ask(who, category ? { category } : {});
+    await pool.query("UPDATE decision_request SET expires_at=$3,default_answer=$4 WHERE project_id=$1 AND request_id=$2", [projectId, requestId, expiresAt, defaultAnswer]);
+    return requestId;
+  };
+  return { pool, workflow, projectId, roleId, session, leaderSession, owner, agent, roaming, notifier, send, pump, posts, messagesTo, delivery, ask, askedBefore, addSession,
     setClock: (fn: () => string) => { commandNow = fn; } };
 }
 
@@ -197,10 +204,10 @@ test("a definite refusal is recorded with its reason and tried again with a new 
   assert.notEqual(f.posts[0]!.operationId, (await f.delivery(requestId)).operation_id);
 });
 
-test("no answer by the time: the request closes by its default, leaves the waiting list, and the Session is told", async t => {
+test("no answer to a routine matter by the time: the request closes by its default, leaves the waiting list, and the Session is told", async t => {
   const f = await fixture(t);
   const soon = new Date(Date.now() + 2 * 60_000).toISOString();
-  const requestId = await f.ask(f.agent, { expiresAt: soon, defaultAnswer: "先不发", category: "spend" });
+  const requestId = await f.ask(f.agent, { expiresAt: soon, defaultAnswer: "先不发", category: "routine" });
   assert.ok((await readDecisionsForMe(f.pool, f.projectId, f.owner, true)).items.some(item => item.id === requestId));
   // Not yet due: nothing happens.
   await f.pump().tick();
@@ -221,13 +228,78 @@ test("no answer by the time: the request closes by its default, leaves the waiti
   const listed = await readDecisionsForMe(f.pool, f.projectId, f.owner, true);
   assert.equal(listed.items.some(item => item.id === requestId), false, "it no longer waits");
   assert.equal(listed.recentlyExpired?.[0]?.id, requestId);
-  assert.equal(listed.recentlyExpired?.[0]?.defaultAnswer, "先不发");
+  assert.deepEqual([listed.recentlyExpired?.[0]?.defaultAnswer, listed.recentlyExpired?.[0]?.answer], ["先不发", "先不发"]);
+});
+
+const NOT_TO_DO = "没人答，不要做；还要办就重新问";
+test("no answer to anything else by the time, asked before this was refused: nothing is done by default, and the Session and the page say so", async t => {
+  const f = await fixture(t), soon = new Date(Date.now() + 2 * 60_000).toISOString(), later = () => new Date(Date.now() + 3 * 60_000);
+  for (const category of ["spend", "outbound", "irreversible", null]) {
+    const requestId = await f.askedBefore(category, soon, "今晚就发");
+    f.setClock(() => later().toISOString());
+    const late = await f.send(f.owner, { type: "decision.request.answer", requestId, expectedVersion: 1, answer: "发布" });
+    assert.ok(late.status === "rejected" && late.code === "DECISION_EXPIRED" && !/default applies/.test(late.message ?? ""), JSON.stringify(late));
+    await f.pump({ now: later }).tick(); f.setClock(() => new Date().toISOString());
+    const text = (await f.messagesTo(f.session)).find(m => m.content.includes(requestId))!.content;
+    assert.ok(text.includes(NOT_TO_DO) && !text.includes("按默认") && !text.includes("今晚就发"), `${category}: ${text}`);
+    const closed = await readDecisionRequest(f.pool, f.projectId, f.owner, requestId);
+    assert.deepEqual([closed?.state, closed?.expiryNote, closed?.answer, closed?.delivery?.state], ["expired", NOT_TO_DO, null, "posted"], `${category}`);
+    assert.equal(closed?.defaultAnswer, "今晚就发", "what was asked stays as it was asked");
+    const listed = (await readDecisionsForMe(f.pool, f.projectId, f.owner, true)).recentlyExpired?.find(item => item.id === requestId);
+    assert.deepEqual([listed?.expiryNote, listed?.answer], [NOT_TO_DO, null], `${category}`);
+  }
+  // Nobody to tell, and the page still does not say that the default stands.
+  const alone = await f.askedBefore("spend", soon, "今晚就发", f.roaming); await f.pump({ now: later }).tick();
+  assert.deepEqual([(await f.delivery(alone)).state, (await readDecisionRequest(f.pool, f.projectId, f.owner, alone))?.expiryNote], ["skipped", NOT_TO_DO]);
+});
+
+test("out of time before the upgrade: a Session not told yet is told not to do it, and what one was already told stays on the record", async t => {
+  const f = await fixture(t), past = new Date(Date.now() - 60_000).toISOString(), old = "按默认：今晚就发";
+  const asked = async (category: string | null) => f.askedBefore(category, past, "今晚就发");
+  const [untold, unmarked, refused, told, lost] = [await asked("spend"), await asked(null), await asked("outbound"), await asked("spend"), await asked("spend")];
+  await f.pool.query("UPDATE decision_request SET state='expired',expired_at=now(),expiry_note=$2 WHERE project_id=$1", [f.projectId, old]);
+  const row = (id: string, state: string) => f.pool.query(`INSERT INTO decision_request_delivery(project_id,request_id,kind,state,target_session_id,origin_reached,delivered_at)
+    VALUES($1,$2,'expired',$3,$4,$5,$6)`, [f.projectId, id, state, ...state === "posted" ? [f.session, true, new Date()] : [null, null, null]]);
+  for (const id of [untold, unmarked, lost]) await row(id, "pending");
+  await row(refused, "blocked"); await row(told, "posted");
+  // This one got there, and the service stopped before it wrote that down: the same operation is tried again, and cannot say anything else.
+  const mine = await f.delivery(lost), job = (await dueDecisionDeliveries(f.pool, 20)).find(item => item.requestId === lost)!;
+  assert.deepEqual(await postAttentionMessage(f.workflow, f.notifier, f.projectId, f.session, decisionMessageText(job, true), mine.message_id, mine.operation_id), { ok: true });
+  const read = async (id: string) => (await readDecisionRequest(f.pool, f.projectId, f.owner, id))!;
+  const versions = async () => Promise.all([untold, unmarked, refused].map(async id => (await read(id)).version));
+  // Changed in the first round, and not again while it cannot be told.
+  const away = f.pump({ post: async () => ({ ok: false, reason: "the Session cannot be reached" }) });
+  await away.tick(); const before = await versions(); await away.tick();
+  assert.deepEqual(await versions(), before, "changed once, not on every round");
+  await f.pool.query("UPDATE decision_request_delivery SET attempted_at=attempted_at-interval '1 hour' WHERE project_id=$1 AND state<>'posted'", [f.projectId]);
+  await f.pump().tick(); await f.pump().tick();
+  for (const id of [untold, unmarked, refused, lost]) {
+    const words = (await f.messagesTo(f.session)).filter(message => message.content.includes(id)), was = id === lost;
+    assert.deepEqual([words.length, words[0]?.content.includes(NOT_TO_DO), words[0]?.content.includes(old)], [1, !was, was], id);
+    assert.deepEqual([(await read(id)).expiryNote, (await read(id)).delivery?.state], [was ? old : NOT_TO_DO, "posted"]);
+  }
+  assert.equal((await read(told)).expiryNote, old); assert.equal((await f.messagesTo(f.session)).some(message => message.content.includes(told)), false);
+});
+
+test("only a routine matter may be settled by nobody answering: anything else with a default is refused, and nothing is asked", async t => {
+  const f = await fixture(t), expiresAt = new Date(Date.now() + 3_600_000).toISOString(), defaultAnswer = "先不发";
+  const create = async (extra: Record<string, unknown>) => { const requestId = randomUUID(); return { requestId, ...await f.send(f.agent, { type: "decision.request.create", requestId, requestedFrom: "owner",
+    subject: "s", question: "q", options: ["发布", "先不发"], ...extra }) as { status: string; code?: string; message?: string } }; };
+  for (const category of ["spend", "outbound", "irreversible", undefined]) for (const extra of [{ expiresAt, defaultAnswer }, { expiresAt }, { defaultAnswer }]) {
+    const refused = await create({ category, ...extra });
+    assert.deepEqual([refused.status, refused.code], ["rejected", "DEFAULT_ONLY_FOR_ROUTINE"], `${category}`); assert.match(refused.message ?? "", /去掉/);
+    assert.equal(await readDecisionRequest(f.pool, f.projectId, f.owner, refused.requestId), null);
+    // Without the default the same matter is asked, and waits.
+    const asked = await create({ category }); assert.equal(asked.status, "applied"); assert.equal((await readDecisionRequest(f.pool, f.projectId, f.owner, asked.requestId))?.expiresAt, null);
+  }
+  assert.equal((await create({ category: "routine", expiresAt, defaultAnswer })).status, "applied");
+  assert.equal((await create({ category: "routine", question: "付 PHP 1,234 吗", expiresAt, defaultAnswer })).code, "ROUTINE_MENTIONS_MONEY");
 });
 
 test("the expiry pair and the default are validated when the request is made", async t => {
   const f = await fixture(t);
   const bad = async (extra: Record<string, unknown>) => (await f.send(f.agent, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: "owner",
-    subject: "s", question: "q", options: ["发布", "先不发"], ...extra })) as { status: string; code?: string };
+    subject: "s", question: "q", options: ["发布", "先不发"], category: "routine", ...extra })) as { status: string; code?: string };
   const future = new Date(Date.now() + 3_600_000).toISOString();
   assert.equal((await bad({ expiresAt: future })).code, "INVALID_COMMAND");
   assert.equal((await bad({ defaultAnswer: "先不发" })).code, "INVALID_COMMAND");
