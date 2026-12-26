@@ -3,11 +3,14 @@
 // a person, who can release it at any time. Gates a rate limit closed open again by themselves after a short wait, and so do gates closed
 // by a Turn that a lost Codex child cut off, once the child is back (`canStart` holds only while the runtime is ready), and gates closed by a
 // message whose outcome is clear by now: it was done after all, or it never began. No message is sent again here.
-import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_RECOVERY_ACTOR } from "@evoloop/contracts/provider-hold";
+// The Leader hears of a provider that has stopped for an hour, and that it goes on again: queued work waits through a pause without a word.
+import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_PROBE_MAX_ATTEMPTS, PROVIDER_RECOVERY_ACTOR } from "@evoloop/contracts/provider-hold";
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { claimDueProbes, listChildLossGates, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe, type ChildLossGate, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
+import { claimDueProbes, listChildLossGates, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
+  type ChildLossGate, type LongStop, type LongStopOver, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
 import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
+import { lengthText, providerName } from "../ops-alerts/message.js";
 
 export interface ProviderRecoveryDeps {
   pool: Parameters<typeof claimDueProbes>[0];
@@ -27,6 +30,8 @@ export interface ProviderRecoveryDeps {
    */
   tellSender?(projectId: string, senderSessionId: string, content: string, messageId: string, operationId: string):
     Promise<{ ok: true } | { ok: false; reason: string; definitelyRejected?: boolean }>;
+  /** The Leader Session that can take a message now, and the provider it runs on; null when there is none. It hears of a long stop through `tellSender`. */
+  leader?(projectId: string): Promise<{ sessionId: string; provider: RuntimeProvider } | null>;
 }
 
 const SENDER_RETRY_MS = 10 * 60_000;
@@ -64,6 +69,17 @@ export function neverBeganSenderText(notice: { messageId: string; sessionId: str
     + `[Never ran, not resent] Your message ${notice.messageId} to Session ${notice.sessionId}, sent at ${notice.at}, never began there and nothing was done. It is not sent again; send it again if it is still needed.`;
 }
 
+/** What the Leader is told of a provider that has stopped for an hour. Never the provider's own words. */
+export function longStopText(stop: Pick<LongStop, "provider" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
+  return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? "登录失效了" : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
+    + (stop.tasks || stop.messages ? `在等它的有 ${stop.tasks} 件活、${stop.messages} 句话，都还排着，不用重派。` : "现在没有活在等它。")
+    + (stop.nextProbeAt ? `系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : "系统不会再自己试，要有人放行。");
+}
+export function longStopOverText(over: Pick<LongStopOver, "provider" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
+  return `【模型服务恢复了】${providerName(over.provider)} 从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
+    + (over.leftBehind ? `排着的接着走。有 ${over.leftBehind} 个会话没有跟着接回，要有人放行。` : "排着的接着走，不用做什么。");
+}
+
 export class ProviderRecoveryPump {
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Each refusal is noted once, not every round; a sender notice that failed waits this long before it is tried again. */
@@ -85,7 +101,8 @@ export class ProviderRecoveryPump {
   private async scan(): Promise<void> {
     if (!await this.deps.canStart()) return;
     for (const projectId of new Set(await this.deps.projects()))
-      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId), () => this.openChildLossGates(projectId), () => this.tellSenders(projectId)])
+      for (const step of [() => this.tryHolds(projectId), () => this.openGates(projectId), () => this.openChildLossGates(projectId), () => this.tellSenders(projectId),
+        () => this.tellLeader(projectId)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
   }
 
@@ -114,12 +131,14 @@ export class ProviderRecoveryPump {
         sessionId: gate.sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId, resumeMessageId: gate.resumeMessageId,
         evidenceRef: `${evidence} ${gate.causeId}`, reason });
       // Refused: the Session is busy just then, or a person was there first. No decision is recorded, so it is not a try; the next round looks again.
-      if (resumed.status === "rejected") this.noteOnce(gate, `Session ${gate.sessionId} stays blocked after ${after}: ${resumed.code}.`);
+      if (resumed.status === "rejected") this.noteGate(gate, `Session ${gate.sessionId} stays blocked after ${after}: ${resumed.code}.`);
     }
   }
   /** One line for each closing of a gate, however often its resume is refused. */
-  private noteOnce(gate: { sessionId: string; causeId: string; version: number }, line: string): void {
-    const key = `${gate.sessionId}:${gate.causeId}:${gate.version}`;
+  private noteGate(gate: { sessionId: string; causeId: string; version: number }, line: string): void {
+    this.noteOnce(`${gate.sessionId}:${gate.causeId}:${gate.version}`, line);
+  }
+  private noteOnce(key: string, line: string): void {
     if (this.noted.has(key)) return;
     this.noted.add(key);
     if (this.noted.size > 1000) this.noted.delete(this.noted.values().next().value!);
@@ -134,7 +153,7 @@ export class ProviderRecoveryPump {
         resumeMessageId: gate.resumeMessageId, evidenceRef: `child-loss ${gate.lossReason} at ${gate.lostAt}; interrupted ${gate.causeKind} ${gate.causeId}`,
         reason: childLossResumeReason(gate) });
       // Refused: someone else decided first, or the Session changed. The on-call alert of the loss then goes out once its wait is over.
-      if (resumed.status === "rejected") this.noteOnce(gate, `Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
+      if (resumed.status === "rejected") this.noteGate(gate, `Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
     }
   }
 
@@ -149,15 +168,38 @@ export class ProviderRecoveryPump {
     const skip = [...this.senderGivenUp, ...this.senderRetryAt.keys()];
     const notices = [...(await listChildLossSenderNotices(this.deps.pool, projectId, skip)).map(notice => ({ ...notice, text: childLossSenderText(notice) })),
       ...(await listNeverBeganSenderNotices(this.deps.pool, projectId, this.now(), skip)).map(notice => ({ ...notice, text: neverBeganSenderText(notice) }))];
+    for (const notice of notices)
+      await this.tell(projectId, notice.senderSessionId, notice.text, { messageId: notice.noticeMessageId, operationId: notice.noticeOperationId },
+        notice.messageId, `The sender of message ${notice.messageId} cannot be told it was not resent`);
+  }
+  /** Posts one notice; `key` is what a failed or refused one is remembered by. */
+  private async tell(projectId: string, sessionId: string, text: string, ids: { messageId: string; operationId: string }, key: string, refused: string): Promise<void> {
+    const sent = await this.deps.tellSender!(projectId, sessionId, text, ids.messageId, ids.operationId)
+      .catch((): { ok: false; reason: string; definitelyRejected?: boolean } => ({ ok: false, reason: "POST_FAILED" }));
+    if (sent.ok) return;
+    if (sent.definitelyRejected || sent.reason.startsWith("NOTICE_SENDER_UNAVAILABLE")) {
+      this.senderGivenUp.add(key);
+      if (this.senderGivenUp.size > 10_000) this.senderGivenUp.delete(this.senderGivenUp.values().next().value!);
+      this.deps.onNote?.(`${refused}: ${sent.reason.slice(0, 80)}.`);
+    } else this.senderRetryAt.set(key, Date.parse(this.now()) + SENDER_RETRY_MS);
+  }
+
+  /**
+   * A stop of an hour: the Leader hears of it once, and once that it is over. A Leader on that very provider could not read it, so it hears
+   * only at the end, how long that was. Nothing is said of a stop the on-call was told of (listLongStops, listLongStopsOver).
+   */
+  private async tellLeader(projectId: string): Promise<void> {
+    if (!this.deps.leader || !this.deps.tellSender) return;
+    const now = this.now();
+    const notices = [...(await listLongStops(this.deps.pool, projectId, now)).map(stop => ({ ...stop, text: longStopText(stop), due: (readsNow: boolean) => readsNow })),
+      ...(await listLongStopsOver(this.deps.pool, projectId, now)).map(over => ({ ...over, text: longStopOverText(over), due: (readsNow: boolean) => over.told || !readsNow }))]
+      .filter(notice => !this.senderGivenUp.has(notice.messageId) && !this.senderRetryAt.has(notice.messageId));
+    if (!notices.length) return;
+    const leader = await this.deps.leader(projectId);
     for (const notice of notices) {
-      const sent = await this.deps.tellSender(projectId, notice.senderSessionId, notice.text, notice.noticeMessageId, notice.noticeOperationId)
-        .catch((): { ok: false; reason: string; definitelyRejected?: boolean } => ({ ok: false, reason: "POST_FAILED" }));
-      if (sent.ok) continue;
-      if (sent.definitelyRejected || sent.reason.startsWith("NOTICE_SENDER_UNAVAILABLE")) {
-        this.senderGivenUp.add(notice.messageId);
-        if (this.senderGivenUp.size > 10_000) this.senderGivenUp.delete(this.senderGivenUp.values().next().value!);
-        this.deps.onNote?.(`The sender of message ${notice.messageId} cannot be told it was not resent: ${sent.reason.slice(0, 80)}.`);
-      } else this.senderRetryAt.set(notice.messageId, now + SENDER_RETRY_MS);
+      const name = `Provider hold ${notice.holdId} (${notice.provider})`;
+      if (!leader) this.noteOnce(notice.holdId, `${name}: no Leader Session to tell that it has stopped for long.`);
+      else if (notice.due(leader.provider !== notice.provider)) await this.tell(projectId, leader.sessionId, notice.text, notice, notice.messageId, `${name}: the Leader cannot be told`);
     }
   }
 }
