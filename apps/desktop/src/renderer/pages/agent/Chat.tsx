@@ -2,7 +2,7 @@
  * One conversation and the box under it, for every page that talks to an agent: the agent's page and one's own session page. What it did folds
  * into a line, what it waits for is chosen with one press. The head of the page is the caller's: it is handed what the conversation knows.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
@@ -18,6 +18,10 @@ import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
+import { WayIcon } from "./HowToSend";
+import { useRise } from "./rise";
+import { Standing } from "./Standing";
+import { inLine } from "./where";
 import { useStop } from "./useStop";
 import { Troubles } from "./Troubles";
 import { Said } from "./Said";
@@ -232,7 +236,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} onSent={() => list.current?.toEnd()} {...composer} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </Changed.Provider></ChatContext.Provider>
   );
@@ -262,12 +266,13 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
   );
 }
 
-const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
+const sendStates: Record<Exclude<OutgoingMessage["state"], "waiting">, string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去" };
 /** `begun`: the Turn these words began is under way, so they are not waiting. */
 function Outgoing({ message, target, begun = false, releasable, ownStop, halting, onWithdrawn }: {
   message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; halting: boolean; onWithdrawn: (message: OutgoingMessage) => void;
 }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
+  const { places } = useContext(Standing), rise = useRise(message.other ? null : { operationId });
   // "Sending" is said only when it takes a moment.
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 1200); return () => clearTimeout(timer); }, []);
@@ -280,7 +285,10 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   // Queued when the service says why it waits, or when a moment has passed and nothing has begun on it: then it can be taken back.
   const unsaid = state === "waiting" && !message.error, waits = state === "waiting" && (!!message.error || !begun && late);
   const going = state === "sending" || unsaid && !waits;
-  const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送" : `${sendStates[going ? "sending" : state]}${why ? `：${why}` : ""}`;
+  // What waits says its place in line.
+  const inQueue = !going && state === "waiting" && !halting;
+  const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送"
+    : `${going ? sendStates.sending : state === "waiting" ? inLine(places.get(messageId)) : sendStates[state]}${why ? `：${why}` : ""}`;
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
@@ -290,8 +298,9 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
     </section>
   );
   return (
-    <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})}
+    <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
       below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going ? "text-text-secondary" : "text-warning"}`}>
+        {inQueue && <WayIcon way="queue" size={14} />}
         <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
           const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;
