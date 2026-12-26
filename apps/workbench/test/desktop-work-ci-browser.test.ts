@@ -6,15 +6,17 @@ import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, pus
 
 const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
 const conditions = ["手机宽 390，按钮不超出", "键盘弹出来，按钮还看得见"], expects = ["按钮右边留出空", "停在键盘上面"];
+/** The condition's whole line, as the service writes it from the items: it is what a record keeps, not the short 怎么试. */
+const lines = conditions.map((how, index) => `怎么试：${how}；应该看到：${expects[index]}`);
 const task = (more: Record<string, unknown> = {}) => ({
   task: { id: taskId, title: "登录页移动端修复", state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
-  revision: { id: "rev", content: "", acceptance: conditions.map((words, index) => `${index + 1}. ${words}`).join("\n"), createdAt: at(1), basisSetId: null }, basis: null,
+  revision: { id: "rev", content: "", acceptance: lines.map((line, index) => `${index + 1}. ${line}`).join("\n"), createdAt: at(1), basisSetId: null }, basis: null,
   proposal: { consumer: tester, acceptanceMode: "agent_allowed", completionBoundary: "used", acceptanceItems: conditions.map((how, index) => ({ how, expect: expects[index] })) },
   deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], completion: { boundary: "used", met: false, handedOver: null, liveUse: null }, ...more,
 });
 /** What the one trying it said of one delivery, condition by condition. */
 const looked = (n: number, of: number, results: Array<[string, string?]>) => ({ id: uuid(500 + n), taskId, deliveryId: uuid(400 + of), observer: tester, actorId: tester, result: results.some(([result]) => result === "failed") ? "failed" : "used",
-  reason: "看过了", evidence: "看过了", observerKind: "agent", projectId: uuid(1), createdAt: at(10 * of + 2 + n), conditionReview: { results: results.map(([result, seen], index) => ({ number: index + 1, condition: conditions[index], result, ...seen ? { seen, reason: seen } : {} })) } });
+  reason: "看过了", evidence: "看过了", observerKind: "agent", projectId: uuid(1), createdAt: at(10 * of + 2 + n), conditionReview: { results: results.map(([result, seen], index) => ({ number: index + 1, condition: lines[index], result, ...seen ? { seen, reason: seen } : {} })) } });
 const work = (step: string, more: Record<string, unknown> = {}) => ({ taskId, step, failures: 0, why: null, since: at(30), mergedAt: null, ...more });
 const session = (more: Record<string, unknown> = {}) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`,
   title: "登录页修一下", mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null,
