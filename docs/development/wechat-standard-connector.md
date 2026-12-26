@@ -1,5 +1,7 @@
 # 微信 Connector 标准模式接入与核验
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[开发与测试用哪个数据库](database-isolation.md)
+
 本页用于 Task b698cd37 的候选接线。标准模式沿指定受管 Session 原有工具与完整执行权限；没有受限沙箱。wx-cli 原事件、inbox、outbox 和桌面发送仍由微信宿主掌管。先确定获准的专用测试群或私聊及原 Session，再创建 disabled 路由；没有这些实际绑定时保持 disabled。
 
 ## 固定的最小材料

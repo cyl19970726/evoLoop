@@ -1,5 +1,7 @@
 # 项目事件流
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[技术选型](technology-selection.md) ｜ 下一页：[目标与任务的汇总读取](goal-map.md)
+
 这一页回答：客户端怎样连上项目事件流，收到每种帧该做什么，断了怎样接上，谁看得到什么。读者是写客户端的人，和在服务里加新表的人。它在整体里的位置见[桌面客户端](desktop-client.md#3-推送口)。
 
 **状态：服务和桌面客户端两边都已实现**（客户端怎样用见[数据层](desktop-data-layer.md)）。类型在 `packages/contracts/src/project-events.ts`（`@evoloop/contracts/project-events`）。

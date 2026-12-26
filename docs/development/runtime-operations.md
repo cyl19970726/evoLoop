@@ -1,5 +1,7 @@
 # 运行接线手册
 
+位置：[全图“一直活着”](../product/core-model.md#一直活着) ｜ 上一页：[部署与迁移](../architecture/deployment.md) ｜ 下一页：[阶段路线](../roadmap.md)
+
 本页写给负责打开、核对和关闭运行机制的维护者，覆盖五项：Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注。它们都已合入 main。Leader 结果通知、即时输入和每日复制要在私有配置里打开或授权后才生效；托管压缩默认开着，但只在特定 Codex 协议版本下可用；阶段关注没有开关，随服务运行。新实例当前打开了哪几项，看[阶段路线](../roadmap.md#已实现但新实例未用)。规则和设计理由在架构页：[接口与协作合同](../architecture/contracts.md)、[Session 运行时](../architecture/session-runtime.md)。服务的启动、身份、备份见[本机运行](local-run.md)，CLI 的通用用法见 [Agent CLI](agent-cli.md)。
 
 **发布时怎样核对会话读到的技能。** 本次 `wait-idle` 和 `stop` 成功后，发布脚本在启动前同步符合条件的工作区。发布记录里的 `acceptance.skillSync.workspaces` 给出每个工作区前后的提交和移动方式或跳过原因。重启后的 `post-check` 通过后，`acceptance.skillVerification.workspaces` 逐文件列出剩余差异。有工作区没同步上时发布以退出码 3 结束（新版本已在运行，不要回滚；记录里是 `skillSyncFailed`），之后用 `release.mjs skills --id 发布号 --execute` 不停服补同步。多出的技能文件只列出不删除。回滚以旧发布提交为目标，在 `rollbacks` 里读对应结果。配置和工作区保护条件见[发布脚本](local-run.md#发布脚本)。

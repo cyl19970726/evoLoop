@@ -1,5 +1,7 @@
 # 里程碑改读本项目的阶段：设计（第二版，待需求 Session 再读）
 
+位置：[全图第七层“模型、电脑、渠道”里的网页工作台](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[历史依据 · 总览顶部重做设计](overview-top-design.md) ｜ 下一页：[设计基础](foundations.md)
+
 > **历史依据。** 这是当时的设计提案，记那一次怎样定的；代码注释引用它作为当时的依据，所以留在原处。现行规则见[工作台是怎么设计出来的](design.md)和[前端文档入口](README.md#历史依据)列出的各篇，两边不一样时以那几篇为准（[DEC-069](../decisions.md#用户已确定的方向)）。
 
 Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session 的核对记录（Document `91fe9562`@`737a6105`）修订，条目 A 到 J 与第三节的结论已并入正文；数字读自生产库 11-22 20:40（需求 Session 提供，我没有重读）。依据：决定文档 `2c668825` 修订 `bc0c2913` 的“里程碑就是阶段”一节（与下文冲突时以它为准）；甲线报告 `1f2364cd`@`3d21cc20`、`30be9870`@`2b45da66` §4.4，乙线报告 `e8938c31`@`cbc80f19`、`e9e043d7`@`944df843` §4.4（其中“本期在上、M0 到 M4 各一行”已被取代）；现有 [总览顶部设计](overview-top-design.md)、[总览页](pages/overview.md)、[目标与阶段页](pages/journey.md)。读到的现状：`packages/contracts/src/milestones.ts`、`apps/coordinator/src/milestones/index.ts`（读随部署的 `docs/roadmap.md`，不分项目）、迁移 101（`stage_phase_key`）、`project_stage`/`stage_revision`/`stage_review`/`task_proposal.stage_id`、`stage.propose`/`stage.accept`/`stage.review`/`task.create`/`task.update` 命令。

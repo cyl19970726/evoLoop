@@ -1,5 +1,7 @@
 # 高风险 PR 如何通过架构审核
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[开发规范](standards.md) ｜ 下一页：[文档维护](documentation.md)
+
 发布负责人用 `bin/merge-gate` 调用仓库的 `scripts/release/merge-gate.mjs`。在开发实例里，独立验收回答“交付能否使用”，架构审核回答“这个改动能否按当前方案合入”。需要两者的 PR 缺任一项都会被挡住。
 
 ## 哪些改动送审

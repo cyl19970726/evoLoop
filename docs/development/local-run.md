@@ -1,5 +1,7 @@
 # 本机运行与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[文档维护](documentation.md) ｜ 下一页：[组织复盘观察期修复](organization-review-period-repair.md)
+
 本页说明怎样在一台机器上运行和恢复 evoLoop：环境与启动、身份与集成配置、运行时、备份与恢复。新实例当前打开了什么、用过什么，以[阶段路线的当前基线](../roadmap.md#当前基线)为准；部署形态见[部署与迁移](../architecture/deployment.md)。各项运行机制的打开与核对步骤见[运行接线手册](runtime-operations.md)。
 
 ## 环境与启动
@@ -366,6 +368,21 @@ git diff --check
 `scripts/` 下的每个 `*.test.mjs` 都由 `npm run test:unit` 自动发现并运行：命令里先 `files=$(node scripts/lib/script-tests.mjs)` 再把 `$files` 交给 `node --test`，发现脚本递归找出 `scripts/**` 下的测试文件，**新增脚本测试只需把文件放进 `scripts/` 的任何子目录，不要改 `package.json`**。以前是在 `test:unit` 的同一行里逐个列文件，两个 PR 各加一个测试就在这一行冲突，每次都要作者变基、验收者再核“只有变基”。不要把文件重新逐个列回那一行（`ci-test-coverage` 会检查）。
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
+
+**一个测试文件不退出，会红、写出名字，别的文件照样跑完。** `test:unit` 照旧用 `node --test`，加了两样：
+
+- `--test-timeout=400000`：一条测试 400 秒没答完就算红。按最外面那一条 `test` 的总时间算，里面的小测试一起算；`describe` 里的每条各算各的。CI 上最长的一条，几趟在 98 到 157 秒之间，这个数是最慢那趟的两倍半。
+- `--import ./scripts/lib/left-open.mjs`：一个文件的测试都完了，60 秒还没退出，就写 `测试都完了 60 秒还没退出：<路径>（还留着：…）`，退出码 1。常见的是断言红了，起的服务没关；收尾要放在 `t.after` 里，不要写在断言后面。60 秒从登记过的测试头一次全做完算起，所以不要在文件最外层等完一条测试，再登记下一条。
+
+管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
+
+**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+
+- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
+- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
 
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 

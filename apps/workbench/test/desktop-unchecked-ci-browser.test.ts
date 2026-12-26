@@ -118,3 +118,29 @@ test("the Task's page: what waits to be closed says what nobody could look at, a
   assert.equal((await row.locator('[role="cell"].col-span-full').innerText()).replace(/\s+/g, " ").trim(), "没看成 你");
   assert.equal(await row.getByRole("button").count(), 0, "there is no reason to press for");
 });
+
+test("one that could not be looked at comes just as the person presses 关掉: nothing is sent, and the box says so", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const made = (observations: unknown[]) => read(detail(observations, { proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: items } }));
+  // Their own word that it passed is what leaves closing to them.
+  const passed = looked(2, "owner", "passed", "看到了");
+  const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read(waitingMap()), [resource]: made([passed]), "resource:team": team, [`resource:taskAssignment:${taskId}`]: read({ assignment: null }),
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "等你" }).getByText("结算页金额换行", { exact: true }).or(page.getByRole("region", { name: "等你" }).getByText("把导出改对", { exact: true })).first().click();
+  const box = page.getByRole("region", { name: "等你收尾" });
+  await box.getByRole("heading", { name: "验收过了，等你收尾" }).waitFor({ timeout: 5_000 });
+  await stood(page);
+  // Pressed while the Task is read again; what comes back holds one more record.
+  await push(page, resource, { ...made([passed]), freshness: "checking" });
+  await stood(page);
+  await box.getByRole("button", { name: "关掉这件任务" }).click();
+  await box.getByText(/正在核对/).waitFor({ timeout: 5_000 });
+  await push(page, resource, made([passed, looked(6, tester, "notChecked", "手边没有苹果手机")]));
+  await box.getByText("这份交付刚有人交过验收或意见，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+  assert.deepEqual(await sent("command.run"), []);
+  await box.getByRole("heading", { name: "1 条没看成，等你收尾" }).waitFor({ timeout: 5_000 });
+  await page.getByRole("tab", { name: "验收 1 条没看成", exact: true }).waitFor({ timeout: 5_000 });
+});

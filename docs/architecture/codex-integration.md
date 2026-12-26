@@ -1,5 +1,7 @@
 # Codex App Server 接入
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[Session 运行时](session-runtime.md) ｜ 下一页：[消息 Connector](message-connectors.md)
+
 这一页回答：evoLoop 怎样经 Codex App Server 驱动一个原生 Thread 和 Turn——谁是权威，一次派发从预留 Run 到回读结果经过哪些消息，协议版本和可选能力怎样协商，状态不明时怎样恢复，历史和实时轨迹怎样读取。读者是要改 Codex 适配器或排查派发、回读问题的开发者或 Agent。读完应该能说出一次派发在 PostgreSQL 和 App Server 两边各留下什么，哪一步之后不能再重发，以及某个协议版本开不开某项能力。
 
 依据是 `packages/adapter-codex-app-server/src/`（`index.ts` 是适配器，`protocol-surface.ts` 是版本与能力表，`workspace-read.ts` 是历史读取）、`packages/contracts/src/runtime.ts` 的 `RuntimePort`，以及 `apps/coordinator/src/runtime/runner.ts`；本页和代码不一致时以代码为准。Codex 与 Claude 共同的 Session 生命周期、恢复门、即时输入、托管压缩和两者的能力对照见 [Session 运行时](session-runtime.md)；端口合同见[领域合同](contracts.md#sessionruntime运行时端口)，表见[存储](storage.md#4-运行侧sessionrun证据调度与通知)。各能力在正式实例上配置、用到和验收到哪一步，见[阶段路线的当前基线](../roadmap.md#当前基线)。
