@@ -268,7 +268,7 @@ test("the Sessions of a Role go on claiming, answering and running while a revis
   await decide(known, 3, "defer"); assert.deepEqual(await works(known), yes, "the revision was put off");
   await decide(known, 4, "reject"); assert.deepEqual(await works(known), yes, "and turned down");
   assert.equal(await boundReadySession(pool, projectId, known, sessions.get(never)!), false, "a Session of another Role");
-  const ready = (state: string) => pool.query("UPDATE runtime_session SET state=$3 WHERE project_id=$1 AND session_id=$2", [projectId, sessions.get(known), state]);
+  const ready = (state: string) => pool.query("UPDATE runtime_session SET state=$3,version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId, sessions.get(known), state]);
   await ready("unknown"); assert.equal(await boundReadySession(pool, projectId, known, sessions.get(known)!), false, "a Session that is not ready");
   await ready("ready");
   await run({ type: "role.review", roleId: known, expectedVersion: 5, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
