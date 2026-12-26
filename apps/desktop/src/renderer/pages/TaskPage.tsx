@@ -237,7 +237,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   // The bar writes names into sentences: one nobody here answers to is 别人, never its identifier.
   const steps = stepsOf(detail, me, id => knownName(id, me, members) ?? "别人", waitingFor, named(standing), revisions, zone);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
-  const results = resultsOf(detail, conditions), unseen = results.rows.filter(row => row.unseen).length;
+  const results = resultsOf(detail, conditions), { unseen } = results;
   const accepts = steps.find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
     : accepts && !unseen ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"

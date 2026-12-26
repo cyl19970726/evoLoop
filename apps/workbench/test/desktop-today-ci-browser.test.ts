@@ -1149,6 +1149,6 @@ test("today: at the narrowest window a name just over one row is not left with o
     for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
     return [...rows.values()];
   });
-  // Three characters of this size are some 45px.
-  assert.ok(widths.length === 2 && widths[1]! >= 40, `two rows, the second not one word: ${widths}`);
+  // One character of this size is some 14px: the last one of this name is not left there alone.
+  assert.ok(widths.length === 2 && widths[1]! >= 25, `two rows, the second more than one character: ${widths}`);
 });

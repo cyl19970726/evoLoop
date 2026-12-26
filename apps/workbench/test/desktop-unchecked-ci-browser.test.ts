@@ -49,9 +49,13 @@ test("today and the Task's page say one thing of what could not be looked at onc
   await row.getByRole("img", { name: "没看成" }).waitFor({ timeout: 5_000 });
   const under = () => row.locator('[role="cell"].col-span-full').allInnerTexts().then((all: string[]) => all.map(text => text.replace(/\s+/g, " ").trim()));
   assert.deepEqual(await under(), [`没看成 开发乙：${why}`, "上线前看到 开发乙：看到了"]);
-  // What no longer stands is not said in green.
-  const colour = (words: string): Promise<string> => row.getByText(words, { exact: true }).evaluate((element: Element) => getComputedStyle(element).color);
-  assert.notEqual(await colour("上线前看到"), await colour("没看成"));
+  // The tab is in yellow as the line is; what no longer stands is in the grey of a column's head, not in green.
+  const colour = (found: any): Promise<string> => found.evaluate((element: Element) => getComputedStyle(element).color);
+  const yellow = await colour(row.getByText("没看成", { exact: true }));
+  assert.equal(await colour(tab.getByText("验收 1 条没看成", { exact: true })), yellow);
+  const grey = await colour(table.getByRole("columnheader").first());
+  assert.equal(await colour(row.getByText("上线前看到", { exact: true })), grey);
+  assert.notEqual(grey, yellow);
   await stood(page);
   await page.getByRole("tab", { name: "记录", exact: true }).click();
   const records = page.getByRole("list", { name: "记录" });
@@ -66,6 +70,26 @@ test("today and the Task's page say one thing of what could not be looked at onc
   await toToday(page);
   await shipped.getByRole("img", { name: "用过了" }).waitFor({ timeout: 5_000 });
   await shipped.getByText("安卓上对", { exact: true }).waitFor({ timeout: 5_000 });
+});
+
+test("not looked at before it went out and said nothing of since: the tab does not read 过了, and 今天 still says it was used", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), why = "要合了才看得到";
+  const used = { id: uuid(900), taskId, deliveryId: uuid(302), actorId: tester, usedAt: at(7), where: "正式站", seen: "安卓上对", result: "good", createdAt: at(7) };
+  const goals = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "结算页金额换行", goalId: null,
+    stageId: null, place: "used", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+  const made = read(detail([looked(2, tester, "notChecked", why)], { completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) },
+    liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [used] } } }));
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:goalMap": goals, [resource]: made, "resource:team": team } });
+  await toToday(page);
+  const shipped = page.getByRole("region", { name: "今天上线的" });
+  await shipped.getByRole("img", { name: "用过了" }).waitFor({ timeout: 5_000 });
+  await shipped.getByRole("button").first().click();
+  const left = page.getByRole("region", { name: "说明和验收" });
+  await left.getByRole("tab", { name: "验收 1 条没看成", exact: true }).click();
+  const row = left.getByRole("table", { name: "验收" }).getByRole("row").nth(1);
+  await row.waitFor({ timeout: 5_000 });
+  assert.deepEqual((await row.locator('[role="cell"].col-span-full').allInnerTexts()).map((text: string) => text.replace(/\s+/g, " ").trim()), [`没看成 开发乙：${why}`]);
 });
 
 test("the Task's page: what waits to be closed says what nobody could look at, and with no words of why makes none up", { skip, timeout: 120_000 }, async t => {

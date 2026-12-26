@@ -10,10 +10,11 @@ export interface Seen { column: number; words: string; by: string; mark: Mark }
 /** Of the delivery that stands, once it was out, a condition that has only been said not to be seen; `before`: what had been seen of it until then. */
 export interface Unseen { at: string; words: string; before: { words: string; by: string } | null }
 /**
- * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `unseen`: null unless it could not
- * be looked at once out, which 今天 and the Task's page both go by.
+ * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `unseenOut`: null unless it could
+ * not be looked at once out, which is what 今天 says. `passed` and `unseen` count the delivery that stands, the latter whenever it was not looked at:
+ * the Task cannot read as passed over a condition nobody saw.
  */
-export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; unseen: Unseen | null }>; passed: number }
+export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; unseenOut: Unseen | null }>; passed: number; unseen: number }
 
 export function resultsOf(detail: Facts, conditions: readonly string[]): Results {
   // A record goes to the condition whose words it kept: the one at its number, else the only other with the same words, else none.
@@ -32,7 +33,7 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
     .map(delivery => ({ deliveryId: delivery.id, current: delivery.id === current?.id }));
 
   const rows = conditions.map((_, row) => {
-    let unseen: Unseen | null = null;
+    let unseenOut: Unseen | null = null;
     const found = columns.map(column => {
       const said = records.filter(record => record.deliveryId === column.deliveryId)
         .flatMap(record => record.review.results.filter(result => rowOf(result.number, result.condition) === row).map(result => ({ result, by: record.observer, at: record.createdAt })));
@@ -42,7 +43,7 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
       const decides = (out.length ? out : said).filter(one => one.result.result !== "notChecked").at(-1) ?? (out.length ? out : said).at(-1);
       if (out.length && decides?.result.result === "notChecked") {
         const before = said.filter(one => one.at <= since! && one.result.result !== "notChecked").at(-1);
-        unseen = { at: decides.at, words: decides.result.seen ?? "",
+        unseenOut = { at: decides.at, words: decides.result.seen ?? "",
           before: before ? { words: before.result.seen ?? (before.result.result === "failed" ? before.result.reason : ""), by: before.by } : null };
       }
       // No record of it: to be tried, of the delivery that stands now; of an earlier one the condition was not yet written.
@@ -53,9 +54,10 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
     });
     // Of the delivery that stands, that it could not be seen is said even with no words of why.
     const said = found.map((cell, column) => cell.words || cell.mark === "unseen" && columns[column]!.current ? { column, words: cell.words ?? "", by: cell.by, mark: cell.mark! } : null);
-    return { cells: found.map(cell => cell.mark), said, seen: said.findLast(Boolean) ?? null, unseen: unseen as Unseen | null };
+    return { cells: found.map(cell => cell.mark), said, seen: said.findLast(Boolean) ?? null, unseenOut: unseenOut as Unseen | null };
   });
 
   const standing = columns.findIndex(column => column.current);
-  return { columns, rows, passed: standing < 0 ? 0 : rows.filter(row => row.cells[standing] === "passed").length };
+  const count = (mark: Mark) => standing < 0 ? 0 : rows.filter(row => row.cells[standing] === mark).length;
+  return { columns, rows, passed: count("passed"), unseen: count("unseen") };
 }

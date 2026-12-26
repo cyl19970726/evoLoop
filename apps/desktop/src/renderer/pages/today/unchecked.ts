@@ -11,7 +11,7 @@ const wordless = "有一条没看成";
  */
 export function uncheckedOut(detail: Facts): string | null {
   // A record keeps of a condition its whole line, as the service wrote it, so that is what it is matched by.
-  const left = resultsOf(detail, acceptanceConditions(detail.revision.acceptance)).rows.flatMap(row => row.unseen ? [row.unseen] : []);
+  const left = resultsOf(detail, acceptanceConditions(detail.revision.acceptance)).rows.flatMap(row => row.unseenOut ? [row.unseenOut] : []);
   const last = left.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   return last ? last.words || wordless : null;
 }

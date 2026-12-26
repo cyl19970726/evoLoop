@@ -95,7 +95,7 @@ test("sent back only when somebody answered so of this delivery", () => {
 
 /** Handed over at hour 10. */
 const gone = (observations: unknown[], handedOver: unknown = { handedOverAt: at(10) }) => resultsOf(facts({ completion: { handedOver }, observations }), conditions);
-const left = (table: ReturnType<typeof resultsOf>) => table.rows.map(row => row.unseen);
+const left = (table: ReturnType<typeof resultsOf>) => table.rows.map(row => row.unseenOut);
 const saw = (result: Result, seen?: string) => ({ result, ...seen ? { seen } : {} });
 
 test("once out, the last to say pass or not since decides, and one who could not look afterwards takes nothing back", () => {
@@ -111,7 +111,7 @@ test("once out, only said not to be seen: it is not seen, with the last words of
   assert.deepEqual(left(table), [{ at: at(13), words: "手机上没开过", before: { words: "看到了", by: "me" } }, { at: at(13), words: "", before: null }, null]);
   // It stands under its condition with no words of why as well.
   assert.deepEqual(table.rows[1]!.seen, { column: 0, words: "", by: "third", mark: "unseen" });
-  assert.equal(table.passed, 1);
+  assert.deepEqual([table.passed, table.unseen], [1, 2]);
 });
 
 test("nobody since, or not out yet: as it was, and nothing is left unseen by it", () => {
@@ -119,5 +119,15 @@ test("nobody since, or not out yet: as it was, and nothing is left unseen by it"
   for (const table of [gone(before), gone(before, null)]) {
     assert.deepEqual(cells(table), [["passed"], ["unseen"], ["failed"]]);
     assert.deepEqual(left(table), [null, null, null]);
+    // It shows the dot all the same, and is counted: nobody saw it.
+    assert.equal(table.unseen, 1);
   }
+});
+
+test("only the delivery that stands: what could not be looked at of an earlier one is neither counted nor said to be left", () => {
+  const table = resultsOf(facts({ deliveries: [delivery("d1", 1), delivery("d2", 3)], completion: { handedOver: { handedOverAt: at(10) } },
+    observations: [tried("d2", 4, ["passed", "passed", "passed"]), tried("d1", 12, ["notChecked", "notChecked", "notChecked"])] }), conditions);
+  assert.deepEqual(left(table), [null, null, null]);
+  assert.deepEqual([table.passed, table.unseen], [3, 0]);
+  assert.deepEqual(table.rows[0]!.said, [null, null]);
 });
