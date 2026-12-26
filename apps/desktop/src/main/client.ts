@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
 import { type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
-import { isLocal, serviceOrigin } from "./address";
+import { isLocal } from "../shared/local";
+import { serviceOrigin } from "./address";
 import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
@@ -47,7 +48,7 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "tallyMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "tallyMs" | "inMemory" | "zoneMs">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
 }
 
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
@@ -457,7 +458,7 @@ export class Client {
   private publishLink(spaceId: string, view: LinkView): void { for (const { topic, send } of this.watchers.values()) if (topic.kind === "link" && topic.spaceId === spaceId) send(view); }
   get preview(): PreviewHost | undefined { return this.deps.preview; }
   /** The space the page means, when it is still signed in. */
-  opened(spaceId: string): { engine: Space; store: Store } | null { return this.live.get(spaceId) ?? null; }
+  opened(spaceId: string): { info: SpaceInfo; engine: Space; store: Store } | null { return this.live.get(spaceId) ?? null; }
   /** For checks: whether anything of a space is left on disk. */
   hasCopy(spaceId: string): boolean { return existsSync(this.storePath(spaceId)); }
 }

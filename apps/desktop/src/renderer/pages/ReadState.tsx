@@ -28,5 +28,5 @@ export function NothingYet({ read, thing }: { read: Snapshot<unknown>; thing: st
 /** At the top of a page that shows what was read before and could not be read again. */
 export function Age({ read }: { read: Snapshot<unknown> }) {
   const zone = useZone(), old = useTrust(read) === "old";
-  return old && read.data && read.readAt ? <span role="status" className="text-caption text-warning">内容截至 {readTime(read.readAt, zone)}</span> : null;
+  return old && read.data && read.readAt ? <span role="status" className="text-caption text-warning">{zone ? `内容截至 ${readTime(read.readAt, zone)}` : "没读到最新的"}</span> : null;
 }

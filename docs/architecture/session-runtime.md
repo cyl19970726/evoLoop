@@ -209,7 +209,7 @@
 
 ### 失败、恢复门与恢复
 
-任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开（系统自己开的只有两种：模型服务没有容量关的门，和 [Codex 子进程断开打断的那一轮](#被子进程断开打断的会话自动放开)关的门）：
+任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门关上以后等人放行，系统自己开的只有四种：模型服务没有容量关的；[Codex 子进程断开打断的](#被子进程断开打断的会话自动放开)；关门的那条消息后来读到是做完了的；关门的那条消息证实没有跑起来的。后两种见[结果清楚了，门自己开](#结果清楚了门自己开)。结果一直不明的，不自动打开：
 
 - 结果未知时，只按原 Run 或原消息的 ID 回读原生历史。查不到不等于没发生，保持 `unknown`，不换 ID 重发。通用的派发对账顺序见[领域合同 · Coordinator](contracts.md#coordinator派发对账与恢复)和[架构总览的恢复图](overview.md#派发结果未知先对账再决定)。
 - 已确认失败的 Run，只能由登记的队列控制者用 `queue.retryFailed` 重试一次，并消耗同一队列预算。重试完成后先放行故障时排在最前的那条消息（`message_pending`）；之后 Session 仍要等原 Task 验收通过、原占用被释放（`awaiting_acceptance`），才启动下一个 Turn，普通消息和队列下一项都在等，避免在没验收的结果上继续堆新工作。
@@ -219,7 +219,7 @@
 
 #### 原生失败类别
 
-Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余额，HTTP 402）、`authentication_failed`、`context_window_exceeded`、`connection_lost`、`provider_unavailable`、`rate_limited` 等。消息失败记在 `session_message_processing.failure_category`，Run 失败记在 `runtime_run.failure_category`，都随恢复门读出。工作台把它们归为四类显示：额度或鉴权（运行受阻，需账户使用者充值或重新授权）、上下文超长、连接中断、其他。消息还有一个不是原生错误的类别 `never_started`：协调器核对原生历史，证实已绑定（或回执丢失）的 Turn 从未启动时写入，保留原 Turn 编号，不重发；消息详情和恢复说明显示“历史已证实未启动”，不归入任何原生错误类。类别只说明原因，不改变恢复门的决定规则。
+Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余额，HTTP 402）、`authentication_failed`、`context_window_exceeded`、`connection_lost`、`provider_unavailable`、`rate_limited` 等。消息失败记在 `session_message_processing.failure_category`，Run 失败记在 `runtime_run.failure_category`，都随恢复门读出。工作台把它们归为四类显示：额度或鉴权（运行受阻，需账户使用者充值或重新授权）、上下文超长、连接中断、其他。消息还有一个不是原生错误的类别 `never_started`：协调器核对原生历史，证实已绑定（或回执丢失）的 Turn 从未启动时写入，保留原 Turn 编号，不重发；消息详情和恢复说明显示“历史已证实未启动”，不归入任何原生错误类。引擎在开始以前当场拒绝的，记 `refused_at_start`，也不是原生错误类，没有原生 Turn；续接会话被拒、试满次数的不记它。这两个类别都表示“没有跑起来”，恢复门照[结果清楚了，门自己开](#结果清楚了门自己开)办；页面和消息里不写出这两个代号。
 
 分类只认结构化事实：
 
@@ -237,6 +237,22 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **消息。** Turn 以这两类失败时，消息用原来的编号回到 `queued`，`retry_at` 写下次发送时间，`blocked_reason` 以 `RATE_LIMITED:` 开头写明第几次；不关恢复门。等待依次是 30 秒、1、2、5、10、15、30、30、60、60、60、60 分钟，共 12 次、约六小时，之后照常失败并关门。被拒的那次处理整行存进 `session_message_rate_limited_attempt`。再次发送时正文前多一句说明：上一轮因为没有容量中断，已经做过的部分不要重做。等待期间这条消息仍占着队首，后面的消息、新的 Run 和验收派发一起等。这段等待不算会话卡住；它若是会话队伍的执行确认请求，条目也照常等着，不挂起。
 - **不重发的情况。** 处理已标为结果未知、有人叫停、由即时输入直接启动、或留有恢复被拒记录的，照常失败。Task Run 不自动重跑，它的 Leader 照常收到失败通知。
 - **门自动打开。** 因这两类失败而关上的门（Run，或重试用完的消息），2 分钟后由 `system:provider-recovery` 提交普通的 `runtime.session.recovery.resume` 打开，留一条恢复决定。只管这个功能装上以后关的门（起点记在 `provider_recovery_start`），更早关的留给人。队列认领里的门不动，仍走 `queue.retryFailed`。
+
+#### 结果清楚了，门自己开
+
+只管**消息**关的门，不管 Run。只开门，不重发那条消息（[DEC-081](../decisions.md#用户已确定的方向)）。
+
+| 关门的那条消息 | 怎样认 | 什么时候开 |
+| --- | --- | --- |
+| 先是结果不明，后来读到做完了 | 处理记录是 `completed` | 下一轮就开 |
+| 证实没有跑起来 | 处理记录是 `failed`，类别是 `never_started` 或 `refused_at_start` | 从第一次关门算起满 5 分钟 |
+
+- **这几种照旧等人。** 结果还不明的；原 Thread 被别的程序占着的（消息还是 `unknown`，存着 `preTurnProof`：这份证明是给人核对的，核对后是把原来那条接着送，不是只开门，见[宿主失联](#宿主失联)）；续接会话被拒、试满次数的；有人叫停过那一轮的；队列认领着的；提供方暂停着的；模型设置没确认的；24 小时以前关的。
+- **没有跑起来的，一小时最多自己开两次。** 按会话数，从这次关门往前数一小时，数的是库里的恢复决定，服务重启不清零。第三次留给人，照常报出来。做完了的不算在里面。
+- **怎样开。** `ProviderRecoveryPump` 每 30 秒看一次，由 `system:provider-recovery` 提交普通的 `runtime.session.recovery.resume`，留一条恢复决定。去处和人放行一样。命令被拒（会话正忙、有人同时放行了）不算一次，下一轮再看；同一扇门，日志只记一次。
+- **发消息的会话会知道。** 没有跑起来的消息，若记着是从某个就绪的团队 Session 发出的，系统给那个 Session 发一条普通消息：这条没有跑，也没有重发，需要的话请重发。一条只说一次（编号由原消息算出来），只说 24 小时以内的，不发给人。认发送方的办法和[被子进程断开打断的](#被子进程断开打断的会话自动放开)一样。
+- **等着的时候。** 会话的说明写“会自动恢复”，`canRelease` 为 false。该开的时候过了 3 分钟还没开成，就写“要放行”，`canRelease` 为 true。先是结果不明、后来读到做完了的，读门的接口给的 `causeState` 是 `completed`，不再是 `unknown`（库里存的还是关门那一刻的）；留给人的那几种，人也就放行得了。
+- **同一份条件。** 哪些门系统自己开、几点开，只写在 `packages/adapter-postgres/src/provider-recovery.ts` 的 `selfOpeningGateSql`，开门的和写说明的都读它。没有容量的那一种也在里面。
 
 #### 提供方暂停
 
@@ -265,7 +281,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **只在证据已证实时。** 断开的只是 Codex 运行时（只驱动 Claude，或 Claude 一方断开，不自动恢复），并且最近一条子进程诊断是 `exitObserved:true` 且不是 `adapter_closed`。断开后最多等 30 秒看退出是否被观察到；没观察到就不恢复（旧子进程可能还活着），`status().error` 写明“没有观察到旧子进程已退出”，`autoRecover.state` 为 `no_exit_evidence`，仍要有权者显式恢复。
 - **退避与上限。** 第 1、2、3 次分别在 5 秒、30 秒、2 分钟后尝试；30 分钟窗口内最多 3 次。第 3 次也失败（或新子进程起不来）就停止，`autoRecover.state` 为 `exhausted`，`status().error` 写“自动恢复已尝试 3 次仍未成功，已停止，需要检查后显式恢复”，`autoRecover.lastError` 留最后一次失败原因的前 200 个字符。有权者显式 `runtime.recover` 随时有效，并让还没到点的自动恢复让位。审批回执失败等其他不可用原因不触发自动恢复。
 - **开关。** 协调服务启动时默认打开；环境变量 `EVOLOOP_RUNTIME_AUTO_RECOVER=off` 关闭（`autoRecover.state` 为 `disabled`）。`RuntimeRunner` 自身默认关闭，只有协调服务的装配处（`apps/coordinator/src/main.ts`）打开，所以测试或工具里构造的 runner 不会自己拉起子进程。不需要改私有配置。
-- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；不明确，或送出去满两分钟还读不回，就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。
+- **在途消息。** 恢复只开新子进程，不启动任何 Turn、不创建任何东西，所以不会重放。在途消息 Turn 由消息泵读回**原 Thread 的原 Turn**：终态明确就按现有规则结算，读回是中断的，门关上后由下面一节自动放开；不明确，或送出去满两分钟还读不回，就记 `unknown`、关闭该 Session 的恢复门，仍由有权者 resume。结果不明的门不自动放开，因为那等于替人判断“这条消息到底发出去没有”。后来读回来、结果清楚了，照[结果清楚了，门自己开](#结果清楚了门自己开)办。
 - **状态。** `GET /api/projects/{id}/runtime` 带 `autoRecover`：`state`（`disabled|idle|waiting_for_exit|scheduled|recovering|exhausted|no_exit_evidence`）、`attempts`、`maxAttempts`、`nextAttemptAtUtc`、`lastError`、`reason`。
 
 #### 被子进程断开打断的会话自动放开
@@ -351,6 +367,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 | 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false |
 | 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复 | false |
 | 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做 | false |
+| 门关着，关门的那条做完了，或者证实没有跑起来，系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；没有跑起来的写明不重发 | false |
 | 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false |
 | 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |

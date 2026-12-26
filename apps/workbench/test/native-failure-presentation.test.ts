@@ -45,6 +45,9 @@ test("a message native history proved never started reads as such, never as a na
   assert.deepEqual(messageFailureNotice("failed", "never_started", failure), { tone: "error", text: `${line}处理失败：${failure}` });
   assert.deepEqual(messageFailureNotice("failed", "native_failure", "boom"),
     { tone: "error", text: "原生运行失败。原因未归入已知类别，请核对原始记录。处理失败：boom" });
+  // Turned away before it began: not a native error either, and its code is not shown; the saved words say what happened.
+  assert.equal(nativeFailureClass("refused_at_start"), null); assert.equal(nativeFailureLine("refused_at_start"), null);
+  assert.deepEqual(messageFailureNotice("failed", "refused_at_start", "no such model"), { tone: "error", text: "处理失败：no such model" });
   assert.deepEqual(messageFailureNotice("failed", null, "Native Turn failed"), { tone: "error", text: "处理失败：Native Turn failed" });
   const gate = (causeState: string, failureCategory: string | null) => ({ projectId: "p", sessionId: "s", version: 1, phase: "blocked" as const,
     causeKind: "message" as const, causeId: "m", causeState, reason: "x", queueId: null, claimId: null, retryRunId: null, resumeMessageId: null,

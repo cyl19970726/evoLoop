@@ -63,6 +63,8 @@ const io: SceneIO = {
       return { image: canvas.toDataURL(), width: 390, height: 600 };
     },
     at: async point => { note("at", point); return point.y > 530 ? { selector: "form.login > button.primary", text: "登录", rect: { x: 24, y: 540, width: 342, height: 44 } } : null; },
+    // Answered as the test says; without a word from it, the first press of a session is asked about.
+    outside: given.elsewhere ? null : async agreed => { note("outside", agreed); return (window as any).h.outside ?? (agreed ? "opened" : "ask"); },
     watch: listener => { previewState = listener; return () => { previewState = null; }; },
   },
 };

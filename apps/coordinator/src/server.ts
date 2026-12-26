@@ -20,6 +20,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
+import { ConfigurationSectionClosed, orWithout, type ConfigurationState } from "./configuration-sections.js";
 import { HUB_IDENTITY_HEADER, type ProjectReading } from "@evoloop/contracts";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
@@ -29,6 +30,7 @@ import type { RuntimeRunner } from "./runtime/runner.js";
 import { runInputPage } from "./runtime/input-read.js";
 import type { NativeInputBridge } from "./runtime/native-input.js";
 import type { EngineTroubles } from "./runtime/engine-troubles.js";
+import type { MoreHealth } from "./health.js";
 import { publicNativeObservationView, type NativeObservationBridge } from "./runtime/native-observation.js";
 import type { UsageService } from "@evoloop/core/usage";
 import type { ContextBudgetConfig, UsageBudgetConfig } from "@evoloop/contracts";
@@ -100,6 +102,7 @@ import { registerProjectConfigurationRoutes, type ProjectConfigurationSource } f
 declare module "fastify" { interface FastifyRequest { principal: Principal | null; workerIdentity: WorkerIdentity | null } }
 const pageSchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: idSchema.optional() });
 const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复，过一会儿再试。";
+const DATABASE_IS_NEWER = "数据库比这个服务新，服务只能看，不能写。等着不会好，要装上新的那一版。";
 const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT_FOUND" ? 404 : 409;
 /**
  * The one answer a browser may keep. The workbench build names every file it writes into assets/ after the file's content (name-<8 characters>.ext),
@@ -160,6 +163,8 @@ async function dispatchOfSessions(judge: BuildServerOptionsUsability | undefined
 export async function buildServer(options: {
   observeAcceptanceIdentity?(challenge: string, principal: Principal): void;
   service: WorkflowService; credentials: AuthConfig; webRoot?: string; canWrite?: () => boolean;
+  /** Migrations the database has and this code does not know: then it only reads, as long as it runs. */
+  newerMigrations?: string[];
   runtime?: RuntimeRunner; allowedRuntimeCwds?: (projectId: string) => string[];
   compaction?: CompactionMaintenance;
   sessionWork?: SessionObservationService;
@@ -184,6 +189,9 @@ export async function buildServer(options: {
   nativeInputs?: NativeInputBridge;
   nativeObservation?: NativeObservationBridge;
   engineTroubles?: Pick<EngineTroubles, "of" | "counts">;
+  /** Which sections of the private configuration are wrong, for /health. */
+  configurationState?: () => Promise<ConfigurationState>;
+  moreHealth?: () => Promise<MoreHealth>;
   usage?: UsageService;
   usageBudget?: () => Promise<UsageBudgetConfig | null>;
   contextBudget?: () => Promise<ContextBudgetConfig | null>;
@@ -316,6 +324,7 @@ export async function buildServer(options: {
 }) {
   const credentials = authConfigSchema.parse(options.credentials);
   const app = Fastify({ logger: false, bodyLimit: 128 * 1024 });
+  const cannotWrite = options.newerMigrations?.length ? DATABASE_IS_NEWER : CANNOT_WRITE_NOW;
   closeConnectionsPromptly(app);
   app.decorateRequest("principal", null);
   app.decorateRequest("workerIdentity", null);
@@ -341,7 +350,7 @@ export async function buildServer(options: {
         return rejected(error instanceof HubIdentityError ? error.reason : "verification failed");
       }
       if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite())
-        return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
+        return reply.code(503).send({ code: "UNAVAILABLE", message: cannotWrite });
       return;
     }
     request.principal = authenticate(request.headers.authorization, credentials);
@@ -351,7 +360,7 @@ export async function buildServer(options: {
     }
     if (!request.principal) return reply.code(401).send({ code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite()) {
-      return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
+      return reply.code(503).send({ code: "UNAVAILABLE", message: cannotWrite });
     }
   });
   // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
@@ -377,6 +386,8 @@ export async function buildServer(options: {
     }
     if (error instanceof DomainError) return reply.code(errorStatus(error.code)).send({ code: error.code, message: error.message, ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) });
     if (error instanceof OrchestrationError) return reply.code(errorStatus(error.code)).send({ code: error.code, message: error.message, ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) });
+    if (error instanceof ConfigurationSectionClosed) return reply.code(503).send({ code: "CONFIGURATION_SECTION_CLOSED",
+      message: `实例的私有配置里“${error.section}”这一段写错了，改对之前先关着，要用到它的事做不了。请实例管理员改好再试；服务启动时它就写错的，改好以后还要重启。` });
     if (typeof error === "object" && error !== null && "statusCode" in error) {
       if (error.statusCode === 413) return reply.code(413).send({ code: "TOO_LARGE", message: "请求超过本片大小限制。" });
       if (error.statusCode === 400) return reply.code(400).send({ code: "INVALID_INPUT", message: "请求格式不合法。" });
@@ -427,9 +438,13 @@ export async function buildServer(options: {
   app.get("/health", async (_request, reply) => {
     const writable = options.canWrite?.() !== false;
     // By the status: whoever watches from outside reads that, and not the text.
-    // Open to everyone: how many Sessions, and never which or with what model.
+    // Open to everyone: how many Sessions, and never which or with what model; for the rest see ./health.ts.
+    // Of the configuration the names of the sections that are wrong: a part that does not run is seen here, and the service still works.
     return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
-      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}) });
+      ...(options.newerMigrations?.length ? { readOnly: { reason: "database_is_newer", migrations: options.newerMigrations } } : {}),
+      ...(options.configurationState ? { configuration: await options.configurationState() } : {}),
+      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}),
+      ...(options.moreHealth ? await options.moreHealth() : {}) });
   });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
     const principal = who(request.principal);
@@ -833,7 +848,8 @@ export async function buildServer(options: {
     const projectId = params(request.params).projectId!;
     const principal = who(request.principal);
     await options.service.getProject(principal, projectId);
-    const grants = callerGrants(projectId, principal.actorId);
+    // The state of the engine is told while that section is wrong; whoever asks to do something is told that it is.
+    const grants = orWithout(() => callerGrants(projectId, principal.actorId), []);
     return { ...(options.runtime?.status(projectId) ?? { available: false, error: "尚未配置 Codex 执行服务", faults: [] }),
       configured: !!options.runtime, allowedCwds: [...new Set(grants.map(grant => grant.cwd))], grants };
   });
