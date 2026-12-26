@@ -353,8 +353,8 @@ export async function listDeclaredRecipients(pool: Pool): Promise<FlowRecipient[
  * The items no route looks at. One that is settled or replaced leaves the queue whoever its recipient is; one that nobody can be sent
  * stays, with the reason on it, for the recipient's own work list and for the Leader.
  */
-export async function settleUnroutedAcceptance(pool: Pool, routes: AcceptanceRoute[]): Promise<void> {
-  const projects = (await pool.query("SELECT DISTINCT project_id FROM delivery_acceptance_queue WHERE state='waiting'")).rows.map(r => String(r.project_id));
+export async function settleUnroutedAcceptance(pool: Pool, routes: AcceptanceRoute[], undecided: readonly string[] = []): Promise<void> {
+  const projects = (await pool.query("SELECT DISTINCT project_id FROM delivery_acceptance_queue WHERE state='waiting'")).rows.map(r => String(r.project_id)).filter(id => !undecided.includes(id));
   for (const projectId of projects) await transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[projectId]);
     await c.query(`UPDATE delivery_acceptance_queue q SET state='superseded',version=version+1,last_reason='已处理或交付已变更'

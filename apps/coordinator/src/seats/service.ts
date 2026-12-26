@@ -3,7 +3,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
@@ -52,6 +52,8 @@ export interface SeatServiceDeps {
   /** What is wrong with how the engine works in a Session now. Absent: nobody looks. */
   troubles?(projectId: string, sessionId: string): SessionTrouble[];
   canWrite(): boolean;
+  /** The database is newer than this service: it is read until another version is installed, and no Session goes on by itself before that. */
+  readOnly?: boolean;
   now(): string;
 }
 
@@ -124,7 +126,7 @@ export class SeatService {
    * their order and reason show. A Turn running now can still be spoken into.
    */
   private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
-    const held = await seats(reader).recoveryHold(sessionId);
+    const held = await seats(reader).recoveryHold(sessionId, this.deps.readOnly);
     return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
@@ -283,7 +285,7 @@ export class SeatService {
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
         const unsettled = await seats(reader).unsettled(row.sessionId);
-        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId);
+        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId, this.deps.readOnly);
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
@@ -295,7 +297,7 @@ export class SeatService {
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
       content: row.content, context: row.context, state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
-      held: row.state === "held" ? row.held : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+      held: row.state === "held" ? row.held && { ...row.held, reason: whileReadOnly(row.held.reason, this.deps.readOnly) } : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
   private read(projectId: string, row: SeatMessageRecord) {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));

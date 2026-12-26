@@ -3,6 +3,7 @@ import test from "node:test";
 import type { AuthConfig } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
+import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
 import { createCommunicationAuthority } from "../src/session-messages/communication.js";
 import type { loadIntegrations } from "../src/configuration.js";
 
@@ -47,6 +48,19 @@ test("central identities are bidirectional, configured scheduler and result iden
   }
   await assert.rejects(send("other-human","worker"),/规则三/);
   await assert.rejects(dispatch("worker","reviewer","open"),/规则三/);
+});
+
+test("while the section that names the scheduler is wrong nobody who may be it is refused as a member; what a member may do goes on", async () => {
+  const {send,dispatch,config,reader} = fixture();
+  const closed = (error: unknown) => error instanceof ConfigurationSectionClosed && error.section === "scheduling";
+  Object.defineProperty(config, "scheduling", { get() { throw new ConfigurationSectionClosed("scheduling"); } });
+  for (const refused of [() => dispatch("clock","worker"), () => send("daily","worker")]) await assert.rejects(refused(), closed);
+  assert.equal((await send("worker","reviewer","open")).receiverActorId,"reviewer");
+  assert.equal((await send("lead","worker")).receiverActorId,"worker"); await dispatch("notice","worker");
+  // It could not be the scheduler whatever stands there, or it is refused for something else: refused as ever.
+  const authority = createCommunicationAuthority(async()=>config, async()=>credentials.map(entry => entry.actorId === "worker" ? {...entry,decisions:false} : entry));
+  await assert.rejects(authority.ordinaryGrant(reader,{projectId,sender:"worker",action:"message"},target("clock")), {code:"COMMUNICATION_TASK_REQUIRED"});
+  await assert.rejects(authority.check({getTaskRevision:async()=>null} as unknown as Reader, {projectId,sender:"clock",taskId:"open",taskRevisionId:"other",action:"dispatch"}), {code:"TASK_REVISION_MISMATCH"});
 });
 
 test("task context requires both current participants; closure, an unrelated Task and a missing context refuse",async()=>{

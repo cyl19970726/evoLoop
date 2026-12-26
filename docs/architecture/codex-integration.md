@@ -205,7 +205,7 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 
 **新 Session 一律完全访问。** 固定 `danger-full-access`、`approvalPolicy: never`，并启用正常网络。`thread/start` 与 `thread/resume` 都显式传入当前完整配置并核原生回执；Session 持久档案、Thread 历史可读或 `thread/read` 都不能代替执行权限回执（`thread/read` 没有权限字段）。旧 Session、Run 与 profile 快照保留原值，不因新默认值改写。恢复仍核 actor、项目、Role、scope、cwd、绑定和现行授权；授权校验不授予新 Task 或工程动作的对象权限。
 
-**恢复门。** 每个 owned Session 有一道持久恢复门，Run 和普通消息的启动共用同一 Session 槽位检查。Run 或消息失败、中断或 unknown 时，门保存来源、原因和原 claim；unknown 必须先按原 ID 对账，失败事实不改写成成功，门也不会因回读自动打开。几条与 Codex 直接相关的规则：
+**恢复门。** 每个 owned Session 有一道持久恢复门，Run 和普通消息的启动共用同一 Session 槽位检查。Run 或消息失败、中断或 unknown 时，门保存来源、原因和原 claim；unknown 必须先按原 ID 对账，失败事实不改写成成功。门不因回读自动打开；哪几种门系统自己开，见[失败、恢复门与恢复](session-runtime.md#失败恢复门与恢复)。几条与 Codex 直接相关的规则：
 
 - **预检失败不关门。** Run 从 `requested` 直接 `failed`、没有原生 Turn（`run.preflightRejected`）时，模型从未启动，门原本 `open` 且该 Run 不属于队列 claim，就保持 `open`，排队消息照常继续。派发后的原生拒绝（`dispatchRejected`）、unknown、interrupted、已有原生 Turn 的失败、属于队列 claim 的 Run，以及门已不是 `open` 的情形，仍然关门。预检失败的原因只留在 Run 的结果摘要和 `run.preflightRejected` 事件里，调用方读 Run 终态。
 - **重试与有界释放。** 仍有未释放 Task claim 的已知失败 Run，只能由登记的队列控制者显式 `queue.retryFailed`，普通 `runtime.session.recovery.resume` 不能绕过；恢复决定核原门版本、原因 ID、原 claim、当前 Task/Session 和精确授权，保留故障时最早排队的普通消息，后到的消息不能替换它。retry 只许可一个新 Run，新 Run 固定来源 Run 和 inputHash，但开新的 Task 沟通通道和执行封套，所以实际输入 hash 独立计算；retry 完成后才可启动原来 pin 的消息一次，之后等原 claim 的交付、消费者使用、Task 关闭与 accepted release，才重新开放 Session。`queue.extendBudget` 只扩额度、不重置已用次数、不自动派发；有界释放不会自动开放门。完整规则见[驻留队列](contracts.md#驻留队列领取预算重试与返工)。
@@ -334,6 +334,7 @@ flowchart LR
 - **能力标识。** `capabilities.send` 表示可以保存对话，用 `owned-conversation` 标识 owned 会话；`capabilities.ordinaryExecution` 是当前配置的准入观察，条件通过仍为 `unverified`，不保证下一次回复。
 - **启动一轮消息。** 先持久记录原操作；准入时 `thread/read` 核同一 Thread、模型与 profile 一致、状态为 idle 或 notLoaded（或带已确认失败终态 Turn 的 `systemError`），算出准入指纹，5 秒内有效；然后以同一 full/never 配置正常 `thread/resume` 原 Thread，核精确权限回执，指纹不变才 `turn/start`。这也覆盖服务重启后的 `notLoaded` Thread，不增加消息专用进程。同一 Thread 同时只有一个消息启动在途；同一操作不会第二次启动。
 - **历史暂不可见时的宽限。** 已绑定的普通消息 Turn 暂时没出现在 `thread/turns/list` 时，协调服务可读当前连接的原生观察。只有 Thread 与 Turn 精确一致、连接 live、当前 `thread/read` 不是 `systemError`／`notLoaded` 时才有资格暂缓：`inProgress` 还须 Thread 为 `active`，不按静默时长推定失败；`completed`／`failed`／`interrupted` 只得到 30 秒的历史可见宽限，以该 Turn 首次终态通知的固定时间锚定，之后的 Thread 状态、Item、用量或重复终态事件都不能延长。暂缓只等同一 Turn 的历史或终态，不开放门、不启动下一条消息，也不代替最终 Item 回读。观测缺失、过期、Thread/Turn 不符、状态 `unknown` 或 Thread `idle`／`systemError` 时按原停止规则处理；固定等待或重发都不能代替这项身份证据。
+- **刚送出去的先等两分钟。** 上一条不够格暂缓、但这一轮开始还不到两分钟的，协调服务也只等下一次再读，不记 `unknown`，不关门。两分钟从库里存的开始时间算，服务重启不会重新计时。过了两分钟还读不到，照原停止规则处理。这段时间里消息仍是处理中，会话仍占着，不发下一条，也不重发。这跟上一条不冲突：等过了两分钟不当作任何证据，只是把“读不到”这个结论晚两分钟再下。
 - **旧数据。** 迁移 035 及更早存下的 Session、Run 与 profile 快照保持历史原值，不依赖冷切迁移或启动时重写；迁移 036 退役旧的 cold 启动围栏，保留 035 的控制行和原 epoch 不变。不能把旧 readonly/workspace profile 重新解释成新权限。GUI 阅读桥仍可按单个 Run 使用精确只读 reader、路由与证据范围；这只是业务对象读取范围，不是 OS sandbox，也不改变 Document iframe sandbox。
 - **连接器接收 Thread。** 消息 Connector 的接收 Session 在 alpha.6 上以只读、无网络的受限配置创建，不加宿主配置和动态工具；因为还不能核实原生内置 shell 已被关掉，这类 Thread 的 Turn 启动目前一律拒绝。见[消息 Connector](message-connectors.md)。
 

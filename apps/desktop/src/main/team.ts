@@ -7,9 +7,10 @@ import type { Page } from "@evoloop/contracts";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
-import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
+import type { ObservedSession, SessionDirectory, SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { WorkBoardSession, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import type { TeamMember, TeamView } from "../shared/team";
+import { troublesNow } from "../shared/troubles";
 import { projectPath, ServiceError, type Api } from "./api";
 
 /** The states of the event stream, from the board: it carries the recovery gate, which the Session directory does not. Same order of questions as the stream. */
@@ -58,6 +59,7 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
   const lead = (role: RoleRecord) => role.proposal.templateKey === "lead" ? 0 : 1;
   const ordered = [...roles].sort((a, b) => lead(a) - lead(b) || String(a.createdAtUtc ?? "").localeCompare(String(b.createdAtUtc ?? "")) || a.id.localeCompare(b.id));
   const id = (key: string) => key.slice("owned:".length);
+  const wrong = (from: { troubles?: SessionTrouble[] } | undefined) => from?.troubles?.length ? { troubles: from.troubles } : {};
   for (const role of ordered) {
     if (role.state !== "active" && role.state !== "trial") continue;
     const own = seats.filter(seat => seat.roleId === role.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seatId.localeCompare(b.seatId));
@@ -69,20 +71,28 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
       // With one seat, what the Sessions before still ask is this agent's: it stays on its page after a change of main Session.
       const before = own.length === 1 ? open.map(session => id(session.key)).filter(session => session !== current) : [];
       members.push({ id: seat.seatId, name: seat.name, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
-        sessionIds: [...current ? [current] : [], ...before] });
+        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat) });
     }
     if (own.length) continue;
     // A chat that moved to another Session would take the box and the draft with it: what was chosen stays while it is open.
     const chosen = before?.members.find(member => member.id === role.id)?.sessionId;
     const main = open.find(session => id(session.key) === chosen) ?? open[0];
     members.push({ id: role.id, name: role.proposal.title, roleId: role.id, chat: main ? { sessionKey: main.key } : null,
-      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)) });
+      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)), ...wrong(main) });
   }
   return { members };
 }
 
-/** The list after one Session changed state; null when the list itself has to be read again (a new or ended Session). */
+/**
+ * The list after one Session changed state; null when the list itself has to be read again: a new or ended Session, or one that is told of
+ * again in the state it had, which is how the service says that something else about it changed (docs/architecture/project-events.md, section 4).
+ */
 export function withSessionState(team: TeamView, sessionId: string, state: ProjectSessionState): TeamView | null {
   if (state === "closed" || !team.members.some(member => member.sessionIds.includes(sessionId))) return null;
-  return { members: team.members.map(member => member.sessionId === sessionId ? { ...member, state } : member) };
+  if (team.members.some(member => member.sessionId === sessionId && member.state === state)) return null;
+  return { members: team.members.map(member => {
+    if (member.sessionId !== sessionId) return member;
+    const { troubles, ...rest } = member, still = troublesNow({ state, troubles }, false);
+    return { ...rest, state, ...still.length ? { troubles: still } : {} };
+  }) };
 }

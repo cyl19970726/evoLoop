@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>面包店先补哪一样</title>
+<style>
+body{margin:0}
+.band{position:absolute;left:216px;box-sizing:border-box;border-radius:12px;background:#e3eae4}
+.name{position:absolute;left:240px;width:136px;font-size:21px;line-height:28px;font-weight:700}
+.name span{display:block;font-size:15px;line-height:22px;font-weight:400}
+.card{position:absolute;box-sizing:border-box;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:15px;line-height:22px;text-align:center}
+.card b{font-size:19px;line-height:28px}
+.has{background:#fff;border:1.5px solid #c3cfc6} .half{background:#fbe3d3;border:1.5px solid #c8461a} .add{background:#c8461a;border:1.5px solid #c8461a;color:#fff} .later{border:1.5px dashed #74857b}
+.key{display:flex;align-items:center;gap:8px} .key i{width:20px;height:16px;box-sizing:border-box;border-radius:4px}
+.pill{position:absolute;box-sizing:border-box;height:32px;border-radius:16px;background:#f7f7f2;border:1.5px solid #16211d;font-size:15px;line-height:29px;text-align:center}
+</style></head><body>
+<div style="position:relative;width:1440px;height:888px;overflow:hidden;background:#f7f7f2;color:#16211d;font-family:Inter,'PingFang SC','Noto Sans SC',sans-serif">
+<h1 style="position:absolute;left:64px;top:40px;margin:0;font-size:38px;line-height:52px;font-weight:800">面包店底子都有，先补“剩下的怎么办”</h1>
+<div style="position:absolute;right:64px;top:54px;display:flex;gap:22px;font-size:15px;line-height:28px"><span class="key"><i class="add"></i>要加</span><span class="key"><i class="half"></i>做了一半</span><span class="key"><i class="has"></i>有了</span><span class="key"><i class="later"></i>以后再说</span></div>
+
+<!-- 1 每层一条底 -->
+<div class="band" style="top:248px;width:1160px;height:124px"></div>
+<div class="band" style="top:412px;width:768px;height:124px"></div>
+<div class="band" style="top:700px;width:1160px;height:124px"></div>
+
+<!-- 2 线：一根线一个 svg，框和 viewBox 是同样四个数，路径用整块板的坐标 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#16211d"/></marker></defs></svg>
+<svg role="img" aria-label="料拿去和面" viewBox="289 646 16 62" style="position:absolute;left:289px;top:646px;width:16px;height:62px"><path d="M297 700V654" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="试吃过的上架" viewBox="895 530 16 54" style="position:absolute;left:895px;top:530px;width:16px;height:54px"><path d="M903 576V538" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="架上的拿去卖" viewBox="592 366 16 54" style="position:absolute;left:592px;top:366px;width:16px;height:54px"><path d="M600 412V374" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="卖给客人" viewBox="592 202 16 54" style="position:absolute;left:592px;top:202px;width:16px;height:54px"><path d="M600 248V210" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="没卖完的" viewBox="976 466 54 16" style="position:absolute;left:976px;top:466px;width:54px;height:16px"><path d="M984 474H1022" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="和面以后发酵" viewBox="370 606 54 16" style="position:absolute;left:370px;top:606px;width:54px;height:16px"><path d="M378 614H416" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="发酵以后烤" viewBox="572 606 54 16" style="position:absolute;left:572px;top:606px;width:54px;height:16px"><path d="M580 614H618" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="烤以后试吃" viewBox="774 606 54 16" style="position:absolute;left:774px;top:606px;width:54px;height:16px"><path d="M782 614H820" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<svg role="img" aria-label="今天卖了多少，告诉进料的" viewBox="124 164 100 606" style="position:absolute;left:124px;top:164px;width:100px;height:606px"><path d="M216 172H144Q132 172 132 184V750Q132 762 144 762H214" fill="none" stroke="#16211d" stroke-width="2" marker-end="url(#h)"/></svg>
+<div class="pill" style="left:72px;top:451px;width:120px">今天卖了多少</div>
+
+<!-- 3 用它的人：最深的一条 -->
+<div style="position:absolute;left:216px;top:136px;width:1160px;height:72px;box-sizing:border-box;padding:0 24px;border-radius:12px;background:#0e4a3c;color:#fff;display:flex;align-items:center;gap:48px"><b style="font-size:21px">客人</b><span style="font-size:18px">进店 → 挑一个 → 付钱 → 明天还来</span></div>
+
+<!-- 4 各层里有什么：同一层一个大小 -->
+<div class="name" style="top:282px">怎么卖<span>一共五种</span></div>
+<div class="card has" style="left:388px;top:264px;width:180px;height:92px"><b>进店买</b>有了</div>
+<div class="card half" style="left:584px;top:264px;width:180px;height:92px"><b>送上门</b>做了一半</div>
+<div class="card add" style="left:780px;top:264px;width:180px;height:92px"><b>提前订</b>要加</div>
+<div class="card later" style="left:976px;top:264px;width:180px;height:92px"><b>会员价</b>以后再说</div>
+<div class="card later" style="left:1172px;top:264px;width:180px;height:92px"><b>公司团餐</b>以后再说</div>
+<div class="name" style="top:446px">架上有什么<span>天亮前摆好</span></div>
+<div class="card has" style="left:388px;top:428px;width:180px;height:92px"><b>吐司</b>有了</div>
+<div class="card has" style="left:584px;top:428px;width:180px;height:92px"><b>可颂</b>有了</div>
+<div class="card add" style="left:780px;top:428px;width:180px;height:92px"><b>每天做多少</b>要加</div>
+<div class="card has" style="left:216px;top:576px;width:162px;height:76px"><b>和面</b>有了</div>
+<div class="card has" style="left:418px;top:576px;width:162px;height:76px"><b>发酵</b>有了</div>
+<div class="card has" style="left:620px;top:576px;width:162px;height:76px"><b>烤</b>有了</div>
+<div class="card half" style="left:822px;top:576px;width:162px;height:76px"><b>试吃</b>做了一半</div>
+<div class="name" style="top:734px">料从哪来<span>隔天进一次</span></div>
+<div class="card has" style="left:388px;top:716px;width:180px;height:92px"><b>面粉</b>有了</div>
+<div class="card has" style="left:584px;top:716px;width:180px;height:92px"><b>黄油</b>有了</div>
+<div class="card has" style="left:780px;top:716px;width:180px;height:92px"><b>鸡蛋</b>有了</div>
+<div class="card half" style="left:976px;top:716px;width:180px;height:92px"><b>进货单</b>做了一半</div>
+<div class="card add" style="left:1172px;top:716px;width:180px;height:92px"><b>备几天的量</b>要加</div>
+
+<!-- 5 标题说的那一处：同一种颜色里最大的一块 -->
+<div class="add" style="position:absolute;left:1024px;top:412px;width:352px;height:240px;box-sizing:border-box;padding:24px 28px;border-radius:12px"><b style="display:block;font-size:30px;line-height:40px">剩下的怎么办</b><span style="display:block;margin:6px 0 20px;font-size:18px;line-height:28px">现在关门就扔。先补这一样。</span>
+<div style="display:flex;gap:10px;color:#16211d;font-size:17px;line-height:26px;font-weight:700;text-align:center"><span style="flex:1;padding:14px 0;border-radius:8px;background:#fff">晚上<br>打折</span><span style="flex:1;padding:14px 0;border-radius:8px;background:#fff">做成<br>面包干</span><span style="flex:1;padding:14px 0;border-radius:8px;background:#fff">送给<br>邻居</span></div></div>
+</div>
+</body></html>

@@ -53,7 +53,8 @@ D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作
 node $C new $D --title "退款改版"
 node $C add $D Main.dc.html --title "退款要走三步"
 node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
-node $C check $D          # 裁掉、叠住、太小、看不清
+node $C check $D          # 裁掉、叠住、太小、看不清、被盖住的线
+node $C list $D 退款      # 有哪几片、哪几块；给了字，就说在哪几块里
 node $C said $D           # 人在墙上说的话
 ```
 

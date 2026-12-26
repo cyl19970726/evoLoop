@@ -4,11 +4,11 @@
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
-import { ArrowLeft, Check, ChevronDown, MousePointer2, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, MousePointer2, RotateCw } from "lucide-react";
 import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
-import { coverPreview, isCovered, registerView, useFloating } from "./cover";
-import { useIO, type Preview, type PreviewState } from "./io";
+import { drawn, isCovered, registerView, useFloating, useUnderDialogs } from "./cover";
+import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
@@ -16,8 +16,6 @@ import { useEvery, useSteadyRead } from "./steady";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
-/** When what was just asked to be drawn is on the screen. */
-const drawn = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
@@ -39,6 +37,9 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [picked, setPicked] = useState<{ element: PickedElement; pointed: ReturnType<typeof pointedFromElement> } | null>(null);
   const [menu, openMenu] = useFloating();
   const [which, openWhich] = useFloating();
+  /** Asked before the page is opened in the person's own browser, and why it was not. */
+  const [leaving, openLeaving] = useFloating();
+  const [unopened, setUnopened] = useState<{ at: string; why: string } | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), aside = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
@@ -84,16 +85,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
-  // A dialog or an enlarged picture anywhere in the application floats over the pane, and the view would lie on top of it.
-  const [floating, setFloating] = useState(false);
-  useEffect(() => {
-    const look = () => setFloating(!!document.querySelector("[role=dialog],[role=alertdialog]"));
-    // They are put at the end of the body and taken from it.
-    const observer = new MutationObserver(look);
-    observer.observe(document.body, { childList: true });
-    look();
-    return () => observer.disconnect();
-  }, []);
+  useUnderDialogs(props.covered);
   // Where the frame is: whatever moves it changes its size or the size of what holds it.
   useEffect(() => {
     show();
@@ -105,11 +97,6 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     document.addEventListener("animationend", show, true);
     return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("animationend", show, true); };
   }, [show, shownPort, width]);
-  useEffect(() => {
-    if (!props.covered && !floating) return;
-    const holding = coverPreview();
-    return () => { void holding.then(release => release()); };
-  }, [props.covered, floating]);
 
   const leave = useCallback(() => {
     now.current.picking = false;
@@ -173,8 +160,39 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   // Where the view is: a page may have moved itself to another port of the session's, and is left there.
   const at = shownPort === null ? "" : state?.port ? `localhost:${state.port}${state.path}` : `localhost:${shownPort}/`;
+  // Said of the page that was pressed on: gone with it, also when that page comes back.
+  if (unopened && unopened.at !== at) setUnopened(null);
   const trouble = state?.state === "failed" ? state.message ?? "打不开这个地址。" : state?.message ?? null;
   const external = state?.external ?? null;
+
+  // Which page it is the main process knows: none is named here.
+  const opening = useRef(false);
+  const openOutside = async (agreed: boolean) => {
+    if (opening.current || !preview?.outside) return;
+    opening.current = true;
+    setUnopened(null);
+    const answer = await preview.outside(agreed);
+    opening.current = false;
+    // Gone from the screen meanwhile: a question nobody sees would hold the view away.
+    if (!pane.current) return;
+    if (refused(answer)) setUnopened({ at, why: answer.message }); else if (answer === "ask") openLeaving(true);
+  };
+  const outsideButton = useRef<HTMLButtonElement>(null), question = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!leaving) return;
+    const button = outsideButton.current;
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); openLeaving(false); } };
+    // Its own button closes it by being pressed.
+    const beside = (event: Event) => { const to = event.target as Node; if (!question.current?.contains(to) && !button?.contains(to)) openLeaving(false); };
+    document.addEventListener("keydown", escape, true);
+    document.addEventListener("pointerdown", beside, true);
+    return () => {
+      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("pointerdown", beside, true);
+      // Where the cursor was; a press on something else has taken it there.
+      if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+    };
+  }, [leaving, openLeaving]);
 
   const marked = picked?.element ?? hover;
   const address = typed ?? at;
@@ -192,13 +210,23 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-1.5 border-b border-border px-2.5">
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
+      <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
         <input aria-label="地址" value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
-          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+          className="h-7 min-w-16 flex-[1_1_64px] rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+        <div className="ml-auto flex max-w-full flex-none flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
+        {preview.outside && (
+          <span className="relative flex-none">
+            <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
+              disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
+            {/* Its corner lies over the edge of the question under it. */}
+            {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-card" />}
+          </span>
+        )}
         {(services.length > 1 || fromTerminal) && (
           <DropdownMenu open={which} onOpenChange={openWhich}>
             <DropdownMenuTrigger asChild>
@@ -220,7 +248,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-              {width === null ? "跟着窗口" : shownPort !== null && size.height ? `${width} × ${size.height}` : width}<ChevronDown size={12} aria-hidden="true" />
+              <span>{width ?? "跟着窗口"}{width !== null && shownPort !== null && size.height > 0 && <span className="@max-[400px]:hidden"> × {size.height}</span>}</span><ChevronDown size={12} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[160px]">
@@ -231,9 +259,22 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-pressed={picking} disabled={shownPort === null} onClick={() => void pick()}><MousePointer2 aria-hidden="true" />选取元素</Button>
+        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
+        </div>
+        {leaving && (
+          <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
+            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-[1.6] shadow-[var(--shadow-overlay)]">
+            <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
+            <span id="outside-words">那边没有预览这层隔离：这一页能连外网，也可能读到本机别的网页存下的登录信息。</span>
+            <div className="flex justify-end gap-2.5">
+              <Button autoFocus className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => openLeaving(false)}>不打开</Button>
+              <Button variant="primary" className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
+            </div>
+          </div>
+        )}
       </div>
       {elsewhere && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">只能看这个会话在本机开的服务。</p>}
+      {unopened && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">{unopened.why}</p>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
         <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">

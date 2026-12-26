@@ -1,9 +1,5 @@
 import type { Failure } from "../shared/bridge";
-
-const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** A service on this computer: reached without any network. */
-export const isLocal = (origin: string): boolean => loopback.has(new URL(origin).hostname);
+import { loopback } from "../shared/local";
 
 /** The origin to talk to, or why not. Plain http only to this computer: anywhere else the token would cross the network readable. */
 export function serviceOrigin(input: string): { origin: string } | { error: Failure } {

@@ -553,7 +553,9 @@ export class SessionMessageService {
     });
   }
   /** An explicit native rejection or pre-turn policy drift proves no Turn was accepted. */
-  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null,refusal?:{operationId:string;receipt:ResumeRefusalReceipt}):Promise<void>{
+  /** `failureCategory`: REFUSED_AT_START_FAILURE_CATEGORY for a message turned away at once; none for one whose tries are used up, which a person looks at. */
+  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null,refusal?:{operationId:string;receipt:ResumeRefusalReceipt},
+    failureCategory:string|null=null):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(refusal&&(p.operationId!==refusal.operationId||p.state!=='dispatching'||p.nativeTurnId))return;
@@ -563,7 +565,7 @@ export class SessionMessageService {
       if(expectedReason!==undefined&&m.blockedReason!==expectedReason)return;
       if(refusal&&!await store.recordResumeRefusal(p,refusal.receipt))return;
       const now=this.deps.clock.now();
-      await store.updateSessionMessageProcessing({...p,state:'failed',failure:reason.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
+      await store.updateSessionMessageProcessing({...p,state:'failed',failure:reason.slice(0,4000),failureCategory,version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',blockedReason:null,version:m.version+1,updatedAt:now},m.version);
     });
   }

@@ -43,6 +43,8 @@ export type ConditionResult = { number: number; result: "passed" | "notChecked" 
 export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
   /** Identities besides `owner` that count as the Leader's, as when the Session line is controlled by the Leader's own identity. */
   leaderActors?: string[];
+  /** Who may nominate, asked as the coordinator asks it. Absent: `owner` and `leaderActors`. */
+  nominator?: NonNullable<WorkflowDependencies["reviewNominatorClass"]>;
   /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
   teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown>;
   /** The check before work is given out, as the coordinator wires it. Absent: not looked at. */
@@ -71,7 +73,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     // The identity file: every seat's identity is a registered project member once its Session exists.
     memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId),
     // The Leader's identity is the one that may nominate a Task for architecture review.
-    reviewNominatorClass: async (_: string, actorId: string) => actorId === "owner" || "leaderActors" in options && options.leaderActors?.includes(actorId) ? "leader" as const : null };
+    reviewNominatorClass: "nominator" in options && options.nominator ? options.nominator : async (_: string, actorId: string) => actorId === "owner" || "leaderActors" in options && options.leaderActors?.includes(actorId) ? "leader" as const : null };
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
   // A directory is copied with each Role's review date moved inside its trial from today, as a real file would be written.
   const review = new Date(Date.now() + 7 * 86_400_000).toISOString();

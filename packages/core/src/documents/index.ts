@@ -3,7 +3,7 @@ import type { BlobPayload, BlobStore } from "@evoloop/contracts/sources";
 import { documentPayloadCommandSchema } from "@evoloop/contracts/process-documents";
 import type { DocumentPayloadCommand, DocumentPayloadRevision, DocumentPayloadTransaction, DocumentPayloadUnitOfWork, RegisteredDocumentBlob } from "@evoloop/contracts/process-documents";
 import { hasPermission, type AppliedResult, type CommandResult, type Operation, type OutboxEvent, type Principal } from "@evoloop/contracts";
-import { DomainError } from "@evoloop/contracts/ports";
+import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -104,7 +104,8 @@ export async function importDocumentPayload(
         throw error;
       }
       if (!(await deps.blobs.verify(prepared))) throw new DomainError("INVALID_COMMAND", "Document resource failed verification");
-      await deps.blobs.publish(prepared);
+      try { await deps.blobs.publish(prepared); }
+      catch (error) { throw error instanceof Error && /already belongs to another payload/.test(error.message) ? usedNumber() : error; }
       registrations.push({ ...part.payload, documentId: command.documentId, revisionId: command.revisionId,
         role: part.role, relativePath: part.path });
     }
@@ -120,8 +121,10 @@ export async function importDocumentPayload(
     try {
       result = await tx.savepoint(() => applyDocumentPayload(tx, command, registrations, deps.hashText, createdAt));
     } catch (error) {
-      if (!(error instanceof DomainError)) throw error;
-      result = rejection(command.operationId, error);
+      // Refused by the database, and nothing of it was written: a known outcome, as for every other command.
+      const known = error instanceof PersistenceRejectedError ? refusedByStorage(error) : error;
+      if (!(known instanceof DomainError)) throw known;
+      result = rejection(command.operationId, known);
     }
     await tx.insertOperation(operation(command, principal.actorId, commandHash, result, createdAt));
     if (result.status === "applied") await tx.appendOutbox(outbox(deps, command, result, createdAt));
@@ -129,6 +132,10 @@ export async function importDocumentPayload(
   });
 }
 
+/** A number used before: the revision's, or that of one of its resources, which belongs to the one revision it came with. This refusal is on record, so its operationId is used too. */
+const usedNumber = () => new DomainError("ALREADY_EXISTS",
+  "这次导入用的编号已经用过，这份文档没有写入。先看以前用这些编号导的是不是就是它；要再导一份，operationId、revisionId、payloadRef 和每个资源的 blobId 都要换成新的");
+const refusedByStorage = (error: PersistenceRejectedError): DomainError => error.sqlState === "23505" ? usedNumber() : new DomainError("STORAGE_REJECTED", error.message);
 function rejection(operationId: string, error: DomainError): CommandResult {
   return { status: "rejected", operationId, code: error.code, message: error.message,
     ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) };

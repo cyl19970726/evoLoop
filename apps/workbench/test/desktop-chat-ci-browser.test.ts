@@ -594,7 +594,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
     const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
-    const doing = page.getByRole("region", { name: "正在做" }), done = page.getByRole("region", { name: "今天办完的" });
+    const doing = page.getByRole("region", { name: "正在做" }), done = page.getByRole("region", { name: "今天上线的" });
     await doing.getByRole("button", { name: "还有 292 件" }).click();
     await doing.getByText("事项 300", { exact: true }).waitFor({ timeout: 3_000 });
     const asked = () => page.evaluate(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size);
@@ -613,15 +613,15 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
     const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks: doing, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await toToday(page);
-    // Only those being done are read: what is said of one done today is the goal map's.
-    await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 8, undefined, { timeout: 3_000 });
-    const messages = Array.from({ length: 4 }, () => ["checking", "current"]).flat().flatMap(freshness => doing.map(item => [`resource:task:${item.id}`,
-      { data: { task: item, revision: { id: "r1" }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }, readAt: at(1), freshness, error: null }]));
+    // Those being done are read, and the done ones shown: whether something of one could not be looked at is only in its own record.
+    await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 32, undefined, { timeout: 3_000 });
+    const messages = Array.from({ length: 4 }, () => ["checking", "current"]).flat().flatMap(freshness => [...doing, ...finished].map(item => [`resource:task:${item.id}`,
+      { data: { task: item, revision: { id: "r1", acceptance: "" }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }, readAt: at(1), freshness, error: null }]));
     // Each in its own turn of the page, with the drawing between them and nothing else: as messages queued from the main process are.
     await page.evaluate(async (queued: Array<[string, unknown]>) => {
       for (const [key, message] of queued) { (window as any).push(key, message); await new Promise<void>(resolve => queueMicrotask(resolve)); }
     }, messages);
-    await page.getByRole("region", { name: "今天办完的" }).getByText("重读 9", { exact: true }).waitFor({ timeout: 3_000 });
+    await page.getByRole("region", { name: "今天上线的" }).getByText("重读 9", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("words just sent stay at the end when the new Turn is something else's, or began before them", async t => {
@@ -705,9 +705,9 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       resources: { "resource:openWork": failed, "resource:closings": failed, "resource:goals": failed } });
     await page.getByRole("button", { name: "今天" }).click();
     await page.getByText("没有等你的事").waitFor();
-    for (const name of ["正在做", "今天办完的", "目标"]) await page.getByRole("region", { name }).getByText("没读到").waitFor({ timeout: 5_000 });
+    for (const name of ["正在做", "今天上线的", "目标"]) await page.getByRole("region", { name }).getByText("没读到").waitFor({ timeout: 5_000 });
     const counted = await page.locator("dl").innerText();
-    assert.equal(counted.includes("在做") || counted.includes("今天办完"), false, counted);
+    assert.equal(counted.includes("在做") || counted.includes("今天上线"), false, counted);
   });
 
   await t.test("today: an old copy is never taken for \"nothing waits\"", async t => {
@@ -724,7 +724,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await push(page, "resource:decisions", { ...failed, freshness: "checking", error: null });
     await page.waitForTimeout(200);
     assert.equal(await page.getByText("没有等你的事", { exact: true }).count(), 0);
-    for (const name of ["正在做", "今天办完的"]) await page.getByRole("region", { name }).getByText("没读到最新的").waitFor({ timeout: 5_000 });
+    for (const name of ["正在做", "今天上线的"]) await page.getByRole("region", { name }).getByText("没读到最新的").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByText("还有更多").count(), 0);
 
     // Read at last, by a service that does not say what was answered: the check, and no number it does not have.
@@ -736,7 +736,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await push(page, "link", { state: "offline" });
     await push(page, "resource:closings", { data: { day: "2026-01-01", tasks: [task], more: false }, readAt: at(1), freshness: "saved", error: null });
     await page.clock.fastForward("03:00");
-    await page.getByRole("region", { name: "今天办完的" }).getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("region", { name: "今天上线的" }).getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("what was answered on the Today page stays there for that day only", async t => {

@@ -72,7 +72,7 @@ npm run --silent cli -- identity migrate --input legacy-auth.json --out auth.jso
 
 给 Role 新建受管 Session 还要 `runtime.materialCli`（Role 级 CLI 绑定）、**`residentQueue.roleActors`**（Role → 业务身份，须与前者 Role 级条目的 `cliActorId` 一致；Session 有自己的精确 `materialCli` 条目时按那一条判断，`residentQueue.enabled` 为 `true`）和 `runtime.grants`；缺哪项，`session prepare` 的 `missingDetails` 会指明配置项与修法，完整清单见 [Agent CLI](agent-cli.md#编制所需私有配置清单session-prepare-缺项时)。
 
-Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注各有自己的配置、打开和核对步骤，见[运行接线手册](runtime-operations.md)。
+Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注各有自己的配置、打开和核对步骤，见[运行接线手册](runtime-operations.md)。写错一段时哪些停、哪些照常，见[私有配置写错时](runtime-operations.md#私有配置写错时)。
 
 日程 grant 须明确 `projectId`、`actorId`、`scopeId`、`roleId`，与日程当前修订的授权一致；当前身份仍须该项目 `management` 权限和决定权。未配置 `template.managedTarget` 时，tick 只创建 `todo` Task 及其固定主正文。新修订可显式绑定已限定同一 active Stage 的既有 `{loopId,stageId}`，同库物化后将经核验的到期来源送给指定 Loop；认知需要工作时复用该 todo，仍按当前 runtime grant、预算与 Task 规则启动，不由 tick 直接运行。旧修订不自动升级为受管工作。停用、失去 coordinator 锁、撤权、过期和异常的状态见 `/api/projects/PROJECT_ID/scheduling/status`。排程与其他 pump 一起在服务开始监听后启动；某一轮失败（包括启动时的首轮）不会停掉排程：日志写出原因（同一原因十分钟一行），30 秒后下一轮重试，成功前 `state` 为 `error`。runtime grant 须明确 `projectId`、`actorId`、`roleId`、`authorizationScope` 与绝对路径 `cwd`；每个新 Session 固定 `danger-full-access`、`approvalPolicy: never` 和正常网络。精确授权仍限定 actor、项目、Role、scope 与业务对象，不要把 OS 执行权限理解为项目数据授权。`repositories` 可按项目登记只读 Git 根目录与路径白名单；`feishu` 启用时须给凭据、Bitable 字段映射及逐项目/行为者、显式 `scope: "project"` 的 `grants`，自动轮询另需 `pollEnabled`；当前配置仅支持明确的项目全范围授权，拒绝未落实入站过滤的 owner 范围。身份在启动时读取，修改后重启；HTTP 认证使用启动时的身份快照，重启后才会采用新凭据。集成配置分两种：是否启用运行时、`runtime` 下的执行配置和 `repositories` 的仓库登记等在启动时读取，改后要重启；日程授权、Leader 通知、即时输入和每日复制授权等在使用时重读，见[运行接线手册](runtime-operations.md#共同做法)。普通 Run 封存器会再读当前身份文件，文件修改可能在 HTTP 重启前提前收紧原签署者的新写入资格；已提交 Delivery 的固定回读仍可继续。
 
@@ -281,13 +281,13 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 - `startedAt` 是服务进程启动时间，页面叫“启动时间”，不是发布时间。
 - 发布脚本在 `build` 步骤（构建和 carry-assets 之后）把 `build-info.json` 写进源码目录根（`commit` 是该目录 `HEAD` 的完整哈希，`builtAt` 是写入时的 UTC 时间）；写不出来（取不到提交哈希、目录不可写）这一步失败，此时还没有停服务，什么都没有变。`post-check` 钩子通过后，发布脚本自己再请求配置里的 `versionUrl`（`GET /api/version`），`commit` 必须与本次发布的提交一致（互为前缀，7–40 位）；服务还没起来会按 `versionCheck.retries`（默认 10）、`intervalMs`（默认 3000）重试，最后仍不一致或读不到提交就**判发布失败**，按现有规则停掉并恢复旧服务，发布记录里 `acceptance.versionCheck` 写 `failed` 与原因，成功时写 `passed` 与读到的提交。`versionUrl` 是必填的（私有配置里写服务自己的地址）；确实不检查要显式写 `skipVersionCheck: true`，发布记录会写 `skipped by config` 并打警告。回滚（`rollback`）不做这个检查。私有发布钩子里原来临时补写 `build-info.json` 的部分在这个版本生效后可以去掉（由需求 Session 处理）。
 - 验证阶梯 `/ladder` 读该项目登记的仓库（裸仓库用 `git show`，不联网）里 `refs/remotes/origin/main`（没有则 `refs/heads/main`）的 `docs/roadmap.md`，所以仓库要有 main 分支并随合并同步；没有该文件返回“没有”，没有 main 分支才是 409 `LADDER_UNREADABLE`。
-- 阶段与路线图阶段的关联存在 `stage_phase_key`（迁移 101），用 `stage.phaseKey.set`（Task 决定权）设置；未关联显示“未登记”。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
+- 阶段与路线图阶段的关联记在 `stage_milestone` 的 `ladder_keys`，用 `stage.milestone.set` 设置（见[项目数据](../architecture/project-data.md)）。旧的 `stage.phaseKey.set`（写 `stage_phase_key`，迁移 101）还收得下，但没有页面读它，不要再用。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
 
 ### 迁移 118：阶段里程碑与任务归属旁表
 
 迁移 118（`schema/118_stage_milestone_task_stage.sql`）新建 `stage_milestone`、`stage_milestone_history`、`task_stage`、`task_stage_history` 四张表，并在同一个迁移里回填（见[项目数据](../architecture/project-data.md)）；不改任何已有表的行。运行前照常停写备份。回填计数可以先后各数一遍：`stage_milestone` 行数等于 `stage_phase_key` 行数，`task_stage` 行数等于最新提议带阶段的任务数（含已关闭），两张历史表各自同数；`project_stage`、`stage_revision`、`stage_review`、`stage_phase_key`、任务与任务修订各表的行和内容不变。
 
-**回退用前向迁移**（项目迁移 `down=false`）：先发布上一版代码（它从不读这四张表，`stage.phaseKey.set` 照常），再把 `packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql` 的四条 `DROP TABLE` 抄进下一个编号的迁移执行。它只删这四张表，原有各表不变；删掉的是迁移后新写的里程碑字段和归属，回填的内容可由迁移重新产生。`tests/integration/stage-milestone.test.ts` 在真实 PostgreSQL 上演练了迁移、回填计数、各表内容哈希不变和这条回退。
+**回退用前向迁移**（项目迁移 `down=false`）：先发布上一版代码（它从不读这四张表，`stage.phaseKey.set` 照常；那一版要是已经会认迁移，切回去就[只能看](../architecture/deployment.md#发布脚本的边界)，这时改用新版带上下面这个迁移），再把 `packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql` 的四条 `DROP TABLE` 抄进下一个编号的迁移执行。它只删这四张表，原有各表不变；删掉的是迁移后新写的里程碑字段和归属，回填的内容可由迁移重新产生。`tests/integration/stage-milestone.test.ts` 在真实 PostgreSQL 上演练了迁移、回填计数、各表内容哈希不变和这条回退。
 
 ### 拉取请求的迁移编号
 
@@ -338,7 +338,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 | 钩子 | 必须做到 | 失败时 |
 | --- | --- | --- |
-| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲 | 尚未停服，什么都没改 |
+| `wait-idle`（必填） | 没有在途或结果未知的 Run 和消息 Turn 时才退出 0；有排空模式时在这里开启并等到空闲。服务[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)的时候，`release-drain.mjs start` 不等：排空没开就在库里替它开（要给 `EVOLOOP_DATABASE_URL`），还有在途的就停下，列出是哪几件 | 尚未停服；排空可能已经开了，会留着，别的没改 |
 | `stop`（必填） | 协调服务已停止、其他写者已暂停后才退出 0；**退出前**对外端口已释放、协调服务持有的数据库租约（advisory lock）已释放，可以重试到超时再失败；已经停了再调用也要退出 0。自动恢复和回滚也先调用它，以停掉可能还在跑的新版本 | 服务状态不明，自动恢复旧版本 |
 | `repoint-cli`（可选） | 把**每个身份**的 CLI 包装指向 `EVOLOOP_RELEASE_CURRENT_LINK`，退出 0 前逐个调用一次只读命令确认可用 | 自动恢复旧版本 |
 | `start`（必填） | 启动 `EVOLOOP_RELEASE_CURRENT_LINK` 指向的版本，**端口开始监听且协调服务拿到租约**后才退出 0；回滚和恢复时用来启动旧版本 | 自动恢复旧版本 |
@@ -346,9 +346,25 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 | `post-migrate`（可选） | 迁移之后、切换之前（服务仍停着）运行的项目专项核对，例如 069 迁移的修订链查询与 `VACUUM`；约定先写在这里，由私有钩子实现 | 视为迁移步骤失败，自动恢复旧版本 |
 | `data-counts`（可选） | 向标准输出打印稳定的数据计数文本（相同数据输出相同文本）；**在服务停止期间**取：停服完成后一次，迁移完成后一次，两次文本相同记为 `countsEqual`。服务运行时取的计数会混入正常写入，不能用 | 只记录，不触发任何恢复或回滚 |
 
-**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败不改任何东西，修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
+**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动；等空闲那步没过，排空可能已经开了，会留着。修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。切回的旧版本[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)，也算恢复失败，记录和日志会写明是这一种，列出它不认识的迁移。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
 
-**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在，然后才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+
+### 装之前演练一遍
+
+拿一份库的导出文件和一个打好包的版本目录，在临时库上把升级走一遍，看新版本能不能把旧数据读全。发布脚本不会替你跑它。
+
+```bash
+EVOLOOP_TEST_PG_ROOT=/私有/临时库 EVOLOOP_PG_BIN_DIR=/PostgreSQL18/bin \
+  node scripts/release/rehearse.mjs --dump /备份/db.dump --release /版本目录/源码
+```
+
+- **不碰正在用的库。** 它只收导出文件，没有填库地址的地方；`scripts/backup.mjs` 备份目录里的 `db.dump` 就能用。临时库自己起，目标不是测试库就拒绝；调用者环境里的库地址和令牌不会传给新版本。
+- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务、问题等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
+- **新版本在拷贝上起来，只能看。** 能写的服务一起来，会照库里记的进程号收拾上次没关好的终端；拷贝里记的，就是这台电脑上真开着的那些。所以演练往拷贝里加一个谁都不认识的迁移名，让新版本[只能看](../architecture/deployment.md#发布脚本的边界)。它认不认这一条，先在一个空库上试：不认的，不拿拷贝起，写没过。起来以后，它说不认识的必须正好只有加的那一个；多出来的，是库里有、新版本没有的迁移。
+- **有两样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么。读得出也只说明没报错，内容对不对它不管。
+- **屏幕上只有过没过。** 哪一件、报什么错，写在 `--details` 指的文件里（默认是 `EVOLOOP_TEST_PG_ROOT` 里的 `rehearsal.json`，每次换掉上一次的，权限 600；已经有的别的文件不动）。里面有项目里的编号，也会有接口答的话和服务日志，别发出去。
+- 退出码：0 过了，1 有没过的，2 没做成。备份里一件任务都没有，读了等于没读，算没做成。中途被停下，临时的库、目录和服务都收掉；被 `kill -9` 或者断电的收不掉，自己去看 `EVOLOOP_TEST_PG_ROOT` 下的 `rehearse-*`，那是一整份数据的拷贝。
 
 ## 验证边界
 
@@ -365,7 +381,7 @@ git diff --check
 
 ### 脚本测试要接进 CI 会执行的那组
 
-`scripts/` 下的每个 `*.test.mjs` 都由 `npm run test:unit` 自动发现并运行：命令里先 `files=$(node scripts/lib/script-tests.mjs)` 再把 `$files` 交给 `node --test`，发现脚本递归找出 `scripts/**` 下的测试文件，**新增脚本测试只需把文件放进 `scripts/` 的任何子目录，不要改 `package.json`**。以前是在 `test:unit` 的同一行里逐个列文件，两个 PR 各加一个测试就在这一行冲突，每次都要作者变基、验收者再核“只有变基”。不要把文件重新逐个列回那一行（`ci-test-coverage` 会检查）。
+`scripts/` 下的每个 `*.test.mjs` 都由 `npm run test:unit` 自动发现并运行：命令里先 `files=$(node scripts/lib/script-tests.mjs)`，和写在命令里的那些目录一起交给 `scripts/lib/unit-group.mjs` 挑出这一份，再交给 `node --test`，发现脚本递归找出 `scripts/**` 下的测试文件，**新增脚本测试只需把文件放进 `scripts/` 的任何子目录，不要改 `package.json`**。以前是在 `test:unit` 的同一行里逐个列文件，两个 PR 各加一个测试就在这一行冲突，每次都要作者变基、验收者再核“只有变基”。不要把文件重新逐个列回那一行（`ci-test-coverage` 会检查）。
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
 
@@ -376,15 +392,28 @@ git diff --check
 
 管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
 
-**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+**CI 上单测和集成测试各分 3 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开三台机器，用 `EVOLOOP_TEST_GROUP=1/3`、`2/3`、`3/3` 说跑哪一份；不设就跑全部，本机照旧。
 
-- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
-- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
-- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
-- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
-- 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
+- 单测：`scripts/lib/unit-group.mjs` 按 `unit-test-times.json` 里记下的用时分匀，从最长的开始，每次放进最轻的一份；表里只记 5 秒以上的文件，没记的按 1 秒算。挑不出文件、分组写错时整条命令停下，不会少跑。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 用时表过时只影响分得匀不匀。每份单测日志最后有一行 `unit test file seconds:`，几份差两分钟以上才照抄进表，平时不管。集成测试按库分，没有用时表。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一份，还显示通过。
+- PR 推了新提交，旧提交那一趟自动停。整趟写 cancelled，里面的 `unit`、`app` 等会红，不用管，看新提交那一趟。GitHub 同时最多跑 40 个作业，旧的不停，别人就得等。主线上每个提交都跑完。
+- 同一个提交偶尔会开两趟（比如改了 PR 的底），先开的那趟被停，合并的脚本会说检查没过。跟上主线，或再推一个提交，就好了。
+- 主线保护等的是 `app` 和 `docs`。`app` 直接等每一份测试，有一份红了、停了、跳过了，它就红；只有 `new-tests` 在主线上本来就不跑，跳过才对。
+- `unit`、`integration`、`browser` 三个汇总照旧，自己那几份全绿才绿；它们不挡 `app`，evoLoop 自己合并的脚本（`scripts/release/merge-worker.mjs`）还会看它们。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2, 3]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
 
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
+
+### 新写、改过的测试在 CI 里多跑几遍
+
+时红时绿的测试跑一遍多半是绿的，进了主线就红在别人的 PR 上。所以 PR 里新加或改过的测试文件，`app.yml` 的 `new-tests` 会另外各跑最多 12 遍，几份同时跑，红一遍就算红。它和别的作业一起跑，不排在后面；没有动过测试文件时马上结束。
+
+- 单测、浏览器测试各一个作业。集成测试的文件共用测试库，不能和自己同时跑，不在里面。
+- 180 秒以后不再开新的一遍，已经开的跑完。慢的文件跑不满 12 遍；动的文件很多时，有的会写“not run again”，它在平时那份里已经跑过一遍。
+- 一个文件 6 分钟还没退出，算红，写出文件名。
+- 红了怎么办：让测试等它真正要等的那件事，或把时钟、顺序握在测试手里。不要加长等待，不要重跑到绿。先想一想是不是产品真有这个毛病：时红时绿的测试碰出过真毛病。
+- 本机照样跑：先 `npm run build:packages`，再 `node scripts/lib/new-tests.mjs --kind unit`，后面可以直接写文件路径。浏览器测试用 `--kind browser`，要先 `npm run build`，环境变量和 `test:browser` 一样。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业
 
@@ -395,7 +424,7 @@ git diff --check
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
 - **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
-- **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
+- **CI 分 4 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。
 
 ### 集成测试与 PostgreSQL 锁表

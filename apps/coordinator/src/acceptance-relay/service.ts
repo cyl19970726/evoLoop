@@ -1,10 +1,11 @@
 import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
-import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, acceptorPrototypeGuidance, readsPrototypePage, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { flowVerdictResult } from "@evoloop/contracts/flow";
+import { ONLY_READS_SQL } from "@evoloop/adapter-postgres/leader-result-notices";
 import { readLeaderWorkTask, readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
 import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcceptanceMessage, cancelReassignedAcceptanceMessage,
   cancelReleasedAcceptanceMessage, cancelSupersededAcceptanceMessage, insertAcceptanceHumanRead, insertAcceptanceObservationLink,
@@ -223,7 +224,7 @@ export class AcceptanceRelayService {
   }
 
   async list(projectId: string, taskId: string): Promise<unknown[]> {
-    const result = await this.deps.pool.query(`SELECT a.*,m.state AS message_state,m.blocked_reason AS message_blocked_reason,
+    const result = await this.deps.pool.query(`SELECT a.*,m.state AS message_state,m.blocked_reason AS message_blocked_reason,${ONLY_READS_SQL} AS only_reads,
       p.state AS processing_state,p.native_turn_id,rr.actor_id AS read_actor_id,
       hr.read_at AS human_read_at,l.evidence_level,
       o.result AS observation_result,o.observer AS observation_actor_id,o.observation_id,l.operation_id AS observation_operation_id,
@@ -239,7 +240,7 @@ export class AcceptanceRelayService {
       LEFT JOIN task_acceptance_observation_link l ON l.project_id=a.project_id AND l.relay_id=a.relay_id
       LEFT JOIN consumer_observation o ON o.project_id=l.project_id AND o.observation_id=l.observation_id
       WHERE a.project_id=$1 AND a.task_id=$2 ORDER BY a.created_at DESC,a.relay_id DESC LIMIT 50`, [projectId,taskId]);
-    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:r.message_blocked_reason ?? null,
+    return result.rows.map(r => ({ ...row(r), messageState:r.message_state ?? null, messageBlockedReason:whileReadOnly(r.message_blocked_reason as string | null, r.only_reads === true) ?? null,
       processingState:r.processing_state ?? null, nativeTurnId:r.native_turn_id ?? null,
       readActorId:r.read_actor_id ?? null, humanReadAt:r.human_read_at ? new Date(r.human_read_at).toISOString() : null,
       observationId:r.observation_id ?? null, observationOperationId:r.observation_operation_id ?? null,

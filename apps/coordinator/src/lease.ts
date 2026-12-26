@@ -127,6 +127,19 @@ export async function acquireCoordinatorLease(pool: Pool, options: CoordinatorLe
 }
 export type CoordinatorLease = Awaited<ReturnType<typeof acquireCoordinatorLease>>;
 
+/** For a service that must not write as long as it runs. It leaves the lock alone, so it keeps out no service that may. */
+export function neverTheWriter(): CoordinatorLease {
+  return { canWrite: () => false, nonce: randomUUID(), whenWritable: async () => false, leaving: () => undefined, onChange: () => () => undefined, release: async () => undefined };
+}
+/** PostgreSQL refuses every write on such a connection, whatever this code forgets to ask first. */
+export function readOnlyUrl(connectionString: string): string {
+  let url: URL;
+  // The error of URL has the whole address in it, password and all, and nobody takes it before it is printed.
+  try { url = new URL(connectionString); } catch { throw new Error("数据库连接串解析不了，没法只读打开。请写成 postgres://用户:口令@主机:端口/库 这样。"); }
+  url.searchParams.set("options", [url.searchParams.get("options"), "-c default_transaction_read_only=on"].filter(Boolean).join(" "));
+  return url.toString();
+}
+
 /** The row share lock pins the generation through COMMIT; the next owner updates it before serving. */
 export function leaseFencedUnitOfWork(uow:UnitOfWork,lease:{nonce:string;canWrite():boolean}):UnitOfWork{
   const check=()=>{if(!lease.canWrite())throw new DomainError('LEASE_LOST','Coordinator lease lost during manual stop');};

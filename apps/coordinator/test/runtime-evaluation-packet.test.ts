@@ -7,6 +7,7 @@ import type { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import type { RuntimeApprovalRequest, RuntimeBinding, RuntimePage, RuntimePort, RuntimeTurn } from "@evoloop/contracts/runtime";
 import type { EvaluationFixedRef, Principal, RuntimeRunRecord, RuntimeSessionRecord, TaskRevision, BasisSet } from "@evoloop/contracts";
 import type { BlobPayload, BlobRead, BlobStore, PreparedBlob } from "@evoloop/contracts/sources";
+import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
 import { RuntimeRunner } from "../src/runtime/runner.js";
 import { evaluationPacketBlobPayload, evaluationPacketMediaType } from "../src/runtime/evaluation-materials.js";
 
@@ -95,7 +96,7 @@ class FakeRuntime {
   async interruptTurn() {}
 }
 
-function createFixture(options: { evaluation?: boolean; failMaterial?: "missing" | "wrong-hash";
+function createFixture(options: { evaluation?: boolean; failMaterial?: "missing" | "wrong-hash" | "closed";
   unknownStart?: boolean; retainedSource?: "current-observation" | "stale-observation" } = {}) {
   const fixedBasis: BasisSet = options.retainedSource ? { ...basis,
     members: [...basis.members, { documentId: olderDocumentId, revisionId: olderRevisionId }],
@@ -181,6 +182,7 @@ function createFixture(options: { evaluation?: boolean; failMaterial?: "missing"
   let materialReads = 0;
   const readEvaluationMaterial = async (_principal: Principal, _projectId: string, source: EvaluationFixedRef) => {
     materialReads++;
+    if (options.failMaterial === "closed") throw new ConfigurationSectionClosed("repositories");
     if (options.failMaterial === "missing") throw new Error("fixed source unavailable");
     const value = sourceContents.get(`${source.id}@${source.revision}`);
     if (!value) throw new Error("source not in fixture");
@@ -233,6 +235,16 @@ for (const failure of ["missing", "wrong-hash"] as const) {
     } finally { await fixture.runner.stop(); }
   });
 }
+
+test("an evaluation Run whose material is in a section of the configuration that is wrong waits, and goes on once it is corrected", async () => {
+  const options: Parameters<typeof createFixture>[0] = { evaluation: true, failMaterial: "closed" }, fixture = createFixture(options);
+  try {
+    await fixture.runner.start(); await fixture.runner.pump();
+    assert.deepEqual([fixture.run.state, fixture.rejected, fixture.runtime.starts], ["requested", [], 0]); assert.ok(fixture.materialReads > 0);
+    delete options!.failMaterial; await fixture.runner.pump();
+    assert.deepEqual([fixture.run.state, fixture.rejected, fixture.runtime.starts], ["running", [], 1]);
+  } finally { await fixture.runner.stop(); }
+});
 
 test("unknown evaluation start does not rebuild or re-dispatch its attached packet", async () => {
   const fixture = createFixture({ evaluation: true, unknownStart: true });

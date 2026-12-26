@@ -11,6 +11,7 @@ import type {
 import { credentialGrants, type AuthConfig } from "../auth.js";
 import { activeTaskTimingGrants, hasFeishuActorGrant, isTaskTimingScope, knowledgeServesProject, schedulingGrantsFor,
   type loadIntegrations } from "../configuration.js";
+import { ConfigurationSectionClosed, orWithout } from "../configuration-sections.js";
 import { collaborationPrincipal } from "../collaboration/runner.js";
 import { standardReceiverGrants, standardReceiverSwitchOff } from "../message-connectors/qualification.js";
 import { controllerAuthorized, managedControllerGrant, managedLoopController, usableDelegationTemplate } from "../orchestration/setup.js";
@@ -37,7 +38,12 @@ interface Situation {
 
 class Unreadable extends Error { constructor(readonly reason: "configuration_unreadable" | "identities_unreadable") { super(reason); } }
 // The own Sessions' authorizations are left out: what a project can do is what its team was set up to do.
-const config = (snapshot: Snapshot): Integrations => { if (!snapshot.integrations) throw new Unreadable("configuration_unreadable"); return { ...snapshot.integrations, ...snapshot.integrations.team }; };
+const config = (snapshot: Snapshot): Integrations => { if (!snapshot.integrations) throw new Unreadable("configuration_unreadable"); return teamView(snapshot.integrations); };
+/** The team's own configuration. A section that is closed stays so: spread, it would read as not written. */
+const teamView = (integrations: Integrations): Integrations =>
+  Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(integrations), ...Object.getOwnPropertyDescriptors(integrations.team) }) as Integrations;
+/** Why a judgment could not be made; null for any other error. */
+const unreadable = (error: unknown) => error instanceof Unreadable ? error.reason : error instanceof ConfigurationSectionClosed ? "configuration_unreadable" as const : null;
 const identities = (snapshot: Snapshot) => { if (!snapshot.identities) throw new Unreadable("identities_unreadable"); return snapshot.identities; };
 const on = (): ProjectCapabilityJudgment => ({ state: "configured", reason: null });
 const off = (reason: ProjectCapabilityReason): ProjectCapabilityJudgment => ({ state: "not_configured", reason });
@@ -215,13 +221,13 @@ const specs: CapabilitySpec[] = [
 async function judged(spec: CapabilitySpec, s: Situation): Promise<ProjectCapabilityJudgment> {
   let base: ProjectCapabilityJudgment;
   try { base = await spec.judge(s); }
-  catch (error) { if (!(error instanceof Unreadable)) throw error; base = { state: "unknown", reason: error.reason }; }
+  catch (error) { const reason = unreadable(error); if (!reason) throw error; base = { state: "unknown", reason }; }
   if (!spec.caller) return base;
   try {
     const callerReason = await spec.caller(s);
     return { ...base, callerGranted: callerReason === null, callerReason };
   } catch (error) {
-    if (!(error instanceof Unreadable)) throw error;
+    if (!unreadable(error)) throw error;
     return { ...base, callerGranted: null, callerReason: null };
   }
 }
@@ -347,7 +353,7 @@ export function localProjectConfiguration(options: {
 }): ProjectConfigurationSource {
   const read = async <T>(value: () => Promise<T>): Promise<T | null> => { try { return await value(); } catch { return null; } };
   return {
-    repositories: async projectId => projectRepositories(options.loaded.repositories, projectId),
+    repositories: async projectId => orWithout(() => projectRepositories(options.loaded.repositories, projectId), { accepted: false, items: [] }),
     capabilities: async (principal, projectId) => projectCapabilities({
       loaded: { integrations: options.loaded, identities: options.identities },
       current: { integrations: await read(options.current), identities: await read(options.currentIdentities) },
@@ -356,8 +362,9 @@ export function localProjectConfiguration(options: {
       const [current, configuration] = await Promise.all([read(options.currentIdentities), read(options.current)]);
       const runtime = configuration?.runtime;
       const directory = projectMembers(options.identities, current, projectId, runtime?.enabled ? runtime.materialCli : []);
-      if (configuration?.residentQueue?.enabled) {
-        const roles = configuration.residentQueue.roleActors.filter(entry => entry.projectId === projectId);
+      const queue = orWithout(() => configuration?.residentQueue, undefined);
+      if (queue?.enabled) {
+        const roles = queue.roleActors.filter(entry => entry.projectId === projectId);
         for (const item of directory.items) {
           if (item.displayBinding) continue;
           const ids = new Set(roles.filter(entry => entry.actorId === item.actorId).map(entry => entry.roleId));

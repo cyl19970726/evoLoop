@@ -5,7 +5,7 @@
 import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
-import type { PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
+import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { TerminalPush } from "../../../shared/terminal";
 import type { PickedElement } from "./pointed";
 
@@ -59,6 +59,8 @@ export interface Preview {
   /** What is at this place of the page the picture was taken of. */
   at(point: { x: number; y: number }): Promise<PickedElement | null>;
   live(): void;
+  /** Opens the page on show in the person's own browser; `agreed`: they were asked and said yes. Null: the service is not on this computer. */
+  outside: ((agreed: boolean) => Promise<PreviewOutside | Refused>) | null;
   watch(listener: (state: PreviewState) => void): () => void;
 }
 

@@ -18,6 +18,9 @@ export interface PreviewState {
 }
 export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null };
 
+/** `ask`: nothing was opened; this session has to be asked first. */
+export type PreviewOutside = "ask" | "opened";
+
 /** A picture of the view; `width` and `height` are the page's own CSS pixels, which `at` is asked in. */
 export interface PreviewStill { image: string; width: number; height: number }
 export interface PickedElement { selector: string; text: string; rect: { x: number; y: number; width: number; height: number } }

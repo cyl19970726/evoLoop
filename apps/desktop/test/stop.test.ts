@@ -10,17 +10,20 @@ const session = uuid(800), message = uuid(801), processing = uuid(802), run = uu
 const until = async (done: () => boolean) => { for (let turn = 0; !done(); turn++) { assert.ok(turn < 200, "waited in vain"); await new Promise(next => setTimeout(next, 25)); } };
 
 /** The messages of the Session as each reading finds them, in turn; the last one stays. */
-async function faraway(t: test.TestContext, readings: object[][]) {
+async function faraway(t: test.TestContext, readings: object[][], current: object | null = null) {
   const from = await service(t);
   let read = 0;
+  // Read by its own id it is as the last of the readings has it, and running when none of them lists it.
+  const itself = (readings.flat() as ReturnType<typeof item>[]).findLast(one => one.id === message && one.processing)?.processing ?? running.processing;
   from.routes = (method, path) => {
     if (method === "GET" && path === `/session-work/${encodeURIComponent(`owned:${session}`)}/messages`) return { status: 200, body: { items: readings[Math.min(read++, readings.length - 1)] } };
-    if (method === "GET" && path === `/session-messages/${message}`) return { status: 200, body: { message: { id: message, version: 4 }, processing: { id: processing, version: 7, nativeTurnId: "turn-1" } } };
+    if (method === "GET" && path === "/work-board") return { status: 200, body: { sessions: [{ sessionId: session, state: "ready", current, queue: [], queuedMessages: 1, health: { recoveryGate: "open" } }] } };
+    if (method === "GET" && path === `/session-messages/${message}`) return { status: 200, body: { message: { id: message, version: 4 }, processing: itself } };
     return null;
   };
   const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
   await until(() => app.opened(spaceId)!.engine.link.view.state === "online");
-  const stop = (more: object = {}) => ask("turn.stop", { spaceId, sessionId: session, ...more }) as Promise<{ ok: boolean; value?: { turnId: string | null }; error?: { code: string } }>;
+  const stop = (more: object = {}) => ask("turn.stop", { spaceId, sessionId: session, ...more }) as Promise<{ ok: boolean; value?: { turnId: string | null; runId?: string }; error?: { code: string } }>;
   const commands = () => from.written.filter(item => item.path === "/api/commands").map(item => item.body);
   return { from, stop, commands };
 }
@@ -78,6 +81,63 @@ test("a Task's run is stopped as a run", async t => {
   const far = await faraway(t, [[]]);
   assert.equal((await far.stop({ runId: run })).ok, true);
   assert.deepEqual(far.commands().map(body => [body.type, body.runId]), [["runtime.run.interrupt", run]]);
+});
+
+/** When it was seen to go in circles. */
+const since = "2026-01-01T00:10:00.000Z";
+test("asked for whatever it is at now: a Task's run is stopped, and the words waiting behind it are left to come", async t => {
+  const far = await faraway(t, [[item("", null, "queued")], [running]], { kind: "run", id: run, startedAt: "2026-01-01T00:00:00.000Z" });
+  assert.deepEqual((await far.stop({ current: { since } })).value, { turnId: null, runId: run });
+  assert.deepEqual(far.commands().map(body => [body.type, body.runId]), [["runtime.run.interrupt", run]]);
+});
+
+test("asked for whatever it is at now: the words it answers are stopped, and not the next ones once those are done", async t => {
+  const now = await faraway(t, [[running]], { kind: "message", id: message, startedAt: "2026-01-01T00:00:00.000Z" });
+  assert.deepEqual((await now.stop({ current: { since } })).value, { turnId: "turn-1" });
+  assert.equal(now.commands().length, 1);
+  const next = { ...item("running", { nativeTurnId: "turn-2" }), id: uuid(804) };
+  const late = await faraway(t, [[item("completed", { nativeTurnId: "turn-1" }, "replied"), next]], { kind: "input", id: message, startedAt: null });
+  assert.equal((await late.stop({ current: { since } })).error?.code, "TURN_ENDED");
+  assert.equal(late.commands().length, 0);
+});
+
+test("asked for whatever it is at now, and it is at nothing: nothing is stopped, and what is to come is not waited for", async t => {
+  const far = await faraway(t, [[item("", null, "queued")], [running]]);
+  assert.deepEqual((await far.stop({ current: { since } })).value, { turnId: null });
+  assert.equal(far.commands().length, 0);
+});
+
+test("asked for whatever it is at now, with more words behind it than one page of them has: it is stopped at once all the same", async t => {
+  const behind = Array.from({ length: 20 }, (_, n) => ({ ...item("", null, "queued"), id: uuid(900 + n) })), now = { kind: "message", id: message, startedAt: "2026-01-01T00:00:00.000Z" };
+  const far = await faraway(t, [behind], now);
+  assert.deepEqual((await far.stop({ current: { since } })).value, { turnId: "turn-1" });
+  assert.deepEqual(far.commands().map(body => [body.messageId, body.nativeTurnId]), [[message, "turn-1"]]);
+  // Its record moved on in between: read again, and asked with what it is then.
+  const moved = await faraway(t, [behind], now);
+  moved.from.refuse = { status: 409, code: "VERSION_CONFLICT" };
+  assert.deepEqual((await moved.stop({ current: { since } })).value, { turnId: "turn-1" });
+  assert.equal(moved.commands().length, 1);
+  // Not begun: there is no Turn to name.
+  const early = await faraway(t, [[item("dispatching", { nativeTurnId: null })]], now);
+  assert.equal((await early.stop({ current: { since } })).error?.code, "TURN_NOT_STARTED");
+  assert.equal(early.commands().length, 0);
+});
+
+test("pressed again before it has stopped: asked already is as good as asked", async t => {
+  const asRun = await faraway(t, [[]], { kind: "run", id: run, startedAt: null });
+  asRun.from.refuse = { status: 409, code: "INTERRUPT_ALREADY_REQUESTED" };
+  assert.deepEqual((await asRun.stop({ current: { since } })).value, { turnId: null, runId: run });
+  const asWords = await faraway(t, [[item("running", { nativeTurnId: "turn-1", interruptOperationId: uuid(9) })]], { kind: "message", id: message, startedAt: null });
+  assert.deepEqual((await asWords.stop({ current: { since } })).value, { turnId: "turn-1" });
+  assert.equal(asWords.commands().length, 0);
+});
+
+test("what it is at now began after what the person saw: that one is over, and nothing is stopped in its place", async t => {
+  for (const current of [{ kind: "message", id: message }, { kind: "run", id: run }]) {
+    const far = await faraway(t, [[running]], { ...current, startedAt: "2026-01-01T00:20:00.000Z" });
+    assert.equal((await far.stop({ current: { since } })).error?.code, "TURN_ENDED", current.kind);
+    assert.equal(far.commands().length, 0, current.kind);
+  }
 });
 
 test("a stop of one's own is said as one's own, not as a failure", () => {

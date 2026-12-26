@@ -1,9 +1,14 @@
 import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { DomainError } from "@evoloop/contracts/ports";
+import { relatedTaskChangeScope } from "./task-change-scope.js";
 import type { LeaderNotice, LeaderNoticeKind, LeaderNoticePage, LeaderNoticeState,
   LeaderNoticeRecoveryLink } from "@evoloop/contracts/leader-notices";
 import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
+import { whileReadOnly } from "@evoloop/contracts/session-messages";
+
+/** SQL: the connection of a service that only reads its newer database (coordinator, lease.ts `readOnlyUrl`). What was saved about a wait is then read through `whileReadOnly`. */
+export const ONLY_READS_SQL = "current_setting('default_transaction_read_only')='on'";
 
 export interface LeaderNoticeListOptions { taskId?: string; limit: number; cursor?: string }
 export interface LeaderNoticeRecipient {
@@ -38,7 +43,7 @@ const notice = (row: Row): LeaderResultNotice => ({
   processingState: row.processing_state === null ? null : String(row.processing_state),
   nativeTurnId: row.native_turn_id === null ? null : String(row.native_turn_id),
   readAt: row.read_at === null ? null : iso(row.read_at),
-  messageBlockedReason: row.message_blocked_reason === null ? null : String(row.message_blocked_reason),
+  messageBlockedReason: row.message_blocked_reason === null ? null : whileReadOnly(String(row.message_blocked_reason), row.only_reads === true),
   recipient: row.recipient_session_id ? { sessionId: String(row.recipient_session_id),
     receiverRoleId: String(row.receiver_role_id), receiverActorId: String(row.receiver_actor_id),
     senderActorId: String(row.sender_actor_id) } : null,
@@ -71,7 +76,7 @@ function position(cursor: string | undefined, projectId: string, taskId: string 
 const noticeFrom = `n.*,pk.packet_id AS pk_packet_id,pk.packet_state AS pk_packet_state,pk.item_state AS pk_item_state,pk.read_before AS pk_read_before,
   pk.disposition AS pk_disposition,pk.defer_until AS pk_defer_until,pk.withdrawn_reason AS pk_withdrawn_reason,pk.item_version AS pk_item_version,
   t.current_revision_id IS DISTINCT FROM n.task_revision_id AS stale,
-  m.state AS message_state,m.blocked_reason AS message_blocked_reason,
+  m.state AS message_state,m.blocked_reason AS message_blocked_reason,${ONLY_READS_SQL} AS only_reads,
   p.state AS processing_state,p.native_turn_id,rr.recorded_at AS read_at
   FROM leader_result_notice n
   JOIN task t ON t.project_id=n.project_id AND t.task_id=n.task_id
@@ -387,10 +392,7 @@ async function hasCurrentTodoReview(client: import("pg").PoolClient, projectId:s
     WHERE r.project_id=$1 AND r.task_id=$2 AND r.task_revision_id=$3
       AND NOT EXISTS(SELECT 1 FROM leader_work_change c
         WHERE c.project_id=r.project_id AND c.sequence>r.reviewed_change_sequence
-          AND c.entity_kind<>'review' AND (c.task_id=r.task_id OR
-            (c.entity_kind IN ('task','closure','queue') AND EXISTS(
-              SELECT 1 FROM task_dependency d WHERE d.project_id=r.project_id
-                AND d.task_id=r.task_id AND d.depends_on_task_id=c.task_id))))) AS reviewed`,
+          AND c.entity_kind<>'review' AND ${relatedTaskChangeScope("r.project_id","r.task_id","c")})) AS reviewed`,
     [projectId,taskId,revisionId]);
   return result.rows[0]?.reviewed===true;
 }

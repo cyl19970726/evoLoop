@@ -1,5 +1,5 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
-import type { Zone } from "../../shared/day";
+import { computerZone, type Zone } from "../../shared/day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
@@ -123,9 +123,10 @@ export function useResources<N extends ObjectName>(name: N, ids: readonly string
   });
 }
 
-/** The zone every day and clock time is shown in: `shared/day`. */
+/** The zone every day and clock time is shown in (`shared/day`): the project's, this computer's where none is written, null until it has been read once. */
 export function useZone(): Zone {
-  return useResource("zone").data?.timeZone ?? undefined;
+  const { data } = useResource("zone");
+  return data ? data.timeZone ?? computerZone() : null;
 }
 
 /** A whole conversation, with the text growing by itself. */

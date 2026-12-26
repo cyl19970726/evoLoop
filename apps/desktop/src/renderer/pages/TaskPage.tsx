@@ -11,7 +11,7 @@ import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
-import { dayOf } from "../../shared/day";
+import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
@@ -109,7 +109,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
 
   /** Who an identity or a role is, as the sidebar calls it. */
   const name = (id: string): string => id === me ? "你" : members.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
-  const day = (at: string) => dayOf(at, zone) === dayOf(now, zone) ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+  const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? clockTime(at, zone)
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
@@ -285,9 +285,11 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone);
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
+  const results = resultsOf(detail, conditions), { unseen } = results;
+  const accepts = (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
-      : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
+    : accepts && !unseen ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
+      : accepts ? <span className="text-warning">验收 {unseen} 条没看成</span> : `验收 ${results.passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见`
@@ -318,6 +320,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const closed = currentDelivery(live);
   const passed = (live.observations ?? []).filter(item => item.deliveryId === closed?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
+  // Of the Task as read last, as is everything the closing box says and presses: the tab beside it counts what is being read.
+  const unlooked = resultsOf(live, acceptanceConditions(live.revision.acceptance)).unseen;
   const situation = useMemo(() => situationOf(live), [live]);
   const run: Run = send;
 
@@ -351,7 +355,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={live} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
-        : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
+        : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} unseen={unlooked} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="task-read flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
@@ -400,7 +404,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
-          <TabsContent value="handed" className={column}>{handed && <Handed delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
+          <TabsContent value="handed" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{handed && <Handed listed={lead !== "spec"} onShow={showPiece} delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
@@ -414,7 +418,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
 }
 
 /** `end`: what stands at the right of the row and is not one of its tabs. */
-function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, string]>; end?: ReactNode }) {
+function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, ReactNode]>; end?: ReactNode }) {
   return (
     <div className="flex h-11 flex-none items-center border-b border-border pr-2">
       <TabsList className="flex h-full flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
