@@ -561,9 +561,11 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
  * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
  */
-export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string }> {
+export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+  /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
+  pushed: "none" | "unread" | null }> {
   const state = await workingState(cwd);
-  const nothing = (missing: string) => ({ pullRequest: null, missing, mark: state.mark });
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null) => ({ pullRequest: null, missing, mark: state.mark, pushed });
   if (state.dirty) return nothing("还有没提交的改动。");
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
@@ -579,9 +581,9 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   try {
     found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
       { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
-  } catch { return nothing("查不到 PR（gh 没装、没登录或读不到）。"); }
+  } catch { return nothing("查不到 PR（gh 没装、没登录或读不到）。", "unread"); }
   const first = found[0];
-  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark } : nothing("这条分支还没有开着的 PR。");
+  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark, pushed: null } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
 /** What `gh` says of a pull request now. Only `state` is used so far; the head, the merge time and the draft flag come in the same call. */

@@ -20,7 +20,7 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   git(app, "config", "user.name", "试验"); git(app, "config", "user.email", "test@example.test");
   git(app, "checkout", "-q", "-b", "work/money");
   commit("第一版");
-  const said = async () => (await pullRequestFacts(app, "work/money")).missing;
+  const said = async () => { const facts = await pullRequestFacts(app, "work/money"); assert.equal(facts.pushed, null, "nothing here got there"); return facts.missing; };
   assert.equal(await said(), "推送没成功，GitHub 上还没有这条分支。");
   git(app, "push", "-q", "origin", "work/money");
   commit("第二版");
