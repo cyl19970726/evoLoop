@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+import { loadConfig, repoRoot, rollback, run } from "./release.mjs";
+
+const SCRIPT = join(repoRoot, "scripts/release/can-read.mjs"), SECRET = "value-nobody-may-see";
+const put = async (path, text) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, text); };
+const temp = async t => { const root = await mkdtemp(join(tmpdir(), "can-read-")); t.after(() => rm(root, { recursive: true, force: true })); return root; };
+
+/**
+ * A built release that knows these sections of the configuration, fields of an identity and sections of a team file. As in the real one the whole
+ * configuration is refused for a section it does not know; one that says "wrong" is closed, and the rest stands. `rows` is what its database holds.
+ */
+async function built(dir, { config = ["alerts", "runtime"], needs = {}, identity = ["actorId", "token"], team = ["members"], rows = [], lacks = [], old = false } = {}) {
+  await put(join(dir, "package.json"), '{"type":"module"}');
+  const files = {
+    "apps/coordinator/dist/configuration.js": `import { readFile } from "node:fs/promises";
+      export async function loadIntegrations(path) {
+        let raw; try { raw = JSON.parse(await readFile(path, "utf8")); } catch { throw new Error("refused"); }
+        const needs = ${JSON.stringify(needs)};
+        for (const key of Object.keys(raw)) if (!${JSON.stringify(config)}.includes(key) || needs[key] && !(needs[key] in raw)) throw new Error("refused: " + JSON.stringify(raw));
+        const wrong = Object.keys(raw).filter(key => raw[key] === "wrong");
+        return ${old ? "{ ...(wrong.length ? { [wrong[0] + 'Error']: 'off' } : {}) }" : "{ problems: wrong.map(section => ({ section, state: 'closed', detail: JSON.stringify(raw) })) }"};
+      }`,
+    // As in the real one: what throws has only words, and they quote the file; where it is wrong is what the schema says.
+    "apps/coordinator/dist/auth.js": `const known = ${JSON.stringify(identity)};
+      export const authConfigSchema = { safeParse(value) {
+        const issues = value.flatMap((entry, at) => { const keys = Object.keys(entry).filter(key => !known.includes(key));
+          return [...known.filter(key => !(key in entry)).map(key => ({ code: "invalid_type", path: [at, key] })), ...(keys.length ? [{ code: "unrecognized_keys", path: [at], keys }] : [])]; });
+        return issues.length ? { success: false, error: { issues } } : { success: true, data: value };
+      }, parse(value) { if (!this.safeParse(value).success) throw new Error("Invalid identity file. " + JSON.stringify(value)); return value; } };
+      export const parseAuthConfig = value => authConfigSchema.parse(value);
+      ${old ? "" : "export const readIdentities = text => parseAuthConfig(JSON.parse(text));"}`,
+    "packages/contracts/dist/team-spec.js": `export const teamSchema = { safeParse(spec) { const keys = Object.keys(spec).filter(key => !${JSON.stringify(team)}.includes(key));
+        return keys.length ? { success: false, error: { issues: [{ code: "unrecognized_keys", path: [], keys, message: JSON.stringify(spec) }] } } : { success: true, data: spec }; } };`,
+    "node_modules/pg/package.json": '{"main":"index.cjs"}',
+    "node_modules/pg/index.cjs": `exports.Client = class { constructor(options) { this.url = options.connectionString; } on() {} async connect() { if (this.url.includes("nobody")) throw Object.assign(new Error("at " + this.url), { code: "ECONNREFUSED" }); }
+        async query(sql) { return { rows: /team_revision/.test(sql) ? ${JSON.stringify(rows)} : [] }; } async end() {} };`,
+  };
+  for (const [path, text] of Object.entries(files)) if (!lacks.includes(path)) await put(join(dir, path), text);
+  return dir;
+}
+const real = async (argv, { cwd, env = {} }) => (await promisify(execFile)(process.execPath, argv.slice(1), { cwd, env: { ...process.env, ...env } })).stdout;
+/** What the script says of each of the three, by its short name. */
+async function look(older, newer, { integrations, identities, database = "" } = {}) {
+  const root = dirname(older), args = [];
+  for (const [name, value] of Object.entries({ integrations, identities })) if (value !== undefined) { await writeFile(join(root, name), typeof value === "string" ? value : JSON.stringify(value)); args.push(`--${name}`, join(root, name)); }
+  const out = await real(["node", SCRIPT, "--older", older, "--newer", newer, ...args], { cwd: root, env: { EVOLOOP_DATABASE_URL: database } });
+  assert.doesNotMatch(out, new RegExp(SECRET));
+  return Object.fromEntries(JSON.parse(out.trim().split("\n").at(-1)).map(({ what, ...said }) => [what, said]));
+}
+
+test("the private configuration: a section the older version does not know is named, and what it says is not", async t => {
+  const root = await temp(t), older = await built(join(root, "older"), { needs: { alerts: "runtime" } }), newer = await built(join(root, "newer"), { config: ["alerts", "runtime", "squads", "improvementTasks"] });
+  const good = { alerts: SECRET, runtime: SECRET };
+  assert.deepEqual((await look(older, newer, { integrations: good })).configuration, { said: "read" });
+  // `alerts` stands before the section it needs: that is no reason to name it.
+  assert.deepEqual((await look(older, newer, { integrations: { ...good, squads: SECRET, improvementTasks: SECRET } })).configuration, { said: "unread", starts: false, sections: ["squads", "improvementTasks"] });
+  assert.deepEqual((await look(older, newer, { integrations: "{ not json" })).configuration, { said: "unread", starts: false, sections: [], why: "it is not valid JSON" });
+});
+
+test("a section that the older version would leave closed counts too, unless the version that runs leaves it closed as well", async t => {
+  const root = await temp(t), older = await built(join(root, "older")), newer = await built(join(root, "newer"));
+  assert.deepEqual((await look(older, newer, { integrations: { alerts: "wrong", runtime: 1 } })).configuration, { said: "read", both: ["alerts"] });
+  await rm(join(root, "newer"), { recursive: true });
+  const reads = await built(join(root, "newer")); await put(join(reads, "apps/coordinator/dist/configuration.js"), "export const loadIntegrations = async () => ({ problems: [] });");
+  assert.deepEqual((await look(older, reads, { integrations: { alerts: "wrong", runtime: 1 } })).configuration, { said: "unread", starts: true, sections: ["alerts"] });
+  // Before there was a list of problems, a feature that was off said so beside its section.
+  const before = await built(join(root, "before"), { old: true });
+  assert.deepEqual((await look(before, reads, { integrations: { alerts: "wrong" } })).configuration, { said: "unread", starts: true, sections: ["alerts"] });
+});
+
+test("the identity file: which entry, and nothing that stands in it", async t => {
+  const root = await temp(t), newer = await built(join(root, "newer"), { identity: ["actorId", "tokenFingerprint"] });
+  for (const old of [false, true]) {
+    const older = await built(join(root, `older-${old}`), { old });
+    assert.deepEqual((await look(older, newer, { identities: [{ actorId: "a", token: SECRET }] })).identities, { said: "read" });
+    assert.deepEqual((await look(older, newer, { identities: [{ actorId: "a", token: SECRET }, { actorId: SECRET, tokenFingerprint: SECRET }] })).identities, { said: "unread", starts: false, sections: ["entry 2 token", "entry 2 tokenFingerprint"] });
+    assert.deepEqual((await look(older, newer, { identities: `[{"token":"${SECRET}"` })).identities, { said: "unread", starts: false, sections: [], why: "it is not valid JSON" });
+  }
+});
+
+test("the team files: every version counts, also one that is not in use any more", async t => {
+  const rows = [{ version: 1, spec: { members: [] }, current: false }, { version: 2, spec: { members: [], squads: [SECRET] }, current: false }, { version: 3, spec: { members: [] }, current: true }], database = "postgres://u:p@h/d";
+  const root = await temp(t), older = await built(join(root, "older"), { rows }), newer = await built(join(root, "newer"), { team: ["members", "squads"] });
+  assert.deepEqual((await look(older, newer, { database })).teams, { said: "unread", starts: true, sections: ["squads"], why: "in the history" });
+  await rm(join(root, "older"), { recursive: true }); await built(join(root, "older"), { rows: rows.map(row => ({ ...row, current: row.version === 2 })) });
+  assert.equal((await look(older, newer, { database })).teams.why, "in the version in use");
+  // Neither reads it: going back makes nothing worse.
+  await rm(join(root, "newer"), { recursive: true }); await built(join(root, "newer"));
+  assert.deepEqual((await look(older, newer, { database })).teams, { said: "read", both: ["squads"] });
+});
+
+test("what could not be looked at is said, never taken for read, and does not hide the others", async t => {
+  const root = await temp(t), older = await built(join(root, "older"), { lacks: ["apps/coordinator/dist/auth.js"] }), newer = await built(join(root, "newer"));
+  const said = await look(older, newer, { integrations: { squads: 1 }, identities: [], database: `postgres://u:${SECRET}@nobody/d` });
+  assert.equal(said.configuration.said, "unread"); assert.equal(said.identities.said, "not looked at"); assert.match(said.identities.why, /ERR_MODULE_NOT_FOUND/); assert.deepEqual(said.teams, { said: "not looked at", why: "ECONNREFUSED" });
+  assert.deepEqual(await look(older, newer), { configuration: { said: "not looked at", why: "config.backup.integrations is not set" }, identities: { said: "not looked at", why: "config.identityFile is not set" }, teams: { said: "not looked at", why: "EVOLOOP_DATABASE_URL is not set" } });
+});
+
+test("a newer version that is broken does not keep the older one from being asked, and one that takes nothing at all is not blamed on a section", async t => {
+  const rows = [{ spec: { squads: 1 }, current: true }], root = await temp(t), older = await built(join(root, "older"), { rows }), newer = await built(join(root, "newer"), { lacks: ["apps/coordinator/dist/configuration.js", "packages/contracts/dist/team-spec.js"] });
+  const said = await look(older, newer, { integrations: { squads: 1 }, database: "postgres://h/d" });
+  assert.deepEqual([said.configuration.sections, said.teams.sections], [["squads"], ["squads"]]);
+  await put(join(older, "apps/coordinator/dist/configuration.js"), `export const loadIntegrations = async () => { throw new Error("${SECRET}"); };`);
+  assert.equal((await look(older, newer, { integrations: { squads: 1 } })).configuration.said, "not looked at");
+  // An error nobody waits for ends it without the words, which can quote the file.
+  await put(join(older, "apps/coordinator/dist/configuration.js"), `setTimeout(() => { throw new Error("${SECRET}"); }); await new Promise(() => {}); export const loadIntegrations = 1;`);
+  await assert.rejects(look(older, newer, { integrations: {} }), error => { assert.equal(error.code, 3); assert.doesNotMatch(error.stderr + error.stdout, new RegExp(SECRET)); return true; });
+});
+
+// ---- By the real code --------------------------------------------------------------------------------------------------------------------------------------
+
+const notBuilt = existsSync(join(repoRoot, "apps/coordinator/dist/configuration.js")) ? false : "not built";
+const thisTree = async (root, { integrations, identities, database = "" }) => {
+  await writeFile(join(root, "integrations"), JSON.stringify(integrations)); await writeFile(join(root, "identities"), JSON.stringify(identities));
+  const out = await real(["node", SCRIPT, "--older", repoRoot, "--newer", repoRoot, "--integrations", join(root, "integrations"), "--identities", join(root, "identities")], { cwd: root, env: { EVOLOOP_DATABASE_URL: database } });
+  assert.doesNotMatch(out, new RegExp(SECRET)); return JSON.parse(out.trim().split("\n").at(-1));
+};
+const person = more => ({ actorId: SECRET, projectIds: ["00000000-0000-4000-8000-000000000001"], token: `${SECRET}-${"t".repeat(40)}`, ...more });
+
+test("the version in this tree is read by its own code: the names this depends on are still there", { skip: notBuilt }, async t => {
+  const root = await temp(t);
+  assert.deepEqual((await thisTree(root, { integrations: { sessionStallMinutes: 5 }, identities: [person()] })).slice(0, 2), [{ what: "configuration", said: "read" }, { what: "identities", said: "read" }]);
+  assert.deepEqual((await thisTree(root, { integrations: { sessionStallMinutes: 5, notASectionYet: SECRET }, identities: [person(), person({ token: "x".repeat(40), notAFieldYet: SECRET })] })).slice(0, 2),
+    [{ what: "configuration", said: "unread", starts: false, sections: ["notASectionYet"] }, { what: "identities", said: "unread", starts: false, sections: ["entry 2 notAFieldYet"] }]);
+});
+
+test("the team files come out of a real database, with the real schema", { skip: notBuilt || (process.env.TEST_DATABASE_URL ? false : "TEST_DATABASE_URL is not set") }, async t => {
+  const root = await temp(t), url = process.env.TEST_DATABASE_URL, { default: pg } = await import("pg"), client = new pg.Client({ connectionString: url }), schema = `can_read_${process.pid}`;
+  await client.connect();
+  try {
+    await client.query(`CREATE SCHEMA ${schema}`); await client.query(`CREATE TABLE ${schema}.team_revision (project_id uuid, version integer, spec jsonb)`);
+    await client.query(`INSERT INTO ${schema}.team_revision VALUES (gen_random_uuid(), 1, $1), (gen_random_uuid(), 1, NULL)`, [{ notASectionYet: SECRET }]);
+    const there = new URL(url); there.searchParams.set("options", `-csearch_path=${schema}`);
+    // The same version on both sides: neither knows it, so it is no reason not to go back, and it is said.
+    const teams = (await thisTree(root, { integrations: {}, identities: [person()], database: there.href }))[2];
+    assert.equal(teams.said, "read", teams.why); assert.ok(teams.both.includes("notASectionYet"), JSON.stringify(teams));
+  } finally { await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await client.end(); }
+});
+
+// ---- In a release and in a rollback ------------------------------------------------------------------------------------------------------------------
+
+/** Two built releases, `new` running after `old`, and a machine on which only the look itself is real. */
+async function installed(t, { squads }) {
+  const root = await temp(t), rel = join(root, "rel"), rows = [{ version: 1, spec: squads ? { members: [], squads: [SECRET] } : { members: [] }, current: true }];
+  await built(join(rel, "old"), { rows }); await built(join(rel, "new"), { team: ["members", "squads"] }); await symlink(join(rel, "new"), join(root, "current"));
+  await put(join(root, "integrations"), JSON.stringify({ alerts: SECRET })); await put(join(root, "identities"), JSON.stringify([{ actorId: "a", token: SECRET }]));
+  await put(join(root, "state", "release-new.json"), JSON.stringify({ id: "new", previous: join(rel, "old"), releaseDir: join(rel, "new"), steps: [] }));
+  const config = { releaseRoot: rel, currentLink: join(root, "current"), stateDir: join(root, "state"), backup: { out: join(root, "bk"), blobRoot: join(root, "blobs"), integrations: join(root, "integrations") }, identityFile: join(root, "identities"),
+    database: { name: "d" }, skipTests: true, skipVersionCheck: true, carryAssets: false, hooks: { "wait-idle": ["wait"], stop: ["stop"], start: ["start"], "post-check": ["check"] } };
+  const ran = [], lines = [], runner = async (argv, options) => { if (argv[1] === SCRIPT) return real(argv, options); ran.push(argv[0]); return argv[0] === "git" && argv.includes("rev-parse") ? "c".repeat(40) : ""; };
+  return { root, rel, config, ran, lines, record: async id => JSON.parse(await readFile(join(root, "state", `release-${id}.json`), "utf8")),
+    options: { config, id: "new", execute: true, env: { EVOLOOP_DATABASE_URL: "postgres://u:p@h/d" }, log: line => lines.push(line), runner } };
+}
+
+test("a rollback to a version that does not know `squads` is refused while the service still runs", async t => {
+  const { root, rel, ran, lines, record, options } = await installed(t, { squads: true });
+  await assert.rejects(rollback(options), error => { assert.match(error.message, /^Cannot roll back new: .*team files.*squads/s); assert.match(error.message, /Nothing was stopped/); assert.match(error.message, /--allow-unread/); assert.doesNotMatch(error.message, new RegExp(SECRET)); return true; });
+  assert.deepEqual(ran, [], "nothing was run"); assert.equal(await readlink(join(root, "current")), join(rel, "new")); assert.equal((await record("new")).rollbacks, undefined);
+  assert.doesNotMatch(lines.join("\n"), new RegExp(SECRET));
+  // Whoever knows it and has nothing better goes back all the same; it is in the record.
+  await rollback({ ...options, allowUnread: true });
+  assert.deepEqual(ran, ["stop", "start", "check"]); assert.equal(await readlink(join(root, "current")), join(rel, "old"));
+  assert.deepEqual((await record("new")).rollbacks[0].reads.find(({ what }) => what === "teams"), { what: "teams", said: "unread", starts: true, sections: ["squads"], why: "in the version in use" });
+});
+
+test("a rollback goes on when all three are read, and when they could not be looked at, which it says", async t => {
+  const { ran, lines, options, config } = await installed(t, { squads: false });
+  await rollback(options); assert.deepEqual(ran, ["stop", "start", "check"]); assert.doesNotMatch(lines.join("\n"), /WARN/);
+  const other = await installed(t, { squads: true });
+  await rollback({ ...other.options, env: {}, config: { ...other.config, identityFile: undefined, backup: { ...config.backup, integrations: undefined } } });
+  assert.deepEqual(other.ran, ["stop", "start", "check"]);
+  for (const what of ["private configuration", "identity file", "team files"]) assert.ok(other.lines.some(line => line.startsWith("WARN ") && line.includes(what) && line.includes("not looked at")), other.lines.join("\n"));
+  // The look itself fails: said as well, and no reason to leave the broken version running.
+  const broken = await installed(t, { squads: true });
+  await rollback({ ...broken.options, runner: async (argv, options) => { if (argv[1] === SCRIPT) throw new Error("node exited with 1"); return broken.options.runner(argv, options); } });
+  assert.deepEqual(broken.ran, ["stop", "start", "check"]); assert.ok(broken.lines.some(line => /WARN .*not looked at.*node exited with 1/.test(line)));
+});
+
+test("a rollback that is only planned looks at nothing and says that it would", async t => {
+  const { ran, lines, options } = await installed(t, { squads: true });
+  await rollback({ ...options, execute: false, runner: async () => assert.fail("nothing is run") });
+  assert.deepEqual(ran, []); assert.match(lines[0], /^PLAN rollback can-read: /);
+});
+
+test("a release says after its preflight whether the version before can read what is there now, and goes on", async t => {
+  const { ran, lines, record, options, rel, root } = await installed(t, { squads: true });
+  // `old` runs, and `next` is put in after it.
+  await rm(join(root, "current")); await symlink(join(rel, "old"), join(root, "current"));
+  const make = async (argv, more) => { if (argv[0] === "sh") await built(join(rel, "next"), { team: ["members", "squads"] }); return options.runner(argv, more); };
+  await run({ ...options, id: "next", runner: make, allowOffMain: true });
+  assert.ok(ran.includes("stop"), "it is not held up"); const said = lines.findIndex(line => /^WARN .*a rollback to it would be refused.*team files.*squads/.test(line));
+  assert.ok(said > lines.findIndex(line => /^RUN +preflight/.test(line)) && said < lines.findIndex(line => /^RUN +wait-idle/.test(line)), lines.join("\n"));
+  assert.deepEqual((await record("next")).acceptance.previousReads.map(({ what, said }) => [what, said]), [["configuration", "read"], ["identities", "read"], ["teams", "unread"]]);
+});
+
+test("config.identityFile is an absolute path outside the repository", () => {
+  const text = identityFile => JSON.stringify({ releaseRoot: "/x/rel", currentLink: "/x/current", stateDir: "/x/state", backup: { out: "/x/bk", blobRoot: "/x/blobs" }, database: { name: "d" }, skipVersionCheck: true, hooks: { "wait-idle": ["a"], stop: ["a"], start: ["a"], "post-check": ["a"] }, identityFile });
+  assert.equal(loadConfig(text("/x/identities.json"), "/x/config.json").identityFile, "/x/identities.json"); assert.equal(loadConfig(text(undefined), "/x/config.json").identityFile, undefined);
+  for (const wrong of ["identities.json", join(repoRoot, "identities.json"), 5, ""]) assert.throws(() => loadConfig(text(wrong), "/x/config.json"), /identityFile/);
+});

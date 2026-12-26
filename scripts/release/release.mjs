@@ -51,6 +51,8 @@ export function loadConfig(text, path) {
   // Where the source tree sits inside a release directory: "" (default) = the release directory itself is the checkout;
   // "source" = a layout of <release>/source plus sibling directories (runtime, artifacts) that hooks fill in.
   if (config.sourceSubdir !== undefined && (typeof config.sourceSubdir !== "string" || isAbsolute(config.sourceSubdir) || config.sourceSubdir.split(/[\\/]/).includes("..") || /[\0]/.test(config.sourceSubdir))) throw new Error("config.sourceSubdir must be a relative path without ..");
+  // Optional: only read, to say whether the version before can read it too (can-read.mjs). The private configuration is the one named in backup.integrations.
+  if (config.identityFile !== undefined && (typeof config.identityFile !== "string" || !isAbsolute(config.identityFile) || fromRepo(config.identityFile))) throw new Error("config.identityFile must be an absolute path outside the repository");
   if (!config.database?.name) throw new Error("config.database.name is required: the release refuses a database other than the one it expects");
   // The release proves what it deployed: after post-check, GET <versionUrl> must report the release commit (written to build-info.json by the build step).
   // Without it a release can succeed while the page silently shows "version not read". Opting out must be explicit.
@@ -290,6 +292,28 @@ async function drainForRollback({ config, cwd, env, runner, log }) {
 }
 const saidOfDrain = drain => `The drain ${drain === "on" ? "is on" : "may be on"}: the release or the switch back asked for it, ${drain === "on" ? "and nothing was started since" : "and whether the wait came that far, or a start hook has lifted it since, is not known here. Ask: node scripts/release-drain.mjs status"}. No new work starts while it lasts. Once a service that can write runs and is checked, lift it: node scripts/release-drain.mjs release --reason TEXT`;
 
+const CAN_READ = join(repoRoot, "scripts/release/can-read.mjs");
+const WHAT = { configuration: "the private configuration", identities: "the identity file", teams: "the team files" };
+/**
+ * Whether the release `older` can read what `newer` runs on, by its own code (can-read.mjs). Never throws: what could not be looked at is said, and is
+ * neither read nor unread. `unread` is null when there is nothing it cannot read, or else the words for it: names of sections, never what stands in them.
+ */
+async function canRead({ config, older, newer, env, processEnv, runner, log }) {
+  const { integrations } = config.backup, { identityFile } = config; let reads;
+  try {
+    const out = await runner(["node", CAN_READ, "--older", older, "--newer", newer, ...(integrations ? ["--integrations", integrations] : []), ...(identityFile ? ["--identities", identityFile] : [])],
+      { cwd: repoRoot, env: { ...env, EVOLOOP_DATABASE_URL: processEnv.EVOLOOP_DATABASE_URL ?? "" }, capture: true });
+    reads = JSON.parse(String(out).trim().split("\n").at(-1));
+  } catch (error) { reads = Object.keys(WHAT).map(what => ({ what, said: "not looked at", why: error.message })); }
+  for (const { what, said, why, both } of reads) {
+    if (said === "not looked at") log(`WARN can-read: ${WHAT[what]}: not looked at (${why}); whether the version before can read it is not known`);
+    else if (both) log(`can-read: ${WHAT[what]}: neither version can read ${both.join(", ")}`);
+  }
+  const words = reads.filter(({ said }) => said === "unread").map(({ what, sections, why, starts }) =>
+    `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : what === "teams" ? "start, and fail wherever it reads the team" : "start and go without"}`);
+  return { reads, unread: words.length ? words.join(". ") : null };
+}
+
 // One owner at a time for release state, the current link, and the rollback directory.
 async function withReleaseLock(config, operation) {
   await mkdir(config.stateDir, { recursive: true });
@@ -357,7 +381,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
   for (const step of steps) {
     const argv = commandFor(step, config, ctx);
     const action = step === "prepare" ? `git worktree add --detach ${sourceDir} ${ref}` : step === "switch" ? `link ${config.currentLink} -> ${releaseDir}` : argv ? argv.join(" ") : "(skipped)";
-    const extra = step === "build" ? "; then write build-info.json (commit, builtAt) in the source directory" : step === "post-check" ? (config.skipVersionCheck ? "; then NO version check (config.skipVersionCheck)" : "; then GET /api/version must report the release commit") : "";
+    const extra = step === "build" ? "; then write build-info.json (commit, builtAt) in the source directory" : step === "post-check" ? (config.skipVersionCheck ? "; then NO version check (config.skipVersionCheck)" : "; then GET /api/version must report the release commit") : step === "preflight" && previous ? "; then say whether the version before can read the configuration, the identity file and the team files" : "";
     log(`${execute ? "RUN " : "PLAN"} ${step}: ${action}${extra}`);
     if (!execute) {
       if (config.skillSync && step === "stop") log("PLAN skill-sync: after successful wait-idle and stop, update eligible workspaces");
@@ -389,6 +413,12 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
       } else if (step === "switch") await switchLink(config.currentLink, releaseDir);
       else if (step === "backup") { state.backupAttempts = attempt; await save(); await runner(argv, { cwd: sourceDir, env }); }
       else if (argv) await runner(argv, { cwd: sourceDir, env: { ...env, ...(step === "test" ? testEnv(processEnv) : {}) } });
+      if (step === "preflight" && previous) {
+        // It holds nothing up: the version before runs now. It says what would be in the way of a rollback.
+        const { reads, unread } = await canRead({ config, older: config.sourceSubdir ? join(previous, config.sourceSubdir) : previous, newer: sourceDir, env, processEnv, runner, log });
+        acceptance.previousReads = reads;
+        if (unread) log(`WARN can-read: the version before cannot read all that is there now, so a rollback to it would be refused. ${unread}`);
+      }
       if (step === "build" && config.carryAssets !== false) {
         // The previous version's chunk files the new build lacks, so tabs opened before this release keep working.
         const settings = config.carryAssets ?? {};
@@ -542,7 +572,7 @@ export async function rollback(options) {
   return options.execute ? withReleaseLock(options.config, () => rollbackRelease(options)) : rollbackRelease(options);
 }
 
-async function rollbackRelease({ config, id, execute = false, env: processEnv = process.env, log = console.log, runner = exec, fetchHealth = fetchHealthJson }) {
+async function rollbackRelease({ config, id, execute = false, allowUnread = false, env: processEnv = process.env, log = console.log, runner = exec, fetchHealth = fetchHealthJson }) {
   // Not needed to switch the code. Where it is given, it is the database the hooks work on: a wrong one there is a mistake about which service this is.
   if (processEnv.EVOLOOP_DATABASE_URL) checkDatabaseTarget(config, processEnv, "roll back");
   const state = await readState(config, id);
@@ -555,7 +585,11 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
   if (current !== resolve(releaseDir)) throw new Error(`Cannot roll back ${id}: the current link points at ${current ?? "nothing"}, not at this release (${releaseDir}). It may already have been rolled back or replaced by a later release.`);
   if (!(await exists(state.previous))) throw new Error(`Cannot roll back ${id}: the previous release directory ${state.previous} no longer exists.`);
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
-  const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [] };
+  log(`${execute ? "RUN " : "PLAN"} rollback can-read: whether ${state.previous} can read the configuration, the identity file and the team files as they are now`);
+  const asked = execute ? await canRead({ config, older: env.EVOLOOP_RELEASE_SOURCE, newer: config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir, env, processEnv, runner, log }) : null;
+  if (asked?.unread && !allowUnread) throw new Error(`Cannot roll back ${id}: the version before cannot read all that is there now. ${asked.unread}. Nothing was stopped. Take those sections out first; what is in the history of the team files stays there. To go back all the same: --allow-unread.`);
+  if (asked?.unread) log(`WARN rollback can-read: going back all the same (--allow-unread). ${asked.unread}`);
+  const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [], ...(asked ? { reads: asked.reads } : {}) };
   // Written before anything is stopped and after every step: one that is broken off half way is in the record too, without `endedAt`. Whole or not at
   // all, and a record that cannot be written does not keep the old service from being started.
   const save = async () => {
@@ -619,17 +653,18 @@ if (import.meta.main) {
     id: { type: "string" }, ref: { type: "string", default: "HEAD" }, execute: { type: "boolean", default: false },
     from: { type: "string" }, only: { type: "string" }, config: { type: "string" }, "allow-no-previous": { type: "boolean", default: false },
     "allow-off-main": { type: "boolean", default: false }, "acknowledge-manual-recovery": { type: "boolean", default: false },
+    "allow-unread": { type: "boolean", default: false },
   } });
   const command = positionals[0] ?? "plan";
   const path = values.config ?? process.env.EVOLOOP_RELEASE_CONFIG;
   if (!["plan", "run", "rollback", "skills"].includes(command) || !path || !validReleaseId(values.id)) {
-    console.error("usage: release.mjs [plan|run|rollback|skills] --id RELEASE_ID [--ref GIT_REF] [--from STEP] [--only A,B] [--allow-no-previous] [--allow-off-main] [--acknowledge-manual-recovery] [--execute]\nconfig: --config PATH or EVOLOOP_RELEASE_CONFIG (outside the repository)");
+    console.error("usage: release.mjs [plan|run|rollback|skills] --id RELEASE_ID [--ref GIT_REF] [--from STEP] [--only A,B] [--allow-no-previous] [--allow-off-main] [--acknowledge-manual-recovery] [--allow-unread] [--execute]\nconfig: --config PATH or EVOLOOP_RELEASE_CONFIG (outside the repository)");
     process.exit(2);
   }
   try {
     const config = loadConfig(await readFile(path, "utf8"), resolve(path));
     // 3: the release itself is in place and running; only seat workspaces lack its skills (never a reason to roll back).
-    if (command === "rollback") await rollback({ config, id: values.id, execute: values.execute });
+    if (command === "rollback") await rollback({ config, id: values.id, execute: values.execute, allowUnread: values["allow-unread"] });
     else if (command === "skills") { if ((await syncRunningSkills({ config, id: values.id, execute: values.execute }))?.skillSyncFailed) process.exitCode = 3; }
     else if ((await run({ config, id: values.id, ref: values.ref, execute: values.execute && command === "run", from: values.from, only: values.only?.split(","), allowNoPrevious: values["allow-no-previous"], allowOffMain: values["allow-off-main"], acknowledgeManualRecovery: values["acknowledge-manual-recovery"] }))?.skillSyncFailed) process.exitCode = 3;
   } catch (error) { console.error(error.message); process.exit(1); }
