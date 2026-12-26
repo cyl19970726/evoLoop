@@ -51,8 +51,8 @@ const settings = {
  * not a duty of their own: every group has its own session under the one 群助手 duty. Registering and changing a group is a decision
  * (分工 or the owner); only the identity named as its reporter (or a person) reports its health. `ownerActorId` is 本群负责人 (who gets the
  * unanswered reminder and the decisions), `sessionId` the group's own session, `reporterActorId` the doorbell or connector identity that
- * reports its health, `note` why a change was made (我来回：接管这个群). Kept short (no `.describe()` texts): these schemas ship
- * in the workbench's first load.
+ * reports its health, `note` why a change was made (我来回：接管这个群). Kept short (no `.describe()` texts): the workbench
+ * downloads these schemas with its shell.
  */
 export const messageGroupCommands = [
   z.strictObject({ ...base, type: z.literal("message.group.register"), groupId: id, provider: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/), connectionId: key,
