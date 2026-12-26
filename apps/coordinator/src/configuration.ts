@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/contracts/division";
-import type { Principal } from "@evoloop/contracts";
+import type { ImprovementSettings, Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
@@ -198,6 +198,9 @@ const integrationSchema = z.strictObject({
    */
   methodResultReviewers: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(240) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One method result reviewer per project").default([]),
+  /** The projects whose 改进任务 go through their door before anybody starts (docs/architecture/contracts.md). Not listed: a Task of that method is like any other. */
+  improvementTasks: z.array(z.strictObject({ projectId: z.uuid() })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
     sender: z.string().trim().min(1).max(100),
@@ -376,6 +379,13 @@ export const activeTaskTimingGrants = (configuration: SchedulingConfiguration | 
 /** The external knowledge backend serves this project. */
 export const knowledgeServesProject = (knowledge: IntegrationFile["knowledge"], projectId: string): boolean =>
   !!knowledge?.enabled && knowledge.projectIds.includes(projectId);
+/** What the gate before an 改进任务 asks; null: the project has not turned it on. */
+export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string): ImprovementSettings | null {
+  if (!loaded.improvementTasks.some(entry => entry.projectId === projectId)) return null;
+  return { leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
+    owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+    timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
+}
 /** Feishu collaboration is granted to this actor in this project. */
 export const hasFeishuActorGrant = (feishu: IntegrationFile["feishu"], projectId: string, actorId: string): boolean =>
   !!feishu?.enabled && feishu.grants.some(g => g.projectId === projectId && g.actorId === actorId && g.scope === "project");
@@ -520,7 +530,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,

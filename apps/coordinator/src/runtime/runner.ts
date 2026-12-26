@@ -1196,6 +1196,13 @@ export class RuntimeRunner {
       parts: { bodyHash: digest(task.body), pictures: { hash: digest(pictures.section), kind: pictures.kind, count: pictures.count } } };
   }
 
+  /** For what is said to this Session; null while its engine has not told yet: before it is connected it only says what it may turn out to take. */
+  imageInputOf(session: RuntimeSessionRecord): boolean | null {
+    try {
+      const runtime = this.nativeAdapter({ owner: ownerOf(sessionProvider(session)) });
+      return this.takesImages(bindingOf(session)) || (runtime.isReady() ? false : null);
+    } catch { return null; }
+  }
   private takesImages(binding: RuntimeBinding): boolean {
     try {
       const runtime = this.runtime as ManagedRuntime & { capabilitiesFor?(binding: RuntimeBinding): RuntimeCapabilities };

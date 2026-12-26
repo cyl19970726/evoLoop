@@ -16,6 +16,8 @@ export interface EnrichInput {
   given?: GivenPages | undefined;
   /** Nothing older follows: what was made before the first entry is given too. */
   last?: boolean;
+  /** Per entry somebody said, the ID its words were saved with: the pictures and files that went with them are found by it. */
+  said?: ReadonlyMap<string, string>;
 }
 /** Where a slice begins and the last time it knows; `given` is how far its pages and those of the slices before it go. */
 function reach(i: EnrichInput): { stamps: number[]; lo: number; end: number; given: GivenPages | undefined } {
@@ -41,9 +43,14 @@ export class TimelineEnricher {
     try { return await this.add(i); }
     catch { return { entries: i.entries, turns: i.turns, given: this.deps.pages && i.pages === "latest" ? reach(i).given : i.given }; }
   }
+  /** Saved words that are not in the native record yet, with what they carry. What cannot be read is left out. */
+  async waiting<T extends WorkspaceEntry>(projectId: string, sessionId: string, entries: T[]): Promise<T[]> {
+    const said = new Map(entries.flatMap(e => e.origin?.kind === "message" ? [[e.id, e.origin.id] as const] : []));
+    return await this.deps.media?.decorate(projectId, sessionId, entries, said).catch(() => entries) as T[] | undefined ?? entries;
+  }
   private async add(i: EnrichInput): Promise<{ entries: WorkspaceEntry[]; turns: WorkspaceTurn[]; given?: GivenPages | undefined }> {
     let entries = i.entries, turns = i.turns, given = i.given;
-    if (this.deps.media) entries = await this.deps.media.decorate(i.projectId, i.sessionId, entries);
+    if (this.deps.media) entries = await this.deps.media.decorate(i.projectId, i.sessionId, entries, i.said);
     if (this.deps.diffs && turns.length) {
       const sums = await this.deps.diffs.summaries(i.projectId, i.sessionId, turns.map(t => t.id));
       if (sums.size) turns = turns.map(t => sums.has(t.id) ? { ...t, diffSummary: sums.get(t.id)! } : t);

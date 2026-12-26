@@ -5,7 +5,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { loadIntegrations, templatesAtStart } from "../src/configuration.js";
+import { improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
 import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
@@ -35,6 +35,7 @@ const right = () => ({
   alerts: { enabled: true, stallMinutes: 45, outlet: { kind: "command", argv: ["/usr/local/bin/notify"] } },
   staffing: { enabled: true, projectIds: [projectId] },
   methodResultReviewers: [{ projectId, actorId: "owner" }],
+  improvementTasks: [{ projectId }],
   automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
   flowCheckSenders: [{ projectId, sender: "flow" }],
   leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
@@ -54,7 +55,7 @@ const changed = (path: string, value: unknown): File => {
   return whole;
 };
 const load = async (content: unknown, options: { allowedRoots?: readonly string[] | null } = { allowedRoots: null }) => { const path = file(); await put(path, content); return loadIntegrations(path, options); };
-const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "automaticAcceptance",
+const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "automaticAcceptance",
   "flowCheckSenders", "leaderResultNotices", "runtime.browserRead", "runtime.delegationTemplates", "runtime.grants"];
 const READ = [...CLOSED, "sessionStallMinutes", "alerts", "staffing", "projectOwners", "orchestration", "runtime.materialCli", "runtime.dailyBudget", "runtime.contextBudget", "runtime.nativeUserInputRoles"];
 
@@ -244,4 +245,14 @@ test("a request that needs a closed section is told which one, and /health names
     const health = await app.inject({ url: "/health" });
     assert.equal(health.statusCode, 200); assert.deepEqual(health.json().configuration, { state: "partly", sections: [{ section: "sessionMessages", state: "closed" }] });
   } finally { await app.close(); }
+});
+
+test("improvementTasks: a project that is not listed has nothing settled; a listed one says who its Leader and its user are, and in which zone its days are", async () => {
+  assert.equal(improvementSettings(await load({}), projectId), null);
+  assert.equal(improvementSettings(await load(right()), randomUUID()), null);
+  assert.deepEqual(improvementSettings(await load(right()), projectId), { leaderRoleId: roleId, owner: "owner", timeZone: "Asia/Shanghai" });
+  assert.deepEqual(improvementSettings(await load({ improvementTasks: [{ projectId }], projectTimeZones: [{ projectId, timeZone: "Europe/Paris" }] }), projectId),
+    { leaderRoleId: null, owner: null, timeZone: "Europe/Paris" });
+  const wrong = await load(changed("improvementTasks", [{ projectId }, { projectId }]));
+  assert.throws(() => improvementSettings(wrong, projectId), /improvementTasks/, "wrong is not off: it is not known");
 });
