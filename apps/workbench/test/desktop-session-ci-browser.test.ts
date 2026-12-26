@@ -777,12 +777,17 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await push(page, "resource:ownSessions", stuck(problem, 1 + index));
       const line = page.getByRole("status").filter({ hasText: problem });
       await line.waitFor({ timeout: 5_000 });
-      // At sixteen widths, whichever fonts this machine has.
+      // In boxes 14 to 29 of this machine's own characters wide, so that it folds whatever fonts there are.
       const found = await line.evaluate((element: HTMLElement) => {
         const range = document.createRange(), text = element.firstChild as Text, broken: string[] = [];
         let rows = 0, out = false;
+        const han = text.data.search(/\p{Script=Han}/u);
+        range.setStart(text, han);
+        range.setEnd(text, han + 1);
+        const one = range.getBoundingClientRect().width;
         element.style.flex = "none";
-        for (let width = 200; width <= 500; width += 20) {
+        for (let characters = 14; characters <= 29; characters += 1) {
+          const width = Math.ceil(one * characters);
           element.style.width = `${width}px`;
           out ||= element.scrollWidth > element.clientWidth;
           for (let at = 0, top = -Infinity; at < text.length; at += 1) {
@@ -799,7 +804,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         return { rows, out, broken };
       });
       assert.deepEqual([found.broken, found.out], [[], false], problem);
-      assert.ok(found.rows > 16, "it folded somewhere, or nothing is measured");
+      assert.ok(found.rows > 16, `it folded somewhere, or nothing is measured: ${found.rows} rows, ${problem}`);
     }
   });
 
