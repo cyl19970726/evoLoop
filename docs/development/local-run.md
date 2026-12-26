@@ -378,8 +378,8 @@ git diff --check
 
 **CI 上单测和集成测试各分 3 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开三台机器，用 `EVOLOOP_TEST_GROUP=1/3`、`2/3`、`3/3` 说跑哪一份；不设就跑全部，本机照旧。
 
-- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
-- 不按用时分，所以没有用时表要维护。几份不会一样长；加了测试文件，单测的分法会变。
+- 单测：`scripts/lib/unit-group.mjs` 按 `unit-test-times.json` 里记下的用时分匀，从最长的开始，每次放进最轻的一份；表里只记 5 秒以上的文件，没记的按 1 秒算。挑不出文件、分组写错时整条命令停下，不会少跑。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 用时表过时只影响分得匀不匀。每份单测日志最后有一行 `unit test file seconds:`，几份差得远时照抄进表。集成测试按库分，没有用时表。
 - 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一份，还显示通过。
 - 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
 - 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。

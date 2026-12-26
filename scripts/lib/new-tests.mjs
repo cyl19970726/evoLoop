@@ -5,9 +5,9 @@
 //   node scripts/lib/new-tests.mjs --kind unit|browser [--base <commit>] [--times 12] [--seconds 180] [--list] [file ...]
 // Files named take the place of the ones that differ from --base; --list only prints which would run. Integration tests are left out: their files share databases and cannot run beside themselves.
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "node:test";
 import { listBrowserTests, repoRoot } from "./browser-tests.mjs";
@@ -24,8 +24,8 @@ export function changedTests(kind, base, root = repoRoot, unit = unitTests(root)
 
 /** What `npm run test:unit` runs, read from its own words in package.json, so the two never part. */
 export function unitTests(root = repoRoot) {
-  const words = JSON.parse(git(root, "show", "HEAD:package.json")).scripts["test:unit"];
-  const list = execFileSync("sh", ["-c", `files=$(node scripts/lib/script-tests.mjs); printf '%s\\n' ${words.slice(words.lastIndexOf("--test-timeout")).replace(/^\S+/, "")}`], { cwd: root, encoding: "utf8" });
+  const words = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:unit"], env = { ...process.env }; delete env.EVOLOOP_TEST_GROUP;
+  const list = execFileSync("sh", ["-c", `${words.slice(words.indexOf("files=$("), words.lastIndexOf(" && node "))} && printf '%s\\n' $files`], { cwd: root, env, encoding: "utf8" });
   return new Set(list.split("\n").filter(Boolean));
 }
 

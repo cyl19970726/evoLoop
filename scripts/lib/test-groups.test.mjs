@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { dealtTo, integrationGroups, testGroup } from "./integration-groups.mjs";
+import { unitTests } from "./new-tests.mjs";
+import { TIMES_FILE, unitGroup } from "./unit-group.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const workflow = readFileSync(join(root, ".github/workflows/app.yml"), "utf8");
@@ -51,23 +53,41 @@ test("a group that cannot be read fails instead of running fewer tests", () => {
   for (const wrong of ["0/2", "3/2", "1", "1/0", "a/b", "1/2/3", " 1/2", "/2"]) assert.throws(() => testGroup(wrong), /EVOLOOP_TEST_GROUP/, wrong);
 });
 
-test("the unit tests: the option package.json passes keeps each file in exactly one group, all of them when none is asked, and fails when it cannot be read", t => {
+test("however many groups, every unit test file is in exactly one of them, and the recorded long ones do not stand together", () => {
+  const files = [...unitTests()], seconds = JSON.parse(readFileSync(TIMES_FILE, "utf8"));
+  for (let total = 1; total <= 6; total++) {
+    const groups = Array.from({ length: total }, (_, index) => unitGroup(files, `${index + 1}/${total}`, seconds));
+    assert.deepEqual(groups.flat().sort(), [...files].sort(), `${total} groups`);
+    const times = groups.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? 1), 0));
+    assert.ok(Math.max(...times) - Math.min(...times) <= Math.max(...Object.values(seconds)), `${total}: ${times}`);
+  }
+  assert.deepEqual(unitGroup(files, undefined, seconds), files, "nothing asked: everything, in the same order"); assert.deepEqual(unitGroup(files, "", seconds), files);
+  // A file that is new, or gone from the table, is still run.
+  assert.deepEqual(["1/2", "2/2"].flatMap(group => unitGroup(files, group, { "apps/gone.test.ts": 900 })).sort(), [...files].sort());
+});
+
+test("the unit tests: a group that cannot be read, a file that is not there or named twice, and an empty list stop the command before a test runs", () => {
   const command = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:unit"];
-  const [, option] = /--test-timeout=\d+ (\$\{\S+\}) packages\//.exec(command) ?? [];
-  assert.ok(option, "the option stands before the files: after them it would be taken for one");
-  const dir = mkdtempSync(join(tmpdir(), "test-groups-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const names = ["a", "b", "c", "d", "e"];
-  for (const name of names) writeFileSync(join(dir, `${name}.test.mjs`), `import test from "node:test"; test("ran ${name}", () => {});\n`);
-  const run = group => {
-    const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; delete env.EVOLOOP_TEST_GROUP;
-    if (group !== undefined) env.EVOLOOP_TEST_GROUP = group;
-    // npm hands the script to sh.
-    const ran = spawnSync("sh", ["-c", `"${process.execPath}" --test --test-reporter=spec ${option} *.test.mjs`], { cwd: dir, env, encoding: "utf8" });
-    return { status: ran.status, ran: [...ran.stdout.matchAll(/ran (\w)/g)].map(match => match[1]).sort() };
+  // npm hands the script to sh. The same words, with the tests' own command replaced by one that says what it was given.
+  const choose = command.slice(command.indexOf("files=$("), command.lastIndexOf(" && node ")), run = (group, words = choose) => {
+    const env = { ...process.env }; delete env.EVOLOOP_TEST_GROUP; if (group !== undefined) env.EVOLOOP_TEST_GROUP = group;
+    const ran = spawnSync("sh", ["-c", `${words} && echo RAN $files`], { cwd: root, env, encoding: "utf8" });
+    return { status: ran.status, ran: ran.stdout.startsWith("RAN ") ? ran.stdout.trim().split(" ").slice(1) : null };
   };
-  assert.deepEqual(run(), { status: 0, ran: names }); assert.deepEqual(run(""), { status: 0, ran: names });
-  const halves = [run("1/2"), run("2/2")];
-  assert.ok(halves.every(half => half.status === 0 && half.ran.length >= 2));
-  assert.deepEqual(halves.flatMap(half => half.ran).sort(), names);
-  for (const wrong of ["3/2", "x"]) assert.deepEqual([run(wrong).status !== 0, run(wrong).ran], [true, []], wrong);
+  const all = run(), three = ["1/3", "2/3", "3/3"].map(group => run(group));
+  assert.ok(all.ran.length > 600); assert.deepEqual(run("").ran, all.ran);
+  assert.ok(three.every(({ status, ran }) => status === 0 && ran.length > 100)); assert.deepEqual(three.flatMap(({ ran }) => ran).sort(), [...all.ran].sort());
+  for (const wrong of ["4/3", "x"]) assert.deepEqual([run(wrong).status !== 0, run(wrong).ran], [true, null], wrong);
+  assert.equal(run("1/3", choose.replace("apps/hub/test/*.test.ts", "apps/nowhere/test/*.test.ts")).ran, null, "a pattern that finds nothing");
+  assert.equal(run("1/3", choose.replace("apps/hub/test/*.test.ts", "apps/hub/test/*.test.ts apps/hub/test/*.test.ts")).ran, null);
+  assert.throws(() => unitGroup([], "1/3", {}), /no unit test files/); assert.throws(() => unitGroup(["package.json"], "1/2", {}), /cannot split/);
+});
+
+test("the seconds of the long unit test files are printed in the shape of the table", t => {
+  const dir = mkdtempSync(join(tmpdir(), "test-groups-")), env = { ...process.env }; delete env.NODE_TEST_CONTEXT; t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "events.mjs"), `import fileSeconds from ${JSON.stringify(new URL("./file-seconds.mjs", import.meta.url).href)}; import { join } from "node:path";
+    const event = (type, name, nesting, seconds) => ({ type, data: { file: join(process.cwd(), name), nesting, details: { duration_ms: seconds * 1000 } } });
+    for await (const line of fileSeconds([event("test:pass", "b.test.ts", 0, 4), event("test:pass", "b.test.ts", 1, 90), event("test:fail", "b.test.ts", 0, 3), event("test:pass", "a.test.ts", 0, 4), event("test:start", "a.test.ts", 0, 60)])) process.stdout.write(line);`);
+  assert.equal(spawnSync(process.execPath, [join(dir, "events.mjs")], { cwd: dir, env, encoding: "utf8" }).stdout, 'unit test file seconds: {"b.test.ts":7}\n');
+  assert.match(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:unit"], /--test-reporter=spec --test-reporter-destination=stdout --test-reporter=\.\/scripts\/lib\/file-seconds\.mjs --test-reporter-destination=stdout \$files$/);
 });
