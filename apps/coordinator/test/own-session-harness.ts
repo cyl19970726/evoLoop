@@ -107,6 +107,15 @@ export const crash = async () => {
   const gone = new Promise(done => server!.once("exit", done));
   server!.kill("SIGKILL"); await gone; await boot();
 };
+/** Every connection to the database ends, and it takes no new one for this long: as when its server starts again. */
+export const databaseAway = async (ms: number, meanwhile: () => Promise<void> = async () => {}) => {
+  await admin(`ALTER DATABASE ${database} WITH ALLOW_CONNECTIONS false`);
+  try { await admin(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${database}'`); await meanwhile(); await wait(ms); }
+  finally { await admin(`ALTER DATABASE ${database} WITH ALLOW_CONNECTIONS true`); }
+};
+export const service = () => server!;
+/** A connection of the test's own to the database the service runs on; whoever asks for it ends it. */
+export const connect = async () => { const client = new pg.Client({ connectionString: databaseUrl }); await client.connect(); return client; };
 /** The same service started again on what it has written so far, as after an upgrade. */
 export const restart = async () => { await halt(); await boot(); };
 

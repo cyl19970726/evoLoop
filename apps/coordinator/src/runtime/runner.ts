@@ -196,6 +196,8 @@ export class RuntimeRunner {
     /** One line per failed or recovered profile activation, already redacted; the key groups repeats for throttling. */
     logProfileActivation?: (key: string, line: string) => void;
     nativeObservation?: NativeObservationBridge;
+    /** True as soon as this service may write; false when it will not any more (it stops). */
+    whenWritable?(): Promise<boolean>;
     principals: Principal[]; canWrite(): boolean; allowedCwd(projectId: string, cwd: string): Promise<boolean>;
     hasGrant(scope: RuntimeGrant, session?: RuntimeSessionRecord): boolean | Promise<boolean>;
     /** Exact persisted dynamic Session/Run ownership for read-only reconciliation and one-shot settlement. */
@@ -528,12 +530,30 @@ export class RuntimeRunner {
     this.priorNativeChildDiagnostics=this.status().nativeChildDiagnostics;
     this.attachRuntime();
     await this.runtime.open();
-    await this.deps.nativeInputs?.opened();
-    await this.deps.nativeObservation?.opened();
+    await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+    await this.writable();
+    if (this.stopped || !this.deps.canWrite()) throw new Error("The service stops, or may not write any more");
     for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, this.providers());
     this.available = true;
     await this.pump();
     this.ensureTimer();
+  }
+  /** The lock may be lost again after a wait for it was over. That is no fault of the engine that was just opened: wait once more. */
+  private async writable(): Promise<void> { if (!this.deps.canWrite()) await this.deps.whenWritable?.(); }
+  /**
+   * Saves how an engine ended as soon as this service may write, once more when the database went away on the way, and then gives it up:
+   * a record that failed would keep that engine from ever being replaced.
+   */
+  private async kept(engine: string, save: () => Promise<unknown>): Promise<void> {
+    for (let failed = 0; failed < 2;) {
+      if (await this.deps.whenWritable?.() === false) return;
+      try { await save(); return; }
+      catch (error) {
+        // The writer's lock went with the same database: that is waited for, and is not the record's fault.
+        if (!this.deps.whenWritable || this.deps.canWrite()) failed++;
+        if (failed === 2) console.warn(`How the engine ${engine} ended could not be saved: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
+      }
+    }
   }
   private ensureTimer(): void {
     if (this.timer) return;
@@ -546,7 +566,7 @@ export class RuntimeRunner {
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
       for(const projectId of this.projects())
-        await this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic);
+        await this.kept(`${diagnostic.startId} (pid ${diagnostic.pid})`,async()=>this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic));
     })??null;
     this.workspaceRuntime=runtime;
     this.unsubscribeWorkspaceUpdate=runtime.onWorkspaceUpdate?.(event=>{
@@ -650,6 +670,8 @@ export class RuntimeRunner {
       this.setAuto({ state: "recovering", attempts: this.autoAttempts.length, nextAttemptAtUtc: null });
       try {
         await this.recover();
+        // It may have ended again while it was put to use. Its loss was told while this loop was at work, so nobody else sees to it.
+        if (!this.autoSettled()) throw new Error("The new connection ended while it was put to use");
         this.setAuto({ state: "idle", reason: null, lastError: null });
         return;
       } catch (error) {
@@ -708,8 +730,11 @@ export class RuntimeRunner {
       this.attachRuntime();
       if (routed) await routed.openProviders(replaced);
       else { await this.runtime.open(); replaced = this.providers(); }
-      await this.deps.nativeInputs?.opened();
-      await this.deps.nativeObservation?.opened();
+      // Together: each waits until this service may write, and what the new connection says is listened to from the start.
+      await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+      await this.writable();
+      // Meanwhile this service may have begun to stop, and the new connection may be gone too: then this was no recovery, and the next attempt is due.
+      if (this.stopped || !this.deps.canWrite() || !this.runtime.isReady()) throw new Error("The new connection ended, or this service may not write any more");
       for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, replaced);
       this.serviceError = null;
       this.available = true;
