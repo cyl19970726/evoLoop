@@ -185,6 +185,9 @@ test("the desktop pages: today says who goes in circles with those that stand, a
       await row.waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
       assert.equal(await stuck.count(), 0, "said of it a second time");
+      // Heard as it is seen: in the side it works, and waits for you.
+      const side = page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ });
+      assert.equal(await side.textContent(), "开发甲运行中，等你");
       // Answered, and it goes on in circles: it is back where it was.
       await push(page, "resource:decisions", decisions([]));
       await page.getByRole("list", { name: "停住的" }).getByText(circles.words).waitFor({ timeout: 3_000 });

@@ -388,6 +388,16 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.doesNotMatch(await page.getByRole("region", { name: "这一轮停了" }).innerText(), /点了以后/);
   });
 
+  await t.test("what stopped was a Task's run: the Task is what is taken up again, by its name once that is read", async t => {
+    const origin = { kind: "run", id: uuid(90), taskId: uuid(300), taskRevisionId: null, initiatingActorId: "owner" };
+    const chat = chatOf([{ ...words("q", "项目派发任务"), origin }, step(1)], [turn({ state: "failed", origin, failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: stopped(true) });
+    const line = page.getByRole("button", { name: "让它接着做" }).locator("..").getByRole("status");
+    await line.filter({ hasText: "点了以后让它接着做刚才停下的那件。" }).waitFor({ timeout: 3_000 });
+    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "登录页移动端修复" } }));
+    await line.filter({ hasText: "点了以后让它接着做「登录页移动端修复」。" }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
     const messageId = uuid(70);
     const held = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId: messageId, messageId, content: "停住后要撤回的", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_HELD", message: "会话停住了，要放行。" } }] });
