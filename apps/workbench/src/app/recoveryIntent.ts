@@ -1,4 +1,4 @@
-import { commandSchema, type Command, type CommandResult, type Operation } from "@evoloop/contracts";
+import type { Command, CommandResult, Operation } from "@evoloop/contracts";
 import { ApiError } from "../shared/api";
 import type { OperationReceipt } from "./recovery";
 
@@ -11,6 +11,14 @@ export function operationNotFound(value: unknown): value is ApiError {
 // The original command can include private body text. It stays in the authenticated
 // page's memory and disappears on reload or logout; sessionStorage holds metadata only.
 const pending = new Map<string, { actorId: string; projectId: string; type: string; body: string; digest: string }>();
+
+/**
+ * What a command must look like. App.tsx holds this module, so a static import would keep the login page from being drawn until every command's
+ * schema is there. The shell brings the same file, which the login page starts to fetch once it is drawn, so by the first command it is normally
+ * in the page. If it cannot be fetched (offline, or an old tab after a release) this rejects, and a command whose recovery intent was not kept is
+ * not sent. Here nothing remembers the failure; that the browser fetches it again for the next command was seen in Chrome only.
+ */
+const commandShape = async () => (await import("@evoloop/contracts")).commandSchema;
 
 // Mirrors core's canonicalJson for its SHA-256 operation digest.
 function canonicalJson(value: unknown): string {
@@ -32,7 +40,7 @@ async function sha256(body: string): Promise<string> {
 }
 
 export async function rememberRecoveryIntent(actorId: string, value: unknown): Promise<string | null> {
-  const parsed = commandSchema.safeParse(value);
+  const parsed = (await commandShape()).safeParse(value);
   if (!parsed.success) return null; // Non-core endpoints have their own recovery contracts.
   const body = JSON.stringify(parsed.data);
   const digest = await sha256(canonicalJson({ actorId, command: parsed.data }));
@@ -45,8 +53,9 @@ export async function recoveryIntent(receipt: OperationReceipt): Promise<Command
   const saved = pending.get(receipt.operationId);
   if (!saved || saved.actorId !== receipt.actorId || saved.projectId !== receipt.projectId
     || saved.type !== receipt.commandType || receipt.commandHash && receipt.commandHash !== saved.digest) return null;
+  // An intent is kept only after the schema has loaded, so from here on it is already in the page.
   try {
-    const parsed = commandSchema.safeParse(JSON.parse(saved.body));
+    const parsed = (await commandShape()).safeParse(JSON.parse(saved.body));
     return parsed.success && parsed.data.operationId === receipt.operationId
       && parsed.data.projectId === receipt.projectId && parsed.data.type === receipt.commandType
       && await sha256(canonicalJson({ actorId: receipt.actorId, command: parsed.data })) === saved.digest
