@@ -150,6 +150,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
 | `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
 
+没等到回答、408、429 和 5xx 都算“可能到了”。只有两种 503 是进门就拦下的，什么都没写，按 `refused` 走、写服务那句话：`UNAVAILABLE`（聊天和命令），`CONFIGURATION_SECTION_CLOSED`（只有聊天消息；命令照旧按不知道）。以前送过、还没确认的那一条，再送时碰到它们仍旧是 `unconfirmed`：这次没进门，说明不了上一次。
+
 发走以后，这句话和它走的路要先真正写到磁盘上，断电也不会被当成没发过。写不下时：磁盘上没有会在重开后又冒出来的旧字，照发；有，就不发，标成 `refused`。
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
