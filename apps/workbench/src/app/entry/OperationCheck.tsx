@@ -7,6 +7,7 @@ import type { Operation } from "@evoloop/contracts";
 import { api, errorText } from "../../shared/api";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { date } from "../../shared/ui/shared";
+import { operationNotFoundText } from "../../shared/submissionOutcome";
 import type { OperationReceipt } from "../recovery";
 import { operationNotFound, recoveryIntent, replayRecoveryIntent, verifyRecoveryOperation } from "../recoveryIntent";
 
@@ -37,7 +38,7 @@ export function OperationCheck({ receipt, token, onConfirmed, identifiers = true
         setCanReplay(!!saved);
         setStatus(saved
           ? "尚未查到操作记录。这不能证明原请求未提交；如服务已恢复，可明确选择按原 ID 和原内容重试。"
-          : "尚未查到操作记录，且当前页面没有完整原命令。只能继续按原 ID 核对；如需恢复，请用原身份和原意图在 CLI 精确处理，随后回到此处核对。旧回执或刷新后的正文无法从页面重建。");
+          : operationNotFoundText);
       } else setStatus(`暂未核清：${errorText(cause)}`);
     } finally { setBusy(false); }
   }

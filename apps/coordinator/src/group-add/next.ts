@@ -83,7 +83,7 @@ function decide(s: Situation): Next {
   }
   if (s.group === "none") return apply(s, "group");
   if (s.session === "reserved") return { who: "runner", run: null, say: "会话已预留，等执行服务把它建好（ready）" };
-  if (s.team === "partial") return { who: "leader", run: null, say: `团队里有这个成员，但清单上的路线或通道没有都在：由统筹用 team.configure 补齐，或者 ${resumeHint(s)}` };
+  if (s.team === "partial") return { who: "leader", run: null, say: `团队里有这个成员，但清单上的路线、通道或组没有都在：由统筹用 team.configure 补齐，或者 ${resumeHint(s)}` };
   // Identity and signing before the member (the team binds only a Session that signs as it), and before "all done" whatever the team needed.
   if (!s.identity || s.signs !== true) return { who: "person", run: null, say: "先做“群助手身份和签名”：身份列上这个会话、给会话加上它自己的 runtime.materialCli 一项，让它用群助手的身份签名" };
   if (s.team === "none") return apply(s, "team");

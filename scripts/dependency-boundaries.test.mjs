@@ -30,6 +30,7 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
   "@evoloop/adapter-wiki-openviking": ["@evoloop/contracts"],
   "@evoloop/connector-feishu": ["@evoloop/contracts"],
   "@evoloop/connector-wechat": [],
+  "@evoloop/trace-files": [],
   "@evoloop/coordinator": [
     "@evoloop/contracts", "@evoloop/core", "@evoloop/adapter-postgres", "@evoloop/adapter-codex-app-server",
     "@evoloop/adapter-claude-agent-sdk", "@evoloop/adapter-git-documents", "@evoloop/adapter-local-blobs",
