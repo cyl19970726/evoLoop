@@ -18,19 +18,22 @@ const listAllUpTo = 8;
 export interface TeamGroups {
   /** The groups read, null while the roster is not read or the service has none. */
   readings: GroupReading[] | null;
+  /** The roster could not be read at all: what is flagged is not known, which is not the same as nothing. */
+  unread: boolean;
   /** The group a session serves, by its directory key (`owned:{id}`). */
   bySession: ReadonlyMap<string, GroupReading>;
   flagged: GroupReading[];
+  reread(): void;
 }
 
-export function useTeamGroups(projectId: string, now: number): TeamGroups & { reread(): void } {
+export function useTeamGroups(projectId: string, now: number): TeamGroups {
   const roster = useRoster(projectId);
   return React.useMemo(() => {
     const readings = roster.data ? roster.data.items.map(group => readGroup(group, now)) : null;
     const bySession = new Map((readings ?? []).map(reading => [groupSessionKey(reading.group), reading]));
-    return { readings, bySession, flagged: readings ? countGroups(readings).flagged : [], reread: () => void roster.refetch() };
+    return { readings, bySession, flagged: readings ? countGroups(readings).flagged : [], unread: roster.isError && roster.data === undefined, reread: () => void roster.refetch() };
     // `now` moves every render; the readings follow the roster and the minute.
-  }, [roster.data, Math.floor(now / 60_000)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [roster.data, roster.isError, Math.floor(now / 60_000)]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export const groupHref = (projectId: string, reading: GroupReading, actorId: string, title?: string) =>

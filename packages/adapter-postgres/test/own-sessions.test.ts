@@ -529,13 +529,19 @@ test("2c a working directory that is only out of reach is not taken for one some
   assert.match((await service.get(owner, projectId, locked.view.id)).problem!, /又变了，什么都没删/);
   assert.ok(existsSync(join(locked.tree, "README.md")));
 
-  // Shown as removed, then put back: what is in it was never shown.
-  const put = await started("删了又放回来");
+  // Shown as removed, then put back: what is in it was never shown. `end` begins a round by itself, and one that finds no directory closes the
+  // Session. So it is put back inside that round, when what still runs is asked, just before the look; asked before the ending is written, not yet.
+  const put = await started("删了又放回来"), aside = `${put.tree}-aside`;
   writeFileSync(join(put.tree, "README.md"), "没给人看过\n");
-  renameSync(put.tree, `${put.tree}-aside`);
-  await finishWith(put.view.id, "plain");
-  renameSync(`${put.tree}-aside`, put.tree);
-  await service.kick(projectId, put.view.id);
+  renameSync(put.tree, aside);
+  service = new OwnSessionService({ ...deps, hooks: { leftRunning: async () => {
+    if (existsSync(aside) && (await usual.get(owner, projectId, put.view.id)).state === "ending") renameSync(aside, put.tree);
+    return [];
+  } } });
+  try {
+    await finishWith(put.view.id, "plain");
+    await service.kick(projectId, put.view.id);
+  } finally { service = usual; }
   const open = await service.get(owner, projectId, put.view.id);
   assert.equal(open.state, "open");
   assert.match(open.problem!, /又变了，什么都没删/);
@@ -1340,6 +1346,8 @@ test("3b what is written after the pull request was found stops the ending too",
   process.env.PATH = `${bin}:${path}`;
   try {
     await finishWith(view.id, "pull_request");
+    // The round `end` began is over: it may have read already that the Turn is not, and a later `kick` would only join it.
+    await service.kick(projectId, view.id);
     // The agent's part: commit, push, and the Turn that was asked for is over.
     git(tree, "commit", "--allow-empty", "-m", "改好了");
     git(tree, "push", "origin", view.branch!);
