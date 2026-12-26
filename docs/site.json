@@ -13,73 +13,73 @@
       "group": "开始"
     },
     {
+      "path": "docs/product/core-model.md",
+      "title": "全图",
+      "group": "产品与阶段",
+      "section": "全图"
+    },
+    {
       "path": "docs/product/definition.md",
       "title": "产品定义",
       "group": "产品与阶段",
-      "section": "入口"
-    },
-    {
-      "path": "docs/product/core-model.md",
-      "title": "核心模型",
-      "group": "产品与阶段",
-      "section": "入口"
-    },
-    {
-      "path": "docs/product/core-scenarios.md",
-      "title": "核心场景",
-      "group": "产品与阶段",
-      "section": "入口"
+      "section": "一、二层：要什么，用在哪"
     },
     {
       "path": "docs/product/my-day.md",
       "title": "我的一天",
       "group": "产品与阶段",
-      "section": "入口"
+      "section": "一、二层：要什么，用在哪"
+    },
+    {
+      "path": "docs/product/core-scenarios.md",
+      "title": "核心场景",
+      "group": "产品与阶段",
+      "section": "一、二层：要什么，用在哪"
     },
     {
       "path": "docs/product/tasks-and-documents.md",
       "title": "任务与过程文档",
       "group": "产品与阶段",
-      "section": "经营交付",
+      "section": "三、四层：任务和分工",
       "headingAliases": {
         "外部协作与接续结果": "接续结果"
       }
     },
     {
-      "path": "docs/product/daily-requirements.md",
-      "title": "每天的需求从哪来",
+      "path": "docs/product/division-core-flow.md",
+      "title": "角色与分工",
       "group": "产品与阶段",
-      "section": "经营交付"
-    },
-    {
-      "path": "docs/product/decisions-and-authority.md",
-      "title": "决定与授权",
-      "group": "产品与阶段",
-      "section": "经营交付"
+      "section": "三、四层：任务和分工"
     },
     {
       "path": "docs/product/leader.md",
       "title": "Leader",
       "group": "产品与阶段",
-      "section": "经营交付"
+      "section": "三、四层：任务和分工"
     },
     {
       "path": "docs/product/review.md",
       "title": "复盘",
       "group": "产品与阶段",
-      "section": "组织改进与分工"
+      "section": "两个圈，谁说了算"
     },
     {
-      "path": "docs/product/division-core-flow.md",
-      "title": "角色与分工",
+      "path": "docs/product/daily-requirements.md",
+      "title": "每天的需求从哪来",
       "group": "产品与阶段",
-      "section": "组织改进与分工"
+      "section": "两个圈，谁说了算"
     },
     {
       "path": "docs/product/method.md",
       "title": "方法沉淀",
       "group": "产品与阶段",
-      "section": "任务改进"
+      "section": "两个圈，谁说了算"
+    },
+    {
+      "path": "docs/product/decisions-and-authority.md",
+      "title": "决定与授权",
+      "group": "产品与阶段",
+      "section": "两个圈，谁说了算"
     },
     {
       "path": "docs/roadmap.md",
