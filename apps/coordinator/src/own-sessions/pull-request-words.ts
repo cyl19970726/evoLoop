@@ -66,14 +66,21 @@ export function taskContent(url: string, body: string, where: string | null): st
 }
 
 /** What was pushed is on GitHub, and the pull request was not found all the same; and where one is open, that it was not brought up to date. */
-const PUSHED = "推上去了，但", NOT_UPDATED = "PR 没更新成：";
+const PUSHED = "推上去了，但", NOT_UPDATED = "PR 没更新成：", NOT_MADE = "没建成 PR：";
+/** GitHub did not answer, so neither is known. It is asked again without anybody asking for it (OwnSessionService.followPullRequests). */
+const NOT_KNOWN = "还不知道 PR ";
+/** Whether these words wait for GitHub's answer; and whether an open pull request, once it is found, makes them untrue. */
+export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN);
+export const saysNone = (problem: string | null): boolean => awaitsAnswer(problem) || !!problem?.startsWith(NOT_MADE);
 
 /**
  * What is written down when a pull request was asked for and is not there. Where one is open it was to be brought up to date: it is there, so it is
- * not said to be missing; nor to be out of date once the push went through, whatever became of it. The client knows each way of saying it by how it begins.
+ * not said to be missing; nor to be out of date once the push went through, whatever became of it. What GitHub did not answer is said to be not known.
+ * The client knows each way of saying it by how it begins.
  */
-export const pullRequestProblem = ({ pushed, missing }: Pick<Awaited<ReturnType<typeof pullRequestFacts>>, "pushed" | "missing">, open: boolean): string =>
-  !open ? `没建成 PR：${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
+export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<ReturnType<typeof pullRequestFacts>>, "pushed" | "missing" | "known">, open: boolean): string =>
+  !known && !(open && pushed) ? `${NOT_KNOWN}${open ? "更新没有" : "建没建"}：${missing}过几分钟会再查。`
+  : !open ? `${NOT_MADE}${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
 
 /**
  * What was written down, said of the working directory as it is now: both of these were written when everything in it was committed

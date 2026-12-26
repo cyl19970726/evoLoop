@@ -81,6 +81,10 @@ export async function branches(repository: string, query = "", limit = 100): Pro
 export async function startingPoint(repository: string, defaultBranch: string): Promise<{ ref: string; commit: string }> {
   await checkBranchName(repository, defaultBranch);
   await git(repository, ["fetch", "--no-tags", "origin", defaultBranch], { timeoutMs: 30_000 }).catch(() => undefined);
+  return defaultTip(repository, defaultBranch);
+}
+/** The default branch as this computer knows it, without asking the remote. */
+export async function defaultTip(repository: string, defaultBranch: string): Promise<{ ref: string; commit: string }> {
   for (const ref of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
     const commit = await attempt(repository, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (commit) return { ref, commit };
@@ -650,32 +654,40 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
 export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
 /**
+ * The open pull request of this branch, in the repository itself: a fork may have a branch of the same name. Null when there is none; throws when
+ * `gh` cannot say, which is not the same.
+ */
+export async function openPullRequest(cwd: string, branch: string): Promise<OwnSessionPullRequest | null> {
+  const found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state,isCrossRepository", "--limit=20"],
+    { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) })) as Array<{ number: number; url: string; isCrossRepository?: boolean }>;
+  const first = found.find(value => !value.isCrossRepository);
+  return first ? { number: first.number, url: first.url, state: "open" } : null;
+}
+/**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
- * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
+ * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
+ * GitHub did not answer: then `missing` says why not, and nothing is known to be missing.
  */
 export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
-  pushed: "none" | "unread" | null }> {
+  pushed: "none" | "unread" | null; known: boolean }> {
   const state = await workingState(cwd);
-  const nothing = (missing: string, pushed: "none" | "unread" | null = null) => ({ pullRequest: null, missing, mark: state.mark, pushed });
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, missing, mark: state.mark, pushed, known });
   if (state.dirty) return nothing("还有没提交的改动。");
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
-  if (remote === null) return nothing("连不上 GitHub，不知道推上去没有。");
+  if (remote === null) return nothing("连不上 GitHub。", null, false);
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
     return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
   }
-  let found: Array<{ number: number; url: string; state: string }>;
-  try {
-    found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
-      { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
-  } catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread"); }
-  const first = found[0];
-  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark, pushed: null } : nothing("这条分支还没有开着的 PR。", "none");
+  let pullRequest: OwnSessionPullRequest | null;
+  try { pullRequest = await openPullRequest(cwd, branch); }
+  catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread", false); }
+  return pullRequest ? { pullRequest, missing: null, mark: state.mark, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
 /** What `gh` says of a pull request now. */

@@ -26,6 +26,7 @@ import { ownSessionEntries } from "../../../apps/coordinator/src/own-sessions/co
 import { loadIntegrations } from "../../../apps/coordinator/src/configuration.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import { SceneService } from "../../../apps/coordinator/src/scene/service.ts";
+import { OwnSessionSnapshot } from "../../../apps/coordinator/src/own-sessions/snapshot.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
 import { registerOwnSessionRoutes } from "../../../apps/coordinator/src/own-sessions/routes.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
@@ -190,7 +191,51 @@ test("only the owner opens, reads and speaks, and a branch is one the list offer
   for (const branch of ["-f", "--upload-pack=x", "../x", "@{-1}", "a b"])
     await assert.rejects(service.create(owner, projectId, request("x", { mode: "branch_existing", branch })), code("INVALID_BRANCH"), branch);
   await assert.rejects(service.create(owner, projectId, request("x", { mode: "branch_existing", branch: "nope" })), code("NOT_FOUND"));
-  await assert.rejects(service.create(owner, projectId, request("x", { mode: "branch_existing", branch: "main" })), code("BRANCH_CHECKED_OUT"));
+  const elsewhere = join(directory, "elsewhere-held");
+  git(repository, "worktree", "add", "-b", "held-elsewhere", elsewhere, "main");
+  await assert.rejects(service.create(owner, projectId, request("x", { mode: "branch_existing", branch: "held-elsewhere" })), code("BRANCH_CHECKED_OUT"));
+  git(repository, "worktree", "remove", elsewhere); git(repository, "branch", "-D", "held-elsewhere");
+});
+
+test("the main line is not one to go on with, checked out elsewhere or not, and nothing is pushed there for a pull request", async () => {
+  const names = async (q = "") => (await service.branches(owner, projectId, "app", q)).map(value => value.name);
+  git(repository, "branch", "mainly", "main");
+  assert.deepEqual(await names("main"), ["mainly"]);
+  assert.equal((await names()).includes("main"), false);
+  // The user's own copy stands on something else: the main line is held by nobody.
+  git(repository, "checkout", "-q", "--detach");
+  try {
+    await assert.rejects(service.create(owner, projectId, request("x", { mode: "branch_existing", branch: "main" })), code("DEFAULT_BRANCH"));
+    // One opened before this was refused.
+    const { view } = await started("以前开在主线上的", { mode: "branch_existing", branch: "mainly" });
+    await pool.query("UPDATE own_session SET branch='main',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, view.id]);
+    await assert.rejects(service.pullRequest(owner, projectId, view.id, randomUUID()), code("INVALID_STATE"));
+    await assert.rejects(finishWith(view.id, "pull_request"), code("INVALID_STATE"));
+    const { pullRequestMessageId, state } = (await liveOwnSessions(pool)).find(value => value.id === view.id)!;
+    assert.deepEqual({ pullRequestMessageId, state }, { pullRequestMessageId: null, state: "open" }, "nothing was said or begun");
+    await finishWith(view.id, "plain"); await drive(view.id);
+  } finally { git(repository, "checkout", "-q", "main"); git(repository, "branch", "-D", "mainly"); }
+});
+
+test("going on with a branch, its own changes are those since it left the main line, committed ones too", async () => {
+  const first = join(directory, "elsewhere-own");
+  git(repository, "worktree", "add", "-b", "going-on", first, "main");
+  writeFileSync(join(first, "before.txt"), "以前提交的\n"); git(first, "add", "-A"); git(first, "commit", "-m", "before");
+  git(repository, "worktree", "remove", first);
+  const { view, tree } = await started("接着改", { mode: "branch_existing", branch: "going-on" });
+  writeFileSync(join(tree, "now.txt"), "这次提交的\n"); git(tree, "add", "-A"); git(tree, "commit", "-m", "now");
+  const snapshot = new OwnSessionSnapshot(pool);
+  const scene = new SceneService({ root: join(directory, "copies-own"), session: async () => ({ cwd: tree }), own: (project, id) => snapshot.sceneOf(project, id),
+    isOwner: async () => true, canWrite: () => true, lock: () => () => {}, busy: async () => null, others: async () => [], ownDirectories: () => [],
+    turnDiff: async () => ({ reason: "" }), commands: async () => [], redact: text => text, now, note: () => {} });
+  const changed = async () => { await snapshot.refresh(); const { files, unavailable } = await scene.changes(owner, projectId, view.sessionId, "branch"); return unavailable ?? files.map(file => file.path); };
+  assert.deepEqual(await changed(), ["before.txt", "now.txt"]);
+  // One from before was written down as starting from the branch itself.
+  await pool.query("UPDATE own_session SET base_ref='refs/heads/going-on',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, view.id]);
+  assert.equal(await changed(), "找不到这条分支是从哪里开始的", "said, and not taken for nothing changed");
+  git(repository, "remote", "set-head", "origin", "main");
+  try { assert.deepEqual(await changed(), ["before.txt", "now.txt"]); } finally { git(repository, "remote", "set-head", "origin", "--delete"); }
+  await finishWith(view.id, "plain"); await drive(view.id);
 });
 
 test("ending loses nothing: a later change is seen again, discarded work is kept under a ref", async () => {

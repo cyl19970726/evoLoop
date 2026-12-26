@@ -25,14 +25,26 @@ test("a pull request that was asked for and not made can be asked again at once"
     assert.deepEqual(prButton(there(problem), false, undefined), { words: "再试一次", off: false, again: true });
     assert.deepEqual(prButton(there(problem), true, 3), { words: "已经让它去做", off: true, again: false }, "just pressed: not offered twice");
   }
+  assert.equal(prButton(own("还不知道 PR 建没建：连不上 GitHub。过几分钟会再查。"), false, undefined).again, true, "nor known to be there");
 });
 
 test("the files tab keeps the button once it was asked for, though the problem is cleared and nothing is left to commit", () => {
   const session = (files: number, mode = "branch_new") => ({ mode, pullRequest: null, changes: { files, added: 0, removed: 0 } }) as never;
-  assert.equal(offersPr(session(0), false, false), false);
-  assert.equal(offersPr(session(2), false, false), true);
-  assert.equal(offersPr(session(0), false, true), true, "not made: asked again");
-  assert.equal(offersPr(session(0), true, false), true, "asked again: it says so, and does not vanish");
-  assert.equal(offersPr(session(2, "talk"), true, true), false);
-  assert.equal(offersPr({ mode: "branch_new", pullRequest: { number: 1, url: "u", state: "open" }, changes: null } as never, true, true), false);
+  assert.equal(offersPr(session(0), false, false, false), false);
+  assert.equal(offersPr(session(2), false, false, false), true);
+  assert.equal(offersPr(session(0), false, false, true), true, "not made: asked again");
+  assert.equal(offersPr(session(0), true, true, false), true, "asked again: it says so, and does not vanish");
+  assert.equal(offersPr(session(0), false, true, false), true);
+  assert.equal(offersPr(session(2, "talk"), true, true, true), false);
+  assert.equal(offersPr({ mode: "branch_new", pullRequest: { number: 1, url: "u", state: "open" }, changes: null } as never, true, true, true), false);
+});
+
+test("once its pull request was merged or closed, what is changed since can go into another", () => {
+  const after = (state: "open" | "merged" | "closed", files: number) => ({ mode: "branch_new", pullRequest: { number: 1, url: "u", state }, changes: { files, added: 0, removed: 0 } }) as never;
+  for (const state of ["merged", "closed"] as const) {
+    assert.equal(offersPr(after(state, 1), false, false, false), true, state);
+    assert.equal(offersPr(after(state, 0), false, true, false), false, "the press that made that one asks for nothing now");
+    assert.equal(offersPr(after(state, 0), true, true, false), true, "just pressed");
+  }
+  assert.equal(offersPr(after("open", 1), false, false, false), false, "an open one is brought up to date elsewhere");
 });

@@ -61,6 +61,11 @@ export interface OwnSessionReader {
    * ended, for it can be reopened. A merged one never changes again. Left out while a pull request is being asked for.
    */
   following(): Promise<OwnSessionRecord[]>;
+  /**
+   * Those with a branch and a Turn that is over whose pull request is not known to be open, or whose `problem` may be waiting for GitHub: each
+   * with a mark of its last such Turn. Left out while a pull request is being asked for.
+   */
+  unrecorded(): Promise<Array<{ record: OwnSessionRecord; turn: string }>>;
   /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
   openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
