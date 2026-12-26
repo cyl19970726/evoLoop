@@ -29,7 +29,7 @@ const barMs = 180 * minute;
 /** As many of a list at first. */
 const shownAtFirst = 20;
 
-interface Who { id: string; name: string; /** `它` is for an agent: what a person is called by is not known. */ it: string }
+interface Who { id: string; /** Null: not known who. */ name: string | null; /** `它` is for an agent: what a person is called by is not known. */ it: string }
 
 function Step({ name, count, line, worst, used, at, dim, onPress }: { name: string; count: string | null; line: string; worst?: boolean; used?: boolean; at: boolean; dim: boolean; onPress: (() => void) | null }) {
   const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${used ? "border-(--role-green)" : worst ? "border-destructive" : at ? "border-foreground" : "border-line-strong"} ${
@@ -83,14 +83,14 @@ function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
         <span className={`absolute inset-y-0 left-0 ${late ? "bg-text-secondary/40" : ink}`} style={{ width: part(late ? longWait : ms) }} />
         {late && <span className={`absolute inset-y-0 ${ink}`} style={{ left: part(longWait), right: `calc(100% - ${part(ms)})` }} />}
       </span>
-      {toTakeUp(item) && <span title="该在 30 分钟内接" className="absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
+      {toTakeUp(item) && <span title={item.waits === "hand" ? "该在 30 分钟内交" : "该在 30 分钟内接"} className="absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
     </span>
   );
 }
 
-const Named = ({ who }: { who: Who }) => <span className="flex min-w-0 items-center gap-2"><Face id={who.id} name={who.name} size="small" /><span className="truncate" title={who.name}>{who.name}</span></span>;
+const Named = ({ who: { id, name } }: { who: Who }) => <span className="flex min-w-0 items-center gap-2">{name && <Face id={id} name={name} size="small" />}<span className="truncate" title={name ?? undefined}>{name ?? "没认出是谁"}</span></span>;
 
-function Line({ item, title, from, to, words, long, worst, now, seen, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits. */ seen: string | null;
+function Line({ item, title, from, to, words, long, worst, now, seen, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits; that it was not read, where it was not. */ seen: string | null;
   onOpen: (() => void) | null; onStop: () => void; onToday: () => void }) {
   // Before its day, or on it, what is to be used is no wait.
   const ms = item.since && (long || item.yours || item.waits !== "use") ? Math.max(0, now - Date.parse(item.since)) : null, ink = !long ? "" : item.yours ? "text-warning" : "text-destructive";
@@ -117,12 +117,12 @@ function Line({ item, title, from, to, words, long, worst, now, seen, onOpen, on
   );
 }
 
-function List({ title, items, action, children }: { title: string; items: readonly Item[]; action?: ReactNode; children: (item: Item) => ReactNode }) {
+function List({ title, items, partial, action, children }: { title: string; items: readonly Item[]; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; children: (item: Item) => ReactNode }) {
   const [whole, setWhole] = useState(false), shown = whole ? items : items.slice(0, shownAtFirst);
   if (!items.length) return null;
   return (
     <section aria-label={title}>
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2><span className="text-label tabular-nums text-text-secondary">{items.length} 件</span>{action && <span className="ml-auto">{action}</span>}</div>
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2><span className="text-label tabular-nums text-text-secondary">{items.length} 件</span>{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
       <div className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
         <ul>{shown.map(children)}</ul>
         {shown.length < items.length && <button type="button" onClick={() => setWhole(true)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {items.length} 件</button>}
@@ -137,9 +137,9 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
   useEffect(() => everyMinute(setClock), []);
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
   const { read: dayRead, past } = useOfToday("teamDay", clock), { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const work = workRead.data, team = teamRead.data, map = mapRead.data, workOld = useTrust(workRead) === "old";
+  const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
   // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
-  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || workOld) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
+  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
   const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
   // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
   // not be read is said to be missing, for what it would have told may be taken up already.
@@ -165,7 +165,7 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
     if (id === actorId) return you;
     const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
     if (of.length === 1) return agent(of[0]!);
-    const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? "别人";
+    const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? null;
     return { id, name, it: "对方" };
   };
   const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
@@ -179,12 +179,12 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
     const followUp = item.taskId ? told.get(item.taskId) : undefined, title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : stop?.why || "任务名没读到");
     const { taskId } = item;
     return <Line key={item.key} item={item} title={title} from={from?.id === to?.id ? null : from} to={to} long={late.has(item.key)} worst={late.has(item.key) && flow.steps.some(each => each.worst && each.name === item.step)} now={now}
-      words={stop?.cause ? `停住了：${stop.cause}` : waitWords(item, to?.it ?? "对方", titleOf, late.has(item.key))} seen={late.has(item.key) ? seenTo(followUp?.data?.followUp, item.since)?.what ?? null : null}
+      words={stop?.cause ? `停住了：${stop.cause}` : waitWords(item, to?.it ?? "对方", titleOf, late.has(item.key))} seen={!late.has(item.key) || item.stop || item.yours ? null : followUp?.data ? seenTo(followUp.data.followUp, item.since)?.what ?? null : "没读"}
       onOpen={taskId ? () => onOpenTask(taskId) : null} onStop={() => onOpenAgent((lead ?? stop?.member)!.id)} onToday={onToday} />;
   };
   // Read before today, or not again since, it does not say that nothing was used today.
   const mapOf = mapRead.readAt && zone ? dayOf(mapRead.readAt, zone) : null, thisDay = zone ? dayOf(clock, zone) : null;
-  const usedToday = map && zone && (offline ? mapOf === thisDay : rest[0]!.trust !== "old") ? map.tasks.filter(task => task.place === "used" && task.since && dayOf(task.since, zone) === thisDay).length : null;
+  const usedToday = map && zone && mapOf === thisDay && (offline || rest[0]!.trust !== "old") ? map.tasks.filter(task => task.place === "used" && task.since && dayOf(task.since, zone) === thisDay).length : null;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="团队">{tabs}<Age read={workRead} />{!settled && <span role="status" aria-label="还在读谁接了" title="还在读谁接了" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
@@ -194,10 +194,9 @@ export function WorkPage({ onSide, onOpenAgent, onOpenTask, onToday }: { onSide:
             <h2 className="flex h-8 items-center text-[15px] font-semibold">今天的活，停在哪一步</h2>
             <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />
           </div>
-          {settled && missing && <p role="status">谁已经接了没读全，下面有的可能已经在办</p>}
           {settled && (chosen
-            ? <List key={at} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {listed.length} 件</button>}>{line}</List>
-            : <><List title="等太久了" items={flow.long}>{line}</List><List title="正常等着" items={flow.fine}>{line}</List></>)}
+            ? <List key={at} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {listed.length} 件</button>}>{line}</List>
+            : <><List title="等太久了" items={flow.long} partial={missing}>{line}</List><List title="正常等着" items={flow.fine} partial={missing && !flow.long.length}>{line}</List></>)}
         </div>
       </div>
     </div>

@@ -65,9 +65,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await toWork(page); await page.getByRole("status", { name: "还在读谁接了" }).waitFor({ timeout: 5_000 });
     assert.equal(await list(page, "等太久了").count(), 0); assert.match(await words(steps(page)), /真用过 没读到/);
     assert.notEqual(await ink(steps(page).getByRole("button", { name: /^试/ }).locator("b").last()), await token(page, "--danger"));
-    await push(page, "resource:goalMap", unread("failed")); await page.getByText("谁已经接了没读全，下面有的可能已经在办").waitFor({ timeout: 5_000 });
+    await push(page, "resource:goalMap", unread("failed")); await list(page, "等太久了").getByRole("status").getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await lines(page, "等太久了").count(), 2, "what waits for the person is not known to be theirs either");
-    await push(page, "resource:goalMap", map); await page.getByText("谁已经接了没读全，下面有的可能已经在办").waitFor({ state: "detached", timeout: 5_000 });
+    await push(page, "resource:goalMap", map); await page.getByText("没读全", { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("not read again since: what was used today is not said to be none, and no wait grows past what is known", async t => {
@@ -87,14 +87,14 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const tasks = [work(410, "团队交接报错修复", "试", "try", "11:54", { by: uuid(105), from: uuid(207) }), work(407, "设置页加搜索", "做", "again", "12:00", { by: uuid(205), from: uuid(107), back: true })];
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") } } });
     await toWork(page); const late = lines(page, "等太久了").filter({ hasText: "团队交接报错修复" }); await late.waitFor({ timeout: 5_000 });
-    assert.match(await words(late), /独立体验.*别 别人.*等对方试/); assert.equal(await late.getByText("开发甲").count(), 0);
+    assert.match(await words(late), /独立体验.*没认出是谁.*等对方试/); assert.equal(await late.getByText("开发甲").count(), 0);
     // The map was read before the Turn began; the Turn is among those of the day.
     assert.match(await words(lines(page, "正常等着").filter({ hasText: "设置页加搜索" })), /退回重改.*2 小时 42 分$/);
   });
 
   await t.test("nothing waits too long and nothing came back: no red, no line back, no empty list", async t => {
     const day = itsWork(), going = [work(407, "设置页加搜索", "做", "work", "9:30", { by: uuid(205) })];
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:recovery:${uuid(206)}`]: read({ gate: { phase: "open" }, hold: null }), "resource:openWork": read({ tasks: going, more: false }) } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:recovery:${uuid(206)}`]: read({ gate: { phase: "open" }, hold: null }), "resource:openWork": { ...read({ tasks: going, more: false }), readAt: at("14:41") } } });
     await toWork(page); await list(page, "正常等着").waitFor({ timeout: 5_000 });
     assert.equal(await words(steps(page)), "今天进来 15 件 写清 0 件 做 1 件 最久 5 小时 12 分 试 0 件 上线 0 件 真用过 1 件 今天");
     assert.equal(await list(page, "等太久了").count(), 0); assert.equal(await steps(page).getByRole("button").count(), 1, "where nothing stands there is nothing to press");
@@ -102,9 +102,11 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
 
   await t.test("more than are read, and a long list: at least so many, and the rest on a press", async t => {
     const day = itsWork(), many = Array.from({ length: 60 }, (_, n) => work(1000 + n, `第 ${n} 件活`, "试", "try", "10:00", { by: uuid(107), from: uuid(205) }));
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": read({ tasks: many, more: true }) } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": read({ tasks: many, more: true }),
+      ...Object.fromEntries(many.map(task => [`resource:taskFollowUp:${task.id}`, read({ followUp: null })])) } });
     await toWork(page); await steps(page).getByText("至少 60 件").waitFor({ timeout: 5_000 });
     assert.equal(await lines(page, "等太久了").count(), 20); await page.getByRole("button", { name: "看全部 61 件" }).click(); assert.equal(await lines(page, "等太久了").count(), 61, "with the one that stands still at a Task that is not among them");
+    assert.equal(await lines(page, "等太久了").getByText("没读", { exact: true }).count(), 40, "what was written of the rest is not read, which is not that nothing was");
   });
 
   for (const width of [900, 1100, 1440]) await t.test(`in a window of ${width} nothing runs over, and each line says who, what, where and how long`, async t => {

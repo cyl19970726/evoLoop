@@ -9,7 +9,7 @@ export function waitedFor(ms: number): string {
   return ms < 24 * 60 * minute ? duration(Math.floor(ms / minute) * minute) : `${Math.floor(ms / (24 * 60 * minute))} 天`;
 }
 
-const held = { basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
+const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
 /** `it`: how the one it waits for is called there. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
 export function waitWords(item: Item, it: string, titleOf: (id: string) => string | undefined, late: boolean): string {
   const { waits, task } = item;
@@ -25,7 +25,7 @@ export function waitWords(item: Item, it: string, titleOf: (id: string) => strin
     case "take": return `等${it}接`;
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
-    case "hand": return "跑完了，还没交";
+    case "hand": return "跑完没交";
     case "again": return item.back ? "退回重改" : item.why === "unsound" ? "检查没过，等重交" : "没做成，等重做";
     case "try": return item.going ? "正在试" : `等${it}试`;
     case "release": return "试过了，等上线";

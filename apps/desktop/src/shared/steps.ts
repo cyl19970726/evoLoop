@@ -34,15 +34,15 @@ export interface StandsAt {
   from: string | null;
   /** Who tried it, or used it, sent it back, and it was not handed over again yet. */
   back: boolean;
-  /**
-   * Of `task`: the one it waits for. `over`: that one ended without what is waited for, so by itself this never goes on. `then`: who is to try this
-   * one once that is over; only of what was handed over and is written down as waiting for the other before it is tried.
-   */
-  task?: { id: string; title: string | null; over: "cancelled" | "done" | null; then?: string | null };
+  /** Of `task`: the one it waits for. `over`: that one ended without what is waited for, so by itself this never goes on. */
+  task?: { id: string; title: string | null; over: "cancelled" | "done" | null };
   /** Of `use`: when it was agreed for. Absent: agreed with nobody. */
   dueAt?: string;
-  /** Of `held`: why; the last are what has to be done before it can be tried. Of `again`: `unsound`, found good though its check had failed. Of `turn`: which in the line it is. */
-  why?: "unsound" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
+  /**
+   * Of `held`: why. `ended`: it was to wait for another Task before it was tried, and that one is over; the last are what has to be done before it
+   * can be tried. Of `again`: `unsound`, found good though its check had failed. Of `turn`: which in the line it is.
+   */
+  why?: "unsound" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
   /** It was given to a person by hand, and they have it. */
   person?: true;
@@ -51,6 +51,8 @@ export interface StandsAt {
 type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
   | "pendingImpactCount" | "queueHold" | "dependencies" | "timing">;
 
+/** Null where either is not told. */
+const later = (a: string | null, b: string | null): string | null => a && b ? Date.parse(a) > Date.parse(b) ? a : b : null;
 /** Who does it, or did it last. `person`: it was given to them by hand; whatever Session had it before gave it back first. */
 function holderOf(row: Row): { holder: string | null; person: boolean } {
   const { assignment, personalHandoff, sessionLine } = row;
@@ -67,22 +69,31 @@ export function standsAt(row: Row): StandsAt {
   const broke = ["failed", "interrupted"].includes(row.latestRun?.state ?? "") && !row.latestRun?.stopped;
   // The last that was said on the way, before a Run or something that holds it began a part of its own: "could not check it yet" sends nothing back.
   const intervals = timing.rounds.at(-1)?.intervals ?? [], tried = intervals.findLast(part => part.stage === "awaiting_acceptance" || part.stage === "rework");
-  const returned = !!current && (!!row.consumerAnswer || answer === "failed" || answer === "notUsed" && (phase === "rework" || tried?.stage !== "awaiting_acceptance") || phase === "rework" && answer === "used" && !broke);
+  // In a Flow it is sent back by a step it has to pass, whatever others said of it before or after.
+  const flow = row.flowSteps?.filter(each => each.required) ?? [], turned = flow.find(each => ["failed", "changes", "reject"].includes(each.state)), badInUse = phase === "rework" && answer === "used" && !broke;
+  const returned = !!current && (flow.length ? !!turned || badInUse : !!row.consumerAnswer || answer === "failed" || answer === "notUsed" && (phase === "rework" || tried?.stage !== "awaiting_acceptance") || badInUse);
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
     ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
 
   // Who said last what it goes by. Somebody else may have said something after who was asked: that settles nothing. Bad in real use, by whom is not told.
   const last = current?.observationActorId ?? null, asked = current?.consumer ?? null;
-  const by = answer === "used" ? last : asked, sender = row.consumerAnswer ? asked ?? last : answer === "used" ? null : last;
+  const by = answer === "used" ? last : asked, sender = turned ? turned.actorId : row.consumerAnswer ? asked ?? last : answer === "used" ? null : last;
   // To be made again though it was found good: its check had failed, and that can never be closed.
   if (current?.technicalResult === "failed" && ["awaiting_acceptance", "awaiting_release", "awaiting_close", "awaiting_prerequisite"].includes(phase)) return at("做", "again", holder ?? owner, null, { why: "unsound" });
+  // Handed over. `wait`: that part of the time line; `next`: whom it is said to wait for.
+  const toTry = (wait: Pick<typeof timing.current, "startedAt" | "waitingFor"> | undefined, next: { kind: string; id: string | null }): StandsAt => {
+    const from = holder ?? owner, since = wait?.startedAt ?? null, other = [wait?.waitingFor, next].find(each => each?.kind === "task" && each.id)?.id;
+    if (other) return at("试", "task", null, from, { since, task: { id: other, title: null, over: null } });
+    const convention = row.acceptanceConvention, before = convention?.readiness === "waiting_precondition" ? convention.acceptancePrecondition : null;
+    if (before && before !== "none") return at("试", "held", owner, from, { since, why: before });
+    if (next.kind === "publisher") return at("试", "held", next.id, from, { since, why: "release" });
+    // The service has the lead there, without a name, once the Task it was to wait for is over: done or dropped, and since when, it does not say.
+    const ended = wait?.waitingFor.kind === "leader" && wait.waitingFor.id === null, marked = convention?.preconditionMark?.markedAt;
+    if (ended && !next.id) return at("试", "held", LEAD, from, { since: null, why: "ended" });
+    return at("试", "try", next.id, from, { since: ended ? null : marked ? later(since, marked) : since });
+  };
   switch (phase) {
-    case "awaiting_acceptance": {
-      const { kind, id } = responsible, before = row.acceptanceConvention?.readiness === "waiting_precondition" ? row.acceptanceConvention.acceptancePrecondition : null;
-      if (kind === "task" && id) return at("试", "task", null, holder ?? owner, { task: { id, title: null, over: null, then: asked ?? owner } });
-      if (before && before !== "none") return at("试", "held", owner, holder ?? owner, { why: before });
-      return kind === "publisher" ? at("试", "held", named, holder ?? owner, { why: "release" }) : at("试", "try", named, holder ?? owner);
-    }
+    case "awaiting_acceptance": return toTry(timing.current, { kind: responsible.kind, id: named });
     case "awaiting_release": return at("上线", "release", named, by);
     case "awaiting_close": return at("上线", "close", named, by);
     case "awaiting_live_use": return at("真用过", "use", named, by, row.liveUse ? { dueAt: row.liveUse.dueAt } : {});
@@ -100,7 +111,7 @@ export function standsAt(row: Row): StandsAt {
 
   // Not told by the phase: a Turn may still be ending after it handed over, and what was handed over may be held. Then it stands where that is.
   const passed = current?.technicalResult === "passed" && !returned;
-  const accepted = row.flowSteps?.length ? row.flowSteps.every(each => !each.required || each.state === "passed") : answer === "used" && (!asked || last === asked);
+  const accepted = flow.length ? flow.every(each => each.state === "passed") : answer === "used" && (!asked || last === asked);
   const step: StepName = passed ? accepted ? "上线" : "试" : taskState === "todo" ? "写清" : "做", before = returned ? sender : null;
   if (row.personalHandoff?.reviewBy !== undefined && phase !== "running" && phase !== "unknown") return at(step, "check", named, row.personalHandoff.recipientActorId ?? null);
   if (phase === "blocked") {
@@ -112,7 +123,7 @@ export function standsAt(row: Row): StandsAt {
   }
   if (step === "试") {
     const wait = timing.current.stage === "awaiting_acceptance" ? timing.current : tried;
-    return at(step, "try", wait?.waitingFor.id ?? current?.consumer ?? owner, holder ?? owner, { since: wait?.startedAt ?? null });
+    return toTry(wait, { kind: "consumer", id: wait?.waitingFor.id ?? asked ?? owner });
   }
   if (step === "上线") return at(step, "close", LEAD, by);
   switch (phase) {
@@ -139,7 +150,7 @@ export interface Known {
   map: ReadonlyMap<string, GoalMapTask>;
   /** The Tasks a decision or a question for the person is listed for. */
   carded: ReadonlySet<string>;
-  /** The Tasks somebody else than who made them is at now, and those who has them is at (`atNow`). */
+  /** The Tasks who is to try them is at now, and those who has them is at (`atNow`). */
   tried: ReadonlySet<string>;
   made: ReadonlySet<string>;
   /** Whether that Session is known to rest. */
@@ -188,32 +199,24 @@ const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "
 /** The half hour counts for it. */
 export const toTakeUp = (item: Item): boolean => !item.stop && !item.going && (item.yours || takenUp.has(item.waits));
 
-/** Before it is tried it was to wait for another Task. That one is over: now it waits for who is to try it, or, dropped, for the lead. */
-function onceOver({ since, task }: StandsAt, map: Known["map"]): Partial<StandsAt> {
-  const other = task?.then !== undefined ? map.get(task.id) : undefined;
-  if (!task || !other) return {};
-  if (other.place === "cancelled") return { by: LEAD, task: { ...task, over: "cancelled" } };
-  if (!other.closed && other.place !== "used" && other.place !== "handed_over") return {};
-  return { waits: "try", by: task.then ?? null, task: undefined, since: since && other.since ? since > other.since ? since : other.since : null };
-}
-
 /** All open work, step by step, and what of it is handed on: what waited too long, then the rest, the longest first. */
 export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: StandsAt }>, stops: readonly Stopped[], known: Known, now: number): Flow {
   // The one longest at a stand is on the line of its Task; another at the same Task has a line of its own.
   const stopped = new Map<string, Stopped>(), besides: Stopped[] = [];
   for (const stop of [...stops].sort(byAge)) if (!stop.taskId || stopped.has(stop.taskId)) besides.push(stop); else stopped.set(stop.taskId, stop);
   const items = tasks.map(({ id, title, at: row }): Item => {
-    const place = known.map.get(id), stop = stopped.get(id), at = { ...row, ...onceOver(row, known.map) };
+    const place = known.map.get(id), stop = stopped.get(id), at = row;
     // `working` is of who makes it, and was read when the Task last changed: a Turn begins and ends without that. Whether somebody is bringing it out
     // or closing it is told by nothing. The map has a Run whose end is not known down as at work, too.
     const making = (at.step === "写清" || at.step === "做") && (known.made.has(id) || place?.working === true && at.waits !== "unsure" && !(at.by && known.idle(at.by)));
     const going = at.waits === "work" || making || at.waits === "try" && known.tried.has(id);
     // Given to nobody, and at work: a Session of a person's own took it.
-    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, over: !!at.task?.over };
+    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, over: !!at.task?.over || at.why === "ended" };
     if (stop) return { ...item, stop, since: stop.since, going: false };
     if (known.carded.has(id) || place && forThePerson(place)) {
-      // The map counts what is to be used from when it was handed over; it is the person's from the day agreed.
-      return { ...item, yours: true, ...known.carded.has(id) && { asked: true }, going: false, since: at.waits === "use" ? at.dueAt ?? null : place && forThePerson(place) ? place.since : null };
+      // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.
+      const since = place && forThePerson(place) ? place.since : null;
+      return { ...item, yours: true, ...known.carded.has(id) && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does.
     if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
@@ -244,7 +247,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
   };
 }
 
-/** Who is at what, by the Turns of the day that have no end: the Tasks who has them is at, and those another tries than who made them. */
+/** Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. */
 export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state">>): Pick<Known, "tried" | "made" | "idle"> {
   const memberOf = (id: string | null) => members.find(member => id !== null && member.sessionIds.includes(id)), at = new Map(tasks.map(task => [task.id, task.at]));
   const tried = new Set<string>(), made = new Set<string>();
@@ -253,10 +256,10 @@ export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns:
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     if (!taskId || !task || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
     const of = (id: string | null) => !!id && (id === sessionId || !!who && (who.roleId === id || memberOf(id) === who));
-    // Also what was to wait for another Task before it is tried: that one may be over (`onceOver`).
-    if (task.waits !== "try" && task.task?.then === undefined) { if (of(task.by)) made.add(taskId); }
-    // One outside the team is somebody else only where it is known that one of the team made it.
-    else if (who ? !of(task.from) : !!memberOf(task.from)) tried.add(taskId);
+    if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }
+    // Others speak about it as well, the lead first of all: where who is to try it is of the team, only theirs is trying it. One outside the team is
+    // somebody else only where it is known that one of the team made it.
+    else if (members.some(member => member.roleId === task.by) || memberOf(task.by) ? of(task.by) : who ? !of(task.from) : !!memberOf(task.from)) tried.add(taskId);
   }
   return { tried, made, idle: id => { const who = memberOf(id); return !!who && who.sessionId === id && who.state === "idle"; } };
 }
