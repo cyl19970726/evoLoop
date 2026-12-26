@@ -1,5 +1,7 @@
 # 部署与迁移
 
+位置：[全图“一直活着”](../product/core-model.md#一直活着) ｜ 上一页：[决定与授权](../product/decisions-and-authority.md) ｜ 下一页：[运行接线手册](../development/runtime-operations.md)
+
 这一页回答发布、备份或迁移正式实例时要先知道的事：实例由哪些进程和数据组成、各放在哪；发布新版本按什么顺序走、失败了怎样回到原状；换一台主机时搬什么、不搬什么，搬完之后怎样重新接入。读完应该能判断一次发布或迁移会动到哪些东西，以及哪一步之后数据就可能已经改变。依据是 DEC-041、DEC-048 和仓库里的发布脚本（`scripts/release/`、`scripts/release-drain.mjs`、`scripts/backup.mjs`、`scripts/restore.mjs`）。
 
 本页只写部署形态和迁移规则，不写域名、主机、端口、路径和私有配置，这些只留在私有部署记录里。新主机现在跑的版本、打开的配置和迁移后的验收进度，见[阶段路线的当前基线](../roadmap.md#当前基线)。

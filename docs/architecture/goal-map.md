@@ -1,5 +1,7 @@
 # 目标与任务的汇总读取
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[项目事件流](project-events.md) ｜ 下一页：[席位和聊天](agent-seats.md)
+
 `GET /api/projects/:projectId/goal-map?timeZone=<IANA 时区，可省>` 一次给全：目标、阶段、每个任务归哪、停在哪、等谁、从什么时候起。
 不带 `timeZone` 时按[项目的时区](../development/runtime-operations.md#项目的时区)算今天，项目没写就按 UTC。
 类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读，不加迁移。

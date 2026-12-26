@@ -5,6 +5,12 @@ import { UseRecord } from "./Use";
 
 const result = { used: "试过，通过", failed: "试过，没通过", notUsed: "试过，还有没核到的" } as const;
 
+/** One that passed with a condition not looked at does not read as though all had been. */
+const triedAs = (record: NonNullable<Facts["observations"]>[number]) => {
+  const unseen = record.result === "used" ? record.conditionReview?.results.filter(one => one.result === "notChecked").length : 0;
+  return unseen ? `试过，有 ${unseen} 条没看成` : result[record.result];
+};
+
 /** What a wording did to the Task, by the one before it. Null: it is told elsewhere (办完了). */
 const written = (item: TaskRevision, before: TaskRevision | undefined): string | null =>
   item.state === "done" && before?.state !== "done" ? null : item.state === "cancelled" ? "取消了"
@@ -26,7 +32,7 @@ export function Records({ detail, revisions, unread, name, day }: { detail: Fact
       return what ? [{ id: item.id, at: item.createdAt, ...wording(item, what, name) }] : [];
     }) : [{ id: detail.revision.id, at: detail.revision.createdAt, ...wording(detail.revision, "改成现在这样", name) }],
     ...(detail.deliveries ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: item.technicalResult === "passed" ? "交付了" : "交付了，检查没过", why: item.technicalEvidence })),
-    ...(detail.observations ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.observer), what: result[item.result], why: wordsOf(item) })),
+    ...(detail.observations ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.observer), what: triedAs(item), why: wordsOf(item) })),
     ...(detail.closures ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: "办完了", why: item.reason })),
     ...(detail.completion?.liveUse?.records ?? []).map(item => ({ id: item.id, at: item.createdAt, use: item })),
   ].sort((a, b) => b.at.localeCompare(a.at));

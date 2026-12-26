@@ -21,7 +21,7 @@ test("a pull request that was asked for and not made can be asked again at once"
   assert.equal(prButton(there(failed), false, undefined).again, true);
   assert.equal(prButton(there("结束前工作目录又变了。"), false, undefined).again, false);
   // So is one whose commits got there and that was not found.
-  for (const problem of ["推上去了，但没找到开着的 PR，可能已经关了或者合了。", "推上去了，但查不到 PR（gh 没装、没登录或读不到）。"]) {
+  for (const problem of ["推上去了，但 PR 可能已经关了或者合了。", "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。"]) {
     assert.deepEqual(prButton(there(problem), false, undefined), { words: "再试一次", off: false, again: true });
     assert.deepEqual(prButton(there(problem), true, 3), { words: "已经让它去做", off: true, again: false }, "just pressed: not offered twice");
   }

@@ -5,6 +5,8 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 
 export const SKILLS_DIR = ".agents/skills";
+/** Programs a skill runs out of the workspace itself, not out of the installed release: an old one left there would go on being used. */
+export const PROGRAMS = ["apps/canvas"];
 
 const run = (argv, { cwd, capture = true } = {}) => new Promise((resolvePromise, reject) => {
   const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ["ignore", "pipe", "pipe"] });
@@ -27,6 +29,20 @@ export async function hashTree(dir) {
   };
   try { await walk(dir, ""); } catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; }
   return out;
+}
+
+/**
+ * What Agents working in `dir` get from a release: the skill files by their path under SKILLS_DIR and the files of PROGRAMS by their path in the repository; null
+ * without skills. With `want`, of a program only the files named there: what else lies beside a program is never read as a skill, and using it leaves some.
+ */
+export async function seatFiles(dir, want) {
+  const files = await hashTree(join(dir, SKILLS_DIR));
+  if (!files) return null;
+  for (const program of PROGRAMS) for (const [name, hash] of await hashTree(join(dir, program)) ?? []) {
+    const path = `${program}/${name}`;
+    if (want ? want.has(path) : !/(^|\/)(\.canvas|node_modules)\//.test(name)) files.set(path, hash);
+  }
+  return files;
 }
 
 /** The release's files a workspace lacks or has with other content. Files only the workspace has are `leftovers`: also a difference, but never deleted. */
@@ -104,24 +120,23 @@ const workspaceGit = (cwd, ...args) => run(["git", "-C", cwd, ...args]);
 const readHead = async (git, path) => (await git(path, "rev-parse", "HEAD")).trim();
 
 /**
- * Sync one workspace to the release commit `sha`, whose skills are `want` (the hashes of the release's .agents/skills).
+ * Sync one workspace to the release commit `sha`, whose skills and their programs are `want` (seatFiles of the release).
  * `runActive(path)` answers whether a Session working there has a Run (or message Turn) in progress: a reason string when it has, falsy when not; it throwing counts as "cannot confirm".
  * During release, stoppedWindow records completed drain and stop hooks. Outside that window a live coordinator check is needed for a business branch.
  * Moving a business branch needs this source; without one it stays untouched. The process check below stays as a second guard.
  * Returns { path, result: "consistent" | "updated" | "unsynced", reason?, from?, mode?, fromBranch? }; never throws.
  */
 export async function syncWorkspace({ path, sha, want, baseBranch = "main", remote = "origin", git = workspaceGit, lister, runActive, stoppedWindow, rollbackFrom }) {
-  const skills = join(path, SKILLS_DIR);
   try {
     if (!(await stat(path).then(item => item.isDirectory(), () => false))) return { path, result: "unsynced", reason: "目录不存在" };
     try { await git(path, "rev-parse", "--is-inside-work-tree"); } catch { return { path, result: "unsynced", reason: "不是 git 工作区" }; }
-    const before = await hashTree(skills);
+    const before = await seatFiles(path, want);
     const diffBefore = differences(want, before);
     const extra = leftovers(want, before);
     if (!diffBefore.length) return extra.length ? leftoverResult(path, extra) : { path, result: "consistent", reason: "技能文件已一致" };
     // Only edits to tracked files block; an untracked file is a leftover, listed and left where it is (git refuses a move that would overwrite one).
-    const dirty = (await git(path, "status", "--porcelain", "--untracked-files=no", "--", SKILLS_DIR)).split("\n").filter(Boolean);
-    if (dirty.length) return { path, result: "unsynced", reason: `技能目录有本地改动（${dirty.length} 项，如 ${dirty[0].trim()}），未动`, differing: diffBefore.length };
+    const dirty = (await git(path, "status", "--porcelain", "--untracked-files=no", "--", SKILLS_DIR, ...PROGRAMS)).split("\n").filter(Boolean);
+    if (dirty.length) return { path, result: "unsynced", reason: `${dirty.every(line => line.includes(` ${SKILLS_DIR}/`)) ? "技能目录" : "技能目录或它直接跑的程序"}有本地改动（${dirty.length} 项，如 ${dirty[0].trim()}），未动`, differing: diffBefore.length };
     const using = await processesIn(path, { lister });
     if (using === null) return { path, result: "unsynced", reason: "无法列出进程工作目录，不能确认没有在使用，未动", differing: diffBefore.length };
     if (using.length) return { path, result: "unsynced", reason: `正被使用（${using.slice(0, 3).map(item => `${item.command}[${item.pid}]`).join("、")} 的工作目录在这里），未切换`, differing: diffBefore.length };
@@ -160,7 +175,7 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
       const refused = await detach(); if (refused) return refused;
       mode = `从已合并分支 ${branch} 切到发布提交（游离，分支保留）`; fromBranch = branch;
     }
-    const after = await hashTree(skills);
+    const after = await seatFiles(path, want);
     const diffAfter = differences(want, after), extraAfter = leftovers(want, after);
     if (diffAfter.length) return { path, result: "unsynced", reason: `更新后仍有 ${diffAfter.length} 个文件不一致（如 ${diffAfter[0]}）`, from: head.slice(0, 8), differing: diffAfter.length };
     if (extraAfter.length) return { ...leftoverResult(path, extraAfter), mode, from: head.slice(0, 8), ...(fromBranch ? { fromBranch } : {}) };
@@ -179,7 +194,7 @@ export async function skippedWorkspaces(workspaces, reason) {
 
 /** Sync every workspace in the list against the release source tree; returns the facts for the release record, with the one-line summary. */
 export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remote, git = workspaceGit, lister, runActive, stoppedWindow, rollbackFrom }) {
-  const want = await hashTree(join(sourceDir, SKILLS_DIR));
+  const want = await seatFiles(sourceDir);
   if (!want || !want.size) return { checkedAt: new Date().toISOString(), commit: sha, error: `发布的源码目录里没有 ${SKILLS_DIR}，没有核对`, workspaces: await skippedWorkspaces(workspaces, "发布源码缺少技能文件"), consistent: 0, updated: [], unsynced: [], summary: `技能同步：没有核对（发布里没有 ${SKILLS_DIR}）` };
   const results = [];
   for (const path of workspaces) {
@@ -208,12 +223,12 @@ function leftoverResult(path, files) {
 }
 
 export async function verifySkills({ workspaces, sourceDir, sha }) {
-  const want = await hashTree(join(sourceDir, SKILLS_DIR));
+  const want = await seatFiles(sourceDir);
   if (!want?.size) throw new Error(`发布的源码目录里没有 ${SKILLS_DIR}，没有核对`);
   const results = [];
   for (const path of workspaces) {
     try {
-      const have = await hashTree(join(path, SKILLS_DIR));
+      const have = await seatFiles(path, want);
       const differentFiles = differences(want, have), extraFiles = leftovers(want, have);
       results.push({ path, result: differentFiles.length || extraFiles.length ? "different" : "consistent", differentFiles, ...(extraFiles.length ? { extraFiles } : {}) });
     } catch (error) {

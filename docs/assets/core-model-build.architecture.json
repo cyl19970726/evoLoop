@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "怎么拼：能力拼成智能体，智能体拼成班子，班子放上底座就是公司",
+    "title": "怎么拼：能力拼成智能体，智能体拼成组，组放上底座就是公司",
     "locale": "zh-CN",
     "output": "docs/assets/core-model-build.html",
     "quality_profile": "standard",
@@ -72,7 +72,7 @@
     {
       "id": "team",
       "type": "backend",
-      "label": "班子 · 有了",
+      "label": "组 · 有了",
       "pos": [
         770,
         100
@@ -95,7 +95,7 @@
         150,
         96
       ],
-      "sublabel": "几支班子＋你"
+      "sublabel": "几个组＋你"
     }
   ],
   "boundaries": [

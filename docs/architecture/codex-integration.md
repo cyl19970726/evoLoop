@@ -1,5 +1,7 @@
 # Codex App Server 接入
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[Session 运行时](session-runtime.md) ｜ 下一页：[消息 Connector](message-connectors.md)
+
 这一页回答：evoLoop 怎样经 Codex App Server 驱动一个原生 Thread 和 Turn——谁是权威，一次派发从预留 Run 到回读结果经过哪些消息，协议版本和可选能力怎样协商，状态不明时怎样恢复，历史和实时轨迹怎样读取。读者是要改 Codex 适配器或排查派发、回读问题的开发者或 Agent。读完应该能说出一次派发在 PostgreSQL 和 App Server 两边各留下什么，哪一步之后不能再重发，以及某个协议版本开不开某项能力。
 
 依据是 `packages/adapter-codex-app-server/src/`（`index.ts` 是适配器，`protocol-surface.ts` 是版本与能力表，`workspace-read.ts` 是历史读取）、`packages/contracts/src/runtime.ts` 的 `RuntimePort`，以及 `apps/coordinator/src/runtime/runner.ts`；本页和代码不一致时以代码为准。Codex 与 Claude 共同的 Session 生命周期、恢复门、即时输入、托管压缩和两者的能力对照见 [Session 运行时](session-runtime.md)；端口合同见[领域合同](contracts.md#sessionruntime运行时端口)，表见[存储](storage.md#4-运行侧sessionrun证据调度与通知)。各能力在正式实例上配置、用到和验收到哪一步，见[阶段路线的当前基线](../roadmap.md#当前基线)。
@@ -332,6 +334,7 @@ flowchart LR
 - **能力标识。** `capabilities.send` 表示可以保存对话，用 `owned-conversation` 标识 owned 会话；`capabilities.ordinaryExecution` 是当前配置的准入观察，条件通过仍为 `unverified`，不保证下一次回复。
 - **启动一轮消息。** 先持久记录原操作；准入时 `thread/read` 核同一 Thread、模型与 profile 一致、状态为 idle 或 notLoaded（或带已确认失败终态 Turn 的 `systemError`），算出准入指纹，5 秒内有效；然后以同一 full/never 配置正常 `thread/resume` 原 Thread，核精确权限回执，指纹不变才 `turn/start`。这也覆盖服务重启后的 `notLoaded` Thread，不增加消息专用进程。同一 Thread 同时只有一个消息启动在途；同一操作不会第二次启动。
 - **历史暂不可见时的宽限。** 已绑定的普通消息 Turn 暂时没出现在 `thread/turns/list` 时，协调服务可读当前连接的原生观察。只有 Thread 与 Turn 精确一致、连接 live、当前 `thread/read` 不是 `systemError`／`notLoaded` 时才有资格暂缓：`inProgress` 还须 Thread 为 `active`，不按静默时长推定失败；`completed`／`failed`／`interrupted` 只得到 30 秒的历史可见宽限，以该 Turn 首次终态通知的固定时间锚定，之后的 Thread 状态、Item、用量或重复终态事件都不能延长。暂缓只等同一 Turn 的历史或终态，不开放门、不启动下一条消息，也不代替最终 Item 回读。观测缺失、过期、Thread/Turn 不符、状态 `unknown` 或 Thread `idle`／`systemError` 时按原停止规则处理；固定等待或重发都不能代替这项身份证据。
+- **刚送出去的先等两分钟。** 上一条不够格暂缓、但这一轮开始还不到两分钟的，协调服务也只等下一次再读，不记 `unknown`，不关门。两分钟从库里存的开始时间算，服务重启不会重新计时。过了两分钟还读不到，照原停止规则处理。这段时间里消息仍是处理中，会话仍占着，不发下一条，也不重发。这跟上一条不冲突：等过了两分钟不当作任何证据，只是把“读不到”这个结论晚两分钟再下。
 - **旧数据。** 迁移 035 及更早存下的 Session、Run 与 profile 快照保持历史原值，不依赖冷切迁移或启动时重写；迁移 036 退役旧的 cold 启动围栏，保留 035 的控制行和原 epoch 不变。不能把旧 readonly/workspace profile 重新解释成新权限。GUI 阅读桥仍可按单个 Run 使用精确只读 reader、路由与证据范围；这只是业务对象读取范围，不是 OS sandbox，也不改变 Document iframe sandbox。
 - **连接器接收 Thread。** 消息 Connector 的接收 Session 在 alpha.6 上以只读、无网络的受限配置创建，不加宿主配置和动态工具；因为还不能核实原生内置 shell 已被关掉，这类 Thread 的 Turn 启动目前一律拒绝。见[消息 Connector](message-connectors.md)。
 

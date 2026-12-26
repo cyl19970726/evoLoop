@@ -10,6 +10,12 @@ function refuseRoutineMoney(category: string | null | undefined, texts: Readonly
     throw new DomainError("ROUTINE_MENTIONS_MONEY", "这条请求写了金额，不是普通事项：不要标 routine，改标 spend（付款）发起；已经发起的，撤回后改标 spend 重新发起。");
 }
 
+/** Nobody answering may settle a routine matter only. Money, a word to someone outside, anything that cannot be undone, and anything not marked wait for an answer. */
+function refuseDefaultUnlessRoutine(command: Extract<DecisionRequestCommand, { type: "decision.request.create" }>): void {
+  if (command.category !== "routine" && (command.expiresAt !== undefined || command.defaultAnswer !== undefined))
+    throw new DomainError("DEFAULT_ONLY_FOR_ROUTINE", "没人答就按默认办，只有标了 routine 的普通事项可以。花钱、对外、收不回的事，还有没标类别的，都不能没人答就办：去掉 defaultAnswer 和 expiresAt 再提，等对方答。");
+}
+
 const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
 function validateReaderBrief(brief: DecisionReaderBrief): void {
   if ([brief.question, ...brief.facts].some(line => technicalReference.test(line)))
@@ -38,6 +44,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
     refuseRoutineMoney(command.category, [command.subject, command.question, ...command.options, command.defaultAnswer,
       command.readerBrief?.question, ...(command.readerBrief?.facts ?? [])]);
+    refuseDefaultUnlessRoutine(command);
     if ((command.expiresAt === undefined) !== (command.defaultAnswer === undefined))
       throw new DomainError("INVALID_COMMAND", "expiresAt and defaultAnswer go together: give both or neither");
     const expiresMs = command.expiresAt === undefined ? null : Date.parse(command.expiresAt);
@@ -80,9 +87,11 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.answer") {
     if (principal.actorId !== request.requestedFrom || !principal.decisionSubject || !request.recipientSubjects?.includes(principal.decisionSubject)) throw new DomainError("NOT_THE_DECIDER", "Only the identity the request names can answer it");
     if (request.options.length && !request.options.includes(command.answer)) throw new DomainError("ANSWER_NOT_AN_OPTION", "Choose one of the offered options");
-    // The default is applied at expiry. An answer after that time would race the settlement; the owner who changed their mind tells the Session in a message.
+    // The request is settled at expiry. An answer after that time would race the settlement; the owner tells the Session in a message instead.
     if (request.expiresAt && Date.parse(request.expiresAt) <= Date.parse(now))
-      throw new DomainError("DECISION_EXPIRED", "This request ran out of time; its default applies. Tell the Session in a message to change course.");
+      throw new DomainError("DECISION_EXPIRED", request.category === "routine"
+        ? "This request ran out of time; its default applies. Tell the Session in a message to change course."
+        : "This request ran out of time and nothing is done by default. Tell the Session in a message what you want; it asks again if it still needs an answer.");
     await store.updateDecisionRequest({ ...request, state: "answered", answer: command.answer, answerReason: command.reason ?? null, answeredBy: principal.actorId, answeredAt: now,
       version: request.version + 1, updatedAt: now }, request.version);
     return ok(request.id, request.version + 1);

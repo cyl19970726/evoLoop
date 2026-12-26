@@ -1,5 +1,7 @@
 # 技术选型
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[包架构](packages.md) ｜ 下一页：[项目事件流](project-events.md)
+
 这一页回答要引入新依赖、或者怀疑某项现有选择时要先知道的事：evoLoop 现在用了哪些技术（语言、运行时、数据库、驱动、迁移工具、前端栈、运行时接入方式），各自为什么选它，明确不用什么，什么条件下才升级或更换。读完应该能判断一个新依赖该不该进、该进哪个包，以及一项替换要先拿出什么证据。
 
 依据是根目录和各工作区的 `package.json`、根目录的 `package-lock.json`、`tsconfig.base.json` 和 CI 配置（`.github/workflows/app.yml`、`.github/actions/test-postgres`）；本页和它们不一致时以它们为准。包之间怎样依赖、每个包负责什么见[包架构](packages.md)；系统整体由什么组成见[架构总览](overview.md)。

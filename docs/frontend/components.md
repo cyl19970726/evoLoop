@@ -1,5 +1,7 @@
 # 组件清单：用哪个、何时用
 
+位置：[全图第七层“模型、电脑、渠道”里的网页工作台](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[设计基础](foundations.md) ｜ 下一页：[实景旅程：工作到成果](journeys/current-work.md)
+
 工作台只用一套组件。新页面先在这里找，找不到再新增，并把新组件补进本表。
 
 **目标与现状。** 目标是基础组件放在 `packages/ui`（`@evoloop/ui`），基于 shadcn/ui 和 Radix，样式只引用[设计基础](foundations.md)的 token（[DEC-036](../decisions.md#用户已确定的方向)）。这个包不依赖业务合同、不发请求，文案由调用方传入。现状：`@evoloop/ui` 已有下表的基础组件和状态组件、头像与 Logo，以及[图形组件](#图形组件)（[DEC-058](../decisions.md#用户已确定的方向) 的第 3 步；第 4 步起总览的里程碑表用上了，其余页面还没有），样例页在工作台的 `/ui`；对话流组件也已实现（样例页“对话流与输入框”一节可以实际输入 `/` 和 `@`），对象速览还没有实现。工作台已没有旧组件（本地的 shadcn `Button`、`Sheet` 和旧的 `Alert` 在 #229 PR10 删除），基础样式对整页生效，见[前端架构](architecture.md)。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。上游组件的来源与许可登记在 `apps/workbench/THIRD_PARTY.md`。工作台源码里不写原生的 `<button>`、`<select>`、复选框、单选和 `confirm()`，由 `apps/workbench/test/style-budget.test.ts` 检查；留下的几个按钮在登录门和首屏的错误页里（首屏不带组件库），写在该测试的例外表里，各带理由。

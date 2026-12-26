@@ -1,5 +1,7 @@
 # 调度质量指标
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Agent skill 与 CLI](agent-cli.md) ｜ 下一页：[开发与测试用哪个数据库](database-isolation.md)
+
 调度架构以调度质量作为验收主线。`scripts/scheduling-metrics.mjs` 是 M0 的只读测量工具：它按固定的 Asia/Tashkent 日窗口读取正式 PostgreSQL 与 Leader 的 Codex rollout，输出上线前后可对照的基线；它不写数据库、不调用业务写命令、不改任何 Task。
 
 ## 运行

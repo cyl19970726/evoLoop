@@ -24,7 +24,7 @@ test("a column for each delivery that was tried, and each cell by what was last 
   const table = resultsOf(facts({ deliveries: [delivery("d3", 5), delivery("d1", 1), delivery("d2", 3)], observations: [
     tried("d1", 2, ["passed", "failed", "passed"]), tried("d2", 4, ["passed", "failed", "passed"], "other"), tried("d3", 6, ["passed", "passed", "notChecked"])] }), conditions);
   assert.deepEqual(table.columns.map(column => [column.deliveryId, column.current]), [["d1", false], ["d2", false], ["d3", true]]);
-  assert.deepEqual(cells(table), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "untried"]]);
+  assert.deepEqual(cells(table), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "unseen"]]);
   assert.equal(table.passed, 2);
 });
 
@@ -58,9 +58,9 @@ test("the tick and the words are of the same record", () => {
   const table = resultsOf(facts({ observations: [
     tried("d1", 2, [{ result: "passed", seen: "对上了" }, { result: "failed", reason: "清除键太小" }, "notChecked"]),
     tried("d1", 3, [{ result: "notChecked", seen: "没法再核" }, "notChecked", { result: "notChecked", seen: "还没换上" }], "other")] }), conditions);
-  assert.deepEqual(cells(table), [["passed"], ["failed"], ["untried"]]);
+  assert.deepEqual(cells(table), [["passed"], ["failed"], ["unseen"]]);
   assert.deepEqual(table.rows.map(row => row.seen && [row.seen.words, row.seen.by, row.seen.mark]),
-    [["对上了", "me", "passed"], ["清除键太小", "me", "failed"], ["还没换上", "other", "untried"]]);
+    [["对上了", "me", "passed"], ["清除键太小", "me", "failed"], ["还没换上", "other", "unseen"]]);
 });
 
 test("the latest column that has words speaks for the row", () => {
@@ -91,4 +91,47 @@ test("sent back only when somebody answered so of this delivery", () => {
   assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d1", "bad", 3)] } } })), true);
   assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d1", "bad", 3), used("d1", "good", 4)] } } })), false);
   assert.equal(sentBackNow(facts({ completion: { liveUse: { records: [used("d0", "bad", 3)] } } })), false);
+});
+
+/** Handed over at hour 10. */
+const gone = (observations: unknown[], handedOver: unknown = { handedOverAt: at(10) }) => resultsOf(facts({ completion: { handedOver }, observations }), conditions);
+const dots = (table: ReturnType<typeof resultsOf>) => table.rows.map(row => row.dot);
+const saw = (result: Result, seen?: string) => ({ result, ...seen ? { seen } : {} });
+
+test("once out, the last to say pass or not since decides, and one who could not look afterwards takes nothing back", () => {
+  const table = gone([tried("d1", 2, ["passed", "passed", "notChecked"]), tried("d1", 12, ["failed", saw("passed", "后来看到了"), "passed"]), tried("d1", 13, ["notChecked", "notChecked", "notChecked"], "other")]);
+  assert.deepEqual(cells(table), [["failed"], ["passed"], ["passed"]]);
+  assert.deepEqual(dots(table), [null, null, null]);
+});
+
+test("once out, only said not to be seen: it is not seen, with the last words of it, and what had been seen until then", () => {
+  const table = gone([tried("d1", 2, [saw("passed", "看到了"), "notChecked", "passed"]), tried("d1", 12, [saw("notChecked", "手边没有"), "notChecked", "passed"], "other"),
+    tried("d1", 13, [saw("notChecked", "手机上没开过"), "notChecked", "passed"], "third")]);
+  assert.deepEqual(cells(table), [["unseen"], ["unseen"], ["passed"]]);
+  assert.deepEqual(dots(table), [{ at: at(13), words: "手机上没开过", before: { words: "看到了", by: "me", result: "passed" } }, { at: at(13), words: "", before: null }, null]);
+  // It stands under its condition with no words of why as well.
+  assert.deepEqual(table.rows[1]!.seen, { column: 0, words: "", by: "third", mark: "unseen" });
+  assert.deepEqual([table.passed, table.unseen], [1, 2]);
+});
+
+test("what had not passed until it went out is not told as seen: it is kept as not passed, with why", () => {
+  const table = gone([tried("d1", 2, ["failed", { result: "failed", seen: "金额换行了" }, "passed"]), tried("d1", 12, ["notChecked", "notChecked", "passed"], "other")]);
+  assert.deepEqual(dots(table).map(dot => dot?.before), [{ words: "不是这样", by: "me", result: "failed" }, { words: "金额换行了", by: "me", result: "failed" }, undefined]);
+});
+
+test("nobody since, or not out yet: as it was, with the dot where nobody has ever seen it", () => {
+  const before = [tried("d1", 2, ["passed", "notChecked", "passed"]), tried("d1", 3, ["notChecked", "notChecked", "failed"], "other")];
+  for (const table of [gone(before), gone(before, null)]) {
+    assert.deepEqual(cells(table), [["passed"], ["unseen"], ["failed"]]);
+    assert.deepEqual(dots(table), [null, { at: at(3), words: "", before: null }, null]);
+    assert.equal(table.unseen, 1);
+  }
+});
+
+test("only the delivery that stands: what could not be looked at of an earlier one is neither counted nor said to be left", () => {
+  const table = resultsOf(facts({ deliveries: [delivery("d1", 1), delivery("d2", 3)], completion: { handedOver: { handedOverAt: at(10) } },
+    observations: [tried("d2", 4, ["passed", "passed", "passed"]), tried("d1", 12, ["notChecked", "notChecked", "notChecked"])] }), conditions);
+  assert.deepEqual(dots(table), [null, null, null]);
+  assert.deepEqual([table.passed, table.unseen], [3, 0]);
+  assert.deepEqual(table.rows[0]!.said, [null, null]);
 });

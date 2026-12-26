@@ -1,5 +1,7 @@
 # 消息 Connector：微信标准模式
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[Codex 接入](codex-integration.md) ｜ 下一页：[桌面客户端](desktop-client.md)
+
 这一页回答接入一个外部消息平台、或排查“消息没到、没回”时要先知道的事：平台上的一条消息怎样进入系统，按什么路由交给哪个 Session，回复怎样发回去，谁有权配置和触发，结果不明时怎样恢复。读完应该能说出一条消息每一步留下了什么记录、该去哪里读，以及哪些情况下系统故意不回复。
 
 依据是 `apps/coordinator/src/message-connectors/`（路由 API、资格检查、入站泵）、`packages/contracts/src/message-connectors.ts`（路由与来源合同）、`packages/connector-wechat`（网关命令封装）和迁移 063–066、090、137、141；本页和代码不一致时以代码为准。表结构见[存储 · 外部连接与出站](storage.md#外部连接与出站)，最小配置与核验步骤见[标准模式接入](../development/wechat-standard-connector.md)。

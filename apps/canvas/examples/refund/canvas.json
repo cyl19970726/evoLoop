@@ -1,0 +1,84 @@
+{
+  "v": 3,
+  "title": "退款改版",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 960,
+      "h": 600,
+      "title": "现在：退款要找客服，平均等 2 天"
+    },
+    "Ask.dc.html": {
+      "x": 1040,
+      "y": 0,
+      "w": 960,
+      "h": 600,
+      "title": "改成：自己点一下就能退"
+    },
+    "Why.dc.html": {
+      "x": 2080,
+      "y": 0,
+      "w": 960,
+      "h": 600,
+      "title": "只问一句：为什么退"
+    },
+    "Done.dc.html": {
+      "x": 3120,
+      "y": 0,
+      "w": 960,
+      "h": 600,
+      "title": "退好了：写明多少钱、几天到"
+    },
+    "Phone.dc.html": {
+      "x": 0,
+      "y": 900,
+      "w": 390,
+      "h": 600,
+      "title": "手机上一屏放得下"
+    },
+    "Flow.dc.html": {
+      "x": 470,
+      "y": 900,
+      "w": 1200,
+      "h": 600,
+      "title": "钱从收款账户原路退回"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Ask.dc.html",
+    "Why.dc.html",
+    "Done.dc.html",
+    "Phone.dc.html",
+    "Flow.dc.html"
+  ],
+  "notes": {
+    "r1": {
+      "kind": "title1",
+      "x": 0,
+      "y": -170,
+      "text": "怎么改",
+      "size": 56
+    },
+    "r2": {
+      "kind": "title1",
+      "x": 0,
+      "y": 730,
+      "text": "手机上，和背后",
+      "size": 56
+    },
+    "s1": {
+      "x": 1760,
+      "y": 900,
+      "w": 360,
+      "text": "问过 5 个人：最想先知道“能退多少”",
+      "fill": "orange",
+      "size": 26
+    }
+  }
+}

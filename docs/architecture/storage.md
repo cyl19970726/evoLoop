@@ -1,5 +1,7 @@
 # 存储逻辑：主数据、固定依据与外部引用
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[接口合同](contracts.md) ｜ 下一页：[包架构](packages.md)
+
 这一页回答写迁移、查库或排查数据问题时要先知道的事：数据实际存在哪些表里，表之间怎样关联，哪些键是所有表共用的，一次命令怎样在一个事务里保持一致并且可以安全重试，较大的原件文件放在哪里，删除和恢复的边界在哪。读完应该能找到任何一类记录所在的表和它所属的迁移，判断一次写入会改动哪些行，并知道哪些问题不能只靠恢复数据库解决。
 
 依据是 `packages/adapter-postgres/schema/` 下的迁移文件和 `packages/adapter-postgres/src/` 里的读写代码；本页和代码不一致时以代码为准。对象的语义和状态合同见[领域合同](contracts.md)，对象关系的概念模型和文档怎样沉淀见[项目数据](project-data.md)，部署、发布前备份和换主机见[部署与迁移](deployment.md)。
@@ -111,7 +113,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
 | `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
 | `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
-| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行；没有行就是未登记 |
+| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行。现在没有页面读它，新的关联记在 `stage_milestone.ladder_keys` |
 | `stage_milestone` / `_history` | 118 | 阶段作为里程碑的四个字段：简称、截止日、怎样核对、为哪些验证层级提供证据 |
 | `task_stage` / `_history` | 118 | Task 归属哪个阶段，或不归属的理由；与 Task 修订链分开存 |
 | `task_work_plan` | 042 | 可选的计划开始、截止和优先级，不替代 Task 状态 |
@@ -341,7 +343,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 | --- | --- |
 | 位置 | `packages/adapter-postgres/schema/NNN_*.sql` 是 SQL；`packages/adapter-postgres/migrations/NNN_*.mjs` 是 node-pg-migrate 的包装，读入同号 SQL。`053_ordinary_submission_work_change` 只有 `.mjs`，SQL 写在包装里 |
 | 执行 | `npm run db:migrate`（`apps/coordinator/src/migrate.ts`），所有待执行迁移在一个事务里按编号顺序执行，记录在 `pgmigrations` 表；发布脚本在停写备份之后执行这一步，协调服务启动时不自动改 schema |
-| 编号 | 当前最大是 135。没有使用的编号：060、061、071–077、080、082、086、088、091–093、098、100、123、125、129、130。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
+| 编号 | 现在的最大号看 `schema/` 目录里编号最大的那个文件。中间有没用上的空号。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
 | 不回退 | 迁移不提供自动回退（`down = false` 或不定义 `down`）。要撤销就写一个新的向前迁移；`packages/adapter-postgres/rollback/` 放事先写好的撤销语句（例如 118），用时复制到下一个编号 |
 | 已执行的不改 | 已经执行过的迁移文件不编辑，变更追加新文件；数据不可逆时用向前修复或备份恢复 |
 | 就地打补丁的函数 | 部分触发器函数由后来的迁移读出现行定义、替换片段再执行（例如 078、079、083、128 改恢复门和消息保护函数）。要知道现在实际运行的是什么，用 `pg_get_functiondef` 读库里的定义，不要只读最初那个文件 |

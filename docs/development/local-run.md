@@ -1,5 +1,7 @@
 # 本机运行与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[文档维护](documentation.md) ｜ 下一页：[组织复盘观察期修复](organization-review-period-repair.md)
+
 本页说明怎样在一台机器上运行和恢复 evoLoop：环境与启动、身份与集成配置、运行时、备份与恢复。新实例当前打开了什么、用过什么，以[阶段路线的当前基线](../roadmap.md#当前基线)为准；部署形态见[部署与迁移](../architecture/deployment.md)。各项运行机制的打开与核对步骤见[运行接线手册](runtime-operations.md)。
 
 ## 环境与启动
@@ -279,7 +281,7 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 - `startedAt` 是服务进程启动时间，页面叫“启动时间”，不是发布时间。
 - 发布脚本在 `build` 步骤（构建和 carry-assets 之后）把 `build-info.json` 写进源码目录根（`commit` 是该目录 `HEAD` 的完整哈希，`builtAt` 是写入时的 UTC 时间）；写不出来（取不到提交哈希、目录不可写）这一步失败，此时还没有停服务，什么都没有变。`post-check` 钩子通过后，发布脚本自己再请求配置里的 `versionUrl`（`GET /api/version`），`commit` 必须与本次发布的提交一致（互为前缀，7–40 位）；服务还没起来会按 `versionCheck.retries`（默认 10）、`intervalMs`（默认 3000）重试，最后仍不一致或读不到提交就**判发布失败**，按现有规则停掉并恢复旧服务，发布记录里 `acceptance.versionCheck` 写 `failed` 与原因，成功时写 `passed` 与读到的提交。`versionUrl` 是必填的（私有配置里写服务自己的地址）；确实不检查要显式写 `skipVersionCheck: true`，发布记录会写 `skipped by config` 并打警告。回滚（`rollback`）不做这个检查。私有发布钩子里原来临时补写 `build-info.json` 的部分在这个版本生效后可以去掉（由需求 Session 处理）。
 - 验证阶梯 `/ladder` 读该项目登记的仓库（裸仓库用 `git show`，不联网）里 `refs/remotes/origin/main`（没有则 `refs/heads/main`）的 `docs/roadmap.md`，所以仓库要有 main 分支并随合并同步；没有该文件返回“没有”，没有 main 分支才是 409 `LADDER_UNREADABLE`。
-- 阶段与路线图阶段的关联存在 `stage_phase_key`（迁移 101），用 `stage.phaseKey.set`（Task 决定权）设置；未关联显示“未登记”。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
+- 阶段与路线图阶段的关联记在 `stage_milestone` 的 `ladder_keys`，用 `stage.milestone.set` 设置（见[项目数据](../architecture/project-data.md)）。旧的 `stage.phaseKey.set`（写 `stage_phase_key`，迁移 101）还收得下，但没有页面读它，不要再用。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
 
 ### 迁移 118：阶段里程碑与任务归属旁表
 
@@ -325,7 +327,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **停服时同步受管工作区的技能。** 私有发布配置的 `skillSync.workspaces` 列出仓库外工作区的绝对路径，可用 `baseBranch`、`remote` 指定主干和远端。本次 `wait-idle` 排空成功且 `stop` 已完成后，脚本在启动前更新工作区。这两个钩子的完成时间是会话空闲的依据。旧配置中的 `skillSync.sessions` 仍能读取，停服时无需查询协调服务。分步执行如果只跑 `stop`，记录会注明缺少本次排空依据。
 
-- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。
+- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。技能从工作区里直接跑的程序也一样比、一样更新，现在只有画布 `apps/canvas/`；那里只比发布带的文件，用画布留下的文件不算差异。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。席位的画布开着没关也算正在使用，这个工作区这次不更新；用完要 `stop`。
 - 工作区技能目录里有、发布里没有的文件算**多出的文件**：席位会把它当技能读到，所以这个工作区记为未同步（核对记为不一致），但发布从不删除它，逐个列在 `skillSync.leftovers` 和核对结果的 `extraFiles` 里，人看过后清掉。发布里有的文件照常更新。
 - 空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交、且工作树完全干净（含未跟踪文件，那可能是没提交的活）时才能切到游离提交，原分支保留。
 - 在发布记录的 `acceptance.skillSync.workspaces` 中，每个工作区都有同步前后的提交 `from`、`to`，无法读到的提交记为 `null`。移动方式在 `mode`，跳过原因在 `reason`，本轮的排空和停服依据在 `skillSync.stoppedWindow`。
@@ -367,6 +369,21 @@ git diff --check
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
 
+**一个测试文件不退出，会红、写出名字，别的文件照样跑完。** `test:unit` 照旧用 `node --test`，加了两样：
+
+- `--test-timeout=400000`：一条测试 400 秒没答完就算红。按最外面那一条 `test` 的总时间算，里面的小测试一起算；`describe` 里的每条各算各的。CI 上最长的一条，几趟在 98 到 157 秒之间，这个数是最慢那趟的两倍半。
+- `--import ./scripts/lib/left-open.mjs`：一个文件的测试都完了，60 秒还没退出，就写 `测试都完了 60 秒还没退出：<路径>（还留着：…）`，退出码 1。常见的是断言红了，起的服务没关；收尾要放在 `t.after` 里，不要写在断言后面。60 秒从登记过的测试头一次全做完算起，所以不要在文件最外层等完一条测试，再登记下一条。
+
+管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
+
+**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+
+- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
+- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
+
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业
@@ -376,6 +393,7 @@ git diff --check
 - **命名规则就是入口。** 以 `-ci-browser.test.ts` 结尾的文件进 CI；其余 `*-browser.test.ts` 仍只在本机运行，和以前一样。
 - **冻结的旧名单。** `scripts/lib/browser-tests.mjs` 里的 `LEGACY` 只收迁移前就在 CI 跑、但名字不以 `-ci-browser` 结尾的 6 个文件（button-colors、flow-view、runtime-fault-display、session-live-shape、task-used-waits、theme-switch），**不要往里加**，新测试按命名规则取名。名单里的文件不存在时，发现会报错退出。
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
+- **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
 - **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。

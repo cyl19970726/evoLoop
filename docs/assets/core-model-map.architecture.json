@@ -2,485 +2,611 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "全局：从想要的效果一层层倒推到底座",
+    "title": "全图：从想要的结果，一直到越做越好",
     "locale": "zh-CN",
     "output": "docs/assets/core-model-map.html",
     "quality_profile": "standard",
     "legend": {
       "entries": {
+        "external": {
+          "label": "人和外面"
+        },
         "backend": {
-          "label": "智能体"
+          "label": "智能体；右栏绿的是在用"
         },
         "cloud": {
-          "label": "系统"
+          "label": "系统和底座"
         },
         "database": {
           "label": "记录"
         },
-        "security": {
-          "label": "检查"
-        },
-        "external": {
-          "label": "人和外面"
+        "messagebus": {
+          "label": "右栏橙的是做了一部分（12-26）"
         }
       }
     }
   },
   "components": [
     {
-      "id": "e1",
+      "id": "you",
       "type": "external",
-      "label": "说一句就有人接",
+      "label": "你",
       "pos": [
-        41.0,
-        50
+        270,
+        46
       ],
       "size": [
-        220,
-        64
+        430,
+        60
       ],
-      "sublabel": "不用催，也不用传话"
+      "sublabel": "定要什么；要紧的点头；随时能叫停"
     },
     {
-      "id": "e2",
-      "type": "external",
-      "label": "真用过才算办完",
+      "id": "ryou",
+      "type": "messagebus",
+      "label": "客户端装上了，还没有使用记录",
       "pos": [
-        335.0,
-        50
+        740,
+        46
       ],
       "size": [
-        220,
-        64
+        340,
+        60
       ],
-      "sublabel": "“做好了”不算完成"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "e3",
+      "id": "l1",
       "type": "external",
-      "label": "同样的错只犯一次",
+      "label": "一 要什么结果",
       "pos": [
-        629.0,
-        50
+        270,
+        158
       ],
       "size": [
-        220,
-        64
+        430,
+        60
       ],
-      "sublabel": "改了见没见效看得到"
+      "sublabel": "先说清要什么，看哪个数"
     },
     {
-      "id": "e4",
-      "type": "external",
-      "label": "换个业务很快开工",
+      "id": "rl1",
+      "type": "messagebus",
+      "label": "目标能在客户端看，照它排事没记录",
       "pos": [
-        923.0,
-        50
+        740,
+        158
       ],
       "size": [
-        220,
-        64
+        340,
+        60
       ],
-      "sublabel": "整支班子搬过去"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "s0",
+      "id": "l2",
       "type": "external",
-      "label": "改软件",
+      "label": "二 用在哪些真事上",
       "pos": [
-        40.0,
-        184
+        270,
+        270
       ],
       "size": [
-        112,
-        64
+        430,
+        60
       ],
-      "sublabel": "走到一半"
+      "sublabel": "真事跑得通，才算数"
     },
     {
-      "id": "s1",
-      "type": "external",
-      "label": "管对外的群",
+      "id": "rl2",
+      "type": "messagebus",
+      "label": "一件天天在跑，八件没走通",
       "pos": [
-        164.0,
-        184
+        740,
+        270
       ],
       "size": [
-        112,
-        64
+        340,
+        60
       ],
-      "sublabel": "天天在跑"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "s2",
-      "type": "external",
-      "label": "办退款",
+      "id": "l3",
+      "type": "database",
+      "label": "三 一件任务怎么走完",
       "pos": [
-        288.0,
-        184
+        270,
+        382
       ],
       "size": [
-        112,
-        64
+        430,
+        60
       ],
-      "sublabel": "走到一半"
+      "sublabel": "两头说死，中间自己拼，真用过才算完"
     },
     {
-      "id": "s3",
-      "type": "external",
-      "label": "看懂全局",
+      "id": "rl3",
+      "type": "messagebus",
+      "label": "能做能验，新做的少有真用记录",
       "pos": [
-        412.0,
-        184
+        740,
+        382
       ],
       "size": [
-        112,
-        64
+        340,
+        60
       ],
-      "sublabel": "走到一半"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "s4",
-      "type": "external",
-      "label": "做报告和图",
-      "pos": [
-        536.0,
-        184
-      ],
-      "size": [
-        112,
-        64
-      ],
-      "sublabel": "走到一半"
-    },
-    {
-      "id": "s5",
-      "type": "external",
-      "label": "操作电脑",
-      "pos": [
-        660.0,
-        184
-      ],
-      "size": [
-        112,
-        64
-      ],
-      "sublabel": "还不行"
-    },
-    {
-      "id": "s6",
-      "type": "external",
-      "label": "出错自动修",
-      "pos": [
-        784.0,
-        184
-      ],
-      "size": [
-        112,
-        64
-      ],
-      "sublabel": "走到一半"
-    },
-    {
-      "id": "s7",
-      "type": "external",
-      "label": "接待用户",
-      "pos": [
-        908.0,
-        184
-      ],
-      "size": [
-        112,
-        64
-      ],
-      "sublabel": "还不行"
-    },
-    {
-      "id": "s8",
-      "type": "external",
-      "label": "开新班子",
-      "pos": [
-        1032.0,
-        184
-      ],
-      "size": [
-        112,
-        64
-      ],
-      "sublabel": "还不行"
-    },
-    {
-      "id": "t1",
+      "id": "l4",
       "type": "backend",
-      "label": "统筹、复盘、分工、体验",
+      "label": "四 谁来做，怎么配合",
       "pos": [
-        41.0,
-        318
+        270,
+        494
       ],
       "size": [
-        220,
-        64
+        430,
+        60
       ],
-      "sublabel": "每支班子都有"
+      "sublabel": "活是什么样就怎么排人，做的人不验自己的"
     },
     {
-      "id": "t2",
+      "id": "rl4",
+      "type": "messagebus",
+      "label": "人和谁验谁写得出，组长还写不出",
+      "pos": [
+        740,
+        494
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "sublabel": "今天：◐ 做好了一部分"
+    },
+    {
+      "id": "l5",
       "type": "backend",
-      "label": "干活的智能体",
+      "label": "五 每个人要会什么",
       "pos": [
-        335.0,
-        318
+        270,
+        606
       ],
       "size": [
-        220,
-        64
+        430,
+        60
       ],
-      "sublabel": "按业务配"
+      "sublabel": "开工前真试过，才算会"
     },
     {
-      "id": "t3",
-      "type": "database",
-      "label": "常做的活",
+      "id": "rl5",
+      "type": "messagebus",
+      "label": "开工前能试固定几项",
       "pos": [
-        629.0,
-        318
+        740,
+        606
       ],
       "size": [
-        220,
-        64
+        340,
+        60
       ],
-      "sublabel": "每步要会什么、谁做谁验"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "t4",
-      "type": "database",
-      "label": "怎么配合",
+      "id": "l6",
+      "type": "cloud",
+      "label": "六 规矩和账",
       "pos": [
-        923.0,
-        318
+        270,
+        718
       ],
       "size": [
-        220,
-        64
+        430,
+        60
       ],
-      "sublabel": "谁能找谁、通知给谁"
+      "sublabel": "这就是 evoLoop 自己，换谁来都一样"
     },
     {
-      "id": "a1",
+      "id": "rl6",
       "type": "backend",
-      "label": "干活的本事 12 项",
+      "label": "任务、派活、独立验收在用",
       "pos": [
-        84.0,
-        452
+        740,
+        718
       ],
       "size": [
-        280,
-        64
+        340,
+        60
       ],
-      "sublabel": "真用过 6 · 没用过 3 · 没有 3"
+      "sublabel": "今天：● 在用"
     },
     {
-      "id": "a2",
+      "id": "l7",
       "type": "cloud",
-      "label": "协作的规矩 11 项",
+      "label": "七 模型、电脑、渠道",
       "pos": [
-        452.0,
-        452
+        270,
+        830
       ],
       "size": [
-        280,
-        64
+        430,
+        60
       ],
-      "sublabel": "真用过 7 · 没用过 4 · 没有 0"
+      "sublabel": "想做到都能换，换了上面不用动"
     },
     {
-      "id": "a3",
-      "type": "database",
-      "label": "变好的本事 8 项",
+      "id": "rl7",
+      "type": "messagebus",
+      "label": "换过模型和电脑，没换过聊天软件",
       "pos": [
-        820.0,
-        452
+        740,
+        830
       ],
       "size": [
-        280,
-        64
+        340,
+        60
       ],
-      "sublabel": "真用过 3 · 没用过 2 · 没有 3"
+      "sublabel": "今天：◐ 做好了一部分"
     },
     {
-      "id": "b1",
-      "type": "database",
-      "label": "任务和资料",
-      "pos": [
-        41.0,
-        586
-      ],
-      "size": [
-        220,
-        64
-      ],
-      "sublabel": "一份事实，大家读同一份"
-    },
-    {
-      "id": "b2",
-      "type": "cloud",
-      "label": "几家模型的订阅",
-      "pos": [
-        335.0,
-        586
-      ],
-      "size": [
-        220,
-        64
-      ],
-      "sublabel": "一家没额度，另一家接上"
-    },
-    {
-      "id": "b3",
-      "type": "cloud",
-      "label": "一台电脑",
-      "pos": [
-        629.0,
-        586
-      ],
-      "size": [
-        220,
-        64
-      ],
-      "sublabel": "文件、终端、浏览器、软件"
-    },
-    {
-      "id": "b4",
+      "id": "w1",
       "type": "external",
-      "label": "外面的平台",
+      "label": "你",
       "pos": [
-        923.0,
-        586
+        40,
+        46
       ],
       "size": [
-        220,
+        160,
+        60
+      ],
+      "sublabel": "方向、要紧的事"
+    },
+    {
+      "id": "w2",
+      "type": "backend",
+      "label": "统筹",
+      "pos": [
+        40,
+        270
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sublabel": "组里定不了的"
+    },
+    {
+      "id": "w3",
+      "type": "backend",
+      "label": "组长（还没有）",
+      "pos": [
+        40,
+        494
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sublabel": "组里的来回"
+    },
+    {
+      "id": "w4",
+      "type": "backend",
+      "label": "自己",
+      "pos": [
+        40,
+        718
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sublabel": "手上这件活"
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "label": "两个圈一直转：判哪一层，改那一处",
+      "pos": [
+        270,
+        960
+      ],
+      "size": [
+        430,
         64
       ],
-      "sublabel": "消息、GitHub、业务系统"
+      "sublabel": "一个找下一件事，一个把自己变好；贯着七层，不是又一层"
+    },
+    {
+      "id": "rloop",
+      "type": "messagebus",
+      "label": "复盘在用；改完再看还没管",
+      "pos": [
+        740,
+        960
+      ],
+      "size": [
+        340,
+        64
+      ],
+      "sublabel": "今天：◐ 做好了一部分"
+    },
+    {
+      "id": "alive",
+      "type": "cloud",
+      "label": "一直活着",
+      "pos": [
+        270,
+        1068
+      ],
+      "size": [
+        430,
+        64
+      ],
+      "sublabel": "停了有人管，坏了能退回"
+    },
+    {
+      "id": "ralive",
+      "type": "messagebus",
+      "label": "五样都还没到位",
+      "pos": [
+        740,
+        1068
+      ],
+      "size": [
+        340,
+        64
+      ],
+      "sublabel": "今天：◐ 做好了一部分"
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "1 想要的效果：最后要变成什么样",
+      "label": "谁说了算",
       "wraps": [
-        "e1",
-        "e2",
-        "e3",
-        "e4"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "2 场景：在哪些事上看得到",
-      "wraps": [
-        "s0",
-        "s1",
-        "s2",
-        "s3",
-        "s4",
-        "s5",
-        "s6",
-        "s7",
-        "s8"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "3 班子：谁来做，怎么配合",
-      "wraps": [
-        "t1",
-        "t2",
-        "t3",
-        "t4"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "4 能力：每个人、整支队要会什么",
-      "wraps": [
-        "a1",
-        "a2",
-        "a3"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "5 底座：放在什么上面跑",
-      "wraps": [
-        "b1",
-        "b2",
-        "b3",
-        "b4"
+        "w1",
+        "w2",
+        "w3",
+        "w4"
       ]
     }
   ],
   "connections": [
     {
-      "labelDx": 58,
-      "labelDy": -4,
+      "id": "d0",
+      "from": "you",
+      "to": "l1",
+      "label": "说一个想要的结果",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
       "id": "d1",
-      "from": "e2",
-      "to": "s2",
-      "label": "要在真事里看得到",
+      "from": "l1",
+      "to": "l2",
+      "label": "结果要在真事里看得到",
       "fromSide": "bottom",
       "toSide": "top",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "labelDx": 58,
-      "labelDy": 0,
       "id": "d2",
-      "from": "s4",
-      "to": "t2",
-      "label": "每件事要一支班子",
+      "from": "l2",
+      "to": "l3",
+      "label": "一件真事拆成一件件任务",
       "fromSide": "bottom",
       "toSide": "top",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "labelDx": 58,
-      "labelDy": 0,
       "id": "d3",
-      "from": "t2",
-      "to": "a1",
-      "label": "班子里的人要会",
+      "from": "l3",
+      "to": "l4",
+      "label": "每件任务有人做、另有人验",
       "fromSide": "bottom",
       "toSide": "top",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "labelDx": 58,
-      "labelDy": 0,
       "id": "d4",
-      "from": "a2",
-      "to": "b2",
-      "label": "能力要有地方跑",
+      "from": "l4",
+      "to": "l5",
+      "label": "排上去的人得真会",
       "fromSide": "bottom",
       "toSide": "top",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "id": "back",
-      "from": "b4",
-      "to": "s8",
-      "label": "哪层卡，改哪层",
+      "id": "d5",
+      "from": "l5",
+      "to": "l6",
+      "label": "人会了还得有规矩",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "d6",
+      "from": "l6",
+      "to": "l7",
+      "label": "规矩和账得有地方跑",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "u0",
+      "from": "w4",
+      "to": "w3",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "u1",
+      "from": "w3",
+      "to": "w2",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "u2",
+      "from": "w2",
+      "to": "w1",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "back1",
+      "from": "loop",
+      "to": "l1",
       "variant": "dashed",
-      "fromSide": "right",
-      "toSide": "right",
+      "fromSide": "left",
+      "toSide": "left",
       "via": [
         [
-          1210,
-          618
+          251,
+          992
         ],
         [
-          1210,
-          216
+          251,
+          188
+        ]
+      ]
+    },
+    {
+      "id": "back2",
+      "from": "loop",
+      "to": "l2",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          300
+        ]
+      ]
+    },
+    {
+      "id": "back3",
+      "from": "loop",
+      "to": "l3",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          412
+        ]
+      ]
+    },
+    {
+      "id": "back4",
+      "from": "loop",
+      "to": "l4",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          524
+        ]
+      ]
+    },
+    {
+      "id": "back5",
+      "from": "loop",
+      "to": "l5",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          636
+        ]
+      ]
+    },
+    {
+      "id": "back6",
+      "from": "loop",
+      "to": "l6",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          748
+        ]
+      ]
+    },
+    {
+      "id": "back7",
+      "from": "loop",
+      "to": "l7",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          860
         ]
       ]
     }
