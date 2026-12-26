@@ -320,22 +320,26 @@ export class Folder {
    */
   watch(tell) {
     let timer = /** @type {NodeJS.Timeout | null} */ (null), what = { side: false, files: false }, over = false, looking = false;
-    let was = this.glance().catch(() => null);
+    let was = /** @type {{ files: string, side: string } | null} */ (null);
+    // One look after the other, each against the one before: a change is told once, and what changes after a look is found by the next.
+    let turn = this.glance().then(now => { was = now; }).catch(() => undefined);
+    const look = () => turn = turn.then(async () => {
+      const now = over ? null : await this.glance().catch(() => null);
+      if (now && now.files !== was?.files) what.files = true;
+      if (now && now.side !== was?.side) what.side = true;
+      was = now ?? was;
+      if (over || !what.files && !what.side) return;
+      const said = what; what = { side: false, files: false }; tell(said);
+    });
     const seen = (/** @type {string | null} */ name) => {
       if (name && (/\.tmp$/.test(name) || /^\.canvas[/\\]((view|server|port)\.json|server\.log|lock|shots|out|hand)/.test(name))) return;
       if (name?.startsWith(SIDE)) what.side = true; else what.files = true;
-      // Looked at before it is told: what changes from here on is found the next time.
-      timer ??= setTimeout(async () => { timer = null; const said = what; what = { side: false, files: false }; was = this.glance().catch(() => null); await was; if (!over) tell(said); }, 70);
+      timer ??= setTimeout(() => { timer = null; void look(); }, 70);
     };
-    const look = setInterval(async () => {
-      if (looking) return; looking = true;
-      const [before, now] = [await was, await this.glance().catch(() => null)]; looking = false;
-      if (over || !now) return;
-      if (now.files !== before?.files) seen(INDEX); if (now.side !== before?.side) seen(`${SIDE}/comments.json`);
-    }, 1000); look.unref();
+    const often = setInterval(async () => { if (looking) return; looking = true; await look(); looking = false; }, 1000); often.unref();
     let watcher = /** @type {import("node:fs").FSWatcher | null} */ (null);
     try { watcher = watch(this.root, { recursive: true }, (_event, name) => seen(name === null ? null : String(name))); watcher.on("error", () => undefined); } catch { /* No more of them to be had on this machine: looking is enough. */ }
-    return () => { over = true; if (timer) clearTimeout(timer); clearInterval(look); watcher?.close(); };
+    return () => { over = true; if (timer) clearTimeout(timer); clearInterval(often); watcher?.close(); };
   }
   /** What the person took out of the canvas, kept beside it as well: not every page that shows the canvas can save a file. @param {string} name @param {Buffer} body @returns {Promise<string>} its name there */
   async takeOut(name, body) {
