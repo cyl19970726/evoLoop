@@ -74,7 +74,9 @@ import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type Read
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
-type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; listTop: number; pageScroll: number; follow: boolean };
+type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; listTop: number; pageScroll: number; follow: boolean;
+  /** The entries under it, in case it is not there when the list is put back: earlier entries that join its row take its name with them. */
+  after: { id: string; pageTop: number }[] };
 const readingPositions = new Map<string, ReadingPosition>();
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
@@ -96,10 +98,12 @@ function pageTopOf(node: HTMLElement, item: Element) {
 }
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   const top = node.getBoundingClientRect().top;
-  const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().bottom > top);
+  const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")], at = entries.findIndex(item => item.getBoundingClientRect().bottom > top);
+  const entry = entries[at];
   return { top: node.scrollTop, height: node.scrollHeight, id: entry?.dataset.workspaceEntry ?? null,
     offset: entry ? entry.getBoundingClientRect().top - top : 0,
-    pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow };
+    pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow,
+    after: entry ? entries.slice(at + 1, at + 6).map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [] };
 }
 /** Keeps the reading place of an agent, for the two opened last. */
 function keepPlace(scope: string, node: HTMLElement, follow: boolean) {
@@ -129,12 +133,16 @@ function landOnLastReply(node: HTMLElement) {
  * runs out of room and scrolls back by itself: that part of the move is taken off, so the text stays where the eye is instead of jumping down by it.
  */
 function restorePosition(node: HTMLElement, prior: ReadingPosition) {
-  const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === prior.id);
   if (prior.follow) { node.scrollTop = node.scrollHeight; return; }
-  if (!entry) { node.scrollTop = prior.top; return; }
+  const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")];
+  const [kept] = [{ id: prior.id, pageTop: prior.pageTop }, ...prior.after].flatMap(noted => {
+    const entry = entries.find(item => item.dataset.workspaceEntry === noted.id);
+    return entry ? [{ entry, pageTop: noted.pageTop! }] : [];
+  });
+  if (!kept) { node.scrollTop = prior.top; return; }
   const listMoved = pageTopOf(node, node) - prior.listTop, pageMoved = (agentPage(node)?.scrollTop ?? 0) - prior.pageScroll;
   const carried = listMoved * pageMoved > 0 ? Math.sign(pageMoved) * Math.min(Math.abs(listMoved), Math.abs(pageMoved)) : 0;
-  node.scrollTop += pageTopOf(node, entry) - (prior.pageTop! + carried);
+  node.scrollTop += pageTopOf(node, kept.entry) - (kept.pageTop + carried);
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
 const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
@@ -1200,6 +1208,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
       // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
       follow.current = left < 4; setNearBottom(near);
+      // The earlier part is still on its way and the reader has moved on: where they are now is what is kept when it comes, or fails to.
+      if (anchor.current) anchor.current = readingPosition(node, anchor.current.follow && follow.current);
       if (near) saveIfAtEnd.current();
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
