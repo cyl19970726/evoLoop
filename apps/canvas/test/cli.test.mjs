@@ -171,6 +171,10 @@ test("a picture taken before its board was changed is not left to be taken for h
   await canvas("shot", dir, "--wall"); await canvas("shot", dir); assert.deepEqual(await there(), ["1-A.png", "2-B.png", "墙.png"]);
   await writeFile(join(dir, "B.dc.html"), board("<p>改了</p>")); for (const name of await there()) await old(join(".canvas/shots", name), 30_000);
   assert.match(await canvas("shot", dir, "1"), /去掉了 2 张改动以前拍的图：(2-B\.png、墙\.png|墙\.png、2-B\.png)/); assert.deepEqual(await there(), ["1-A.png"]);
+  // What somebody drew a ring round: that place, with a little of the board round it, now and as it was.
+  const folder = await Folder.open(dir), size = async said => { const bytes = await readFile(said.trim()); return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)]; }; await folder.say({ file: "A.dc.html", text: "这儿太挤", ring: { x: 100, y: 50, w: 200, h: 100 } }, "使用者"); await folder.say({ text: "两块放一起", ring: { x: -10, y: -10, w: 620, h: 320 }, things: [{ file: "A.dc.html", x: 0, y: 0 }] }, "使用者");
+  assert.deepEqual(await size(await canvas("shot", dir, "--said", "1")), [320, 210]); const [wide, high] = await size(await canvas("shot", dir, "--said", "2")); assert.ok(wide > high * 1.4 && wide > 1200, `${wide} ${high}`); await assert.rejects(canvas("shot", dir, "--said", "9"), /没有第 9 条/);
+  await rm(join(dir, "A.dc.html")); await assert.rejects(canvas("shot", dir, "--said", "1"), /已经不在了：A\.dc\.html。看当时的：shot --said 1 --version 1/); assert.deepEqual(await size(await canvas("shot", dir, "--said", "1", "--version", "1")), [320, 210]);
 });
 test("boards written first and added one by one stand in the order they are added, beside what is named; a board may be told by its place on the disk", async () => {
   const dir = join(await fresh(), "先写后加"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), xs = async () => { const { boards, order } = JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); return order.map(path => [path[0], boards[path].x, boards[path].w]); };

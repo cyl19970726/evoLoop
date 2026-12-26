@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { setInner } from "../src/board/change.mjs";
 import * as format from "../src/board/format.mjs";
-import { Folder, hash } from "../src/service/folder.mjs";
+import { Folder, hash, tellThread } from "../src/service/folder.mjs";
 import { putBack } from "../src/service/hand.mjs";
 import { serve } from "../src/service/server.mjs";
 import { board, fresh, idOf } from "./kit.mjs";
@@ -138,6 +138,15 @@ test("the agent is quicker than what is noted beside the person's writing: a boa
   const guarding = folder.guard(); while (!existsSync(join(dir, ".canvas", "versions", "1.json"))) await new Promise(done => setTimeout(done, 2));
   assert.deepEqual((await folder.lost()).map(({ words, gone }) => [words, gone]), [["退款那一页", true]]); await guarding;
   const { x, y } = (await folder.version(1)).index.boards["a.dc.html"]; assert.deepEqual([x, y], [40, 80]);
+});
+
+test("a ring drawn round something is kept with what lay in it, and told; what is no ring is not", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "A.dc.html"), board()); await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "一张", pages: [], order: ["A.dc.html"], boards: { "A.dc.html": { x: 0, y: 0, w: 600, h: 300, title: "甲" } }, notes: { n1: { kind: "text", x: 700, y: 0, text: "记一笔" } } }));
+  const folder = await Folder.open(dir), told = async thread => tellThread(thread, (await folder.read()).index), many = Array.from({ length: 20 }, (_, i) => ({ el: `0.${i}`, tag: "p", quote: `第 ${i} 段`, x: 1, y: i, junk: "x" }));
+  const all = await folder.say({ file: "A.dc.html", text: "太挤", ring: { x: 10.4, y: 20, w: 100.2, h: 50 }, things: [...many, { el: "0.99", x: "1", y: 0 }, null] }, "智能体"); assert.deepEqual([all.ring, all.things.length, all.many, all.things[0]], [{ x: 10, y: 20, w: 101, h: 50 }, 12, 20, { el: "0.0", tag: "p", quote: "第 0 段", x: 1, y: 0 }]); assert.match(await told(all), /里面有 20 样[\s\S]*还有 8 样/);
+  assert.match(await told(await folder.say({ file: "A.dc.html", text: "整块换个样子", ring: { x: -8, y: -8, w: 616, h: 316 }, things: [] }, "智能体")), /圈着：整块。/); assert.match(await told(await folder.say({ text: "这儿加一块", ring: { x: 0, y: 900, w: 300, h: 200 } }, "智能体")), /^#3 墙上的一片\n {2}圈着：墙上从 \(0, 900\) 起、300 × 200 的一片，是空的墙/);
+  assert.match(await told(await folder.say({ text: "放一起", ring: { x: 0, y: 0, w: 900, h: 300 }, things: [{ file: "A.dc.html", x: 0, y: 0 }, { note: "n1", quote: "记一笔", x: 700, y: 0 }] }, "智能体")), /第 1 块“甲”（A\.dc\.html）\n {4}便条 n1：记一笔/);
+  for (const ring of [{ x: 0, y: 0, w: 0, h: 5 }, { x: "a", y: 0, w: 5, h: 5 }, "ring", null]) { const thread = await folder.say({ file: "A.dc.html", text: "话", ring, things: many }, "智能体"); assert.deepEqual([thread.ring, thread.things], [undefined, undefined]); }
 });
 
 test("two write the same words at the same time: one stands, and what gave way is kept for as long as one wants it", async () => {

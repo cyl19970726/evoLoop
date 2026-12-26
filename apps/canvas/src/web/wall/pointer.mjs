@@ -8,7 +8,8 @@ import { escapeText, parse } from "../../board/parse.mjs";
 import { outer } from "../../board/change.mjs";
 import { refind } from "../../board/merge.mjs";
 import { anew, areaOf, kindOf } from "./notes.mjs";
-import { chosen, help, hovered, rename, setHover } from "./overlay.mjs";
+import { chosen, help, hovered, rename, setHover, setRing } from "./overlay.mjs";
+import { areaIn, within } from "./ring.mjs";
 import { canWrite, holder, stopWriting, writeEl, writeNote } from "../edit/typing.mjs";
 import { clamp, closeMenu, h, writing } from "../base/ui.mjs";
 
@@ -400,7 +401,19 @@ function turn(/** @type {PointerEvent} */ event) {
 function point(/** @type {PointerEvent} */ event) {
   // The name over a board means the board, that of an area the area.
   const on_ = event.target instanceof Element ? event.target : null, file = /** @type {HTMLElement | null} */ (on_?.closest(".name"))?.dataset.file, section = /** @type {HTMLElement | null} */ (on_?.closest(".sect"))?.dataset.section, at = file || section ? { ...file ? { file, el: null } : { section }, ...toWorld(event.clientX, event.clientY) } : under(event.clientX, event.clientY);
-  follow(event, { up: moved => { if (!moved) acts.say(at); } });
+  // Pressed and pulled, it draws a ring round what is meant.
+  const start = toWorld(event.clientX, event.clientY);
+  let ring = { ...start, w: 0, h: 0 };
+  follow(event, {
+    moved: (_dx, _dy, now) => {
+      const end = toWorld(now.clientX, now.clientY); setHover(null);
+      ring = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), w: Math.max(1, Math.abs(end.x - start.x)), h: Math.max(1, Math.abs(end.y - start.y)) };
+      const area = ring, { file, things } = within(ring); setRing(() => ({ area, things: things.flatMap(thing => areaIn(file, thing) ?? []) }));
+    },
+    stop: () => setRing(null),
+    // A hand that shook meant the place.
+    up: moved => { setRing(null); if (!moved || Math.max(ring.w, ring.h) * S.cam.z < 10) return acts.say(at); const { file, things } = within(ring); acts.say({ file: file ?? undefined, things, x: ring.x, y: ring.y, ring: { w: ring.w, h: ring.h } }); },
+  });
 }
 
 function draw(/** @type {PointerEvent} */ event) {

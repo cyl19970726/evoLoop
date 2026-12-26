@@ -37,6 +37,7 @@ node $C open $D                                  # prints an address, http://127
 ## When the person has spoken
 
 - `said` gives what the person said by pointing at the wall, `wait` waits for the next thing. Each is given once. If nobody speaks in time, the exit code is 3.
+- They may also draw a ring round a part of a board, or round several boards. Then `said` lists what lies in it. Look before you change anything: `shot --said N` is a picture of that place with the ring as they drew it. What they say holds for all of it, not for the first thing on the list.
 - "This one", "here": run `view` first. It tells which board they are looking at and what they have selected.
 - "Board 67" is the number at the start of a title (“67 · …”); where titles have none, the number written on the wall. The commands take the same.
 - If a change takes a while, answer first and then change. Do not leave them waiting.

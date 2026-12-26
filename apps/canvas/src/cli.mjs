@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { after, areaCalled, areasOf, carry, closeAfter, inTheWay, placeIn } from "./board/areas.mjs";
 import { CanvasError, Folder, changedBetween, hash, ownCanvas, tellThread } from "./service/folder.mjs";
-import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
+import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, ringNow, stands, tidy, writeIndex } from "./board/format.mjs";
 import { tellDifferences } from "./board/differ.mjs";
 import { search } from "./board/parse.mjs";
 import { stillPage } from "./board/page.mjs";
@@ -34,7 +34,7 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
   open DIR [--show]                       开给人看，回一个地址；--show 顺手在默认浏览器里打开
   status DIR | stop DIR [--now]           开着没有 | 关上；人还开着看，就等他关了页面再停，--now 是立刻
   check DIR [文件…]                       程序先挑毛病；有“必须改”的就退出 1
-  shot DIR [文件…] [--wall] [--in 哪一片] [--version 第几版] [--scale 2] [--out 文件夹]   截图，回图片路径，再截会换掉旧的；--wall 是整面墙，--in 是墙上的一片
+  shot DIR [文件…] [--wall] [--in 哪一片] [--said 第几条] [--version 第几版] [--scale 2] [--out 文件夹]   截图，回图片路径，再截会换掉旧的；--wall 是整面墙，--in 是墙上的一片，--said 是那一条话圈着的地方
   said DIR [--all]                        人说了什么
   wait DIR [--seconds 600]                等人说话，说了就回来；没人说，到时候退出 3
   answer DIR 第几条 "回一句" [--done]      回在原处
@@ -174,10 +174,17 @@ const commands = {
     return must.length ? 1 : 0;
   },
   async shot(folder, words, flags) {
-    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, version: undefined, out: flags.out ?? join(folder.side, "shots", `第 ${flags.version} 版`) }));
+    /** @type {import("./service/folder.mjs").Thread | undefined} */ const about = flags.about ?? (flags.said ? (await folder.comments()).threads.find(thread => thread.id === Number(flags.said)) : undefined);
+    if (flags.said && !about) throw new CanvasError(`没有第 ${flags.said} 条`, "GONE");
+    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, about, version: undefined, out: flags.out ?? join(folder.side, "shots", `第 ${flags.version} 版`) }));
     const dir = resolve(flags.out ?? join(folder.side, "shots")), only = await chosen(folder, words), { index } = await folder.read(), many = numbers(index);
     await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out) await oldAway(folder, dir, many);
     await with_(folder, async studio => {
+      if (about) {
+        const { ring, file, el, things } = about, at = join(dir, `说-${about.id}.png`);
+        if (file && !index.boards[file]) throw new CanvasError(`第 ${about.id} 条说的那一块已经不在了：${file}。看当时的：shot --said ${about.id} --version ${about.version}`, "GONE");
+        await writeFile(at, file ? (await studio.shot(file, Number(flags.scale) || 1, ring ? { ring: { area: ring, things } } : { el })).body : await studio.overview(about.page, ring && ringNow(ring, things, thing => stands(index, thing)), !!ring)); return say(at);
+      }
       if (flags.wall || !only.length && !words.length && flags.page) { const at = join(dir, "墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
       if (flags.in) { const area = called(index, flags.in), at = join(dir, `${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }
       const files = only.length ? only : [...many.keys()];
@@ -346,7 +353,7 @@ export const main = args => run(args).catch(error => { const known = error insta
 // Read by something that has seen enough, such as `head`.
 process.stdout.on("error", error => { if (/** @type {any} */ (error).code === "EPIPE") process.exit(); throw error; });
 async function run(/** @type {string[]} */ args) {
-  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "words", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version", "said"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "words", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
   const [name, dir, ...words] = positionals;
   if (!name || values.help || name === "help") { process.stdout.write(HELP); return name || values.help ? 0 : 2; }
   if (name === "new") {

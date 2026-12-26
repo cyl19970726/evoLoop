@@ -1,6 +1,6 @@
 // What stands over the wall and does not grow with it: the boards' names, the frame round what is chosen, the marks of what was said, the lines that help
 // to put things straight.
-import { PAPER, nameOf, numbers, numbered, overlap } from "../../board/format.mjs";
+import { PAPER, nameOf, numbers, numbered, overlap, ringNow, stands } from "../../board/format.mjs";
 import { S, commit, on, pageId, shownBoards, shownNotes } from "../base/store.mjs";
 import { differences } from "../../board/differ.mjs";
 import { seen, stageBox, toStage, wasSeen } from "./camera.mjs";
@@ -14,21 +14,23 @@ import { bounds } from "../../board/format.mjs";
 /** @type {HTMLElement} */ let picks;
 /** @type {HTMLElement} */ let helps;
 /** @type {HTMLElement} */ let pins;
+/** @type {HTMLElement} */ let rings;
 let asked = 0;
 /** Under the pointer, not chosen. @type {null | { board: string, mark: string } | { note: string } | { file: string }} */
 let hover = null;
+/** @typedef {import("../../board/format.mjs").Box} Area */
 /** @type {Map<string, HTMLElement>} */
 const nameBoxes = new Map();
 const acts = { play: (/** @type {string} */ _file) => {}, open: (/** @type {string} */ _file) => {}, take: (/** @type {HTMLElement} */ _at, /** @type {string} */ _file) => {}, draft: (/** @type {string} */ _key) => {}, pin: (/** @type {number} */ _id) => {} };
 export const whenPressed = (/** @type {Partial<typeof acts>} */ given) => Object.assign(acts, given);
 
 export function startOverlay(/** @type {HTMLElement} */ stage) {
-  names = h("div"); picks = h("div"); helps = h("div"); pins = h("div");
-  over = h("div.over", null, names, picks, helps, pins);
+  names = h("div"); picks = h("div"); helps = h("div"); rings = h("div"); pins = h("div");
+  over = h("div.over", null, names, picks, helps, rings, pins);
   stage.append(over);
   for (const what of ["camera", "index", "select", "select-moved", "page", "drawn", "side", "hover", "fresh", "texts", "live", "said"]) on(what, soon);
 }
-export const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; drawNames(); drawPicks(); drawPins(); }); };
+export const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; drawNames(); drawPicks(); drawRing(); drawPins(); }); };
 export function setHover(/** @type {typeof hover} */ next) { if (JSON.stringify(next) === JSON.stringify(hover)) return; hover = next; soon(); }
 export const hovered = () => hover;
 
@@ -186,6 +188,8 @@ export function help(...els) { helps.textContent = ""; helps.append(...els); }
 
 /** Where a word was said, now: by the element, or by its words when the board was drawn anew. @param {import("../../service/folder.mjs").Thread} thread */
 export function placeOf(thread) {
+  const ring = ringOf(thread)?.area;
+  if (ring) return { x: ring.x + ring.w, y: ring.y };
   if (thread.note && S.index.notes[thread.note]) { const area = areaOf(thread.note); return { x: area.x + area.w, y: area.y }; }
   if (!thread.file) return thread.spot && (!thread.page || thread.page === pageId()) ? { x: thread.spot.x, y: thread.spot.y } : null;
   const board = S.index.boards[thread.file];
@@ -199,7 +203,23 @@ export function placeOf(thread) {
   }
   return { x: board.x + board.w * (thread.el ? 1 : thread.spot?.x ?? 1), y: board.y + board.h * (thread.el ? 0 : thread.spot?.y ?? 0) };
 }
-/** @param {import("../../service/folder.mjs").Thread} thread */
+/** Drawn round something: where that is now, and what of it is still there. @param {Pick<import("../../service/folder.mjs").Thread, "file" | "page" | "ring" | "things">} thread @returns {{ area: Area, things: Area[] } | null} */
+export function ringOf(thread) {
+  const board = thread.file ? S.index.boards[thread.file] : { x: 0, y: 0 };
+  if (!thread.ring || !board || !thread.file && thread.page && thread.page !== pageId()) return null;
+  const els = new Map((thread.things ?? []).flatMap(thing => { const el = thing.el ? found({ file: thread.file, ...thing }) : null; return el && thread.file ? [[thing, boxOf(thread.file, el)]] : []; }));
+  const now = (/** @type {import("../../board/format.mjs").Ringed} */ thing) => els.get(thing) ?? stands(S.index, thing);
+  const area = ringNow(thread.ring, thread.things, thing => { const at = now(thing); return at && { x: at.x - board.x, y: at.y - board.y }; });
+  return { area: { ...area, x: area.x + board.x, y: area.y + board.y }, things: (thread.things ?? []).flatMap(thing => els.get(thing) ?? (thing.file ? S.index.boards[thing.file] : thing.note && S.index.notes[thing.note] ? areaOf(thing.note) : null) ?? []) };
+}
+/** The ring that is spoken of now. @type {null | (() => { area: Area, things: Area[] } | null)} */ let ringed = null;
+export function setRing(/** @type {typeof ringed} */ next) { ringed = next; soon(); }
+function drawRing() {
+  rings.textContent = "";
+  const now = ringed?.();
+  if (now) rings.append(...now.things.map(area => frameOf(area, ".in-ring")), frameOf(now.area, ".ring"));
+}
+/** @param {{ file: string | null, el?: string, tag?: string, quote?: string }} thread */
 export function found(thread) {
   if (!thread.file || !thread.el) return null;
   const there = elOf(thread.file, thread.el), said = (/** @type {Element} */ el) => (/** @type {HTMLElement} */ (el).innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -229,10 +249,10 @@ function drawPins() {
   for (const [id, pin] of pinBoxes) if (!here.has(id)) { pin.remove(); pinBoxes.delete(id); }
   // Words begun and left: they wait where they were begun.
   for (const old of pins.querySelectorAll(".begun")) old.remove();
-  if (S.showPins) for (const [key, { file, note, section, x, y }] of S.drafts) {
+  if (S.showPins) for (const [key, { file, note, section, x, y, ring }] of S.drafts) {
     const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 };
     if (!area || (own ? !loose.has(own) : file ? !page.has(file) : false)) continue;
-    const at = toStage(area.x + x, area.y + y);
+    const at = toStage(area.x + x + (ring?.w ?? 0), area.y + y);
     pins.append(h("button.pin.begun", { type: "button", title: "写了一半，还没说出去", "aria-label": "写了一半，还没说出去", style: { transform: `translate(${at.x - 4}px, ${at.y}px)` }, onclick: () => acts.draft(key) }, "…"));
   }
 }

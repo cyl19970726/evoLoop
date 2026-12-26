@@ -44,7 +44,7 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 | 新开一张，加一块 | `new`、`add`、`tidy` |
 | 开给人看，关上 | `open`、`status`、`stop` |
 | 挑毛病，截图 | `check`、`shot`。只有框和字、没有图的块也会说出来 |
-| 听人说，回他 | `said`、`wait`、`answer`、`view` |
+| 听人说，回他 | `said`、`wait`、`answer`、`view`；他圈着一片说的，`shot --said 第几条` 看得到圈在哪 |
 | 留一版，看差别 | `keep`、`versions`、`diff`。差别是跟留过的版比的，动手改之前先留一版 |
 | 给别人 | `export`：图片、PDF、一页 HTML 只能看；压缩包、文件夹里有画布本身，对方也有这个程序就能接着改。说过的话不带，要带加 `--words` |
 | 两边都改了，合到一起 | `merge`：对方把改过的压缩包发回来，合进我这一张。改在同一处的留我的，列出来给人定；他那份也留成一版 |

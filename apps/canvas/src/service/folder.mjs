@@ -41,7 +41,7 @@ async function clearLeft(lock) {
 }
 const alive = (/** @type {number} */ pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return /** @type {any} */ (error).code === "EPERM"; } };
 
-/** @typedef {{ id: number, file: string | null, note?: string, el?: string, tag?: string, quote?: string, words?: string, page?: string, spot?: { x: number, y: number }, version: number, hash?: string, by: string, at: string, text: string, state: "open" | "done", replies: Array<{ by: string, at: string, text: string }>, told?: string }} Thread */
+/** @typedef {{ id: number, file: string | null, note?: string, el?: string, tag?: string, quote?: string, words?: string, page?: string, spot?: { x: number, y: number }, ring?: import("../board/format.mjs").Box, things?: import("../board/format.mjs").Ringed[], many?: number, version: number, hash?: string, by: string, at: string, text: string, state: "open" | "done", replies: Array<{ by: string, at: string, text: string }>, told?: string }} Thread */
 
 export class Folder {
   /** @param {string} dir */
@@ -229,6 +229,13 @@ export class Folder {
       if (!file && typeof given.page === "string") thread.page = given.page.slice(0, 60);
       for (const key of /** @type {const} */ (["el", "tag", "quote", "words"])) if (typeof given[key] === "string" && given[key]) thread[key] = given[key].slice(0, key === "quote" || key === "words" ? 400 : 200);
       if (given.spot && Number.isFinite(given.spot.x) && Number.isFinite(given.spot.y)) thread.spot = { x: given.spot.x, y: given.spot.y };
+      const { x, y, w, h } = given.ring ?? { x: NaN, y: NaN, w: NaN, h: NaN };
+      if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        thread.ring = { x: Math.round(x), y: Math.round(y), w: Math.ceil(w), h: Math.ceil(h) };
+        const things = (Array.isArray(given.things) ? given.things : []).filter((/** @type {any} */ thing) => thing && Number.isFinite(thing.x) && Number.isFinite(thing.y));
+        if (things.length) thread.things = things.slice(0, 12).map((/** @type {any} */ thing) => ({ ...Object.fromEntries(["el", "tag", "quote", "file", "note"].filter(key => typeof thing[key] === "string" && thing[key]).map(key => [key, thing[key].slice(0, key === "quote" ? 400 : 200)])), x: thing.x, y: thing.y }));
+        if (things.length > 12) thread.many = things.length;
+      }
       all.threads.push(thread);
       return thread;
     });
@@ -374,15 +381,31 @@ export function changedBetween(from, to) {
   return { added: Object.keys(to.files).filter(path => !(path in from.files)), changed: Object.keys(to.files).filter(path => path in from.files && from.files[path] !== to.files[path]), removed: Object.keys(from.files).filter(path => !(path in to.files)) };
 }
 
+/** What a ring was drawn round. @param {Thread} thread @param {import("../board/format.mjs").Index} index */
+function tellRing(thread, index) {
+  const { ring, things = [], many = things.length } = thread, board = thread.file ? index.boards[thread.file] : null, of = numbers(index);
+  if (!ring) return [];
+  const whole = board && !things.length && ring.x <= board.w * 0.06 && ring.y <= board.h * 0.06 && ring.x + ring.w >= board.w * 0.94 && ring.y + ring.h >= board.h * 0.94;
+  const lines = [`  圈着：${whole ? "整块" : `${thread.file ? "这一块里" : "墙上"}从 (${ring.x}, ${ring.y}) 起、${ring.w} × ${ring.h} 的一片${many ? `，里面有 ${many} 样` : thread.file ? "，没有圈住哪一样" : "，是空的墙"}`}。看图：shot --said ${thread.id}`];
+  // One thing is told of already, as if it had been pointed at.
+  if (!thread.el && !thread.note) for (const thing of things) {
+    const said = thing.quote ? `：${thing.quote.replace(/\s+/g, " ").slice(0, 120)}` : "";
+    lines.push(`    ${thing.file ? `${of.get(thing.file) ? `第 ${of.get(thing.file)} 块` : "已经不在的一块"}“${nameOf(index, thing.file)}”（${thing.file}）` : thing.note ? `便条 ${thing.note}${said}` : `<${thing.tag ?? "?"}>${thing.el ? ` 元素 ${thing.el}` : ""}${said}`}`);
+  }
+  if (many > things.length) lines.push(`    还有 ${many - things.length} 样`);
+  return lines;
+}
+
 /** One thing said, as an agent reads it. @param {Thread} thread @param {import("../board/format.mjs").Index} index */
 export function tellThread(thread, index) {
   const lines = [];
   if (thread.file) {
     const n = numbers(index).get(thread.file);
     lines.push(`#${thread.id} ${n ? `第 ${n} 块` : "已经不在的一块"}“${nameOf(index, thread.file)}”（${thread.file}${thread.version ? `，说的时候是第 ${thread.version} 版` : ""}）`);
-  } else lines.push(`#${thread.id} ${thread.note ? `画布上的便条 ${thread.note}` : "整张画布"}`);
+  } else lines.push(`#${thread.id} ${thread.note ? `画布上的便条 ${thread.note}` : thread.ring ? "墙上的一片" : "整张画布"}`);
   if (thread.el) lines.push(`  指着：<${thread.tag ?? "?"}> 元素 ${thread.el}`);
   if (thread.quote) lines.push(`  原文：${thread.quote.replace(/\s+/g, " ")}`);
+  if (thread.ring) lines.push(...tellRing(thread, index));
   if (thread.words) lines.push(`  选中的字：${thread.words.replace(/\s+/g, " ")}`);
   lines.push(`  ${thread.by}说：${thread.text}`);
   for (const reply of thread.replies) lines.push(`  ${reply.by}回：${reply.text}`);

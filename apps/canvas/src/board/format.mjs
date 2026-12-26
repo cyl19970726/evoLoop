@@ -96,6 +96,16 @@ export function freeSpot(index, page, w, h) {
 /** @param {{ x: number, y: number, w: number, h: number }} a @param {{ x: number, y: number, w: number, h: number }} b */
 export const overlap = (a, b, gap = 0) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
+/** @typedef {{ x: number, y: number, w: number, h: number }} Box */
+/** What lay in a ring that was drawn to say something about it: where it stood then, and what it was. @typedef {{ el?: string, tag?: string, quote?: string, file?: string, note?: string, x: number, y: number }} Ringed */
+/** Where a ring is now. It goes along with the first thing in it that is still there. @param {Box} ring @param {Ringed[] | undefined} things @param {(thing: Ringed) => { x: number, y: number } | null | undefined} now @returns {Box} */
+export function ringNow(ring, things, now) {
+  for (const thing of things ?? []) { const at = now(thing); if (at) return { ...ring, x: ring.x + at.x - thing.x, y: ring.y + at.y - thing.y }; }
+  return ring;
+}
+/** Where a board or a note stands, for one thing of a ring. @param {any} index @param {Ringed} thing */
+export function stands(index, thing) { const one = thing.file ? index.boards[thing.file] : thing.note ? index.notes[thing.note] : null; return one ? { x: one.x ?? 0, y: one.y ?? 0 } : null; }
+
 /** In rows as they stand, evenly apart. @param {Array<{ id: string, x: number, y: number, w: number, h: number }>} items */
 export function tidy(items) {
   const rows = /** @type {Array<typeof items>} */ ([]);

@@ -4,7 +4,7 @@ import { S, commit, emit, flush, load, nothing, on, pageId, redo, refresh, selec
 import { canGoBack, everything, fit, fitAll, fitBoard, moveTo, seeAll, seen, setCamera, zoomMiddle } from "./wall/camera.mjs";
 import { callIt, elOf, hit, markOf, startFrames, wordsOf } from "./wall/frames.mjs";
 import { startNotes } from "./wall/notes.mjs";
-import { chosen, help, rename, setHover, startOverlay, whenPressed } from "./wall/overlay.mjs";
+import { chosen, help, rename, setHover, setRing, startOverlay, whenPressed } from "./wall/overlay.mjs";
 import { addNote, addPage, align, duplicate, duplicatePage, flip, group, lock, movePage, nudge, removeChosen, removePage, renamePage, step, tidyUp, toPage, ungroup } from "./edit/edit.mjs";
 import { holdSpace, measure, paper, startPointer, whenPointed } from "./wall/pointer.mjs";
 import { markedWords, stopWriting, writeEl, writeNote } from "./edit/typing.mjs";
@@ -57,7 +57,7 @@ function drawBars() {
   const tool = (/** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ label) => iconButton(name, label, () => setTool(id), { class: S.tool === id ? "on" : "", "aria-pressed": String(S.tool === id) }), shape = SHAPES.find(([id]) => id === S.shape) ?? SHAPES[0];
   bars.tools.replaceChildren(tool("select", "pointer", "选 V"), tool("hand", "hand", "拖着看 H"), h("span.sep"), tool("text", "text", "写字 T"), tool("frame", "frame", "加一块 F"), tool("note", "note", "便签 N"), tool("pen", "pen", "手画 P"),
     iconButton(shape[1], shape[2], () => setTool("shape", S.shape), { class: S.tool === "shape" ? "on" : "" }), iconButton("down", "别的形状", event => menu(event.currentTarget, SHAPES.map(([id, name, label]) => ({ label, icon: name, keys: { rect: "R", oval: "O", line: "L", arrow: "A" }[id], run: () => setTool("shape", id) })), { up: true }), { size: 12, class: "thin" }),
-    h("span.sep"), tool("say", "say", "点一处说一句 C"));
+    h("span.sep"), tool("say", "say", "点一处或圈一片，说一句 C"));
   const open = S.threads.filter(thread => thread.state !== "done").length;
   bars.corner.replaceChildren(iconButton("talks", "说过的话", () => togglePanel("said"), { class: openTab() === "said" ? "on" : "" }));
   if (open) bars.corner.firstElementChild?.append(h("span.count", null, String(open)));
@@ -229,7 +229,7 @@ on("name-section", (/** @type {string} */ id) => nameSection(id));
 on("on-wall", (/** @type {{ file: string, say?: boolean, at?: { x: number, y: number } }} */ { file, say, at }) => {
   if (S.index.boards[file].page && S.index.boards[file].page !== pageId()) goPage(S.index.boards[file].page);
   select({ boards: [file] }); fitBoard(file, 0);
-  if (say) { setTool("say"); return toast("点一处，就能说"); }
+  if (say) { setTool("say"); return toast("点一处或圈一片，就能说"); }
   const el = at && hit(file, at.x, at.y); if (el) writeEl(file, markOf(el), at);
 });
 /** What the person did by hand and an agent's new drawing had no place for: said once, with the way to how it was. */
@@ -301,7 +301,7 @@ try {
   emit("index"); emit("page"); drawBars();
   if (!asItStood() && !goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
   if (!plain) takeUp();
-  if (piece) fit(piece, { ms: 0, most: 2 });
+  if (piece) { fit(piece, { ms: 0, most: 2 }); if (new URLSearchParams(location.hash.slice(1)).has("ring")) setRing(() => ({ area: piece, things: [] })); }
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");
