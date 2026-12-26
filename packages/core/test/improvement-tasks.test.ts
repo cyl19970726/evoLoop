@@ -109,7 +109,7 @@ test("nobody agrees to their own: it goes by who raised it, never by who wrote i
 
 test("the answer says why in words the user reads, and never calls it a 单子", () => {
   assert.equal(agrees(what("做法", "leader")).why, "改到统筹自己头上");
-  assert.equal(agrees(what("做法", "night-a", "新页面")).why, "碰到要先问你的：新页面");
+  assert.equal(agrees(what("做法", "night-a", "新页面")).why, "碰到新页面");
   assert.equal(agrees({ 谁提的: null }).why, "没写全是谁提的、原话在哪");
   for (const more of [{}, what("规矩"), what("做法", "nobody"), what("做法", "所有人"), what("做法", "odd"), { 谁提的: "谁：统筹\n原话在哪：记录" }] as Record<string, string | null>[]) assert.doesNotMatch(agrees(more).why, /单子/);
 });

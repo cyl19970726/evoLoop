@@ -1,0 +1,307 @@
+// Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import "../../../scripts/test-database-guard.mjs";
+// 改进任务, against a real database, with the real commands: what is held back before anybody starts, who has to give it out, and one at a time.
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import pg from "pg";
+import { RuntimeWorkflowService, WorkflowService, type WorkflowDependencies } from "@evoloop/core";
+import type { Command, CommandResult, Principal } from "@evoloop/contracts";
+import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { SessionLinePump } from "../../../apps/coordinator/src/session-line/pump.ts";
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
+const schema = `improve_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+const uow = new PostgresUnitOfWork(pool, { lead: async () => true });
+const projectId = randomUUID(), leadRole = randomUUID(), retroRole = randomUUID(), deskRole = randomUUID(), deskA = randomUUID(), deskB = randomUUID();
+const METHOD = "method-improve-one-thing";
+type Settings = NonNullable<Awaited<ReturnType<NonNullable<WorkflowDependencies["improvementTasks"]>>>>;
+const on: Settings = { leaderRoleId: null, owner: "person", timeZone: "Asia/Shanghai" };
+let settings: () => Promise<Settings | null> = async () => on, reads = 0;
+const hash = (body: string) => createHash("sha256").update(body).digest("hex");
+const deps: WorkflowDependencies = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+  hasher: { hash },
+  sessionLineBusinessActor: async (_project, sessionId) => ({ [deskA]: "night-a-actor", [deskB]: "night-b-actor" })[sessionId] ?? null,
+  taskMethods: { describe: async name => name === METHOD ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : null, resultReviewer: () => null },
+  improvementTasks: async () => { reads++; return settings(); } };
+const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
+const all: Principal["permissions"] = ["task", "document", "session"];
+const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: [...all, "management"], decisions: true, ...more });
+const lead = who("leader-actor"), retro = who("retro-actor"), night = who("night-a-actor"), user = who("person", { identityKind: "human" }), checker = who("checker", { decisions: false });
+
+before(async () => {
+  await migrate(url!, schema);
+  await apply({ type: "project.create", title: "One thing at a time" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const [role, proposal] of [[leadRole, { templateKey: "lead" }], [retroRole, { templateKey: "cognition" }], [deskRole, { roleClass: "business" }]] as const) {
+      const revision = randomUUID();
+      await client.query(`INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc,trial_started_at_utc)
+        VALUES($1,$2,1,$3,'trial','lead',now(),now()+interval '1 day',now())`, [projectId, role, revision]);
+      await client.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+        VALUES($1,$2,$3,1,'trial',$4,'lead','trial',now(),now()+interval '1 day')`, [projectId, role, revision, proposal]);
+    }
+    await client.query("COMMIT");
+  } finally { client.release(); }
+  for (const [sessionId, by] of [[deskA, night], [deskB, who("night-b-actor")]] as const) {
+    await apply({ type: "runtime.session.reserve", sessionId, roleId: deskRole, cwd: "/tmp/improve", authorizationScope: `desk:${sessionId}`, sandbox: "danger-full-access", approvalPolicy: "never" }, by);
+    await runtime.beginSessionCreate(projectId, sessionId);
+    const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)))!;
+    await runtime.bindSession(projectId, sessionId, { owner: "evoloop-codex-app-server", projectId, sessionId, roleId: deskRole, cwd: "/tmp/improve",
+      authorizationScope: saved.authorizationScope, nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`,
+      resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
+  }
+  // The team is written directly: team.configure has its own tests.
+  await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'owner','seed',now())", [projectId, { routes: [], members: [
+    { name: "leader", roleId: leadRole, actorId: "leader-actor" }, { name: "retro", roleId: retroRole, actorId: "retro-actor" },
+    { name: "night-a", roleId: deskRole, actorId: "night-a-actor", sessionId: deskA }, { name: "night-b", roleId: deskRole, actorId: "night-b-actor", sessionId: deskB }] }]);
+});
+after(async () => {
+  await pool.end();
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try { await client.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await client.end(); }
+});
+
+const run = (data: Record<string, unknown>, by: Principal = lead): Promise<CommandResult> =>
+  workflow.execute(by, { operationId: randomUUID(), ...data, projectId } as Command)
+    .catch(error => ({ status: "rejected", operationId: "", code: (error as { code?: string }).code ?? "ERROR", message: String(error.message ?? error) }));
+async function apply(data: Record<string, unknown>, by: Principal = lead) {
+  const result = await run(data, by);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+  return result as Extract<CommandResult, { status: "applied" }>;
+}
+async function refused(code: string, data: Record<string, unknown>, by: Principal = lead) {
+  const result = await run(data, by) as { status: string; code: string; message: string };
+  assert.equal(result.status, "rejected", JSON.stringify(result));
+  assert.equal(result.code, code, result.message);
+  assert.doesNotMatch(result.message, /单子/, "read by people: never called that");
+  return result.message;
+}
+const DAY = 86_400_000, day = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10), at = (n: number) => new Date(Date.now() + n * DAY).toISOString();
+const text = (more: { who?: string; kind?: string; asks?: string; by?: string; day?: string } = {}) => `## 出自哪件真事
+
+上周三夜班的一次交接。
+
+## 什么毛病
+
+同一个问题被问了两遍。
+
+## 改哪一样
+
+哪一类：${more.kind ?? "做法"}
+改到谁：${more.who ?? "night-a"}
+要先问的：${more.asks ?? "没有"}
+
+改成：交接先写已经问过什么。
+
+## 哪天装
+
+${more.day ?? day(2)}
+
+## 以前的数
+
+一周里重复问了 7 次
+
+## 谁提的
+
+谁：${more.by ?? "night-a"}
+原话在哪：交接记录第 3 条
+`;
+async function create(fields: Record<string, unknown> = {}, title = "交接先写已经问过什么") {
+  const taskId = randomUUID();
+  await apply({ type: "task.create", taskId, title, owner: deskRole, consumer: "checker", acceptance: "装的地方看得到新写法", completionBoundary: "used", method: METHOD,
+    content: text(), liveUsePlan: { by: "retro-actor", dueAt: at(9), where: "交接记录，重复问了几次" }, ...fields });
+  return taskId;
+}
+const task = (taskId: string) => uow.read(projectId, async reader => (await reader.getTask(taskId))!);
+const start = async (taskId: string) => ({ type: "task.start", taskId, expectedVersion: (await task(taskId)).version, reason: "开工" });
+const queue = async (taskId: string, sessionId = deskA) => ({ type: "line.append", sessionId, taskId, expectedTaskVersion: (await task(taskId)).version, reason: "派给夜班" });
+const assign = async (taskId: string) => ({ type: "task.assignment.set", taskId, expectedTaskVersion: (await task(taskId)).version, target: { kind: "owned", sessionId: deskA },
+  recipientActorId: "night-a-actor", expectedVersion: 0, reason: "派给夜班" });
+const update = async (taskId: string, fields: Record<string, unknown>) => { const now = await task(taskId);
+  return { type: "task.update", taskId, expectedVersion: now.version, title: now.title, content: now.content, owner: now.owner, reason: "改一下", ...fields }; };
+const cancel = async (taskId: string) => apply({ type: "task.cancel", taskId, expectedVersion: (await task(taskId)).version, reason: "收掉" });
+const entryOf = async (taskId: string) => (await pool.query("SELECT * FROM session_line_entry WHERE project_id=$1 AND task_id=$2 ORDER BY appended_at DESC LIMIT 1", [projectId, taskId])).rows[0];
+const clear = async (taskId: string) => { const entry = await entryOf(taskId);
+  if (entry && entry.state !== "started") await apply({ type: "line.remove", entryId: entry.entry_id, expectedVersion: entry.version, reason: "拿出来" }); await cancel(taskId); };
+const pump = new SessionLinePump({ workflow, credentials: async () => [lead, night], enabled: async () => true, canWrite: () => true, pollIntervalMs: 1000,
+  onError: error => { throw error; }, recipientActorId: async () => "night-a-actor", retryBackoffMs: () => 0 });
+const confirm = async (taskId: string) => { const assignment = (await workflow.getTaskAssignment(lead, projectId, taskId))!;
+  const now = await task(taskId);
+  await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读过这一版正文", verdict: "confirm", plan: "照正文改",
+    expectedRevisionId: now.currentRevisionId }, night); };
+async function installed(taskId: string) {
+  const documentId = randomUUID(), body = "装在夜班的交接页，昨天装的。", saved = await apply({ type: "document.create", documentId, title: "装在哪", body, kind: "discussion" }, night);
+  await apply({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult: "passed", technicalEvidence: "看过", reason: "装上了",
+    artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body) }, night);
+  const deliveryId = (await workflow.getTask(lead, projectId, taskId)).deliveries!.at(-1)!.id;
+  await apply({ type: "observation.record", taskId, deliveryId, observer: "checker", observerKind: "agent", result: "used", evidence: "去交接页看过", reason: "和正文一样",
+    conditionResults: [{ number: 1, result: "passed", seen: "交接页第一行就是已经问过什么" }] }, checker);
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  return deliveryId;
+}
+const used = (taskId: string, deliveryId: string, result: "good" | "bad") =>
+  apply({ type: "task.liveUse.record", taskId, deliveryId, usedAt: new Date().toISOString(), where: "交接记录", seen: "这一周重复问了 2 次", result }, user);
+
+test("off, it is a Task like any other: nothing is asked of it, whoever gives it out", async () => {
+  for (const off of [async () => null, undefined] as const) {
+    const plain = new WorkflowService({ ...deps, improvementTasks: off } as WorkflowDependencies);
+    const one = await create({ content: "什么都没写。", liveUsePlan: undefined }), two = await create({ content: "什么都没写。", liveUsePlan: undefined });
+    for (const taskId of [one, two]) assert.equal((await plain.execute(night, { ...await start(taskId), operationId: randomUUID(), projectId } as Command)).status, "applied");
+    await cancel(one); await cancel(two);
+  }
+});
+
+test("on, a Task of another method is not looked at, and the settings are not even read", async () => {
+  const before = reads, taskId = await create({ method: null, content: "什么都没写。", liveUsePlan: undefined });
+  await apply(await start(taskId), night);
+  assert.equal(reads, before);
+  await cancel(taskId);
+});
+
+test("it registers with parts missing; every way of giving it out names all of them at once, and nothing has moved", async () => {
+  const taskId = await create({ content: "## 什么毛病\n\n同一个问题被问了两遍。", liveUsePlan: undefined });
+  for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])
+    assert.match(await refused("IMPROVEMENT_INCOMPLETE", command), /出自哪件真事.*改哪一样（哪一类）.*哪天装.*以前的数.*liveUsePlan/);
+  assert.equal((await task(taskId)).version, 1);
+  assert.equal(await entryOf(taskId), undefined);
+  await cancel(taskId);
+});
+
+test("what it hands in is the paper that says it is in place: a Task that struck it out, or that ends before it is used, does not start", async () => {
+  const struck = await create({ parts: [{ kind: "document", without: "改代码，交 PR" }] });
+  assert.match(await refused("IMPROVEMENT_INCOMPLETE", await start(struck)), /parts.*文档/);
+  const short = await create({ completionBoundary: "delivered", liveUsePlan: undefined });
+  assert.match(await refused("IMPROVEMENT_INCOMPLETE", await start(short)), /completionBoundary.*used/);
+  await cancel(struck); await cancel(short);
+});
+
+test("the Leader gives it out and that is the agreement; nobody else's giving out counts, however much they may decide", async () => {
+  const taskId = await create();
+  for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])
+    for (const other of [night, retro]) assert.match(await refused("IMPROVEMENT_NOT_AGREED", command, other), /统筹/);
+  await apply(await start(taskId));
+  await cancel(taskId);
+  const own = await create();
+  await apply(await start(own), user);
+  await cancel(own);
+});
+
+test("what is the user's to agree to is given out by the user alone, and the refusal says why", async () => {
+  for (const [more, why] of [[{ who: "leader" }, /改到统筹自己头上/], [{ who: "night-a、retro" }, /改到复盘自己头上/], [{ who: "nobody" }, /没有「nobody」/], [{ kind: "规矩" }, /改的是规矩/],
+    [{ asks: "新页面" }, /新页面/], [{ by: "统筹" }, /统筹自己提的/], [{ by: "leader-actor" }, /统筹自己提的/]] as const) {
+    const taskId = await create({ content: text(more) });
+    const message = await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
+    assert.match(message, why); assert.match(message, /使用者/);
+    await apply(await start(taskId), user);
+    await cancel(taskId);
+  }
+});
+
+test("no user known, no team known, or settings that cannot be read: it is held back and said, never taken as agreed", async () => {
+  const taskId = await create(), asked = await create({ content: text({ kind: "规矩" }) });
+  try {
+    settings = async () => ({ ...on, owner: null });
+    await refused("IMPROVEMENT_NOT_AGREED", await start(asked), user);
+    settings = async () => { throw new Error("the section is wrong"); };
+    assert.match(await refused("IMPROVEMENT_SETTINGS_UNREADABLE", await start(taskId)), /improvementTasks/);
+    settings = async () => on;
+    await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,2,NULL,'owner','retired',now())", [projectId]);
+    await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
+  } finally {
+    settings = async () => on;
+    await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT project_id,3,spec,actor_id,reason,now() FROM team_revision WHERE project_id=$1 AND version=1", [projectId]);
+  }
+  await cancel(taskId); await cancel(asked);
+});
+
+test("two given out in the same moment: one goes, the other is told which one it waits for", async () => {
+  for (let round = 0; round < 5; round++) {
+    const one = await create({}, "第一件"), two = await create({}, "第二件");
+    const results = await Promise.all([run(await queue(one, deskA)), run(await queue(two, deskB))]);
+    assert.deepEqual(results.map(result => result.status).sort(), ["applied", "rejected"], JSON.stringify(results));
+    const lost = results.findIndex(result => result.status === "rejected"), said = results[lost] as { code: string; message: string };
+    assert.equal(said.code, "IMPROVEMENT_ON_TRIAL"); assert.match(said.message, lost ? /第一件/ : /第二件/);
+    await refused("IMPROVEMENT_ON_TRIAL", await start(lost ? two : one));
+    await clear(one); await clear(two);
+  }
+});
+
+test("the place is free once it was found good or was cancelled, and not while it is in use or was found bad", async () => {
+  const first = await create(), next = await create({}, "下一件");
+  await apply(await start(first));
+  await refused("IMPROVEMENT_ON_TRIAL", await start(next));
+  const deliveryId = await installed(first);
+  await refused("IMPROVEMENT_ON_TRIAL", await start(next));
+  await used(first, deliveryId, "bad");
+  await refused("IMPROVEMENT_ON_TRIAL", await start(next));
+  await cancel(first);
+  await apply(await start(next));
+  const last = await create({}, "最后一件");
+  await refused("IMPROVEMENT_ON_TRIAL", await start(last));
+  await used(next, await installed(next), "good");
+  await apply(await start(last));
+  await cancel(next); await cancel(last);
+});
+
+test("through a line: the entry keeps who gave it out, and the Task starts on that", async () => {
+  const taskId = await create();
+  await apply(await queue(taskId));
+  await pump.tick(); await pump.tick();
+  assert.equal((await entryOf(taskId)).step, "confirm", (await entryOf(taskId)).suspend_reason);
+  await confirm(taskId);
+  for (let i = 0; i < 3; i++) await pump.tick();
+  assert.equal((await task(taskId)).state, "in_progress", (await entryOf(taskId)).suspend_reason);
+  const runId = (await entryOf(taskId)).run_id;
+  await runtime.beginDispatch(projectId, runId);
+  const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
+  await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() });
+  await pump.tick();
+  await cancel(taskId);
+});
+
+test("changed while it waited in the line, it stops there and says so; another day to put it in is no change", async () => {
+  const changed = await create();
+  await apply(await queue(changed));
+  await apply(await update(changed, { content: text().replace("交接先写已经问过什么。", "交接什么都不写。") }), night);
+  await pump.tick(); await pump.tick();
+  const stopped = await entryOf(changed);
+  assert.equal(stopped.state, "suspended"); assert.match(stopped.suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*改过/);
+  assert.equal((await task(changed)).state, "todo");
+  await clear(changed);
+
+  const later = await create();
+  await apply(await queue(later));
+  await apply(await update(later, { content: text({ day: day(4) }) }), night);
+  await pump.tick(); await pump.tick();
+  assert.equal((await entryOf(later)).step, "confirm", (await entryOf(later)).suspend_reason);
+  await clear(later);
+});
+
+test("put into a line by the clock, nobody agreed to it: it stops when its turn comes", async () => {
+  const taskId = await create();
+  await apply(await queue(taskId));
+  await pool.query("UPDATE session_line_entry SET source='schedule',schedule_id=$3 WHERE project_id=$1 AND task_id=$2", [projectId, taskId, randomUUID()]);
+  await pump.tick(); await pump.tick();
+  const stopped = await entryOf(taskId);
+  assert.equal(stopped.state, "suspended"); assert.match(stopped.suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*没有人点过头/);
+  await pool.query("UPDATE session_line_entry SET source='leader',schedule_id=NULL WHERE project_id=$1 AND task_id=$2", [projectId, taskId]);
+  await clear(taskId);
+});
+
+test("two that already waited when it was turned on do not hold each other up: the first whose turn comes starts", async () => {
+  const one = await create({}, "第一件"), two = await create({}, "第二件");
+  settings = async () => null;
+  await apply(await queue(one, deskA)); await apply(await queue(two, deskB));
+  settings = async () => on;
+  await pump.tick(); await pump.tick();
+  await confirm(one);
+  for (let i = 0; i < 3; i++) await pump.tick();
+  assert.equal((await task(one)).state, "in_progress", (await entryOf(one)).suspend_reason);
+  assert.equal((await task(two)).state, "todo");
+});

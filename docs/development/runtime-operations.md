@@ -23,6 +23,7 @@
 | [受管 Session 编制](#6-受管-session-编制所需配置) | `residentQueue.roleActors`、`runtime.materialCli`、`runtime.grants` 等 | 无（逐项见该节） | `session prepare` 每次重读；`runtime.enabled`、新增 HTTP 令牌、`runtime.grants` 新增的工作目录或模型要重启 | [准备或复用受管 Session](agent-cli.md#准备或复用受管-session) |
 | [加人规则与试行回看任务](#8-加人规则与试行回看任务) | `staffing` | 不拦、不建任务（未配置或 `enabled:false`） | 每次新建 Session 和每轮回看都重读；`pollIntervalMs` 只在启动时读 | [分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则) |
 | [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
+| [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项，只写 `projectId`） | 空：不拦 | 派活、开工时重读，只在碰到这一类任务时读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 
@@ -32,7 +33,7 @@
 
 | 写错的是 | 会怎样 |
 | --- | --- |
-| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`、`improvementTasks`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
 | `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`）。`alerts` 写成关的，或者 `outlet` 跟上一份不一样，一律当没写：不再往旧地址发 |
 | `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`）。`materialCli`、`dailyBudget`、`contextBudget`、`blockedVersions` 自己写对了的用新的，文件里找不到的照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
 | `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |

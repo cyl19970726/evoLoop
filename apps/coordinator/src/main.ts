@@ -76,7 +76,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -357,6 +357,7 @@ const service = new WorkflowService({
   reviewNominatorClass: async (projectId, actorId) => nominatorClass(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, actorId),
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+  improvementTasks: async projectId => improvementSettings(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId),
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),

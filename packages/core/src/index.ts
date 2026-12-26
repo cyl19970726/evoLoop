@@ -21,6 +21,7 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
@@ -87,6 +88,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   decisionRequestRecipients?: readonly Principal[];
   /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
   projectOwner?(projectId: string): Promise<string | null>;
+  /** What the project settled about 改进任务 (./improvement-gate.ts); null, or no such dependency: off. */
+  improvementTasks?(projectId: string): Promise<import("@evoloop/contracts").ImprovementSettings | null>;
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -351,6 +354,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
+      if (this.deps.improvementTasks) tx.improvement = { by: principal.actorId, settings: () => this.deps.improvementTasks!(command.projectId) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -1112,6 +1116,7 @@ export class WorkflowService {
         await requireNoInflightRun(tx, task.id);
         await assertAcceptanceComplete(tx, task.id);
         assertCapable(tx);
+        await assertImprovementAgreed(tx, task, command.operationId);
         const proposal = await tx.getTaskProposal(task.id);
         if (proposal?.stageId && (await tx.getStage(proposal.stageId))?.state !== "active")
           throw new DomainError("INVALID_STAGE", "Task stage is no longer active");

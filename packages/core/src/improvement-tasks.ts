@@ -140,7 +140,7 @@ export function whoAgrees(change: Pick<Improvement, "kind" | "members" | "asks" 
   if (change.kind === "规矩" || change.kind === "本事" || change.kind === "人手") return user(`改的是${change.kind}`);
   if (!change.asks) return user("没写清碰到哪几样要先问的");
   const first = change.asks.filter(ask => ask !== MONEY);
-  if (first.length) return user(`碰到要先问你的：${first.join("、")}`);
+  if (first.length) return user(`碰到${first.join("、")}`);
   if (!facts.leaderNames.length) return user("认不出谁是统筹");
   if (!change.raisedBy) return user("没写全是谁提的、原话在哪");
   const names = change.raisedBy.who.toLowerCase().split(/[\s（）()、，,：:]+/), leader = facts.leaderNames.map(name => name.trim().toLowerCase());
