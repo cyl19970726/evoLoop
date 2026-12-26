@@ -120,6 +120,7 @@
 | `document.adopt` | `document` | 是 |
 | `document.archive` | `document` | 是 |
 | `document.publish` | `document` | 是 |
+| `document.reportDay.set` | `document` | 是 |
 | `document.restore` | `document` | 是 |
 | `runtime.handoff.record` | `session` | 否 |
 | `session.input.reply` | `session` | 否 |

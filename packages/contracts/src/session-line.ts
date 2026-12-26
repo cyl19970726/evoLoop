@@ -59,8 +59,10 @@ export interface SessionLineReader {
   listSessionLines(): Promise<SessionLine[]>;
   /** The Session has a Run that has not ended (requested, dispatching, running or unknown). */
   sessionHasLiveRun(sessionId: string): Promise<boolean>;
-  /** A message queued for the Session, not held back, was created before this time. */
+  /** A message queued for the Session was created before this time, and nothing holds it back but what passes by itself. */
   hasOlderQueuedMessage(sessionId: string, before: string): Promise<boolean>;
+  /** How long, between these times, nothing could reach the Session: its provider was paused or the instance wound down. In milliseconds. */
+  sessionPausedMs(sessionId: string, from: string, until: string): Promise<number>;
   listSessionLineEvents(afterSeq: number, limit: number, sessionId?: string): Promise<SessionLineEvent[]>;
   /** The live entry (queued, suspended or starting) holding this Task, if any. */
   getLiveSessionLineEntryForTask(taskId: string): Promise<SessionLineEntry | null>;

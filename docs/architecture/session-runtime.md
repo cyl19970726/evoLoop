@@ -150,7 +150,7 @@
 
 **命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下，还没送达的确认请求一并取消（见下文“确认的等待”）；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 
-**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时，调度程序对排头一项依次做：
+**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时（因为下文“确认的等待”里排空、引擎没就绪、提供方暂停、会话在忙这几种原因在等的，也算更早；插话结果不明的不算），调度程序对排头一项依次做：
 
 1. `task.assignment.set` 把 Task 分派给这个 Session 的业务身份，并发一条带固定 Task 修订的执行确认请求消息。
 2. 等 Session 用 `task.assignment.acknowledge` 确认（`verdict=confirm`、`plan`、`expectedRevisionId`）或退回（`verdict=return`、`missing`）。
@@ -165,8 +165,9 @@
 **确认的等待。** 等待确认时：
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
-- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY`、`RATE_LIMITED` 或 `RECOVERY_BLOCKED` 开头表示会自行放开（`RECOVERY_BLOCKED` 是放行或自动恢复后送出），队伍项继续等。
-- 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。
+- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 表示会自行放开的，队伍项继续等：排空（`DRAINING`）、引擎还没就绪（`RUNTIME_NOT_READY`、`NATIVE_STARTS_UNAVAILABLE`）、提供方暂停（`PROVIDER_HELD`）、会话在忙别的（`SESSION_BUSY`、`SESSION_INPUT_BUSY`）、限流（`RATE_LIMITED`），还有 `RECOVERY_BLOCKED`（放行或自动恢复后送出）。所以发版时轮到的那一项不会被挂起，解除排空后接着走。
+- 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。提供方暂停（额度用完常常停几小时到两天）和实例排空的时间不算进这 6 小时。到点时拦着它的不是会话手上的活（例如会话停着没放行），挂起为 `MESSAGE_UNDELIVERED`，理由里写原来那句。
+- 引擎说这个会话上还有一轮在跑，也记成 `SESSION_BUSY`：先说的话保住自己的位置，确认请求接着等。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。
 - 队伍项撤下时（`line.remove`、`line.withdrawReturned`，以及经前者执行的 `schedule.directEntry.withdraw`），同一事务把它仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ENTRY_WITHDRAWN` 开头，并在 `entry.removed` 或 `entry.returned` 事件的 `cancelledMessage` 里记下该消息；已离开排队的请求不动，此时该字段为空。
@@ -263,6 +264,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **自动试调。** 额度类暂停记下提供方给的恢复时间（`quota_reset_at`），到时间后再过 1 分钟，协调服务（`provider-recovery/pump.ts`）自己发一次最小请求：用触发暂停的那个 Session 的模型，在空目录里开一个临时只读会话，不属于任何 Session，也不留历史。通了就以 `system:provider-recovery` 提交下面那条普通放行；没通或问不到，暂停保留，按 5、10、20、30、60、60、120、120、240、240、240 分钟顺延，提供方给了更晚的恢复时间就等到那时。没给恢复时间的，30 分钟后试第一次；自动放行后一小时内又用完的，至少等 30 分钟；连续两次都这样，说明最小请求能通而真实工作不行，第三条暂停起不再自动试调，只等人放行，人放行后重新计数。一条暂停最多试 12 次，次数在发请求前就记上，用完后只等人。每次的时间、模型和结果在 `runtime_provider_hold_probe`，暂停列表带 `nextProbeAt`、`probeAttempts` 和 `lastProbe`。鉴权失败不试调；排空期间、没有写入租约或运行时未就绪时也不试。
 - **放行。** 人随时可以放行，不必等试调。额度恢复后，复核者提交一次 `runtime.providerHold.release`，必须带暂停编号 `holdId`；暂停被放行后又新开的暂停编号不同，旧命令被拒（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停。放行解除暂停，并把被该类失败（消息或 Run）关闭的各 Session 的恢复门逐个经审计过的恢复路径放行，每个 Session 各留一条恢复决定。每个 Session 的恢复在各自的保存点里执行，任何错误（含数据库错误）只记入该 Session 的 `release_summary.skipped` 并保持关闭，不让整次放行回滚；带未释放队列认领、必须显式重试的 Run 也记入 `skipped`，由各自的决定处理。列表读取之后才被该类失败关闭的门，放行前再读一次（最多三轮）补上。
 - **放行后仍被挡住的会话。** 记进 `skipped` 的会话恢复门还关着，消息照样排队，但暂停已经解除，暂停的告警也发了“已放行”。额度类失败关上的这种门由告警泵单独告诉运营值守，一段一条（门关上一次算一段），门打开后再发一条恢复（[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)，`session_quota_block`）。
+- **停久了，告诉统筹。** 排着的工作在暂停期间只是等，不挂起，也就不另发通知。所以同一条暂停满 1 小时还没放行，`provider-recovery/pump.ts` 发给统筹会话一句：哪家、额度用完还是登录失效、从几点停的、在等它的几件活和几句话、几点自己再试；不会再自己试的，写明要有人放行（登录失效的，先重新登录）。放行满 5 分钟又没再停，再说一句恢复了，一共停了多久，停下那一刻正在做的不会自己重做；中间放开又马上停的，算在一起说。统筹会话自己就在停着的那一家时读不到，只在恢复以后说一句，放行超过 1 小时就不补了。这条暂停的告警（`hold:<编号>`）已经送出去的，两句都不说；先说了停着、告警后来才送到的，恢复照说。两条消息的编号由暂停编号推出，重启不会重发；没有统筹会话时记一行日志。
 - **读取。** `GET /api/projects/:id/runtime/provider-holds`。工作台的“运行受阻”横幅列出受影响的会话，恢复面板对消息和 Run 失败都显示四类说明；读不到暂停列表时写“暂时读不到，这不表示没有暂停”，并把服务端 5xx 与连接中断分开说明。
 
 ### 宿主失联
