@@ -46,20 +46,24 @@ test("the Task a Session stopped in is the one of the Run that closed the gate, 
 
 test("the Task it stopped in could not be read: not read is not none, and it is asked for again by itself, also by a client opened later on what one before it kept", async t => {
   const from = await service(t), dir = tempDir(t), sessionId = uuid(200), ref = { name: "recovery", id: sessionId } as const, down = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } };
-  let asked = 0, up = false;
+  const asked: number[] = []; let up = false;
   from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
-    : path === `/runtime/runs/${uuid(1)}` ? ++asked < 3 || !up ? down : { status: 200, body: { taskId: uuid(7) } } : null;
+    : path === `/runtime/runs/${uuid(1)}` ? (asked.push(Date.now()), up ? { status: 200, body: { taskId: uuid(7) } } : down) : null;
   const first = client(t, dir), spaceId = await signedIn(first, from), read = see<ResourceTypes["recovery"]>(first, spaceId, ref);
   await read.until(item => !!item.data?.gate);
   assert.equal("causeTaskId" in read.last!.data!, false, "not read is left out, and is not null");
-  await read.until(() => asked >= 3, "asked again without anything happening");
-  first.stop();
+  await read.until(() => asked.length >= 3, "asked again without anything happening");
+  first.stop(); asked.length = 0;
   // Opened again, with nothing having happened meanwhile: what is kept has no Task in it, as what a client from before this wrote has none.
-  up = true;
   const second = client(t, dir); await second.start();
   const again = see<ResourceTypes["recovery"]>(second, spaceId, ref);
   assert.equal(again.last!.data!.gate!.phase, "blocked", "what was kept is shown meanwhile");
-  await again.until(item => item.data?.causeTaskId === uuid(7), "read by the one opened later");
+  // Longer and longer in between while it does not come (20 ms first, twice that each time), and not once more when it did.
+  await again.until(() => asked.length >= 5, "asked for by the one opened later");
+  assert.ok(asked[4]! - asked[3]! >= 150, JSON.stringify(asked));
+  up = true; await again.until(item => item.data?.causeTaskId === uuid(7), "read by the one opened later");
+  const enough = asked.length; await new Promise(done => setTimeout(done, 500));
+  assert.equal(asked.length, enough);
 });
 
 test("released while what is known of the stop was being read: read again at once, and not when the Task that is missing is asked for next", async t => {
@@ -71,12 +75,25 @@ test("released while what is known of the stop was being read: read again at onc
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
   await read.until(item => !!item.data?.gate && item.freshness === "current");
   from.hold.set(run, new Promise(done => { release = done; }));
-  changed("blocked"); await read.until(item => item.freshness === "checking", "being read once more");
-  await new Promise(done => setTimeout(done, 200));
-  phase = "open"; changed("idle"); await new Promise(done => setTimeout(done, 200));
+  changed("blocked"); await read.until(() => from.requests.filter(path => path.endsWith(run)).length === 2, "being read once more");
+  const heard = read.all.length; phase = "open"; changed("idle"); await read.until(() => read.all.length > heard, "told of it");
   from.hold.clear(); release();
   await read.until(item => item.data?.gate?.phase === "open", "what came while it was read");
   assert.equal(asked, 2);
+});
+
+test("the connection went before the Task that is missing was asked for again: it is asked for when it is back", async t => {
+  const from = await service(t), sessionId = uuid(200), app = client(t, tempDir(t), undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, againMs: 100, link: { firstWaitMs: 20 } } });
+  let up = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/runtime/runs/${uuid(1)}` ? up ? { status: 200, body: { taskId: uuid(7) } } : { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } } : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate && item.freshness === "current");
+  from.broken.set("/events/stream", { status: 503, code: "UNAVAILABLE" }); from.drop();
+  await read.until(item => item.freshness === "saved", "no connection");
+  await new Promise(done => setTimeout(done, 500)); // The time of the next try goes by.
+  up = true; from.broken.clear();
+  await read.until(item => item.data?.causeTaskId === uuid(7), "asked for with the connection back");
 });
 
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {

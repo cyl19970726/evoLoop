@@ -109,6 +109,9 @@ const mapRef: ResourceRef = { name: "goalMap" };
 /** Nobody looks at a project in the background: a few seconds later is soon enough. */
 const backgroundSpacingMs = 5000;
 
+/** Something of it is missing, though it was read: left out then, or kept by a client from before that was read at all. Nothing else would say to read it again. */
+const lacks = ({ name }: ResourceRef, body: unknown): boolean => sources[name].partial?.(body as never) === true;
+
 /**
  * One project as one identity: its connection, its local copy, and what the pages are looking at. Every signed-in project has one. In the
  * background it follows the stored events only; text that agents write meanwhile is not looked at, and is read when somebody opens the chat.
@@ -287,7 +290,7 @@ export class Space {
     for (const item of this.open.values()) {
       this.emit(item);
       item.retry.reset();
-      if (this.mayRead() && (!item.held || item.held.stale)) this.schedule(item, 0);
+      if (this.mayRead() && (!item.held || item.held.stale || lacks(item.ref, item.held.data))) this.schedule(item, 0);
     }
   }
   /** Reading before the stream is ready could miss a change made in between, so reads wait for it. A service without a stream can still be read. */
@@ -328,8 +331,7 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    // Kept with something of it missing, by this client or by one from before it was read at all: nothing would say to read it again.
-    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || sources[item.ref.name].partial?.(row.body as never) === true } : null;
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -399,7 +401,7 @@ export class Space {
     }
     item.reading = false; item.error = failure;
     if (!live()) return;
-    const partial = !failure && source.partial?.(item.held!.data as never) === true;
+    const partial = !failure && lacks(ref, item.held!.data);
     if (partial || failure && !final) this.schedule(item, item.retry.next(), true);
     else if (!failure) item.retry.reset();
     // Something came while it was read: sooner than the next try, which may be a minute away.

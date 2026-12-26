@@ -63,7 +63,11 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const before = { data: { followUp: null }, readAt: at("12:00"), error: { code: "UNREACHABLE", message: "连不上" } }, follow = (more: object) => push(page, `resource:taskFollowUp:${uuid(408)}`, { ...before, ...more });
     await follow({ freshness: "failed" }); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
     await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 1);
-    await follow({ freshness: "current", error: null }); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    // An old copy that has what was written since it stopped is still what is known; whether there is something newer than that is not.
+    const since = { followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("14:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } };
+    await follow({ data: since, freshness: "failed" }); await said.getByText("统筹：已让它先清旧的测试库，说好 14:00 再看。").waitFor({ timeout: 3_000 });
+    await follow({ data: since, freshness: "current", error: null }); await said.getByText("说好 14:00 再看，还没有新的。").waitFor({ timeout: 3_000 });
+    await follow({ freshness: "current", error: null }); await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();

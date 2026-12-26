@@ -46,7 +46,7 @@ function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; membe
   // Who sees to it, how, and when it is looked at again: only what was written down since it stopped. Not read, or only as it was before, is not the same as nobody.
   const written = useResourceIf("taskFollowUp", stop.taskId ?? null), fresh = useTrust(written) === "fresh", unread = stop.taskId === undefined || stop.taskId !== null && !(written.data && fresh);
   const seen = seenTo(written.data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
-  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now ? "" : "，还没有新的"}` : "";
+  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now || !fresh ? "" : "，还没有新的"}` : "";
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
