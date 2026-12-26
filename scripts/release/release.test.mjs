@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, mkdir, readdir, readlink, readFile, rm, statfs, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import test, { after } from "node:test";
@@ -272,7 +274,7 @@ test("resuming keeps the original previous release, so rollback still works", as
   await symlink(next, join(root, "current")); // the link already points at the new release
   await run({ config, id: "r6", execute: true, from: "repoint-cli", env: ENV, log: quiet, runner: sim().runner });
   assert.equal((await stateOf(root, "r6")).previous, old);
-  await rollback({ config, id: "r6", execute: true, log: quiet, runner: sim().runner });
+  await rollback({ config, id: "r6", execute: true, env: {}, log: quiet, runner: sim().runner });
   assert.equal(await readlink(join(root, "current")), old);
   assert.equal((await stateOf(root, "r6")).rollbacks.length, 1);
 });
@@ -284,19 +286,19 @@ test("rollback checks before stopping anything: the link must be this release an
   // the previous release directory was removed: nothing would be left to start
   await rm(join(root, "rel", "old"), { recursive: true });
   const missing = sim();
-  await assert.rejects(rollback({ config, id: "r1", execute: true, log: quiet, runner: missing.runner }), /previous release directory .* no longer exists/);
+  await assert.rejects(rollback({ config, id: "r1", execute: true, env: {}, log: quiet, runner: missing.runner }), /previous release directory .* no longer exists/);
   assert.equal(missing.log.length, 0);
   await mkdir(join(root, "rel", "old"), { recursive: true });
   // a good rollback, then a second one finds the link no longer pointing at this release
-  await rollback({ config, id: "r1", execute: true, log: quiet, runner: sim().runner });
+  await rollback({ config, id: "r1", execute: true, env: {}, log: quiet, runner: sim().runner });
   assert.equal(await readlink(join(root, "current")), join(root, "rel", "old"));
   const again = sim();
-  await assert.rejects(rollback({ config, id: "r1", execute: true, log: quiet, runner: again.runner }), /current link points at .*rel\/old, not at this release/);
+  await assert.rejects(rollback({ config, id: "r1", execute: true, env: {}, log: quiet, runner: again.runner }), /current link points at .*rel\/old, not at this release/);
   assert.equal(again.log.length, 0);
   // and a link that was replaced by another release
   await symlink(join(root, "rel", "r9"), join(root, "current.tmp"));
   await rm(join(root, "current")); await symlink(join(root, "rel", "r9"), join(root, "current"));
-  await assert.rejects(rollback({ config, id: "r1", execute: true, log: quiet, runner: sim().runner }), /not at this release/);
+  await assert.rejects(rollback({ config, id: "r1", execute: true, env: {}, log: quiet, runner: sim().runner }), /not at this release/);
 });
 
 /** What GET /health of the service that runs now answers, once per question; an Error: nobody answers. */
@@ -308,7 +310,7 @@ test("a rollback that does not come through is in the record: which step, that t
   for (const [step, fail] of [["start", { start: 1 }], ["post-check", { check: 1 }]]) for (const [answer, service, said] of [
     [NEWER, { readOnly: ["219_a", "220_b"], status: "unavailable" }, /can only be read.*219_a, 220_b/],
     [{ status: "ok" }, { readOnly: null, status: "ok" }, /does not say that its database is newer/],
-    [new Error("connect ECONNREFUSED"), { asked: "no answer: connect ECONNREFUSED" }, /is not known \(no answer/]]) {
+    [new Error("connect ECONNREFUSED"), { asked: "no usable answer: connect ECONNREFUSED" }, /may be down/]]) {
     const root = await fresh(), lines = [], asks = health(answer), config = { ...base(root), ...LIVE };
     await go(root, { runner: sim().runner });
     await assert.rejects(rollback({ config, id: "r1", execute: true, log: line => lines.push(line), runner: sim({ fail }).runner, env: {}, ...asks }), new RegExp(`${Object.keys(fail)[0]} failed`));
@@ -323,10 +325,37 @@ test("a rollback that does not come through is in the record: which step, that t
   const root = await fresh(), lines = [], asks = health(); await go(root, { runner: sim().runner });
   await assert.rejects(rollback({ config: { ...base(root), ...LIVE }, id: "r1", execute: true, log: line => lines.push(line), runner: sim({ fail: { stop: 1 } }).runner, env: {}, ...asks }), /stop failed/);
   const [attempt] = (await stateOf(root, "r1")).rollbacks;
-  assert.deepEqual([attempt.failedAt, attempt.steps, attempt.service, asks.asked], ["stop", [], undefined, []]); assert.match(lines.at(-1), /code is not switched/);
+  assert.deepEqual([attempt.failedAt, attempt.steps, attempt.service, asks.asked], ["stop", [], undefined, []]); assert.match(lines.at(-1), /code is not switched/); assert.doesNotMatch(lines.at(-1), /nothing was started/);
+  await assert.rejects(rollback({ config: { ...base(root, { "repoint-cli": ["repoint"] }), ...LIVE }, id: "r1", execute: true, log: line => lines.push(line), runner: sim({ fail: { repoint: 1 } }).runner, env: {}, ...asks }), /repoint failed/);
+  assert.deepEqual([(await stateOf(root, "r1")).rollbacks[1].failedAt, asks.asked], ["repoint-cli", []]); assert.match(lines.at(-1), /code is switched back.*The service is stopped, and nothing was started/);
+  await rm(join(root, "current")); await symlink(join(root, "rel", "r1"), join(root, "current"));
   // Without an address of the service there is nobody to ask, and one that came through has nothing to say.
   await assert.rejects(rollback({ config: base(root), id: "r1", execute: true, log: quiet, runner: sim({ fail: { start: 1 } }).runner, env: {} }), /start failed/);
-  assert.deepEqual((await stateOf(root, "r1")).rollbacks[1].service, { asked: "not asked: config.versionUrl is not set" });
+  assert.deepEqual((await stateOf(root, "r1")).rollbacks[2].service, { asked: "not asked: config.versionUrl is not set" });
+});
+
+test("the service is really asked: one that can only be read answers 503, and that is an answer", async t => {
+  const server = createServer((request, reply) => { reply.writeHead(request.url === "/health" ? 503 : 404, { "content-type": "application/json" }); reply.end(JSON.stringify(NEWER)); }).listen(0, "127.0.0.1");
+  await once(server, "listening"); t.after(() => server.close());
+  const versionUrl = `http://127.0.0.1:${server.address().port}/api/version`, root = await fresh(); await go(root, { runner: sim().runner });
+  const back = config => rollback({ config: { ...base(root), ...LIVE, ...config }, id: "r1", execute: true, log: quiet, runner: sim({ fail: { start: 1 } }).runner, env: {} });
+  await assert.rejects(back({ versionUrl }), /start failed/);
+  await rm(join(root, "current")); await symlink(join(root, "rel", "r1"), join(root, "current"));
+  await assert.rejects(back({ versionUrl: "http://127.0.0.1:1/api/version" }), /start failed/);
+  const [answered, silent] = (await stateOf(root, "r1")).rollbacks.map(one => one.service);
+  assert.deepEqual(answered, { readOnly: ["219_a", "220_b"], status: "unavailable" }); assert.match(silent.asked, /^no usable answer: /);
+});
+
+test("a rollback that is broken off is in the record as far as it came, and a record that cannot be written stops nothing", async () => {
+  const root = await fresh(), seen = [], lines = []; await go(root, { runner: sim().runner });
+  const machine = sim(), look = async (argv, options) => { seen.push((await stateOf(root, "r1")).rollbacks?.[0]); return machine.runner(argv, options); };
+  await rollback({ config: base(root), id: "r1", execute: true, log: quiet, runner: look, env: {} });
+  assert.deepEqual(seen.map(one => [one?.steps, one?.endedAt]), [[[], undefined], [["stop", "switch"], undefined], [["stop", "switch", "start"], undefined]]);
+  const other = await fresh(); await go(other, { runner: sim().runner });
+  await mkdir(join(other, "state", "release-r1.json.new")); // nothing can be written under that name
+  await rollback({ config: base(other), id: "r1", execute: true, log: line => lines.push(line), runner: sim().runner, env: {} });
+  assert.equal(await readlink(join(other, "current")), join(other, "rel", "old")); assert.ok(lines.some(line => /WARN the release record could not be written/.test(line)));
+  assert.equal((await stateOf(other, "r1")).rollbacks, undefined, "the record that was there is whole");
 });
 
 test("the automatic restore says the same of an old service that can only be read, and not that the new one may still be running", async () => {
@@ -373,7 +402,7 @@ test("rollback of a first release (no previous) is refused with a clear reason",
   const root = await fresh(false);
   const config = base(root);
   await run({ config, id: "r8", execute: true, allowNoPrevious: true, env: ENV, log: quiet, runner: sim().runner });
-  await assert.rejects(rollback({ config, id: "r8", execute: true, log: quiet, runner: sim().runner }), /first release/);
+  await assert.rejects(rollback({ config, id: "r8", execute: true, env: {}, log: quiet, runner: sim().runner }), /first release/);
 });
 
 test("--from needs every earlier step done for that release; unknown step names are rejected", async () => {
@@ -405,8 +434,8 @@ test("the test step needs a dedicated test database that is not the live one", a
   await assert.rejects(run({ config, id: "r9", execute: true, env: ENV, log: quiet, runner }), /EVOLOOP_RELEASE_TEST_DATABASE_URL/);
   await assert.rejects(run({ config, id: "r9", execute: true, env: { ...ENV, EVOLOOP_RELEASE_TEST_DATABASE_URL: ENV.EVOLOOP_DATABASE_URL }, log: quiet, runner }), /must not be the live database/);
   let seen;
-  await run({ config, id: "r9", execute: true, only: ["test"], env: { ...ENV, EVOLOOP_RELEASE_TEST_DATABASE_URL: "postgres://t@h/evoloop_x_test" }, log: quiet, runner: async (argv, { env }) => { if (argv[0] === "npm") seen = env.TEST_DATABASE_URL; return ""; } });
-  assert.equal(seen, "postgres://t@h/evoloop_x_test");
+  await run({ config, id: "r9", execute: true, only: ["test"], env: { ...ENV, EVOLOOP_RELEASE_TEST_DATABASE_URL: "postgres://t@h/evoloop_x_test" }, log: quiet, runner: async (argv, { env }) => { if (argv[0] === "npm") seen = [env.TEST_DATABASE_URL, env.EVOLOOP_DATABASE_URL]; return ""; } });
+  assert.deepEqual(seen, ["postgres://t@h/evoloop_x_test", ""], "the tests see the live database");
 });
 
 test("the test step runs every unit test, also from a shell in which one group of them was asked for", async t => {
@@ -734,7 +763,7 @@ test("release retention deletes only superseded and safely failed releases, with
   const worktrees = await git(["-C", repoRoot, "worktree", "list", "--porcelain"], { cwd: repoRoot });
   assert.ok(!worktrees.includes(join(config.releaseRoot, "r1", "source")));
   assert.equal((await stateOf(root, "broken")).failedAt, "build");
-  await rollback({ config, id: "r3", execute: true, log: quiet, runner: sim().runner });
+  await rollback({ config, id: "r3", execute: true, env: {}, log: quiet, runner: sim().runner });
   assert.equal(await readlink(config.currentLink), join(config.releaseRoot, "r2"));
   assert.equal((await git(["-C", join(config.releaseRoot, "r2", "source"), "rev-parse", "HEAD"], { cwd: repoRoot })).trim(), sha);
 });

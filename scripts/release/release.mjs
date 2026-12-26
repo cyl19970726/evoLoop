@@ -115,11 +115,11 @@ async function askService(config, fetchHealth) {
     const health = await fetchHealth(new URL("../health", config.versionUrl).href, config.versionCheck?.timeoutMs ?? 5000);
     if (typeof health?.status !== "string") throw new Error("not the answer of this service");
     return { readOnly: readOnlyForGood(health), status: health.status };
-  } catch (error) { return { asked: `no answer: ${String(error.message).split("\n")[0].slice(0, 100)}` }; }
+  } catch (error) { return { asked: `no usable answer: ${String(error.message).split("\n")[0].slice(0, 100)}${error.cause?.code ? ` (${error.cause.code})` : ""}` }; }
 }
 const RUNS_OLD = new Set(["start", "post-check"]); // in a switch back: where the service that answers may be the old one
 const saidOf = service => service.readOnly ? `The service that runs can only be read: its database has migrations it does not know (${service.readOnly.join(", ")}). What can be done: docs/architecture/deployment.md §2, 发布脚本的边界.`
-  : service.asked ? `Whether the service that runs can only be read is not known (${service.asked}).` : `The service that runs answers "${service.status}" and does not say that its database is newer than it is.`;
+  : service.asked ? `What runs now is not known (${service.asked}); the service may be down.` : `The service that runs answers "${service.status}" and does not say that its database is newer than it is.`;
 
 // The live database named by EVOLOOP_DATABASE_URL must be exactly the one the private config expects.
 export function checkDatabaseTarget(config, env = process.env, doing = "release") {
@@ -140,8 +140,8 @@ const testEnv = env => {
   const test = env.EVOLOOP_RELEASE_TEST_DATABASE_URL;
   if (!test) throw new Error("The test step needs EVOLOOP_RELEASE_TEST_DATABASE_URL (a dedicated evoloop_*_test database) or config.skipTests");
   if (test === env.EVOLOOP_DATABASE_URL) throw new Error("EVOLOOP_RELEASE_TEST_DATABASE_URL must not be the live database");
-  // EVOLOOP_TEST_GROUP cuts `test:unit` into the groups of the CI jobs. Left over in the operator's shell it would test a part and call it passed.
-  return { TEST_DATABASE_URL: test, EVOLOOP_TEST_GROUP: "" };
+  // No test may see the live database, nor behave as if one were configured. EVOLOOP_TEST_GROUP cuts `test:unit` into the groups of the CI jobs. Left over in the operator's shell it would test a part and call it passed.
+  return { TEST_DATABASE_URL: test, EVOLOOP_DATABASE_URL: "", EVOLOOP_TEST_GROUP: "" };
 };
 
 // Argv for each step; null means the step is a built-in action (prepare, switch) or skipped.
@@ -547,8 +547,14 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
   if (!(await exists(state.previous))) throw new Error(`Cannot roll back ${id}: the previous release directory ${state.previous} no longer exists.`);
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
   const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [] };
-  const save = () => writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2));
-  if (execute) (state.rollbacks ??= []).push(attempt);
+  // Written before anything is stopped and after every step: one that is broken off half way is in the record too, without `endedAt`. Whole or not at
+  // all, and a record that cannot be written does not keep the old service from being started.
+  const save = async () => {
+    const file = stateFileFor(config, id);
+    try { await writeFile(`${file}.new`, JSON.stringify(state, null, 2)); await rename(`${file}.new`, file); }
+    catch (error) { log(`WARN the release record could not be written: ${error.message}`); }
+  };
+  if (execute) { (state.rollbacks ??= []).push(attempt); await save(); }
   let waitIdleCompletedAt = null;
   if (config.skillSync) {
     const sourceDir = config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir;
@@ -566,14 +572,14 @@ async function rollbackRelease({ config, id, execute = false, env: processEnv = 
     try {
       if (step === "switch") await switchLink(config.currentLink, state.previous);
       else if (argv) await runner(argv, { cwd: state.previous, env });
-      if (step === "switch" || argv) attempt.steps.push(step);
+      if (step === "switch" || argv) { attempt.steps.push(step); await save(); }
     } catch (error) {
       // Nothing is taken back here: the record says how far it came, and what runs now.
       Object.assign(attempt, { failedAt: step, error: error.message });
       if (RUNS_OLD.has(step)) attempt.service = await askService(config, fetchHealth);
       attempt.endedAt = new Date().toISOString();
+      log(`FAILED rollback ${step}: ${error.message}. ${attempt.steps.includes("switch") ? `The code is switched back to ${state.previous}.` : "The code is not switched: the current link still points at this release."}${attempt.service ? ` ${saidOf(attempt.service)}` : attempt.steps.includes("stop") ? " The service is stopped, and nothing was started." : ""}`);
       await save();
-      log(`FAILED rollback ${step}: ${error.message}. ${attempt.steps.includes("switch") ? `The code is switched back to ${state.previous}.` : "The code is not switched: the current link still points at this release."}${attempt.service ? ` ${saidOf(attempt.service)}` : ""}`);
       throw error;
     }
     if (config.skillSync && step === "stop") {

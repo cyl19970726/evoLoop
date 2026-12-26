@@ -79,7 +79,7 @@ test("the drain and its record are written together or not at all", async () => 
   const before = await drain(), client = new pg.Client({ connectionString: own }); await client.connect();
   try {
     await assert.rejects(turnDrainOnInDatabase({ client, said: await new DrainControl(pool).status(), actorId: "maintainer", reason: "the way on", status: async () => assert.fail("it went on"),
-      record: async (db: pg.Client) => { await db.query("UPDATE instance_drain SET state='draining',version=version+1"); throw new Error("the record was not written"); } }), /the record was not written/);
+      record: async (db: pg.Client) => { await db.query("UPDATE instance_drain SET state='draining',version=version+1"); throw new Error("the record was not written"); } }), /the drain is not on: the record was not written/);
   } finally { await client.end(); }
   assert.deepEqual(await drain(), before);
 });
@@ -96,6 +96,8 @@ test("what is in flight does not end without an engine: the drain is turned on f
   await query(own, "INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver',$6,'unknown',1,now(),now())", [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64)]);
   const kept = (await query(own, "SELECT * FROM instance_drain"))[0], named = new RegExp(`message ${messageId} \\(unknown\\).*Session ${sessionId}`);
   const began = Date.now(), without = await stops(named, null); assert.match(without.said, /The drain: The drain is not on.*EVOLOOP_DATABASE_URL/);
+  // A name with two addresses, and nobody at either: that error has no words of its own.
+  const nobody = await stops(named, "postgresql://somebody:not-to-be-said@localhost:1/evoloop_test"); assert.match(nobody.said, /The drain: The drain is not on.*could not be reached.*ECONNREFUSED/); assert.doesNotMatch(nobody.said, /stays on/);
   await query(copy, "UPDATE instance_drain SET version=version+1"); assert.match((await stops(named, copy)).said, /The drain: .*not the one the service reads.*Nothing was changed/); await query(copy, "UPDATE instance_drain SET version=version-1");
   const before = await drain(), first = await start(), now = await drain();
   assert.deepEqual([first.code, first.out], [2, null], first.said); assert.match(first.said, named); assert.match(first.said, /The drain is on, and stays on/);

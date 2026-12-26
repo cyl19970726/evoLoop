@@ -64,7 +64,7 @@ test("a service that knows the database again: what was cut off comes to its end
   const said = await health();
   assert.deepEqual([said.status, said.body.status, "readOnly" in said.body], [200, "ok", false], "one that says of itself that older code runs with it keeps nobody from writing");
   const turn = () => rows("SELECT m.state,p.state AS turn,p.failure FROM own_session o JOIN session_message m USING(project_id,session_id) JOIN session_message_processing p USING(project_id,message_id) WHERE o.own_session_id=$1", [cut]);
-  assert.deepEqual(await until("the end of what was cut off", turn, found => found.every(one => one.turn !== "running")), [{ state: "failed", turn: "failed", failure: "Native Turn interrupted" }]);
+  assert.deepEqual(await until("the end of what was cut off", turn, found => found.every(one => ["completed", "failed"].includes(one.turn))), [{ state: "failed", turn: "failed", failure: "Native Turn interrupted" }]);
   const told = (await readFile(at("codex/threads.jsonl"), "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(line => line.row?.item.type === "userMessage" && JSON.stringify(line.row.item.content).includes("慢慢说"));
   assert.equal(new Set(told.map(line => line.row.turnId)).size, 1, "the engine was told again");
   assert.equal((await open("再开一个")).status, 200);
