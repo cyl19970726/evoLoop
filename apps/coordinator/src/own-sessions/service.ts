@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
@@ -20,7 +20,6 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { problemNow, pullRequestProblem } from "./pull-request-words.js";
-import { outOfReach } from "../scene/git.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -95,6 +94,8 @@ const ACTIVE_TURN = ["dispatching", "running", "unknown"];
 /** Ignored files named in the end dialog; the rest are counted. */
 const IGNORED_NAMED = 100;
 const OUT_OF_REACH = "工作目录现在读不到，可能是盘没挂上，或者没有权限。什么都没删";
+/** Nothing here can tell the two apart, so whoever did it is told what to do. */
+const putBack = (cwd: string) => `要是外面那层文件夹被删了，把 ${dirname(cwd)} 建回来就能结束。`;
 /** An ending waits this long for the Turn, then for the commands: together less than a client waits for the answer. */
 const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
@@ -435,7 +436,7 @@ export class OwnSessionService {
   }
   /** Its working directory was made and is neither there nor removed: nothing is ended on that, or what is in it would go unsaved and unsaid. */
   private async outOfReach(record: OwnSessionRecord): Promise<boolean> {
-    return !!record.repository && record.prepared && !record.removing && await outOfReach(record.cwd);
+    return !!record.repository && record.prepared && !record.removing && await repo.outOfReach(record.cwd);
   }
   /** With the working directory removed, what git still keeps of it. */
   private async leftBehind(record: OwnSessionRecord): Promise<Awaited<ReturnType<typeof repo.leftBehind>>> {
@@ -481,7 +482,8 @@ export class OwnSessionService {
     const repeat = await this.read(projectId, records => records.operation(request.operationId));
     // Refused before anything is stopped: a request that could not be done anyway must not interrupt the work.
     if (!repeat) this.mayEnd(before, request);
-    if (!repeat && request.how !== "keep" && await this.outOfReach(before)) fail("INVALID_STATE", `${OUT_OF_REACH}，能读到了再结束。`);
+    if (!repeat && request.how !== "keep" && await this.outOfReach(before)) fail("INVALID_STATE", `${OUT_OF_REACH}，能读到了再结束。${putBack(before.cwd)}`);
+    if (!repeat && request.how === "pull_request") await this.mayAsk(before);
     const messageId = stepId("own-pull-request", projectId, id, request.operationId);
     let stopped = false;
     // Words that were on their way may begin a Turn while the commands are stopped or the content is read. It is stopped too, and
@@ -618,6 +620,7 @@ export class OwnSessionService {
     this.requireWrite();
     const record = await this.own(principal, projectId, id);
     const messageId = stepId("own-pull-request", projectId, id, operationId);
+    await this.mayAsk(record);
     await this.apply(projectId, id, operationId, "pull_request", null, async current => {
       if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
       if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
@@ -626,6 +629,12 @@ export class OwnSessionService {
     await this.ask(principal, record, messageId);
     this.kick(projectId, id);
     return this.get(principal, projectId, id);
+  }
+
+  /** Nobody can commit in a working directory that is not there, and nothing could be found out afterwards. */
+  private async mayAsk(record: OwnSessionRecord): Promise<void> {
+    if (record.branch && record.prepared && !await this.readable(record))
+      fail("INVALID_STATE", `工作目录不在了，或者现在读不到，建不了 PR。提交过的都还在分支 ${record.branch} 上。`);
   }
 
   /** The fixed words, said with an ID made from the request, so a repeat says nothing twice. */
@@ -914,7 +923,7 @@ export class OwnSessionService {
     const facts = await this.read(record.projectId, async (_, reader) => ({ session: await reader.getRuntimeSession(record.sessionId) }));
     const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
     if (session && session.state !== "ready") { this.deps.nudge(); return; }
-    if (await this.outOfReach(record)) { await this.trouble(record, `${OUT_OF_REACH}，会再试。`); return; }
+    if (await this.outOfReach(record)) { await this.trouble(record, `${OUT_OF_REACH}，会再试。${putBack(record.cwd)}`); return; }
     // Whatever was begun since the press, by the Turn of its pull request for one: nothing is looked at or taken away while it
     // runs, a service on a port included. Every round of an ending comes by here, also after a restart.
     const { still } = await this.stopLeft(record, true);
@@ -953,6 +962,8 @@ export class OwnSessionService {
     const repository = input.repository?.path;
     if (repository) {
       const there = await repo.directoryExists(record.cwd);
+      // Not as it was read a moment ago, or out of reach since: looked at anew the next round.
+      if (record.prepared && !record.removing && (there !== !!state || await this.outOfReach(record))) return;
       // Saved once, while the worktree is whole: a second look at a half-removed one would save the deletions over it.
       if (!record.removing && (there || record.prepared)) {
         // Not packed over again every round; asked to end once more (another version), it is tried at once.
@@ -973,7 +984,8 @@ export class OwnSessionService {
           return;
         }
         this.unkept.delete(record.id);
-        record = await this.move(record, { removing: true });
+        // Of one that is not there nothing can be half removed: put back, it is looked at like any other.
+        if (there) record = await this.move(record, { removing: true });
       }
       try { await repo.removeWorkingCopy(repository, record.cwd, !record.prepared); }
       catch (error) {

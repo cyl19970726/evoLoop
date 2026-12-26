@@ -1,6 +1,4 @@
 import { spawn } from "node:child_process";
-import { readdir, stat } from "node:fs/promises";
-import { dirname } from "node:path";
 
 export class GitError extends Error {
   constructor(readonly command: string, readonly code: number | null, message: string) { super(`git ${command}: ${message || `exit ${code}`}`); this.name = "GitError"; }
@@ -56,11 +54,3 @@ export function git(args: string[], options: GitOptions): Promise<GitAnswer> {
 }
 /** The fields of a `-z` answer. */
 export const fields = (text: string): string[] => { const all = text.split("\0"); if (all.at(-1) === "") all.pop(); return all; };
-
-const readable = (directory: string) => readdir(directory).then(() => true, () => false);
-/** A working directory neither there nor removed: its disk may not be connected, or nobody may read it. One that somebody removed leaves the directory around it. */
-export async function outOfReach(directory: string): Promise<boolean> {
-  if (await readable(directory)) return false;
-  const missing = await stat(directory).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
-  return !missing || !await readable(dirname(directory));
-}
