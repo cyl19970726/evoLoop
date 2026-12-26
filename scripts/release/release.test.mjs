@@ -350,7 +350,8 @@ test("a rollback that is broken off is in the record as far as it came, and a re
   const root = await fresh(), seen = [], lines = []; await go(root, { runner: sim().runner });
   const machine = sim(), look = async (argv, options) => { seen.push((await stateOf(root, "r1")).rollbacks?.[0]); return machine.runner(argv, options); };
   await rollback({ config: base(root), id: "r1", execute: true, log: quiet, runner: look, env: {} });
-  assert.deepEqual(seen.map(one => [one?.steps, one?.endedAt]), [[[], undefined], [["stop", "switch"], undefined], [["stop", "switch", "start"], undefined]]);
+  // The first is the look whether the version before can read what is there (can-read.mjs): it comes before there is anything to record.
+  assert.deepEqual(seen.map(one => [one?.steps, one?.endedAt]), [[undefined, undefined], [[], undefined], [["stop", "switch"], undefined], [["stop", "switch", "start"], undefined]]);
   const other = await fresh(); await go(other, { runner: sim().runner });
   await mkdir(join(other, "state", "release-r1.json.new")); // nothing can be written under that name
   await rollback({ config: base(other), id: "r1", execute: true, log: line => lines.push(line), runner: sim().runner, env: {} });
