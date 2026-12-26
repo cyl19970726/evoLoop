@@ -645,8 +645,14 @@ test("a failed check or a conflict that was heard and nothing pushed for it: sai
     await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "拆成两个 PR" });
     at = await look(one, {}, 4, 10 * MINUTE); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 4, 3]); assert.match(at.why!, /排了半小时还没轮到/); assert.match(told[2]!.words, /没轮到[^]*拆成两个 PR/);
     await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 4, 4]); assert.match(at.why!, /说了两次，没有推新的提交/); await look(one, {}, 3); assert.equal(told.length, 4);
+    // Whether it merges is being worked out again: nothing has moved, and he is reminded on the day it was to be.
+    const before = await written(one); await look(one, { mergeable: null }, 2, 10 * MINUTE); restart(); await look(one, {}, 1, 10 * MINUTE);
+    await look(one, { mergeable: !("mergeable" in over) }, 2); assert.deepEqual([await written(one), told.length], [before, 4]);
+    // The Turn that was to hear his new way failed: that it heard it is not said.
+    await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "换个库" });
+    await look(one); await turnsAre(one, "processing", "failed"); await look(one, {}, 3); assert.equal(told.length, 5); assert.match(told[4]!.words, /那一轮没跑成，它可能没听到/); assert.doesNotMatch(told[4]!.words, /它听过了/);
     // The same commit: the check was run again, or what it was in conflict with is gone.
-    at = await look(one, { checks: green, mergeable: true }, 2); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 1, 4]);
+    at = await look(one, { checks: green, mergeable: true }, 2); assert.deepEqual([at.step, (await deliveries(one)).length, told.length], ["trying", 1, 5]);
   }
 });
 

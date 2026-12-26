@@ -114,7 +114,7 @@ type Checks = "running" | "failed" | "passed";
 interface Look { record: OwnSessionRecord; project: OwnSessionsProject; pr: PullRequestDetails; seen: Seen; url: string; startedAt: number; trouble: Trouble | null;
   /** What the Leader has to hear of a refusal was said. */
   told: boolean; next: ContinueSession;
-  /** A Turn was seen over for the first time: what it did is known at the next look. */
+  /** Who has it now is only known at a later look: a Turn was seen over for the first time, or whether it merges is still being worked out. */
   unsure: boolean }
 
 const checksOf = (pr: PullRequestDetails): Checks => pr.checks.some(check => check.status === "failure" || check.status === "cancelled") ? "failed"
@@ -375,6 +375,8 @@ export class PullRequestWork {
       return this.untilPushed(look, task, "checks", "检查没过这件事", `PR #${number} 的检查没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`,
         `PR #${number} 没有新的提交，检查还是没过（提交 ${short}）：${names}。看一下日志，改好再推上来。检查会自己再跑，过了就交给人试。`, `提交 ${short} 没过的检查：${names}。`);
     }
+    // Not worked out yet, as after every change of the main line: who has it stays as it is written, or the day the Leader is reminded after would begin anew each time.
+    if (pr.mergeable === null) look.unsure = true;
     if (checks !== "passed" || pr.mergeable === null || pr.isDraft || same) return false;
     // Twice in a row: a check that only begins when another one is over is not there yet at the first look.
     if ((seen.passed?.times ?? 0) < 2) return false;
@@ -391,7 +393,9 @@ export class PullRequestWork {
     // His new way of doing it, with nothing pushed for that either, is another thing to tell him; but not before it was heard.
     const approach = task.round.length ? null : task.approach;
     if (approach && !await this.took(look, `approach:${approach.id}`)) { await this.heard(look, `approach:${approach.id}`, this.newWay(look, approach.words)); return false; }
-    return this.silent(look, task, `own-pr-silent:${task.approach?.id ?? task.id}:${kind}:${what}`, called, approach ? `${forLeader}上次写的新做法它听过了。` : forLeader);
+    // A Turn that failed is over as well, and may never have begun.
+    const came = !approach ? "" : (await this.word(look, `approach:${approach.id}`)).message?.state === "failed" ? "上次写的新做法，发给它的那一轮没跑成，它可能没听到。" : "上次写的新做法它听过了。";
+    return this.silent(look, task, `own-pr-silent:${task.approach?.id ?? task.id}:${kind}:${what}`, called, `${forLeader}${came}`);
   }
   /** The commits on end whose checks failed, oldest first, with what failed. */
   private failedOnEnd(task: TaskNow): Map<string, string> {
