@@ -56,7 +56,8 @@ export function withEvents(turns: readonly DayTurn[], events: readonly SchedEven
     }
     // Nobody knows whether it goes on. What is drawn ends here, also when that is settled hours later.
     else if (prior && going.has(prior)) put({ from: old && !old.waits ? old.from : start, to: at });
-    else if (old?.waits && next === "unknown") put({ from: old.from, to: null, waits: true });
+    // Asked for, perhaps before the day, and nobody knows whether it began: it did not go on until that is told.
+    else if (next === "unknown" && (old?.waits || prior === "dispatching")) put({ from: old?.from ?? at, to: null, waits: true });
     // Done, and its beginning was never told: that it was is all that is known.
     else if (old?.waits && next === "completed") { const then = prior === "unknown" ? old.last : at; put({ from: then, to: then }); }
   }

@@ -74,6 +74,12 @@ test("the service restarted while a Run was being started: it begins when it is 
   assert.deepEqual(drawn(turnsOf(...asked), standing("12:00")), []);
   assert.deepEqual(drawn(turnsOf(...asked, on), standing("12:00")), ["10:03-12:00 now t"]);
   assert.deepEqual(drawn(turnsOf(on), standing("12:00")), ["00:00-12:00 now t"], "nothing of it today before that: it is from before the day");
+  // Asked for the evening before: the same, whether the day is read from its beginning now or the board named it first.
+  const board: DayTurn = { id: "r", sessionId: "s1", from: at("22:00", 14), to: null, last: at("8:00"), taskId: "t", title: "t" };
+  for (const held of [[], [board], [{ ...board, waits: true as const }]]) {
+    assert.deepEqual(drawn(withEvents(held, [asked[1]!, on], start), standing("12:00")), ["10:03-12:00 now t"]);
+    assert.deepEqual(drawn(withEvents(held, [asked[1]!, on, event("10:30", "task.run_ended", ["run", "r"], "running", "completed", { taskId: "t" })], start), standing("12:00")), ["10:03-10:30 done t"]);
+  }
   // It turns out hours later to have been done: how long it took nobody knows, and the hours until then are not said to be work.
   const done = turnsOf(...asked, event("13:00", "task.run_ended", ["run", "r"], "unknown", "completed", { taskId: "t" }));
   assert.deepEqual([drawn(done, standing("14:00")), tasksOf(done)], [["10:01-10:01 done t"], 1]);
