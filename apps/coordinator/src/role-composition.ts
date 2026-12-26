@@ -18,9 +18,10 @@ interface ComposableConfig {
 
 /**
  * @param memberRoles the Roles an actor holds in a project (team members), besides the Role actors of the file.
+ * @param unreadable the projects whose team this version cannot read: there an actor with no known Role may be one that a `can` narrows.
  */
 export function composeRoles<C extends ComposableConfig>(config: C, roles: readonly RoleComposition[],
-  memberRoles: ReadonlyArray<{ projectId: string; actorId: string; roleId: string }> = []): C {
+  memberRoles: ReadonlyArray<{ projectId: string; actorId: string; roleId: string }> = [], unreadable: ReadonlySet<string> = new Set()): C {
   if (!roles.length) return config;
   const settingsOf = new Map(roles.map(r => [r.projectId + "\n" + r.roleId, r.settings]));
   const at = (projectId: string, roleId: string) => settingsOf.get(projectId + "\n" + roleId);
@@ -41,10 +42,11 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
     for (const r of [...residentQueue.roleActors, ...memberRoles])
       held.set(r.projectId + "\n" + r.actorId, (held.get(r.projectId + "\n" + r.actorId) ?? new Set()).add(r.roleId));
     // A grant stays usable while one of the actor's Roles declares no `can` or lists its category; an actor with no
-    // known Role keeps the file's grants.
+    // known Role keeps the file's grants, except where the team that would name it cannot be read and a Role declares a `can`.
+    const narrowed = new Set(roles.filter(r => r.settings.can && unreadable.has(r.projectId)).map(r => r.projectId));
     const allowed = (g: { projectId: string; actorId: string; actionType: string }) => {
       const mine = [...held.get(g.projectId + "\n" + g.actorId) ?? []];
-      return !mine.length || mine.some(roleId => {
+      return !mine.length ? !narrowed.has(g.projectId) : mine.some(roleId => {
         const can = at(g.projectId, roleId)?.can;
         return !can || (can as readonly string[]).includes(g.actionType);
       });

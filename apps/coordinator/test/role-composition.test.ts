@@ -36,3 +36,16 @@ test("no settings leave the configuration as it is", () => {
   const before = config();
   assert.equal(composeRoles(before, []), before);
 });
+
+test("a project whose team cannot be read counts nobody without a known Role as free of a `can`", () => {
+  const can = { projectId: P, roleId: "dev", settings: { can: ["pr.create" as const] } };
+  const of = (roles: Parameters<typeof composeRoles>[1], unreadable: string[]) => composeRoles(config(), roles, [], new Set(unreadable))
+    .residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}:${g.actionType}`);
+  // Who holds which Role stood in the team: only dev-1, whose Role the private file names, is still known to be within its `can`.
+  assert.deepEqual(of([can], [P]), ["p:dev-1:pr.create", "q:dev-1:git.push"]);
+  const all = config().residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}:${g.actionType}`);
+  assert.deepEqual(of([can], []), all.filter(g => g !== "p:dev-1:git.push"), "a team that can be read, or none: as ever");
+  assert.deepEqual(of([can], [Q]), all.filter(g => g !== "p:dev-1:git.push"), "a `can` of one project takes nothing from another");
+  assert.deepEqual(of([{ ...can, settings: { skills: ["evoloop-workflow"] } }], [P]), all, "no Role of the project declares a `can`: nothing to narrow");
+  assert.deepEqual(of([], [P]), all);
+});
