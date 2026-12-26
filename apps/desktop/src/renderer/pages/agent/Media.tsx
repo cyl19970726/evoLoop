@@ -1,14 +1,14 @@
 /** Pictures and files a message carries. A picture is small in the conversation; pressed, it fills the window, and the arrows go through them. */
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { lazy, Suspense, useState, type CSSProperties } from "react";
 import type { TimelineMediaRef } from "@evoloop/contracts/session-media";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import { ChevronLeft, ChevronRight, FileText, ImageOff, X } from "lucide-react";
+import { FileText, ImageOff } from "lucide-react";
 import { useMediaUrl } from "./bytes";
 import { captionsOf } from "./Markdown";
+import type { Named } from "./Viewer";
 
-/** A picture is called what its author wrote for it, never by its file name. */
-type Named = TimelineMediaRef & { caption: string };
+/** Loaded when a picture is first opened. */
+const Viewer = lazy(() => import("./Viewer"));
 
 export function Media({ sessionKey, media: kept, words = "", align = "start" }: { sessionKey: SessionKey; media: TimelineMediaRef[]; /** The words they came with. */ words?: string; align?: "start" | "end" }) {
   const captions = captionsOf(words), media: Named[] = kept.map(item => ({ ...item, caption: captions.get(item.name) ?? "" }));
@@ -23,7 +23,7 @@ export function Media({ sessionKey, media: kept, words = "", align = "start" }: 
           {item.kind === "image" ? <span className="max-w-[260px] truncate text-label">{item.caption || "图片"}</span> : <span className="max-w-[260px] truncate font-mono text-label">{item.name}</span>}
           {item.state === "skipped" && <span role="status" className="max-w-[280px] truncate text-label text-warning">{item.reason ?? "没有保存"}</span>}
         </li>)}
-      {shown !== null && <Viewer sessionKey={sessionKey} pictures={pictures} start={shown} onClose={() => setShown(null)} />}
+      {shown !== null && <Suspense fallback={null}><Viewer sessionKey={sessionKey} pictures={pictures} start={shown} onClose={() => setShown(null)} /></Suspense>}
     </ul>
   );
 }
@@ -55,43 +55,4 @@ function Lost({ why, retry, style, className = "" }: { why: string | null; retry
         : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">再试</button>}
     </div>
   );
-}
-
-function Viewer({ sessionKey, pictures, start, onClose }: { sessionKey: SessionKey; pictures: Named[]; start: number; onClose: () => void }) {
-  const [at, setAt] = useState(start);
-  const item = pictures[at]!, picture = useMediaUrl(sessionKey, item.mediaId, "original"), close = useRef<HTMLButtonElement>(null);
-  const step = useCallback((by: number) => setAt(value => (value + by + pictures.length) % pictures.length), [pictures.length]);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    close.current?.focus();
-    return () => before?.focus();
-  }, []);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      else if (event.key === "ArrowLeft") step(-1);
-      else if (event.key === "ArrowRight") step(1);
-      else if (event.key === "Tab") {
-        // Focus stays in the window that is on top.
-        const buttons = [...close.current!.parentElement!.querySelectorAll("button")], now = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        buttons[(now + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
-      }
-      else return;
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, step]);
-  const arrow = "absolute top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-raised text-foreground hover:bg-selected";
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={item.caption || "图片"} onClick={onClose} className="appear window-still fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 px-20 py-12">
-      <button ref={close} type="button" aria-label="关闭" onClick={onClose} className="absolute right-5 top-5 flex size-9 items-center justify-center rounded-full bg-raised hover:bg-selected"><X size={18} aria-hidden="true" /></button>
-      {picture.url ? <img src={picture.url} alt={item.caption || "图片"} onClick={event => event.stopPropagation()} className="max-h-full min-h-0 max-w-full object-contain" />
-        : picture.failed ? <Lost why={picture.why} retry={picture.retry} /> : <p role="status" className="text-text-secondary">正在读</p>}
-      <p className="pt-3 text-label text-text-secondary">{[item.caption, pictures.length > 1 ? `${at + 1} / ${pictures.length}` : ""].filter(Boolean).join("　")}</p>
-      {pictures.length > 1 && <>
-        <button type="button" aria-label="上一张" onClick={event => { event.stopPropagation(); step(-1); }} className={`${arrow} left-5`}><ChevronLeft size={20} aria-hidden="true" /></button>
-        <button type="button" aria-label="下一张" onClick={event => { event.stopPropagation(); step(1); }} className={`${arrow} right-5`}><ChevronRight size={20} aria-hidden="true" /></button>
-      </>}
-    </div>, document.body);
 }

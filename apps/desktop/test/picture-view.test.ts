@@ -108,7 +108,11 @@ test("a vector picture is given a size by its viewBox when it states none, and i
   assert.deepEqual(size(`<svg width="100%" height="100%" viewBox="0 0 4 8"/>`), [240, 480]);
   assert.deepEqual(size(`<svg/>`), [300, 150]);
   assert.deepEqual(size(`<?xml version="1.0"?>\n<!-- <svg width="1"> -->\n<!DOCTYPE svg>\n<svg width="30" height="30" data-note="a > b"/>`), [30, 30]);
-  assert.match(svgPicture(`<svg viewBox="0 0 1 1"><rect/></svg>`).text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox/);
-  const declared = `<svg xmlns="http://www.w3.org/2000/svg"/>`;
-  assert.equal(svgPicture(declared).text, declared);
+  assert.equal(svgPicture(`<svg viewBox="0 0 1 1"><rect width="1"/></svg>`).text,
+    `<svg width="480" height="480" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1"/></svg>`);
+  assert.equal(svgPicture(`<!-- a --><svg width="100%" height='50%' viewBox="0 0 2 1" xmlns="http://www.w3.org/2000/svg"/>`).text,
+    `<!-- a --><svg width="480" height="240" viewBox="0 0 2 1" xmlns="http://www.w3.org/2000/svg"/>`);
+  const whole = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>`;
+  assert.equal(svgPicture(whole).text, whole);
+  assert.match(svgPicture(`<svg width="1" height="1"><use xlink:href="#a"/></svg>`).text, /xmlns:xlink=/);
 });

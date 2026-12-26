@@ -1,6 +1,7 @@
 /**
  * An SVG file as the service gives it, made ready to be shown as a picture (in an `<img>`, where nothing in it runs): the size it is drawn at,
- * and the namespace an `<img>` insists on.
+ * written on its root where it states none (so it has a size of its own), and the namespace an `<img>` insists on. Only what is shown is
+ * changed; a copy that is kept is the file as it is.
  */
 export interface Vector { text: string; w: number; h: number }
 /** For one that states no size, its viewBox is drawn this long on the longer side. */
@@ -23,9 +24,14 @@ export function svgPicture(text: string): Vector {
     : !boxed ? [width ?? 300, height ?? 150]
     : width ? [width, width * boxed.h / boxed.w] : height ? [height * boxed.w / boxed.h, height]
     : [boxed.w * unsized / Math.max(boxed.w, boxed.h), boxed.h * unsized / Math.max(boxed.w, boxed.h)];
-  let declared = "";
-  if (!/\sxmlns\s*=/i.test(tag)) declared += ` xmlns="http://www.w3.org/2000/svg"`;
-  if (/\sxlink:/i.test(text) && !/\sxmlns:xlink\s*=/i.test(tag)) declared += ` xmlns:xlink="http://www.w3.org/1999/xlink"`;
-  const at = found.index + 4;
-  return { text: declared ? text.slice(0, at) + declared + text.slice(at) : text, w: Math.round(size[0]!), h: Math.round(size[1]!) };
+  const w = Math.max(1, Math.round(size[0]!)), h = Math.max(1, Math.round(size[1]!));
+  // Taken from the text itself: the comments blanked above are of the same length.
+  let root = text.slice(found.index, found.index + tag.length), added = "";
+  if (!width || !height) {
+    root = root.replace(/\s(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+    added += ` width="${w}" height="${h}"`;
+  }
+  if (!/\sxmlns\s*=/i.test(tag)) added += ` xmlns="http://www.w3.org/2000/svg"`;
+  if (/\sxlink:/i.test(text) && !/\sxmlns:xlink\s*=/i.test(tag)) added += ` xmlns:xlink="http://www.w3.org/1999/xlink"`;
+  return { text: text.slice(0, found.index) + root.slice(0, 4) + added + root.slice(4) + text.slice(found.index + tag.length), w, h };
 }
