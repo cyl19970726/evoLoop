@@ -188,7 +188,12 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     await page.keyboard.press("Enter");
     await cmd.waitFor({ state: "detached" });
 
-    // 5. An edit opens as files with red and green lines.
+    // 5. An edit opens as files with red and green lines. The page scrolls the opened step into sight by itself, which is not the reader reading down:
+    // the 现在 card above stays as it was, even with a key just pressed in the list. Folding it moves everything under it while it is being pressed.
+    const folds = () => page.locator("[data-now-fold]").evaluateAll(all => all.map(el => el.getAttribute("data-now-fold")));
+    const folded = await folds();
+    assert.ok(folded.length, "the 现在 card is there");
+    await page.keyboard.press("Shift");
     await edit.locator("[role=button]").click();
     await page.locator("[data-change-detail]").waitFor();
     assert.equal(await page.locator("[data-file-row]").count(), 2);
@@ -199,6 +204,7 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     const plus = colors.find(([text]) => String(text).startsWith("+"))?.[1], minus = colors.find(([text]) => String(text).startsWith("-"))?.[1], plain = colors.find(([text]) => String(text).includes("context"))?.[1];
     assert.ok(plus !== minus && plus !== plain && minus !== plain, `green, red and plain lines differ: ${JSON.stringify([plus, minus, plain])}`);
     assert.equal(await inSight("[data-change-detail]"), "yes", "the opened edit is in sight");
+    assert.deepEqual(await folds(), folded, "bringing the opened step into sight does not fold the 现在 card");
     await shot("edit");
     await edit.locator("[role=button]").click();
 

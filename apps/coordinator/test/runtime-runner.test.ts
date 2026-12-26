@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import type { WorkflowService } from "@evoloop/core";
 import type { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import type { RuntimeApprovalRequest, RuntimeBinding, RuntimePage, RuntimePort, RuntimeProvider, RuntimeSessionSpec, RuntimeTurn } from "@evoloop/contracts/runtime";
@@ -2202,7 +2203,7 @@ test("a lost Claude runtime, a disabled policy and an explicit recovery in the m
 
 test("killing the real Codex child recovers the runner by itself, with a new child, and leaves the private detail of the old one", async () => {
   const { CodexAppServerAdapter } = await import("@evoloop/adapter-codex-app-server");
-  const fixture = new URL("../../../packages/adapter-codex-app-server/test/fixture.mjs", import.meta.url).pathname;
+  const fixture = fileURLToPath(new URL("../../../packages/adapter-codex-app-server/test/fixture.mjs", import.meta.url));
   const details: Array<{ exitSignal: string | null; recentProtocol: unknown[] }> = [];
   const adapters: InstanceType<typeof CodexAppServerAdapter>[] = [];
   const make = () => { const adapter = new CodexAppServerAdapter({ executable: process.execPath, spawnArgs: [fixture, "normal"], initializationTimeoutMs: 5_000,
@@ -2231,7 +2232,7 @@ test("killing the real Codex child recovers the runner by itself, with a new chi
 
 test("a Codex capability probe fault leaves the runner ready and does not start recovery", async t => {
   const { CodexAppServerAdapter } = await import("@evoloop/adapter-codex-app-server");
-  const fixture = new URL("../../../packages/adapter-codex-app-server/test/fixture.mjs", import.meta.url).pathname;
+  const fixture = fileURLToPath(new URL("../../../packages/adapter-codex-app-server/test/fixture.mjs", import.meta.url));
   const adapter = new CodexAppServerAdapter({ executable: process.execPath, spawnArgs: [fixture, "capability-lists-fault-malformed"],
     expectedVersion: "codex-cli 0.170.0", initializationTimeoutMs: 5000, requestTimeoutMs: 1000 });
   let connections = 0, recoveries = 0, diagnostics = 0;

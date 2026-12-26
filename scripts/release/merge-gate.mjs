@@ -25,6 +25,7 @@ import { pullRequestBinding, pullRequestUrl } from "../../packages/contracts/src
 import { reconcileUpdate, updateResolution } from "./merge-update-intent.mjs";
 import { attemptLog, auditRequest, githubRefused, githubRequestId } from "./merge-attempt-log.mjs";
 import { buildLineage } from "./merge-lineage.mjs";
+import { askTheOwner, ownerQuestion, readAnswer, sendQuestion } from "./ask-first.mjs";
 import { formatMergeQueue, mergeStateDirectory, readMergeQueue, withMergeQueue } from "./merge-queue.mjs";
 export { buildLineage };
 
@@ -40,6 +41,11 @@ export function loadConfig(text, path) {
   const api = new URL(config.apiUrl);
   if (!["http:", "https:"].includes(api.protocol) || ![api.origin, api.origin + "/"].includes(config.apiUrl))
     throw new Error("config.apiUrl must be the development instance HTTP(S) origin");
+  const named = value => typeof value === "string" && value.trim() === value && value.length > 0;
+  if (config.acceptors !== undefined && (!Array.isArray(config.acceptors) || !config.acceptors.length || !config.acceptors.every(named)))
+    throw new Error("config.acceptors must name the identities whose trial of a pull request counts");
+  if (config.owner !== undefined && !named(config.owner)) throw new Error("config.owner must be the project owner's identity");
+  if (config.automation?.press !== undefined && typeof config.automation.press !== "boolean") throw new Error("config.automation.press must be true or false");
   return { baseBranch: "main", mergeMethod: "merge", ...config, apiUrl: api.origin };
 }
 
@@ -109,11 +115,6 @@ function namesPullRequest(delivery, pr) {
   return Boolean(url && delivery.artifactRef && pullRequestUrl(delivery.artifactRef) === url);
 }
 
-function latestDeliveryForPr(data, pr) {
-  return [...data.deliveries].reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).find(delivery =>
-    namesPullRequest(delivery, pr) || deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).some(claim => claim.pr === pr.number));
-}
-
 function deliveryForMergedTask(data, pr) {
   if (data.proposal?.completionBoundary !== "merged") return null;
   // The task API returns deliveries in task revision order, including failed attempts.
@@ -130,18 +131,37 @@ function deliveryForMergedTask(data, pr) {
   return { delivery, head: delivery.artifactRevision.toLowerCase() };
 }
 
+/**
+ * A Task that goes by itself: its method page asks for the pull request, nobody took it off, and no Flow has the Task. Whoever registers
+ * a Task cannot write `fromMethod`. The rules for it hold whichever command is run (docs/development/merge-architecture-review.md).
+ */
+export const goesByItself = data => data?.proposal?.completionBoundary === "used" && !data.proposal.flowName &&
+  (data.proposal.parts ?? []).some(part => part.kind === "pull_request" && part.fromMethod === true && !part.without);
+const deliveredAs = (data, pr) => data.deliveries.some(delivery => namesPullRequest(delivery, pr));
+const over = data => ["done", "cancelled"].includes(data.task.state);
+
+/** The newest Delivery of such a Task, or what is wrong with it. Older ones do not count, whichever pull request they name. */
+function deliveryByItself(data, pr) {
+  if (data.task.state !== "in_progress") return { problem: `任务不在进行中(${data.task.state ?? "未知"})` };
+  const delivery = data.deliveries.at(-1);
+  if (!delivery || !namesPullRequest(delivery, pr)) return { problem: "最新的交付不是这个 PR" };
+  if (!data.task.currentRevisionId || delivery.taskRevisionId !== data.task.currentRevisionId) return { problem: "最新的交付不属于当前任务修订，要重新交付、重新试" };
+  if (delivery.technicalResult !== "passed") return { problem: "最新的交付写的是没做成" };
+  if (!/^[0-9a-f]{40}$/i.test(delivery.artifactRevision)) return { problem: "最新的交付缺少完整提交" };
+  return { delivery, head: delivery.artifactRevision.toLowerCase() };
+}
+
+/** Everything written about this Delivery by whoever looked at it: one line that says money or no way back is enough to ask. */
+const testedWords = (data, delivery) => data.observations.filter(item => item.deliveryId === delivery.id).flatMap(item =>
+  [item.evidence, item.reason, ...(item.conditionReview?.results ?? []).flatMap(row => [row.seen, row.reason])]).filter(text => typeof text === "string");
+
 /** Does anything the Deliveries say about this PR need to be located in the head's history? */
 export function needsLineage({ pr, tasks, options = {} }) {
   for (const data of tasks.values()) {
     const fixed = deliveryForMergedTask(data, pr);
     if (fixed?.head && fixed.head !== pr.headRefOid.toLowerCase()) return true;
-  }
-  if (options.automatic) {
-    return [...tasks.values()].some(data => {
-      const delivery = latestDeliveryForPr(data, pr);
-      return delivery && namesPullRequest(delivery, pr) && /^[0-9a-f]{40}$/i.test(delivery.artifactRevision) &&
-        delivery.artifactRevision.toLowerCase() !== pr.headRefOid.toLowerCase();
-    });
+    const own = goesByItself(data) ? deliveryByItself(data, pr).head : null;
+    if (own && own !== pr.headRefOid.toLowerCase()) return true;
   }
   if (options.manual?.anchor) return true;
   const claims = [...tasks.values()].flatMap(data => data.deliveries).flatMap(delivery =>
@@ -154,7 +174,7 @@ export function needsLineage({ pr, tasks, options = {} }) {
  * `lineage` is the head's history from buildLineage (index 0 = current head); without it only the head itself counts.
  * Returns { verdict: "allow"|"refuse", via, reasons, warnings, accepted?, needsUpdate? }.
  */
-export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch = "main", lineage }) {
+export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch = "main", lineage, deliveredBy = [] }) {
   const reasons = [], warnings = [];
   if (pr.state !== "OPEN") reasons.push(`PR #${pr.number} 不是打开状态(${pr.state})`);
   if (pr.isDraft) reasons.push(`PR #${pr.number} 是草稿`);
@@ -162,11 +182,15 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
   const checks = checksProblem(pr.statusCheckRollup);
   if (checks.length) reasons.push(`检查没有全部通过: ${checks.join("; ")}`);
 
-  const linked = resolveTasks(taskReferences(pr.body), taskIds);
+  // Handing the pull request in names a Task only where the stricter rules below hold for it; any other is named by the description as before.
+  const named = resolveTasks(taskReferences(pr.body), taskIds);
+  const linked = [...new Set([...named, ...deliveredBy.filter(id => goesByItself(tasks.get(id)))])];
+  const acceptors = options.acceptors ?? ["dev-check"];
   const head = (pr.headRefOid ?? "").toLowerCase();
   const chain = lineage?.length ? lineage : [{ sha: head, safe: false, why: "" }];
   const manual = options.manual;
   const candidates = manual?.taskId ? [manual.taskId.toLowerCase()] : linked;
+  const behindMain = done => `已验收,但 PR 落后于 ${baseBranch}(BEHIND)。加 --update-branch:脚本请求 GitHub 更新、等检查通过,只接受第一父提交是 ${short(done.headSha)}、另一父在 ${baseBranch} 上的更新`;
   let accepted = null;
   const taskNotes = [];
 
@@ -188,17 +212,85 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     if (!latest) return { note: `${where}对应 ${short(chain[at].sha)},但还没有验收观察(约定验收者是 ${consumer ?? "未指定"}，需签 used)` };
     if (latest.result !== "used") return { note: `${where}的最新观察是 ${latest.result}(${latest.observer}, ${latest.createdAt}),不是 used` };
     if (consumer && latest.observer !== consumer) return { note: `${where}的 used 由 ${latest.observer} 签,约定验收者是 ${consumer}` };
-    if (options.automatic && (consumer !== "dev-check" || latest.observer !== consumer ||
-        latest.actorId !== consumer || latest.observerKind !== "agent" || !delivery.submittedByActorId?.trim()))
-      return { note: `${where}缺少可核实的提交者或 dev-check 本人的独立验收签名` };
+    const own = goesByItself(data);
+    if (own && !acceptors.includes(consumer)) return { note: `${where}约定的验收者是 ${consumer ?? "未指定"}，关卡配置里点名的是 ${acceptors.join("、")}` };
+    if (own && (latest.actorId !== consumer || latest.observerKind !== "agent" || !delivery.submittedByActorId?.trim()))
+      return { note: `${where}缺少可核实的提交者或 ${consumer} 本人的独立验收签名` };
     if (data.proposal?.acceptanceMode === "human_required" && (latest.observerKind !== "human" || latest.actorId !== consumer))
       return { note: `${where}缺少具名使用者本人的签名` };
     if (data.proposal?.completionBoundary === "merged" && (!consumer || !delivery.submittedByActorId ||
         latest.actorId !== consumer || (data.proposal.acceptanceMode === "independent_agent" && latest.observerKind !== "agent")))
       return { note: `${where}缺少独立验收者本人的签名或交付者身份` };
     if (latest.observer === delivery.submittedByActorId) return { note: `${where}的 used 与提交者同为 ${latest.observer},不是独立验收` };
+    if (own) {
+      // `used` alone allows a condition nobody looked at; what is merged with nobody pressing has to have held in every one.
+      const { taskRevisionId, results = [] } = latest.conditionReview ?? {}, asked = data.proposal.acceptanceItems?.length ?? 1;
+      if (taskRevisionId !== data.task.currentRevisionId || results.length < asked) return { note: `${where}没有逐条写结果` };
+      const open = results.filter(row => row.result !== "passed");
+      if (open.length) return { note: `${where}有 ${open.length} 条不是“对”：${open.slice(0, 3).map(row => `第 ${row.number} 条`).join("、")}` };
+    }
     return { accepted: { taskId: id, deliveryId: delivery.id, observer: latest.observer, observerKind: latest.observerKind, passedAt: latest.createdAt, title: data.task.title, headSha: chain[at].sha, updated: at > 0 } };
   };
+
+  const claimsOf = delivery => deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).filter(claim => claim.pr === pr.number);
+  /** An ordinary Task: a Delivery that wrote "#N commit" for this pull request, accepted by whoever the Task names. Else why not. */
+  const byItsWords = id => {
+    const data = tasks.get(id), notes = [], claimed = [];
+    for (const delivery of [...data.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      const claims = claimsOf(delivery);
+      claimed.push(...claims.map(claim => claim.commit));
+      const at = chain.findIndex(entry => claims.some(claim => sameCommit(claim.commit, entry.sha)));
+      if (at < 0) continue;
+      const outcome = acceptance(id, data, delivery, at);
+      if (outcome.accepted) return outcome;
+      notes.push(outcome.note);
+    }
+    if (!notes.length) notes.push(`Task ${id.slice(0, 8)}(${data.task.title.slice(0, 30)})没有交付写明 "#${pr.number} ${head.slice(0, 8)}"` + (claimed.length ? `;交付里写的是 ${[...new Set(claimed)].map(c => c.slice(0, 8)).join(", ")}(PR 头已变或写错;若只是落后 main,脚本逐步核对两父的干净合并树)${stopped}` : ""));
+    return { notes };
+  };
+
+  // A Task that goes by itself never comes in by the older ways of naming a Delivery, by hand or by the text it wrote.
+  const byItself = linked.filter(id => goesByItself(tasks.get(id)) && deliveredAs(tasks.get(id), pr));
+  const going = byItself.filter(id => !over(tasks.get(id)));
+  if (going.length || (byItself.length && candidates.every(id => goesByItself(tasks.get(id))))) {
+    if (manual?.taskId && !going.includes(manual.taskId.toLowerCase())) taskNotes.push("这个 PR 有自动走的任务，要按它核对");
+    for (const id of going.length ? going : byItself) {
+      const data = tasks.get(id), fixed = deliveryByItself(data, pr), where = `Task ${id.slice(0, 8)}`;
+      if (fixed.problem) { taskNotes.push(`${where}：${fixed.problem}`); continue; }
+      if (manual && fixed.delivery.id !== manual.deliveryId) { taskNotes.push(`${where}：指定的交付已不是最新的`); continue; }
+      const at = chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head);
+      if (at < 0) { taskNotes.push(`${where}：试过的是 ${short(fixed.head)}，现在的提交不是只把 ${baseBranch} 并进来的，要重新交付、重新试${stopped}`); continue; }
+      const outcome = acceptance(id, data, fixed.delivery, at);
+      if (!outcome.accepted) { taskNotes.push(outcome.note); continue; }
+      accepted ??= { ...outcome.accepted, byItself: true, tested: [] };
+      // Whoever tried any of them may have seen money move.
+      accepted.tested.push(...testedWords(data, fixed.delivery));
+    }
+    // Any other Task that the description names and that handed this pull request in is held to its own rules, with a person's name where
+    // it asks for one; so is one that waits for a merge, whatever it handed in. One that cannot be read may be either.
+    const also = [];
+    for (const id of named) {
+      const data = tasks.get(id), says = note => taskNotes.push(`说明里写的 Task ${id.slice(0, 8)}：${note}`);
+      if (!data) { says("读不到"); continue; }
+      if (goesByItself(data)) continue;
+      if (data.proposal?.completionBoundary === "merged") {
+        const fixed = deliveryForMergedTask(data, pr), at = fixed.head ? chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head) : -1;
+        const note = fixed.problem ?? (at < 0 ? `当前头不在最新交付验收头的纯主干更新链上${stopped}` : acceptance(id, data, fixed.delivery, at).note);
+        if (note) says(note);
+      } else if (deliveredAs(data, pr) || data.deliveries.some(delivery => claimsOf(delivery).length)) byItsWords(id).notes?.forEach(says);
+      else continue;
+      also.push(id);
+    }
+    // Every one of them has to have held: one PR can carry more than one Task.
+    if (taskNotes.length) return { verdict: "refuse", via: "task", reasons: reasons.concat(taskNotes), warnings, goesByItself: (going[0] ?? byItself[0]) };
+    accepted.also = also;
+    const needsUpdate = pr.mergeStateStatus === "BEHIND";
+    if (needsUpdate) reasons.push(behindMain(accepted));
+    if (pr.mergeStateStatus === "DIRTY") reasons.push("PR 与目标分支有冲突,需要作者解决并重新交付和验收");
+    return { verdict: reasons.length ? "refuse" : "allow", via: "task", reasons, warnings, accepted, needsUpdate, goesByItself: accepted.taskId };
+  }
+  const others = candidates.filter(id => !goesByItself(tasks.get(id)));
+  for (const id of candidates) if (!others.includes(id)) (manual ? reasons : taskNotes).push(`Task ${id.slice(0, 8)} 是自动走的任务，${byItself.includes(id) ? "已经结束" : "没有交付过这个 PR"}`);
 
   const linkedMergeTasks = linked.filter(id => tasks.get(id)?.proposal?.completionBoundary === "merged");
   const mergeTasks = candidates.filter(id => tasks.get(id)?.proposal?.completionBoundary === "merged");
@@ -217,32 +309,9 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
       taskNotes.push(outcome.note);
     }
     if (!accepted) return { verdict: "refuse", via: "task", reasons: reasons.concat(taskNotes), warnings };
-  } else if (options.automatic) {
-    for (const id of linked) {
-      const data = tasks.get(id);
-      const delivery = data && latestDeliveryForPr(data, pr);
-      const where = `Task ${id.slice(0, 8)}`;
-      if (!delivery || !namesPullRequest(delivery, pr)) {
-        taskNotes.push(`${where} 缺少对应本仓库和 PR 的固定交付地址`);
-        continue;
-      }
-      const revision = delivery.artifactRevision?.toLowerCase();
-      const at = chain.findIndex(entry => entry.sha.toLowerCase() === revision);
-      if (!/^[0-9a-f]{40}$/.test(revision) || at < 0) {
-        taskNotes.push(`${where} 的固定交付须指向当前头或纯主干更新链上的完整提交${stopped}`);
-        continue;
-      }
-      if (delivery.technicalResult !== "passed") {
-        taskNotes.push(`${where} 的固定交付缺少通过的技术结果`);
-        continue;
-      }
-      const outcome = acceptance(id, data, delivery, at);
-      if (outcome.accepted) { accepted = outcome.accepted; break; }
-      taskNotes.push(outcome.note);
-    }
   } else if (manual) {
     // Transitional hand mapping: the merger names the Delivery; Task ownership, the observation and independence are still checked.
-    const holder = candidates.find(id => tasks.get(id)?.deliveries.some(delivery => delivery.id.toLowerCase() === manual.deliveryId.toLowerCase()));
+    const holder = others.find(id => tasks.get(id)?.deliveries.some(delivery => delivery.id.toLowerCase() === manual.deliveryId.toLowerCase()));
     if (!holder) {
       reasons.push(manual.taskId
         ? `交付 ${manual.deliveryId.slice(0, 8)} 不属于 Task ${manual.taskId.slice(0, 8)}(或该 Task 读取失败)`
@@ -265,32 +334,18 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
       if (manual.taskId && !linked.includes(manual.taskId.toLowerCase())) warnings.push(`PR 描述里没有 Task ${manual.taskId.slice(0, 8)},这是人工指定的归属。`);
     }
   } else {
-    for (const id of candidates) {
+    for (const id of others) {
       const data = tasks.get(id);
       if (!data) { taskNotes.push(`Task ${id.slice(0, 8)} 读取失败`); continue; }
-      const claimed = [];
-      for (const delivery of [...data.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-        const claims = deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).filter(claim => claim.pr === pr.number);
-        claimed.push(...claims.map(claim => claim.commit));
-        const at = chain.findIndex(entry => claims.some(claim => sameCommit(claim.commit, entry.sha)));
-        if (at < 0) continue;
-        const outcome = acceptance(id, data, delivery, at);
-        if (outcome.note) {
-          taskNotes.push(outcome.note);
-          continue;
-        }
-        accepted = outcome.accepted;
-        break;
-      }
-      if (accepted) break;
-      if (!taskNotes.some(note => note.startsWith(`Task ${id.slice(0, 8)} 的交付`)))
-        taskNotes.push(`Task ${id.slice(0, 8)}(${data.task.title.slice(0, 30)})没有交付写明 "#${pr.number} ${head.slice(0, 8)}"` + (claimed.length ? `;交付里写的是 ${[...new Set(claimed)].map(c => c.slice(0, 8)).join(", ")}(PR 头已变或写错;若只是落后 main,脚本逐步核对两父的干净合并树)${stopped}` : ""));
+      const outcome = byItsWords(id);
+      if (outcome.accepted) { accepted = outcome.accepted; break; }
+      taskNotes.push(...outcome.notes);
     }
   }
 
   if (accepted) {
     let needsUpdate = false;
-    if (pr.mergeStateStatus === "BEHIND") { needsUpdate = true; reasons.push(`已验收,但 PR 落后于 ${baseBranch}(BEHIND)。加 --update-branch:脚本请求 GitHub 更新、等检查通过,只接受第一父提交是 ${short(accepted.headSha)}、另一父在 ${baseBranch} 上的更新`); }
+    if (pr.mergeStateStatus === "BEHIND") { needsUpdate = true; reasons.push(behindMain(accepted)); }
     if (pr.mergeStateStatus === "DIRTY") reasons.push("PR 与目标分支有冲突,需要作者解决并重新交付和验收");
     return { verdict: reasons.length ? "refuse" : "allow", via: "task", reasons, warnings, accepted, needsUpdate };
   }
@@ -334,25 +389,29 @@ export function makeAdapters(config, exec = execFileSync) {
   let slug = config.repo ?? null;
   const repo = () => slug ??= JSON.parse(gh("repo", "view", "--json", "nameWithOwner")).nameWithOwner;
   const api = (path, ...extra) => JSON.parse(gh("api", ...extra, `repos/${repo()}/${path}`));
+  const changedPaths = (pr, ...filter) => {
+    // Pinned trees include both names of renames, deletions and every path beyond GitHub's file-list cap.
+    const git = (...args) => run("git", ["-C", repoRoot, ...args]);
+    const diff = () => git("diff", "--no-ext-diff", "--no-renames", "--name-only", ...filter, "-z", pr.baseRefOid + "..." + pr.headRefOid, "--");
+    try { return diff().split("\0").filter(Boolean); }
+    catch { git("fetch", "--quiet", config.remote ?? "origin", pr.baseRefOid, pr.headRefOid); return diff().split("\0").filter(Boolean); }
+  };
   const fields = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,statusCheckRollup,mergeStateStatus,url,mergeCommit,mergedAt";
   return {
     repository: repo,
     prView: number => JSON.parse(gh("pr", "view", String(number), ...repoArgs, "--json", `${fields},baseRefOid`)),
-    prFiles: pr => {
-      // Pinned trees include both names of renames, deletions and every path beyond GitHub's file-list cap.
-      const git = (...args) => run("git", ["-C", repoRoot, ...args]);
-      const diff = () => git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", pr.baseRefOid + "..." + pr.headRefOid, "--");
-      try { return diff().split("\0").filter(Boolean); }
-      catch { git("fetch", "--quiet", config.remote ?? "origin", pr.baseRefOid, pr.headRefOid); return diff().split("\0").filter(Boolean); }
-    },
+    prFiles: pr => changedPaths(pr),
+    prDeleted: pr => changedPaths(pr, "--diff-filter=D"),
+    ownerAnswer: ask => readAnswer(id => writeNotice("get", `/api/projects/${config.project}/decision-requests/${id}`), { ...ask, project: config.project }),
+    askOwner: (pr, ask) => sendQuestion(writeNotice, { ...ask, project: config.project, title: pr.title ?? "" }),
     reviewFacts: number => {
       const repository = repo().toLowerCase();
       const facts = cli("get", `/api/projects/${config.project}/merge-review?repository=${encodeURIComponent(repository)}&pr=${number}`);
       if (facts.projectId !== config.project || facts.repository !== repository || facts.pr !== number || facts.roleId !== reviewerRole ||
-          !Array.isArray(facts.nominatedTasks) || !Array.isArray(facts.reviews)) throw Error("开发实例返回的架构审核记录与项目或 PR 不符");
+          !Array.isArray(facts.nominatedTasks) || !Array.isArray(facts.reviews) || !Array.isArray(facts.deliveredBy ?? [])) throw Error("开发实例返回的架构审核记录与项目或 PR 不符");
       return facts;
     },
-    notifyReview: (pr, taskId, leader) => requestReview(writeNotice, config.project, repo().toLowerCase(), leader, pr, taskId),
+    notifyReview: (pr, taskId, leader, unsaid) => requestReview(writeNotice, config.project, repo().toLowerCase(), leader, pr, taskId, unsaid),
     write: command => cliWrite(writeProgress, command),
     openNumbers: () => gh("api", "--paginate",
       `repos/${repo()}/pulls?state=open&base=${encodeURIComponent(config.baseBranch)}&per_page=100`,
@@ -386,8 +445,8 @@ export function makeAdapters(config, exec = execFileSync) {
   };
 }
 
-async function loadTasks(adapter, pr, taskIds, options = {}) {
-  const wanted = new Set(resolveTasks(taskReferences(pr.body), taskIds));
+async function loadTasks(adapter, pr, taskIds, options = {}, deliveredBy = []) {
+  const wanted = new Set([...resolveTasks(taskReferences(pr.body), taskIds), ...deliveredBy]);
   if (options.manual?.taskId) wanted.add(options.manual.taskId.toLowerCase());
   const tasks = new Map();
   for (const id of wanted) { try { tasks.set(id, adapter.task(id)); } catch { /* reported as unreadable */ } }
@@ -398,7 +457,7 @@ function readCandidate(adapter, number) {
   try {
     const pr = adapter.prView(number);
     if (pr.number !== number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error("PR 编号或完整头不符");
-    return {pr, files: adapter.prFiles ? adapter.prFiles(pr) : checkedPrFiles(pr).map(file => file.path)};
+    return {pr, files: adapter.prFiles ? adapter.prFiles(pr) : checkedPrFiles(pr).map(file => file.path), deleted: adapter.prDeleted?.(pr) ?? []};
   } catch (error) {
     const reason = `PR #${number} 的详情或文件无法核对：${String(error.message).split("\n")[0]}`;
     return {pr: {number}, result: {verdict: "refuse", warnings: [], reasons: [reason], unreadable: true}};
@@ -408,28 +467,40 @@ function readCandidate(adapter, number) {
 export async function checkPr({ adapter, number, options = {}, baseBranch = "main", taskIds, previousReviewNotice }) {
   const candidate = readCandidate(adapter, number);
   if (candidate.result) return candidate;
-  const {pr, files} = candidate;
+  const {pr, files, deleted} = candidate;
   const ids = taskIds ?? adapter.taskIds();
   if (options.manual?.taskId && !ids.map(id => id.toLowerCase()).includes(options.manual.taskId.toLowerCase())) throw new Error(`--task ${options.manual.taskId} 不是这个项目的 Task`);
-  const tasks = await loadTasks(adapter, pr, ids, options);
   let facts, reviewReadError;
   try { facts = await adapter.reviewFacts(number); }
   catch (error) { reviewReadError = `无法读取开发实例对 PR #${number} 的架构审核及点名记录：${error.message}`; }
+  const deliveredBy = (facts?.deliveredBy ?? []).map(id => id.toLowerCase());
+  const tasks = await loadTasks(adapter, pr, ids, options, deliveredBy);
   const priorReview = facts?.reviews.some(r => r.head !== pr.headRefOid);
   const lineage = priorReview || needsLineage({ pr, tasks, options })
     ? await buildLineage(adapter, pr.headRefOid, priorReview ? { maxDepth: Infinity } : undefined)
     : undefined;
-  const result = evaluatePr({ pr, files, tasks, taskIds: ids, options, baseBranch, lineage });
+  const result = evaluatePr({ pr, files, tasks, taskIds: ids, options, baseBranch, lineage, deliveredBy });
+  const refuse = (...reasons) => { result.verdict = "refuse"; result.reasons.push(...reasons); };
+  // Which rules hold for the PR depends on the Tasks that handed it in: one that cannot be read may be one that goes by itself.
   const linked = resolveTasks(taskReferences(pr.body), ids);
+  const unread = (from, found) => { const lost = found.filter(id => !tasks.has(id)); return lost.length ? `${from}的任务读不到：${lost.map(id => id.slice(0, 8)).join("、")}` : null; };
+  const lost = unread("交付过这个 PR ", deliveredBy);
+  if (lost) refuse(lost);
+  result.unknownTask = lost ?? unread("说明里写", linked) ?? undefined;
+  // What the timer took up as going by itself is never merged by the looser rules a person is held to.
+  if (options.automatic && !result.goesByItself) refuse("不是自动走的任务，定时那一趟不合");
+  const migrations = files.filter(file => /^(?:packages\/adapter-postgres|apps\/hub)\/migrations\//.test(file));
+  if (migrations.length) result.migrations = migrations;
   if (linked.length === 1) result.linkedTaskId = linked[0];
   if (reviewReadError) {
     result.verdict = "refuse";
     result.reasons.push(reviewReadError);
+    if (!result.goesByItself) result.unknownTask = reviewReadError;
     if (previousReviewNotice?.head === pr.headRefOid) result.awaitingReview = previousReviewNotice;
     return {pr, files, result};
   }
-  const review = assessArchitecture({ files, facts, chain:lineage ?? [{sha:pr.headRefOid, safe:false}],
-    acceptedTask:result.accepted?.taskId, linked });
+  const review = assessArchitecture({ files, deleted, facts, chain:lineage ?? [{sha:pr.headRefOid, safe:false}],
+    acceptedTasks:[result.accepted?.taskId ?? result.goesByItself, ...result.accepted?.also ?? []].filter(Boolean), linked, named:Boolean(result.goesByItself) });
   // A read outage can hide a new nomination even on a previously low-risk PR.
   // Keep the last known notification address separate from permission to merge.
   const noticeTasks = review.tasks ?? (result.accepted ? [result.accepted.taskId] : linked);
@@ -438,7 +509,8 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
     result.verdict = "refuse";
     result.reasons.push(`缺架构审核通过（${review.reasons.join("、")}）：PR #${number} ${short(pr.headRefOid)}，${review.noTask ? "请关联业务 Task" : "Task " + review.missing.join(", ")}`);
     result.reasons.push(...review.blockingVerdicts);
-    result.awaitingReview = { tasks:review.noTask ? [null] : review.missing, leader:facts.leaderActorId };
+    // Tried first, then reviewed: what goes back to be changed would have to be reviewed again.
+    if (!result.goesByItself || result.accepted) result.awaitingReview = { tasks:review.noTask ? [null] : review.missing, leader:facts.leaderActorId, ...review.unsaid.length && { unsaid: review.unsaid } };
   }
   // Another OPEN PR with the same migration number cannot both land: refuse before the merge, naming both (the CI check sees this only when it last ran).
   if (typeof adapter.openMigrationState === "function" && files.some(file => /^packages\/adapter-postgres\/(?:migrations|schema)\/\d{3}_/.test(file))) {
@@ -452,11 +524,12 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
     if (unreadable) { result.verdict = "refuse"; result.reasons.push(`无法核对其他开放 PR 是否占用同一个迁移号(${unreadable}):这个 PR 改了迁移文件,核对不了就不放行`); }
     else if (clash.conflicts.length) { result.verdict = "refuse"; result.reasons.push(describeOpenPrConflicts(clash)); result.migrationConflicts = clash.conflicts; }
   }
-  if (options.automatic) {
-    const extra = automationProblems(pr, result);
-    if (extra.length) { result.reasons.push(...extra); result.verdict = "refuse"; }
+  if (result.goesByItself) {
+    const extra = automationProblems(pr);
+    if (extra.length) refuse(...extra);
+    await ownerFirst({ adapter, pr, files, result, review, options, leader: facts.leaderActorId, lineage });
   }
-  if (!options.automatic && (options.needsUpdateChecks?.(number, pr.headRefOid) ||
+  if (!result.goesByItself && (options.needsUpdateChecks?.(number, pr.headRefOid) ||
       (options.requireUpdatedHeadChecks && result.accepted?.updated))) {
     const missing = requiredCheckProblems(pr);
     if (missing.length) { result.reasons.push(...missing); result.verdict = "refuse"; }
@@ -465,15 +538,44 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   return { pr, files, result };
 }
 
+/**
+ * Money, no way back, a loosened check or a file on the list: the owner's word, about this tried commit. It is asked for only when nothing
+ * else is missing, so that nobody says yes to something that then goes back to be changed. What was asked before is read even when there
+ * is no reason left: 先不改 is not undone by another description.
+ */
+async function ownerFirst({ adapter, pr, files, result, review, options, leader, lineage }) {
+  const repository = adapter.repository().toLowerCase();
+  const question = ownerQuestion({ repository, files, body: pr.body ?? "", tested: result.accepted?.tested ?? [], relaxed: review.relaxed ?? [] });
+  const stop = reason => { result.verdict = "refuse"; result.reasons.push(reason); return reason; };
+  if (question.unlisted) return void stop(`没有写 ${repository} 改到哪些文件要先问，不自己合`);
+  const waiting = result.reasons.some(reason => !(result.needsUpdate && reason.startsWith("已验收,但 PR 落后于"))), { facts } = question;
+  if (!facts.length && (waiting || !options.owner)) return;
+  const ask = { ...question, repository, number: pr.number, head: result.accepted?.headSha ?? null, taskId: result.goesByItself, owner: options.owner ?? null, leader };
+  const why = `合并前要先问所有者：\n${facts.join("\n")}`, stay = reason => { ask.reason = stop(reason); result.ask = ask; };
+  if (waiting) return stay(why);
+  if (!options.owner) return stay(`${why}\n关卡配置里没写所有者是谁，问不了`);
+  try {
+    // Every commit that is this one but for main: 先不改 to any of them holds, whichever of them was tried by whom.
+    const chain = lineage ?? await buildLineage(adapter, pr.headRefOid), own = chain.findIndex(entry => !entry.safe);
+    if (chain[own]?.unread) throw Error(chain[own].why);
+    ask.heads = [...new Set([ask.head, ...chain.slice(0, own + 1 || undefined).map(entry => entry.sha)])];
+    Object.assign(ask, await adapter.ownerAnswer(ask));
+  }
+  catch (error) { return stay(`${facts.length ? why + "\n" : ""}读不到问过没有：${String(error.message).split("\n")[0]}`); }
+  if (ask.state === "yes" && facts.length) result.warnings.push(`所有者已经点头：${facts.join("；")}`);
+  if (ask.state === "yes" || ask.state === "none") return;
+  stay({ unasked: why, open: `${why}\n问过了，等答复`, no: `所有者说先不改，这个提交停在这里，换了提交再来：\n${(ask.asked ?? []).join("\n")}`, unclear: `问过所有者，答复认不准：${ask.answer}` }[ask.state]);
+}
+
 const hours = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`; };
 
 /** Open PRs that are accepted for their current head (or a proven update of it), with how long each has been waiting. */
-export async function pendingMerges({ adapter, baseBranch = "main", now = Date.now(), all = false }) {
+export async function pendingMerges({ adapter, baseBranch = "main", now = Date.now(), all = false, options = {} }) {
   const ids = adapter.taskIds();
   const rows = [];
   for (const number of adapter.openNumbers()) {
     let checked;
-    try { checked = await auditRequest(adapter, "check", number, observed => checkPr({adapter:observed, number, baseBranch, taskIds:ids})); }
+    try { checked = await auditRequest(adapter, "check", number, observed => checkPr({adapter:observed, number, baseBranch, taskIds:ids, options})); }
     catch (error) {
       rows.push({ pr:number, title:"", branch:"", head:"",
         ready:false, needsUpdate:false, updatedSinceAcceptance:false, blockedBy:[error.message], task:null,
@@ -576,6 +678,7 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
     }
   };
   checkTitle();
+  if (result.migrations) result.warnings.push(`带数据库改动：${result.migrations.join("、")}。合并还能撤，装上以后只能靠备份退。`);
   const printWarnings = () => { for (const warning of result.warnings) log(`提醒: ${warning}`); };
   printWarnings();
 
@@ -632,7 +735,7 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
     if (result.accepted) log(`验收头 ${short(approved.headSha)} → 当前头 ${short(pr.headRefOid)}:${result.accepted.updated ? "只是把 main 合进来的更新" : "头没有变化"}`);
   }
   const branchUpdated = updateCount > 0;
-  if (result.verdict !== "allow") { if (execute) await notifyAwaitingReview(adapter, pr, result);
+  if (result.verdict !== "allow") { if (execute) { await notifyAwaitingReview(adapter, pr, result); await askTheOwner(adapter, pr, result); }
     log(`拒绝合并 PR #${pr.number}:\n${result.reasons.map(reason => `  - ${reason}`).join("\n")}`); return { merged: false, result, branchUpdated }; }
   if (result.accepted) log(`验收: ${result.accepted.observer} 对 Task ${result.accepted.taskId.slice(0, 8)} 的交付 ${result.accepted.deliveryId.slice(0, 8)} 签了 used(${result.accepted.passedAt})`);
   if (!execute) { log("核对通过。加 --execute 才会真正合并(这是预演)。"); return { merged: false, result }; }
@@ -657,10 +760,21 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
   if (options.expectTitle && !final.pr.title?.includes(options.expectTitle)) final.result.reasons.push("标题与预期不符。");
   if (final.result.verdict !== "allow" || final.result.reasons.length) {
     await notifyAwaitingReview(adapter, final.pr, final.result);
+    await askTheOwner(adapter, final.pr, final.result);
     log(`拒绝合并 PR #${number}：${final.result.reasons.join("；")}`);
     return {merged:false, result:{...final.result, verdict:"refuse"}, branchUpdated, headMoved};
   }
   result = final.result;
+  if (result.goesByItself) {
+    // What decided it is written in the description, which can change without a new commit.
+    let last = null;
+    try { last = adapter.prView(number); } catch { /* unread counts as changed */ }
+    if (last?.headRefOid !== final.pr.headRefOid || (last.body ?? "") !== (final.pr.body ?? "")) {
+      const reason = "PR 说明刚刚变了或读不到，下一趟从头判。";
+      log(`拒绝合并 PR #${number}：${reason}`);
+      return {merged: false, result: {...result, verdict: "refuse", reasons: [reason]}, branchUpdated};
+    }
+  }
   beforeMerge?.({kind: "merge", number, head: pr.headRefOid, taskId: result.accepted?.taskId ?? null});
   const response = submitGitHubWrite(() => adapter.merge(number, pr.headRefOid));
   writeSubmitted?.(response);
@@ -708,7 +822,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
       stateDir: mergeStateDirectory(config), lockDirectory, entry, pr,
     }, work);
     adapter.audit = attemptLog(config, adapter.repository, command === "sweep" ? "timer" : "manual");
-    const options = { requireUpdatedHeadChecks: true, noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
+    const options = { acceptors: config.acceptors, owner: config.owner, requireUpdatedHeadChecks: true, noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
     if (command === "resolve-update") {
       const resolution = updateResolution(values);
@@ -726,10 +840,12 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
       if (!values.execute || Object.keys(values).some(k => !["execute","json","all","update-branch","config"].includes(k)) || values.all || values["update-branch"])
         throw Error("定时执行命令为 sweep --execute；只读检查请用 pending");
       const outcome = await queue("timer", () =>
-        sweep({adapter,journal:releaseState(config,adapter),baseBranch:config.baseBranch,checkPr,mergePr}));
+        sweep({adapter,journal:releaseState(config,adapter),baseBranch:config.baseBranch,checkPr,mergePr,
+          acceptors:config.acceptors,owner:config.owner,press:config.automation?.press === true}));
+      for (const row of outcome.said ?? []) console.log(`#${row.pr} ${row.verdict} · ${row.title}${row.why && `\n    ${row.why.replaceAll("\n", "\n    ")}`}`);
       console.log(JSON.stringify(outcome));
     } else if (command === "pending") {
-      const rows = await pendingMerges({ adapter, baseBranch: config.baseBranch, all: values.all });
+      const rows = await pendingMerges({ adapter, baseBranch: config.baseBranch, all: values.all, options: { acceptors: config.acceptors, owner: config.owner } });
       console.log(values.json ? JSON.stringify(rows, null, 2) : formatPending(rows));
     } else {
       const execute = command === "merge" && values.execute;

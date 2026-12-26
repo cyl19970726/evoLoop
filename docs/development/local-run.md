@@ -469,7 +469,7 @@ git diff --check
 
 ```bash
 export EVOLOOP_TRY_PR_CONFIG=<仓库外的配置文件>
-node scripts/ops/try-pr.mjs up <PR 号> --head <40 位提交>
+node scripts/ops/try-pr.mjs up <PR 号> --head <40 位提交> [--desktop]
 node scripts/ops/try-pr.mjs status
 node scripts/ops/try-pr.mjs down
 ```
@@ -485,7 +485,8 @@ node scripts/ops/try-pr.mjs down
 - 上一趟为什么收的，`status` 会说。各步输出的末尾（最多 4 MB）留在 `workspace/try-pr-last.log`，里面的令牌抹掉了。
 - 没有把这台机器的登录递给 PR 的代码：环境变量只给路径和语言，家目录是这一趟自己的。但它是以你的用户身份在跑，要找还是找得到，所以只开自己仓库里的 PR。
 
-现在只管网页。桌面端还不能这样开。
+- **桌面端**：`--desktop` 再把 PR 的客户端也打包开起来，窗口看不见，不抢焦点，不进 Dock；数据目录和钥匙串都是这一趟自己的。改到 `apps/desktop` 的 PR 不带它就不开。`status` 打印端口，用 `seat-browser attach <端口>` 连上去看和点，`login <网页地址> --token-file <文件>` 登录。外面套的那层壳（`apps/desktop/scripts/stand/shell`）用装好的这一版，不用 PR 里的。现在会弹到窗口外面的这几样（系统确认框、通知、打开网址、角标）不弹，记在 `client/outside.log`；PR 要是新加了别的弹法，这层壳不认识，会弹出来；数据目录要是指到别处，客户端当场退。系统确认框一律当“取消”，所以要点了系统框才往下走的那一步看不成。
+- 空的试场看不到“交付以后”的页面。`apps/desktop/scripts/stand/work.mjs` 用试场自己的身份造任务、交付、验收、关闭，用法在文件开头。它要的目录是 `status` 里的“试场目录”。
 
 ### 每日边界核对
 

@@ -39,7 +39,23 @@ node .agents/skills/seat-browser/seat-browser.mjs open http://127.0.0.1:4318/
 node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，再用看图工具（Codex 的 view_image）看它
 ```
 
-它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录：档案不能放在 `~/Library/Application Support`、`~/Library/Containers`、`~/.config` 下，也不能是链接（大小写、链接绕不过去）。只开本机地址，页面往外发的请求也会失败（本机地址以外一律走一个不通的代理，Chrome 默认对链路本地地址的直连也关掉了）。闲置 30 分钟自己关，状态文件丢了也会关；关的时候先核对进程的命令行确是这份档案的 Chrome，进程号已被别的程序用了就只清记录、不动它。登录工作台用 `login --token-file`，令牌只输进页面，不打印。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
+它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录：档案不能放在 `~/Library/Application Support`、`~/Library/Containers`、`~/.config` 下，也不能是链接（大小写、链接绕不过去）。只开本机地址，页面往外发的请求也会失败（本机地址以外一律走一个不通的代理，Chrome 默认对链路本地地址的直连也关掉了）。闲置 30 分钟自己关，状态文件丢了也会关；关的时候先核对进程的命令行确是这份档案的 Chrome，进程号已被别的程序用了就只清记录、不动它。登录工作台用 `login --token-file`，令牌只输进页面，不打印。`attach <端口>` 改为看本机一个开着调试端口的桌面客户端，只连桌面应用、不连浏览器，`close` 只放开它（怎么开见 [local-run.md](local-run.md)“看一个 PR 那一版的网页”）。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
+
+## 画给人看（画布）
+
+要把一件事画出来、并排几个方案、做能点的界面原型，用项目技能 `evoloop-canvas`（`.agents/skills/evoloop-canvas/SKILL.md`）。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
+
+```bash
+C=.agents/skills/evoloop-canvas/canvas.mjs
+D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
+node $C new $D --title "退款改版"
+node $C add $D Main.dc.html --title "退款要走三步"
+node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
+node $C check $D          # 裁掉、叠住、太小、看不清
+node $C said $D           # 人在墙上说的话
+```
+
+它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome。定稿用 `pack` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
 
 ## 先发现能力，再读任务
 
