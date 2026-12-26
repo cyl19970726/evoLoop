@@ -21,11 +21,12 @@ import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
+import type { StandsAt } from "./steps";
 import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
   /** The most urgent first: at most 1000. */
-  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState }>;
+  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState; /** Where it stands among the five steps. */ at: StandsAt }>;
   /** There are more than these: no number counted here is a total. */
   more: boolean;
 }
@@ -35,6 +36,8 @@ export interface DayClosings {
   zone: string;
   /** Done now and done today, newest first. */
   tasks: Array<{ id: string; title: string; at: string }>;
+  /** How many Tasks were made today, whatever became of them. */
+  came: number;
   /** The day has more events than are read (20000): the list is not the whole day. */
   more: boolean;
 }

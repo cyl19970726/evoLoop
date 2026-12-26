@@ -9,7 +9,9 @@ import { SessionPage } from "../pages/session/SessionPage";
 import { SweepTaken } from "../pages/task/Sweep";
 import { TypedKeeper } from "../pages/task/Typed";
 import { useSettleAsks, useSettleKept } from "../pages/task/send";
+import type { Side } from "../pages/team/Tabs";
 import { TeamPage } from "../pages/team/TeamPage";
+import { WorkPage } from "../pages/team/WorkPage";
 import { TodayPage } from "../pages/TodayPage";
 import { places, type Place } from "./places";
 import { Sidebar } from "./Sidebar";
@@ -31,9 +33,11 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const openSession = useCallback((id: string) => setPlace(from => ({ kind: "session", id, from: from.kind === "session" ? from.from : from })), []);
   const nameOf = (at: Place): string => at.kind === "task" ? "上一个任务" : at.kind === "agent" ? memberAt(at.id)?.name ?? "今天" : at.kind === "new-session" ? "新会话" : at.kind === "session" ? "会话"
     : places.find(item => item.kind === at.kind)!.name;
+  const onSide = useCallback((side: Side) => setPlace(from => ({ kind: "team", ...from.kind === "team" && from.person && { person: from.person }, ...side === "work" && { side } })), []);
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
-    if (place.kind === "team") return <TeamPage person={place.person ?? null} onPerson={id => setPlace({ kind: "team", ...id && { person: id } })} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team" && place.side === "work") return <WorkPage onSide={onSide} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPerson={id => setPlace({ kind: "team", ...id && { person: id } })} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}

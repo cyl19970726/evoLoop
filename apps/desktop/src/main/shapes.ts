@@ -33,8 +33,9 @@ const resources: Record<ResourceName, Check> = {
   goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
   taskFollowUp: body => at(body, "followUp") === null || typeof at(at(body, "followUp"), "actionTaken") === "string",
   teamDay: body => lists("turns")(body) && object(at(body, "owners")) && object(at(body, "after")),
-  // Put together by this client from what it read.
-  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object, health: object,
+  // Put together by this client from what it read. One before this one kept them without the steps and without what came in.
+  openWork: body => lists("tasks")(body) && (at(body, "tasks") as unknown[]).every(item => object(at(item, "at"))), closings: body => lists("tasks")(body) && typeof at(body, "came") === "number",
+  taskAssignment: object, taskLine: object, me: object, zone: object, recovery: object, health: object,
 };
 const scenes: Record<SceneRead["name"], Check> = {
   changes: lists("files"), tree: lists("items"), processes: lists("commands", "services"), file: body => typeof at(body, "kind") === "string",

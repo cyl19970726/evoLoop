@@ -7,8 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
 import { axisOf, seenTo, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
-import { everyMinute, midnightOf, readTime, turned } from "../../../shared/day";
-import { ask, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { everyMinute, midnightOf, readTime } from "../../../shared/day";
+import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { memberNow, waitingForYou } from "../../shell/state";
 import { Age, NothingYet } from "../ReadState";
@@ -20,7 +20,9 @@ import { useStops, type Stop } from "../today/useStops";
 import { Face } from "./Face";
 import { Person } from "./Person";
 import { RunsOn } from "./RunsOn";
+import { Tabs, type Side } from "./Tabs";
 import { TodayWork } from "./TodayWork";
+import { useOfToday } from "./useOfToday";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
 
@@ -63,16 +65,13 @@ function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; membe
 /** With less than this beside the sidebar, one agent takes the place of the list instead of standing beside it. */
 const besideFrom = 940;
 
-export function TeamPage({ person, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
-  const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
-  const teamRead = useResource("team"), dayRead = useResource("teamDay"), decisions = useResource("decisions").data, { stops, own } = useStops();
+export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+  const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const teamRead = useResource("team"), decisions = useResource("decisions").data, { stops, own } = useStops();
   const forYou = useForYou();
   const [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
-  // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so. What was
-  // read by another zone says that the zone itself may have changed since it was read.
-  const past = turned(dayRead.data, clock, zone), day = past || !zone ? null : dayRead.data, rezoned = past && dayRead.data?.zone !== zone;
-  useEffect(() => { if (past) for (const name of rezoned ? ["zone", "teamDay"] as const : ["teamDay"] as const) void ask("resource.refresh", { spaceId, ref: { name } }); }, [past, rezoned, zone, link, spaceId]);
+  const { read: dayRead, day, past } = useOfToday("teamDay", clock);
   // It could not be read, and is not here yet: also while it is tried again.
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
@@ -95,7 +94,7 @@ export function TeamPage({ person, onPerson, onOpenAgent, onOpenTask, onToday }:
     if (document.activeElement === document.body) list.current?.querySelector<HTMLElement>(`[data-member="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true });
     left.current = null;
   }, [one]);
-  if (!team) return <><PageHead title="团队" /><NothingYet read={teamRead} thing="团队" /></>;
+  if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
   // With no connection it is known up to the last reading what goes on.
@@ -149,7 +148,7 @@ export function TeamPage({ person, onPerson, onOpenAgent, onOpenTask, onToday }:
         <button type="button" onClick={onToday} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
           <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
         </button>
-      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+      )}><Tabs at="members" onGo={onSide} /><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
       <div ref={body} className="flex min-h-0 flex-1">
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
           <div className="min-w-0 flex-1 overflow-y-auto">
