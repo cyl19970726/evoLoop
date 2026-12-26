@@ -3,7 +3,7 @@ import type { BlobPayload, BlobStore } from "@evoloop/contracts/sources";
 import { documentPayloadCommandSchema } from "@evoloop/contracts/process-documents";
 import type { DocumentPayloadCommand, DocumentPayloadRevision, DocumentPayloadTransaction, DocumentPayloadUnitOfWork, RegisteredDocumentBlob } from "@evoloop/contracts/process-documents";
 import { hasPermission, type AppliedResult, type CommandResult, type Operation, type OutboxEvent, type Principal } from "@evoloop/contracts";
-import { DomainError } from "@evoloop/contracts/ports";
+import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -120,8 +120,10 @@ export async function importDocumentPayload(
     try {
       result = await tx.savepoint(() => applyDocumentPayload(tx, command, registrations, deps.hashText, createdAt));
     } catch (error) {
-      if (!(error instanceof DomainError)) throw error;
-      result = rejection(command.operationId, error);
+      // Refused by the database, and nothing of it was written: a known outcome, as for every other command.
+      const known = error instanceof PersistenceRejectedError ? refusedByStorage(error) : error;
+      if (!(known instanceof DomainError)) throw known;
+      result = rejection(command.operationId, known);
     }
     await tx.insertOperation(operation(command, principal.actorId, commandHash, result, createdAt));
     if (result.status === "applied") await tx.appendOutbox(outbox(deps, command, result, createdAt));
@@ -129,6 +131,10 @@ export async function importDocumentPayload(
   });
 }
 
+/** 23505 is a number used before: the revision's, or that of one of its resources, which belongs to the one revision it came with. */
+const refusedByStorage = (error: PersistenceRejectedError): DomainError => error.sqlState === "23505"
+  ? new DomainError("ALREADY_EXISTS", "这次导入用的编号已经用过，什么都没有写入：revisionId、payloadRef 和每个资源的 blobId 各归一份修订，再导一次要全部换成新的")
+  : new DomainError("STORAGE_REJECTED", error.message);
 function rejection(operationId: string, error: DomainError): CommandResult {
   return { status: "rejected", operationId, code: error.code, message: error.message,
     ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) };

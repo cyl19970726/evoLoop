@@ -72,6 +72,16 @@ test("authenticated document route uploads fixed bytes and reports damaged origi
   const read = await app.inject({ method: "GET", url: originalUrl, headers: { authorization: `Bearer ${token}` } });
   assert.equal(read.statusCode, 200, read.body);
   assert.equal(read.json().body, bytes.toString("utf8"));
+  // The same resources once more, as another document: refused in so many words, as often as it is asked, and nothing of it is there.
+  const again = { command: { ...command, operationId: randomUUID(), documentId: randomUUID(), revisionId: randomUUID() }, uploads: [{ blobId: mainId, base64: bytes.toString("base64") }] };
+  const import_ = (payload: unknown) => app.inject({ method: "POST", url: endpoint, headers: { authorization: `Bearer ${token}` }, payload: payload as object });
+  const used = await import_(again);
+  assert.deepEqual([used.statusCode, used.json().status, used.json().code], [409, "rejected", "ALREADY_EXISTS"], used.body);
+  assert.match(used.json().message, /编号已经用过.*什么都没有写入.*blobId/); assert.doesNotMatch(used.json().message, /SQLSTATE|document_/);
+  assert.deepEqual((await import_(again)).json(), used.json());
+  await assert.rejects(workflow.getDocument(principal, projectId, again.command.documentId), { code: "NOT_FOUND" });
+  const freshId = randomUUID(), renumbered = await import_({ command: { ...again.command, operationId: randomUUID(), source: { ...command.source, payloadRef: freshId } }, uploads: [{ blobId: freshId, base64: bytes.toString("base64") }] });
+  assert.equal(renumbered.statusCode, 200, renumbered.body);
   await writeFile(join(root, "objects", hash(bytes)), "corrupted");
   const damaged = await app.inject({ method: "GET", url: originalUrl, headers: { authorization: `Bearer ${token}` } });
   assert.equal(damaged.statusCode, 200);

@@ -34,7 +34,7 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
  * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
  */
-export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
+export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS,readOnly=false):Promise<RecoveryHold|null>{
   // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,${CAUSE_STATE_NOW_SQL} AS cause_state,f.category,
       -- What never began, or was done after all, is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
@@ -56,7 +56,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs])).rows[0];
   return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_opening==='no_room',settled:row.self_opening&&row.self_opening!=='no_room'?row.self_opening:null,
-    childLossReleasing:row.child_loss_releasing,
+    childLossReleasing:row.child_loss_releasing,readOnly,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,

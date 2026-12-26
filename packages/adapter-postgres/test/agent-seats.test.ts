@@ -1056,16 +1056,21 @@ test("words a running recovery Turn cannot take wait at the seat and say it is r
 
 test("a stopped Session says what stopped it: nobody is told to release what releasing would not help", async () => {
   noGrant.clear();
-  const failed = async (sessionId: string, category: string) => {
-    const messageId = await running(sessionId, "will fail");
+  const failed = async (sessionId: string, category: string, meanwhile = async () => {}) => {
+    const messageId = await running(sessionId, "will fail"); await meanwhile();
     await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',failure_category=$2,version=version+1,updated_at=now() WHERE message_id=$1", [messageId, category]);
     await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
   };
   const limited = await session(), limitedSeat = await register("rate limited", limited);
-  await failed(limited, "rate_limited");
+  let behind = ""; await failed(limited, "rate_limited", async () => { behind = (await send(limitedSeat, "behind it", "queue")).messageId; });
   const soon = await send(limitedSeat, "whenever it can");
   assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
   assert.match(soon.held!.reason, /会自动恢复/);
+  // A service that can only be read says at the seat, and of what waits in the Session, that another version has to come first.
+  const reading = new SeatService({ ...deps, canWrite: () => false, readOnly: true }), waits = /只能看，要等装上新版，会话才会恢复/;
+  const shown = (await reading.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason;
+  assert.match(shown, waits); assert.doesNotMatch(shown, /自动恢复/); assert.match((await seats.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason, /会自动恢复/);
+  assert.match((await reading.message(owner, projectId, limitedSeat, behind)).waiting!.reason, waits);
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
   const spent = await session(), spentSeat = await register("out of quota", spent);

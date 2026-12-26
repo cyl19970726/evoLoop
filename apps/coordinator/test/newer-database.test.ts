@@ -11,7 +11,7 @@ import test from "node:test";
 import pg from "pg";
 import { unknownMigrations } from "@evoloop/adapter-postgres";
 import { readOnlyUrl } from "../src/lease.ts";
-import { connect, mine, ok, origin, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
+import { connect, mine, ok, origin, projectId, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
 
 const later = "998_what_comes_later", harmless = "999_one_more_column_older_code_runs";
 const applied = (name: string) => rows("INSERT INTO pgmigrations(name,run_on) VALUES($1,now())", [name]);
@@ -28,6 +28,20 @@ const everything = async () => {
   return held;
 };
 const open = (text: string) => mine("/own-sessions", { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+/** A seat of the team whose Session stopped a moment ago because the model service had no room. */
+const seatWithoutRoom = async () => {
+  const [role] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1 LIMIT 1", [projectId]), sessionId = randomUUID(), messageId = randomUUID(), seatId = randomUUID();
+  await rows(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    VALUES($1,$2,$3,'/tmp/seat','project','danger-full-access','never','ready',1,'thread-seat','native-seat',$4,'agent',now(),now())`, [projectId, sessionId, role!.role_id, randomUUID()]);
+  await rows(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'somebody','no room','processing',1,now(),now())`, [projectId, messageId, randomUUID(), sessionId]);
+  await rows(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,'agent','running','turn-seat',$6,1,now(),now())`, [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64)]);
+  await rows("UPDATE session_message_processing SET state='failed',failure='no room',failure_category='rate_limited',version=version+1,updated_at=now() WHERE message_id=$1", [messageId]);
+  await rows("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
+  await rows("INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at) VALUES($1,$2,$3,'席位',1,$4,$5,'t','t',now())", [projectId, seatId, role!.role_id, sessionId, randomUUID()]);
+  await rows("INSERT INTO agent_seat_tenure(project_id,seat_id,seq,session_id,started_at,actor_id,reason,source,operation_id) VALUES($1,$2,1,$3,now(),'t','t','register',$4)", [projectId, seatId, sessionId, randomUUID()]);
+};
 const engines = () => spawnSync("pgrep", ["-P", String(service().pid)], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
 
 test("a migration it does not know: everything can be read, nothing is written, no engine runs, and /health says which one", async () => {
@@ -35,12 +49,14 @@ test("a migration it does not know: everything can be read, nothing is written, 
   const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
   await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
   let before: Record<string, unknown> = {};
-  await restart(async () => { await applied(later); before = await everything(); }, reply => reply.status === 503);
+  await restart(async () => { await seatWithoutRoom(); await applied(later); before = await everything(); }, reply => reply.status === 503);
   const said = await health();
   assert.deepEqual([said.status, said.body.status, said.body.readOnly], [503, "unavailable", { reason: "database_is_newer", migrations: [later] }]);
   assert.match(serviceLog(), new RegExp(`数据库比这个服务新.*${later}`));
   assert.equal((await mine("/goals?limit=1")).status, 200);
   assert.equal((await ok(`/own-sessions/${opened.body.id}`)).id, opened.body.id);
+  // A seat whose Session the service would open again by itself: here it cannot, and it says what has to come first.
+  const [seat] = await ok("/seats"); assert.match(seat.blocked.reason, /没有容量.*只能看，要等装上新版，会话才会恢复/); assert.doesNotMatch(seat.blocked.reason, /自动恢复/);
   const refused = await open("再开一个");
   assert.deepEqual([refused.status, refused.body.code], [503, "UNAVAILABLE"]); assert.match(refused.body.message, /数据库比这个服务新.*装上新的那一版/);
   // Longer than any of its loops waits between two rounds that matter here.

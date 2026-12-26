@@ -286,7 +286,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 1. **事务外。** 校验命令结构和调用者的授权；身份或结构不合格直接拒绝，不写操作记录。算出命令 hash（actor 与命令的规范化 JSON）。
 2. **开事务。** `PostgresUnitOfWork.transaction` 借出一个连接，`BEGIN` 后按项目取事务级咨询锁，同一项目的命令依次执行。一次事务只用这一个连接，不能用独立的 `pool.query` 拼事务。
 3. **幂等键检查。** 按 `(project_id, operation_id)` 读 `operation_journal`。已有记录时：命令 hash 和 actor 都一致就原样返回首次结果；不一致就拒绝 `OPERATION_REUSED`，不能把旧结果当作新命令的成功。
-4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
+4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。文档导入也一样；拿用过的 `revisionId`、`payloadRef` 或 `blobId` 再导一次，记作 `ALREADY_EXISTS`，写明编号用过、要换新的。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
 5. **记账并提交。** 写一条 `operation_journal`（结果是成功结果或拒绝），成功时为每个效果写一条 `outbox_event`，然后 `COMMIT`。拒绝的命令不留对象变更，也不产生 outbox。
 6. **提交回执丢失。** 连接、事务状态或 `COMMIT` 回执不明时，是未知结果，不伪造 `rejected`；按 operation ID 回读。
 7. **事务外的副作用。** 提交之后才向运行时或外部系统发请求。回执丢失时记 `unknown`，按操作 ID、外部绑定和远端回读对账，不盲目重发。

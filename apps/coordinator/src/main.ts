@@ -1506,7 +1506,7 @@ const sessionMedia = new SessionMediaService({ store: new PgSessionMedia(pool), 
   directory: (projectId, sessionId, cwd) => scene.directory(projectId, sessionId, cwd), thumbnail: sipsThumbnailer, log: message => console.warn(message) });
 const turnDiffs = new TurnDiffService({ store: new PgTurnDiffs(pool), uow, log: message => console.warn(message) });
 const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), source: new GhPullRequestSource(), canWrite: lease.canWrite,
-  roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))],
+  roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))], repositoriesClosed: closedAtStart("repositories"),
   mayReadTask: (principal, projectId, taskId) => service.getTask(principal, projectId, taskId) });
 const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
 // The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
@@ -1597,7 +1597,7 @@ const messageSendAuthority = async (principal: Principal, projectId: string, ses
   }
 };
 // Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
-const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
+const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, readOnly: databaseIsNewer, now: () => clock.now(),
   // The words are their sender's own, but they were kept: handing them on releases nothing (`send` released when they were said).
   execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true, false),
   authority: messageSendAuthority,
