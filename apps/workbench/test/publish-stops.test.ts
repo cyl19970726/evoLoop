@@ -56,4 +56,5 @@ test("after publishing, the stopped tasks are named with a way to them", () => {
   assert.match(after(1), /href="[^"]*t1[^"]*"/u);
   assert.equal(after(0), "");
   assert.match(after(2, []), /这次发布让 2 件进行中的任务停下等复核/u, "the service's count stands when the list does not name them");
+  assert.doesNotMatch(after(2), /<a /u, "a list that does not add up to the count is not offered as those tasks");
 });

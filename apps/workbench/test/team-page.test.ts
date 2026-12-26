@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readerName } from "../src/shared/readerNames.ts";
 import { legacyTeamAddress } from "../src/shared/routes.ts";
-import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, heldTasks, taskWord, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
+import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, heldTasks, holdingCount, taskWord, unreadHolding, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Person } from "../src/features/team/teamModel.ts";
 import { identityLook } from "../src/features/sessions/identityLook.ts";
 
@@ -224,8 +224,40 @@ test("团队页: a task waiting in an agent's line is in its hands, with its pla
   const lineOnly = idleRow(teamPerson("功能开发 · 实现", held, { idleMs: 2 * dayMs }));
   assert.doesNotMatch(lineOnly.lead + lineOnly.rest, /手上没有任务|撤/u);
   // A line that was not read is not an empty one.
-  const unread = idleRow(teamPerson("功能开发 · 实现", [], { idleMs: 2 * dayMs, lineUnread: true }));
+  const unread = idleRow(teamPerson("功能开发 · 实现", [], { idleMs: 2 * dayMs, unread: "排队的任务没读到，说不准手上有什么。" }));
   assert.doesNotMatch(unread.lead + unread.rest, /手上没有任务|撤/u);
   assert.match(unread.lead + unread.rest, /排队的任务没读到/u);
   assert.match(idleRow(teamPerson("功能开发 · 实现", [], { idleMs: 2 * dayMs })).rest, /撤/u);
+});
+
+test("团队页: nothing is concluded from a read that is not whole", () => {
+  const known = new Map([["b", openTask("b", "unassigned", dayMs, "dev")]]);
+  const row = (entries: string[]) => ({ queued: entries.map(taskId => ({ taskId, title: taskId, position: 1, held: false, holdCode: null })) });
+  const whole = { tasksComplete: true, queuesRead: true };
+  assert.equal(unreadHolding(whole, row(["b"]), known), null);
+  assert.equal(unreadHolding(whole, undefined, known), null);
+  assert.equal(unreadHolding({ ...whole, tasksComplete: false }, row([]), known), "任务没读全，说不准手上有什么。", "the page limit or a partial answer");
+  assert.equal(unreadHolding({ ...whole, queuesRead: false }, row([]), known), "排队的任务没读到，说不准手上有什么。");
+  assert.equal(unreadHolding(whole, row(["gone"]), known), "排队的任务没读到，说不准手上有什么。");
+
+  // How many have something in hand is written only when nobody without a task might have one.
+  const holds = teamPerson("甲", [openTask("a", "running", hourMs, "dev")], { unread: "排队的任务没读到，说不准手上有什么。" });
+  const free = teamPerson("乙", []), perhaps = teamPerson("丙", [], { unread: "任务没读全，说不准手上有什么。" });
+  assert.equal(holdingCount([holds, free], true), 1);
+  assert.equal(holdingCount([holds], true), 1, "everyone holds something, whatever was not read");
+  assert.equal(holdingCount([holds, perhaps], true), null);
+  assert.equal(holdingCount([holds, free], false), null);
+
+  // A stopped agent whose tasks were not read is not said to take none with it.
+  const stopped = flags([duty("dev", "功能开发", [teamPerson("甲", [], { state: "stopped", unread: "任务没读全，说不准手上有什么。" })])], [], [], Date.now(), false)
+    .find(flag => flag.kind === "stopped")!;
+  assert.doesNotMatch(stopped.rest, /手上 0 项/u);
+  assert.match(stopped.rest, /没读全/u);
+});
+
+test("团队页: a task in line that is held does not read as next", () => {
+  const lined = openTask("b", "unassigned", 2 * dayMs, "dev", { sessionLine: { sessionId: "s", state: "suspended" } });
+  const held = heldTasks({ running: [], assigned: [], queued: [{ taskId: "b", title: "b", position: 1, held: true, holdCode: "dependency" }] }, new Map([["b", lined]]));
+  assert.equal(taskTail(held[0]!, "take"), "排第 1，暂停中，已等 2 天");
+  assert.equal(taskTail({ ...held[0]!, place: null }, "take"), "在排队，暂停中，已等 2 天");
 });
