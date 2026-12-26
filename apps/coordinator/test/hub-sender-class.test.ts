@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { loadIntegrations } from "../src/configuration.ts";
+import { closes } from "./configuration-sections-fixture.ts";
 import { createSenderClassOf, resolveHubSenderClass, senderFromMessage, senderPreamble, type HubSenderGrant, type SenderIdentity } from "../src/session-messages/sender.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -69,9 +70,9 @@ test("the configuration: senderClass is optional on a hub grant, refused on a lo
   assert.deepEqual(old.sessionMessages?.grants.map(g => [g.senderKind, g.senderClass]), [["hub", undefined], ["local", undefined]], "no new field: loads, with no class");
   const stated = await load([{ ...base, senderKind: "hub", senderClass: "user" }]);
   assert.equal(stated.sessionMessages?.grants[0]?.senderClass, "user");
-  await assert.rejects(() => load([{ ...base, senderKind: "hub", senderClass: "owner" }]), "only user and service are accepted");
-  await assert.rejects(() => load([{ ...base, senderClass: "user" }]), "a local grant cannot state a class");
-  await assert.rejects(() => load([{ ...base, senderKind: "local", senderClass: "service" }]));
+  await closes(load([{ ...base, senderKind: "hub", senderClass: "owner" }]), "sessionMessages", "only user and service are accepted");
+  await closes(load([{ ...base, senderClass: "user" }]), "sessionMessages", "a local grant cannot state a class");
+  await closes(load([{ ...base, senderKind: "local", senderClass: "service" }]), "sessionMessages");
 });
 
 test("the page reads the same judgment as the Session: one function, fed by the stored message", () => {

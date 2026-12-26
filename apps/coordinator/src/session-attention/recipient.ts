@@ -1,7 +1,7 @@
 import { mayAccessSession, type AuthConfig } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import type { loadIntegrations } from "../configuration.js";
-import { lineRecipientBinding } from "../session-line/recipient.js";
+import { lineRecipientBinding, lineRecipientConfig } from "../session-line/recipient.js";
 import { resolveSenderClass } from "../session-messages/sender.js";
 import type { StallExplanation } from "@evoloop/adapter-postgres/session-attention";
 import type { AttentionItem, AttentionRecipient } from "./pump.js";
@@ -13,10 +13,7 @@ export async function requirementsAttentionRecipient(reader: Reader, config: Con
   const session = await reader.getRuntimeSession(sessionId);
   if (!session || session.projectId !== projectId || session.state !== "ready" || !session.nativeThreadId || !session.nativeSessionId) return null;
   const liveSessions = await reader.countLiveSessionsForRole?.(session.roleId);
-  const { actorId } = lineRecipientBinding(session, {
-    materialCli: config.runtime?.enabled ? config.runtime.materialCli : [],
-    roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [], own: config.ownSessionActors,
-  }, liveSessions ?? 0);
+  const { actorId } = lineRecipientBinding(session, lineRecipientConfig(config), liveSessions ?? 0);
   if (!actorId || !identities.some(identity => identity.actorId === actorId && mayAccessSession(identity, projectId, sessionId))) return null;
   const notice = config.leaderResultNotices?.enabled ? config.leaderResultNotices.targets.find(target => target.projectId === projectId) : undefined;
   return resolveSenderClass(identities, notice, projectId, actorId).kind === "requirements" ? { sessionId, actorId } : null;

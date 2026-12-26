@@ -1,3 +1,5 @@
+import { orWithout } from "../configuration-sections.js";
+
 /**
  * Who sent an ordinary message, as the platform tells the receiving Session. The same sentence used to open every message
  * ("Act within the user's request and project identity"), whoever wrote it: the Leader then read a requirements Session's request as
@@ -85,4 +87,25 @@ export function createSenderClassOf(inputs: { identities: SenderIdentity[]; noti
   return from => from.origin === "hub"
     ? resolveHubSenderClass(inputs.grants, from.projectId, from.sessionId ?? null, from.actorId)
     : resolveSenderClass(inputs.identities, inputs.notices(from.projectId), from.projectId, from.actorId);
+}
+
+/** The two sections of the private configuration that say who somebody is. */
+export interface SenderConfiguration {
+  leaderResultNotices?: { enabled: boolean; targets: ReadonlyArray<SenderNotices & { projectId: string }> } | undefined;
+  sessionMessages?: { enabled: boolean; grants: readonly HubSenderGrant[] } | undefined;
+}
+/**
+ * The same judgment from the private configuration as it stands. While a section is wrong, the Leader or a Hub sender is not told as one, which says less of who
+ * speaks. `strict`, for whoever acts on the answer: the wrong section is the answer.
+ */
+export function senderClassesFrom(identities: SenderIdentity[], current: SenderConfiguration, strict = false): (from: SenderFrom) => SenderClass {
+  const read = <T>(section: () => T): T | undefined => strict ? section() : orWithout<T | undefined>(section, undefined);
+  const notices = read(() => current.leaderResultNotices), messages = read(() => current.sessionMessages);
+  return createSenderClassOf({ identities, notices: projectId => notices?.enabled ? notices.targets.find(target => target.projectId === projectId) : undefined,
+    grants: messages?.enabled ? messages.grants : [] });
+}
+/** Whose line may nominate a Task for architecture review. Not known while a section is wrong: the message is then not sent, rather than sent as one that nominates nothing. */
+export function nominatorClass(identities: SenderIdentity[], current: SenderConfiguration, projectId: string, actorId: string): "leader" | "requirements" | null {
+  const { kind } = senderClassesFrom(identities, current, true)({ projectId, actorId });
+  return kind === "leader" || kind === "requirements" ? kind : null;
 }

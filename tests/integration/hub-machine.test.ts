@@ -28,6 +28,7 @@ import { MachineCredentialSource } from "../../apps/coordinator/src/hub/credenti
 import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { HubConnector } from "../../apps/coordinator/src/hub/connector.js";
 import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
+import { ConfigurationSectionClosed } from "../../apps/coordinator/src/configuration-sections.js";
 
 const database = process.env.TEST_DATABASE_URL;
 if (!database || new URL(database).pathname !== "/evoloop_hub_test") {
@@ -572,12 +573,18 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     await symlink(outsideRoot, link);
     const grant = (cwd: string) => ({ runtime: { enabled: true, grants: [{ projectId, actorId: "local-team-agent", roleId: "role", authorizationScope: "test", cwd, sandbox: "workspace-write" }] } });
     const file = async (cwd: string) => { const path = join(directory, `integrations-${randomUUID()}.json`); await writeFile(path, JSON.stringify(grant(cwd))); return path; };
-    const refusal = /outside the roots/;
-    await assert.rejects(loadIntegrations(await file(outsideRoot), { allowedRoots: roots }), refusal, "a directory beside the allowed root");
-    await assert.rejects(loadIntegrations(await file(link), { allowedRoots: roots }), refusal, "a link inside the root that leads out");
-    await assert.rejects(loadIntegrations(await file(`${allowedRoot}-sibling`), { allowedRoots: roots }), refusal, "a name that only starts like the root");
+    const refuses = async (path: string, what: string) => {
+      const loaded = await loadIntegrations(path, { allowedRoots: roots });
+      assert.deepEqual(loaded.problems.map(problem => [problem.section, problem.state]), [["runtime.grants", "closed"]], what);
+      assert.match(loaded.problems[0]!.detail, /outside the roots/, what);
+      assert.throws(() => loaded.runtime!.grants, ConfigurationSectionClosed, what);
+      await assert.rejects(loaded.allowedRuntimeCwd(projectId, outsideRoot), ConfigurationSectionClosed, what);
+    };
+    await refuses(await file(outsideRoot), "a directory beside the allowed root");
+    await refuses(await file(link), "a link inside the root that leads out");
+    await refuses(await file(`${allowedRoot}-sibling`), "a name that only starts like the root");
     await mkdir(`${allowedRoot}-sibling`, { recursive: true });
-    await assert.rejects(loadIntegrations(await file(`${allowedRoot}-sibling`), { allowedRoots: roots }), refusal, "an existing sibling of the root");
+    await refuses(await file(`${allowedRoot}-sibling`), "an existing sibling of the root");
     const loaded = await loadIntegrations(await file(await realRoot(inside)), { allowedRoots: roots });
     assert.equal(await loaded.allowedRuntimeCwd(projectId, await realRoot(inside)), true, "a directory inside the root is used");
     // No roots (a machine that has not joined) leaves the existing rules exactly as they were.

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { DomainError } from "@evoloop/contracts/ports";
+import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
 import { ResidentQueuePump } from "../src/resident-queue/pump.js";
 import { SessionLinePump } from "../src/session-line/pump.js";
 
@@ -37,6 +38,30 @@ test("Session lines: a line that fails names its project, and a refused begin ca
     pollIntervalMs: 1000, recipientActorId: async () => null, onError: (error, projectId) => errors.push([(error as { code: string }).code, projectId]) });
   await pump.tick();
   assert.deepEqual(errors, [["40P01", present], ["FORBIDDEN", present]]);
+});
+
+test("Session lines: a step that nobody can say may be done waits, and is the same step once the configuration is corrected", async () => {
+  const taskId = randomUUID(), sent: Array<{ type: string; operationId: string }> = [], errors: unknown[] = [];
+  let closed: string | null = "leaderResultNotices";
+  const entry = { id: randomUUID(), state: "starting", step: "assign", stepTry: 0, version: 2, attempt: 1, sessionId, taskId, assignOperationId: randomUUID(), messageId: randomUUID(), updatedAt: "2026-12-23T00:00:00.000Z" };
+  const workflow = {
+    listSessionLines: async () => [{ sessionId, controllerActorId: "lead" }], listUnfinishedSessionLineEntries: async () => [entry],
+    getTask: async () => ({ task: { id: taskId, version: 1, title: "t", currentRevisionId: randomUUID(), state: "ready" } }),
+    listRuntimeRuns: async () => [], getTaskAssignment: async () => null, getSessionMessageRecord: async () => ({ id: entry.messageId }),
+    execute: async (_: unknown, command: { type: string; operationId: string }) => {
+      sent.push({ type: command.type, operationId: command.operationId });
+      if (closed && command.type === "task.assignment.set") throw new ConfigurationSectionClosed(closed);
+      return { status: "applied" };
+    },
+  };
+  const pump = new SessionLinePump({ workflow: workflow as never, credentials: async () => [{ ...lead, projectIds: [present] }], enabled: async () => true, canWrite: () => true,
+    pollIntervalMs: 1000, recipientActorId: async () => "worker", onError: error => errors.push(error) });
+  await pump.tick(); await pump.tick();
+  const step = { type: "task.assignment.set", operationId: entry.assignOperationId };
+  assert.deepEqual(sent, [step, step], "neither suspended nor counted as a try");
+  assert.ok(errors.length === 2 && errors.every(error => error instanceof ConfigurationSectionClosed));
+  closed = null; await pump.tick();
+  assert.deepEqual(sent.slice(2).map(command => command.type), ["task.assignment.set", "line.advance"]); assert.deepEqual(sent[2], step);
 });
 
 const queue = (projectId: string, id: string) => ({ projectId, id, version: 3, adoptedVersion: 3, actorId: "lead", entries: [{

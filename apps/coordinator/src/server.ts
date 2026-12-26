@@ -20,6 +20,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
+import { ConfigurationSectionClosed, orWithout, type ConfigurationState } from "./configuration-sections.js";
 import { HUB_IDENTITY_HEADER, type ProjectReading } from "@evoloop/contracts";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
@@ -185,6 +186,8 @@ export async function buildServer(options: {
   nativeInputs?: NativeInputBridge;
   nativeObservation?: NativeObservationBridge;
   engineTroubles?: Pick<EngineTroubles, "of" | "counts">;
+  /** Which sections of the private configuration are wrong, for /health. */
+  configurationState?: () => Promise<ConfigurationState>;
   moreHealth?: () => Promise<MoreHealth>;
   usage?: UsageService;
   usageBudget?: () => Promise<UsageBudgetConfig | null>;
@@ -379,6 +382,8 @@ export async function buildServer(options: {
     }
     if (error instanceof DomainError) return reply.code(errorStatus(error.code)).send({ code: error.code, message: error.message, ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) });
     if (error instanceof OrchestrationError) return reply.code(errorStatus(error.code)).send({ code: error.code, message: error.message, ...(error.currentVersion === undefined ? {} : { currentVersion: error.currentVersion }) });
+    if (error instanceof ConfigurationSectionClosed) return reply.code(503).send({ code: "CONFIGURATION_SECTION_CLOSED",
+      message: `实例的私有配置里“${error.section}”这一段写错了，改对之前先关着，要用到它的事做不了。请实例管理员改好再试；服务启动时它就写错的，改好以后还要重启。` });
     if (typeof error === "object" && error !== null && "statusCode" in error) {
       if (error.statusCode === 413) return reply.code(413).send({ code: "TOO_LARGE", message: "请求超过本片大小限制。" });
       if (error.statusCode === 400) return reply.code(400).send({ code: "INVALID_INPUT", message: "请求格式不合法。" });
@@ -430,7 +435,9 @@ export async function buildServer(options: {
     const writable = options.canWrite?.() !== false;
     // By the status: whoever watches from outside reads that, and not the text.
     // Open to everyone: how many Sessions, and never which or with what model; for the rest see ./health.ts.
+    // Of the configuration the names of the sections that are wrong: a part that does not run is seen here, and the service still works.
     return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
+      ...(options.configurationState ? { configuration: await options.configurationState() } : {}),
       ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}),
       ...(options.moreHealth ? await options.moreHealth() : {}) });
   });
@@ -836,7 +843,8 @@ export async function buildServer(options: {
     const projectId = params(request.params).projectId!;
     const principal = who(request.principal);
     await options.service.getProject(principal, projectId);
-    const grants = callerGrants(projectId, principal.actorId);
+    // The state of the engine is told while that section is wrong; whoever asks to do something is told that it is.
+    const grants = orWithout(() => callerGrants(projectId, principal.actorId), []);
     return { ...(options.runtime?.status(projectId) ?? { available: false, error: "尚未配置 Codex 执行服务", faults: [] }),
       configured: !!options.runtime, allowedCwds: [...new Set(grants.map(grant => grant.cwd))], grants };
   });
