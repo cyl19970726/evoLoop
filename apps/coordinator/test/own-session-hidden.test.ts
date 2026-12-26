@@ -162,8 +162,11 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   await until("the owner's frames", async () => own.text(), text => text.includes(sessionId) && text.includes("event: chat."));
   await wait(1500);
   heard.forEach((s, index) => {
-    const frames = s.text().split("\n\n").slice(0, -1).map(frame => /^event: (.*)$/m.exec(frame)?.[1]).filter(Boolean);
+    // The seat of the colleague who was asked is the team's: its own row is told, and nothing else is.
+    const frames = s.text().split("\n\n").slice(0, -1).filter(frame => !new RegExp(`"objectType":"seat","objectId":"${colleague}","revision":null,"sessionId":null}$`).test(frame))
+      .map(frame => /^event: (.*)$/m.exec(frame)?.[1]).filter(Boolean);
     assert.deepEqual([...new Set(frames.filter(kind => kind !== "beat" && kind !== "ready"))], [], `${OTHERS[index]} was sent:\n${s.text().slice(-1500)}`);
+    for (const secret of secrets) assert.ok(!s.text().includes(secret), `${OTHERS[index]} was sent ${secret}`);
   });
   for (const secret of secrets) assert.ok(!board.text().includes(secret), `the scheduling stream carries ${secret}: ${board.text().slice(-800)}`);
   // The beat goes on as ever.

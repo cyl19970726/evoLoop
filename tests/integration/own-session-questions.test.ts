@@ -389,7 +389,7 @@ test("asking one the owner stopped releases nothing, and pressing go on delivers
   assert.deepEqual([waiting!.state, waiting!.reason, waiting!.canRelease, waiting!.alsoWaiting, waiting!.team.sessionId], ["stopped", "你把它停住了，没送过去。", true, 1, them.sessionId]);
 
   await service.command({ type: "runtime.session.recovery.resume", sessionId: them.sessionId, expectedVersion: closed.version, expectedCauseId: closed.cause_id,
-    resumeMessageId: null, evidenceRef: "own-session-question", reason: "放开它" });
+    resumeMessageId: closed.resume_message_id, evidenceRef: "own-session-question", reason: "放开它" });
   await service.settleDown();
   await ends(them.sessionId, "活做了"); await service.settleDown();
   assert.equal((await asked(mine))[0]!.state, "answering");
