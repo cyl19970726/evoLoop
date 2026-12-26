@@ -798,6 +798,26 @@
 - 写了其中任一项，职责到身份的映射（常驻队列的 `residentQueue.roleActors`）也由成员表给出，但只替换团队能定的职责：只有一个成员身份的职责，或几个成员共用、其中一位标了 `primary: true` 的职责。几个身份共用又没标 `primary` 的职责，保留私有文件里的那一条。启动日志逐个职责写明来自 `team.yml` 还是私有文件。
 - `enabled`、轮询间隔、通知包开关这些实例级开关仍在私有文件。协调器每 5 秒重读各项目最新的团队版本；启动和每次来源变化时，日志逐个项目写明消息、通知和职责身份来自 `team.yml` 还是私有文件。成员的 Session 关闭后，指向它的授权随之失效。
 
+**组写进 `team.yml` 的 `squads`。** 一段写清谁和谁是一组、谁带。没写这一段的项目，什么都不变。
+
+```yaml
+  squads:
+    - name: dev
+      title: 开发组
+      lead: architecture                 # 可以不写
+      members: [impl, impl-hard]         # 组长不用再写一遍
+      decides: [assign, rework, close]   # 不写就是这三样
+      up: { stuck: 1h, again: daily, done: daily }   # 不写就是这样
+```
+
+- **没有组长的组只是归在一起看。** 不带来任何通路，通知照旧，也不要求写 `channels`、`notices`；不能写 `decides`、`up`。
+- **有组长的组现在只能检查、看计划，写不进去**（`SQUAD_LEAD_TOO_EARLY`）：通知还不会先到组长。`decides` 是组长对本组任务能定的事，`up` 是多久没管就告诉统筹，这两样同样要等。
+- **组带来的线**由 `squadChannels` 算成等价的 `channels`：组长和每个组员、和 `notices.to`、和别的组长随时能互相发消息；组员之间在同一任务里；`notices.sender` 能发给组长。都不能插话、不能开 Turn。`teamChannels` 是写出来的加上组带来的，授权、`project plan` 的“谁都找不到这个成员”、加微信群时说的那几行，都读它。加微信群时，新助手跟着模板进同一个组。
+- **写错了整份拒绝，原因写在拒绝里**：组员或组长不是成员，一个人在两个组，两个组同名，组长没绑 Session、和别的成员共用一个身份、就是 `notices.to` 或 `notices.sender`，有组长却没写 `notices` 或 `channels`。
+- 不写的几项不填进库里，存的就是写的那份，用的时候再算（`squadDecides`、`squadUp`）。`GET /team` 的 `spec.squads` 给出每个组的 `name`、`title`、`lead`、`members`。
+
+**这个版本读不懂的团队版本。** 更新的版本可能写了这个版本不认得的一段。`GET /team`、点名派单、写 Flow、席位换会话和加群清单都拒绝（`TEAM_UNREADABLE`），写明是第几版、哪一段，不当成“没有团队”，也不拿前一版顶上。消息、通知和职责身份这时用私有文件，日志写明；只写在 `team.yml` 里的，授权也好、收紧也好，这时都不算；`role.yml` 的 `can` 也只管得到私有文件里写明了职责的人。席位的话不因为读不懂团队就停，送不送得到看私有文件里有没有授权和收话身份，没有的留在席位，读得懂了再接着送。照这个版本认得的写法再写一版，用 `team apply` 写进去，就恢复（`project plan` 要先读现在这版，这时用不了）。
+
 | 命令或查询 | 合同 |
 | --- | --- |
 | `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录。合同在 `@evoloop/contracts/team-spec`，经 `manifestCommandSchema` 核对，见下面流转一节 |
