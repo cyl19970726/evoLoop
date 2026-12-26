@@ -152,7 +152,7 @@ import { endProcesses, listProcesses } from "./terminal/processes.js";
 import { realPortDeps } from "./terminal/tunnel.js";
 import type { TerminalRouteDeps } from "./terminal/routes.js";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
-import { roleActorCheck } from "./resident-queue/role-actor.js";
+import { boundReadySession, roleActorCheck, roleMayRun } from "./resident-queue/role-actor.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
 import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
@@ -332,11 +332,7 @@ const uow = new PostgresUnitOfWork(pool, {
     const queue=await currentQueueConfiguration();
     const business=queue?.enabled && queue.roleActors.find(x=>x.projectId===projectId&&x.roleId===roleId);
     if(!business || !await currentProjectWriter(projectId,business.actorId))return false;
-    const r=await client.query(`SELECT 1 FROM role_session_binding b JOIN role_definition role ON role.project_id=b.project_id AND role.role_id=b.role_id
-      JOIN runtime_session s ON s.project_id=b.project_id AND s.session_id=b.session_id
-      WHERE b.project_id=$1 AND b.role_id=$2 AND b.session_id=$3 AND role.state IN ('trial','active')
-        AND s.role_id=$2::text AND s.state='ready' LIMIT 1`,[projectId,roleId,sessionId]);
-    return !!r.rows[0];
+    return boundReadySession(client,projectId,roleId,sessionId);
   },
   grant: async (client,projectId,roleId,sessionId,taskId) => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -498,9 +494,7 @@ const browserRead = runtimeConfig?.enabled && runtimeConfig.browserRead ? new Br
       const run=await service.getRuntimeRun(reader,scope.projectId,scope.runId);
       const currentTask=await service.getTask(reader,scope.projectId,scope.taskId);
       if (!matchesBrowserRun(scope,binding,call,session,run,currentTask.task,currentTask.revision)) return null;
-      const registeredRole=await pool.query(`SELECT state FROM role_definition WHERE project_id=$1 AND role_id::text=$2`,
-        [scope.projectId,scope.roleId]);
-      if (registeredRole.rows.length && !["trial","active"].includes(registeredRole.rows[0].state)) return null;
+      if (!await roleMayRun(pool,scope.projectId,scope.roleId)) return null;
       const isDynamic=await isBoundDynamicSession(pool,scope.projectId,scope.sessionId);
       if (scope.authorizationKind==="dynamic") {
         if (!isDynamic) return null;
