@@ -10,7 +10,7 @@ import { dayOf, shortDay } from "../../../shared/day";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Asks, useTaskAsks } from "../task/Asks";
-import { itemsOf, type Facts } from "../task/model";
+import { deliveryOf, itemsOf, type Facts } from "../task/model";
 import { resultsOf, type Mark } from "../task/results";
 import { knownName } from "../task/side";
 import { useSteadyRead } from "./steady";
@@ -58,17 +58,21 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const when = (at: string) => dayOf(at, zone) === dayOf(new Date(), zone)
     ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : shortDay(at, zone);
   const newest = <T,>(items: readonly T[] | undefined, at: (item: T) => string) => items?.reduce<T | undefined>((best, item) => !best || at(item) >= at(best) ? item : best, undefined);
-  const looked = newest<ConsumerObservation>(detail?.observations, item => item.createdAt), used = newest(detail?.completion?.liveUse?.records, item => item.usedAt);
+  // There is no 上线后 before it is installed: what was written after the merge and before that is still of the trial.
+  const installedAt = installed.has(work.step) ? work.mergedAt : null;
+  // Under 试 stands the trial of the version there is: not one of an earlier version, nor a look taken once it was installed.
+  const current = detail ? deliveryOf(detail)?.id : undefined;
+  const trial = newest<ConsumerObservation>(detail?.observations?.filter(item => item.deliveryId === current && !(installedAt && item.createdAt > installedAt)), item => item.createdAt);
+  const used = newest(detail?.completion?.liveUse?.records, item => item.usedAt);
   const said = (actor: string | undefined, at: string | undefined) => at ? [actor ? name(actor) : null, when(at)].filter(Boolean).join("，") : "";
-  const notes = ["PR", looked ? said(looked.observer, looked.createdAt) : view?.marks[1] === "now" ? who ?? "" : "",
+  const notes = ["PR", trial ? said(trial.observer, trial.createdAt) : view?.marks[1] === "now" ? who ?? "" : "",
     work.mergedAt ? `合并，${when(work.mergedAt)}` : "", used ? said(used.actorId, used.usedAt) : ""];
 
   // What each thing to try came to: before the merge, and after it where somebody has looked since.
   const items = detail ? itemsOf(detail) : [], conditions = items.map(item => item.how);
-  const records = detail?.observations ?? [], out = work.mergedAt;
-  // There is no 上线后 before it is installed: what was written after the merge and before that is still of the trial.
-  const later = out && installed.has(work.step) ? records.filter(item => item.createdAt > out) : [];
-  const stages = !detail ? [] : (later.length ? [records.filter(item => item.createdAt <= out!), later] : [records]).map(observations => {
+  const records = detail?.observations ?? [];
+  const later = installedAt ? records.filter(item => item.createdAt > installedAt) : [];
+  const stages = !detail ? [] : (later.length ? [records.filter(item => item.createdAt <= installedAt!), later] : [records]).map(observations => {
     const results = resultsOf({ ...detail, observations }, conditions);
     return { results, standing: results.columns.findIndex(column => column.current) };
   });
