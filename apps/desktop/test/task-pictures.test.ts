@@ -32,8 +32,11 @@ const documents: Record<string, Array<{ listed: Uint8Array; sent: Uint8Array; pa
   [bad]: [{ path: "changed.png", mediaType: "image/png", listed: png(2), sent: png(3) }, { path: "page.png", mediaType: "image/png", listed: text, sent: text }],
 };
 
+/** The made-up service sends no heartbeat, and reading large pictures can take longer than the silence after which the other tests'
+ *  link is given up and made again. Asked in that gap, a picture is "not read yet" and the test fails for no fault of the reading. */
+const patient = { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, link: { firstWaitMs: 20, silenceMs: 60_000 } } };
 async function open(t: TestContext) {
-  const from = await service(t), dir = tempDir(t), app = client(t, dir);
+  const from = await service(t), dir = tempDir(t), app = client(t, dir, undefined, patient);
   /** What was asked of the service: whose list, and which files. */
   const lists: string[] = [], files: string[] = [], cannot = new Set<string>();
   /** Lists that stand on the second page. */

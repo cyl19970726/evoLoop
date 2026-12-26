@@ -54,3 +54,11 @@ test("a short observation is quoted whole and not marked as cut", () => {
   const text = reworkBlock(projectId, taskId, source(three), 3000);
   assert.doesNotMatch(text, /已截断/);
 });
+
+test("a use that was not good: made better and handed in again; an 改进任务 is taken out instead, and not handed in", () => {
+  const liveUse = { id: "0c000000-0000-4000-8000-000000000001", record: { actorId: "checker", where: "交接记录", seen: "重复问了 9 次", usedAt: "2027-02-10T04:00:00.000Z" } };
+  const plain = reworkBlock(projectId, taskId, { deliveryId, observationId: null, observation: null, liveUse }, 1000);
+  assert.match(plain, /^【返工】.*然后重新交付/);
+  const out = reworkBlock(projectId, taskId, { deliveryId, observationId: null, observation: null, liveUse: { ...liveUse, takeOut: true } }, 1000);
+  assert.match(out, /^【撤掉】.*换回原样.*由统筹取消这件任务.*不用再交付/); assert.match(out, /重复问了 9 次/);
+});

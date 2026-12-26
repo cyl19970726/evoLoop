@@ -4,6 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { OwnSessionAskable } from "@evoloop/contracts/own-session-questions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import { teamUnreadable } from "@evoloop/contracts/team-spec";
 import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
@@ -202,8 +203,17 @@ export class SeatService {
     });
   }
 
+  /**
+   * The project's team revisions, the last one being the team now. A last one this version cannot read is refused: the one before it is not the
+   * team now, and answering with it (or with no team) would hand seats to Sessions the team has moved on from.
+   */
+  private async teamHistory(store: SeatReader) {
+    const history = await store.teamHistory(), current = history.at(-1);
+    if (current?.unreadable) throw teamUnreadable(current.version, current.unreadable);
+    return history;
+  }
   private async teamMember(store: SeatReader, name: string) {
-    return (await store.teamHistory()).at(-1)?.spec?.members.find(member => member.name === name);
+    return (await this.teamHistory(store)).at(-1)?.spec?.members.find(member => member.name === name);
   }
   private followsTeam(): never {
     throw new DomainError("SEAT_FOLLOWS_TEAM", "这个席位是团队成员：换主会话请在 team.yml 里改该成员的 sessionId，再 team apply。");
@@ -555,7 +565,7 @@ export class SeatService {
         unsendable: attachments.length ? attachmentBlock(attachments, await this.takesImages(reader, sessionId)) : null, busy: sessionId ? await store.busy(sessionId) : false,
         postedTo: posted?.target.kind === "owned" && posted.senderActorId === row.senderActorId && posted.content === row.content
           ? posted.target.sessionId : null,
-        changes: [(await reader.team?.current())?.version ?? null, session?.state ?? null, session?.version ?? null,
+        changes: [await reader.team?.version() ?? null, session?.state ?? null, session?.version ?? null,
           session ? await reader.countLiveSessionsForRole?.(session.roleId) ?? null : null] };
     });
     const { row, sessionId, targetId } = facts;
@@ -823,7 +833,8 @@ export class SeatService {
   }
 
   private async planFrom(store: SeatReader): Promise<SeatPlan> {
-    const history = await store.teamHistory(), current = history.at(-1);
+    const history = await this.teamHistory(store), current = history.at(-1);
+    const unreadableTeam = history.flatMap(revision => revision.unreadable ? [{ version: revision.version, part: revision.unreadable }] : []);
     const existing = await store.list(), mains = new Map<string, string>();
     for (const seat of existing) if (seat.currentSessionId) mains.set(seat.currentSessionId, seat.name);
     const entries: SeatPlanEntry[] = [];
@@ -848,8 +859,9 @@ export class SeatService {
     }
     const unseatedSessions = (await store.liveSessions()).filter(session => session.state === "ready" && !mains.has(session.sessionId));
     const teamVersion = current?.version ?? null;
-    return { teamVersion, seats: entries, unseatedSessions,
-      hash: createHash("sha256").update(JSON.stringify({ teamVersion, seats: entries })).digest("hex") };
+    const gaps = unreadableTeam.length ? { unreadableTeam } : {};
+    return { teamVersion, seats: entries, unseatedSessions, ...gaps,
+      hash: createHash("sha256").update(JSON.stringify({ teamVersion, seats: entries, ...gaps })).digest("hex") };
   }
   async plan(principal: Principal, projectId: string): Promise<SeatPlan> {
     this.requireManage(principal, projectId);

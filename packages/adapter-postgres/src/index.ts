@@ -272,6 +272,7 @@ export class PgReader implements Reader {
   listTaskExternalReferences(taskId:string){return this.references.listTaskExternalReferences(taskId);}
   listFormalSourceDecisions(id:string){return this.references.listFormalSourceDecisions(id);}
   getRole(id: string) { return this.roles.getRole(id); }
+  getLastStandingRevision(id: string) { return this.roles.getLastStandingRevision(id); }
   listRoles(limit?: number, cursor?: string) { return this.roles.listRoles(limit, cursor); }
   listRevisions(id: string) { return this.roles.listRevisions(id); }
   listReviews(id: string) { return this.roles.listReviews(id); }
@@ -865,7 +866,6 @@ class PgTransaction extends PgReader implements Transaction {
 
   createRole(record: RoleRecord, revision: RoleRevision) { return this.roles.createRole(record, revision); }
   advanceRole(record: RoleRecord, expectedVersion: number, revision: RoleRevision) { return this.roles.advanceRole(record, expectedVersion, revision); }
-  getLastStandingRevision(id: string) { return this.roles.getLastStandingRevision(id); }
   addDecision(value: RoleDecision) { return this.roles.addDecision(value); }
   addReview(value: RoleTrialReview) { return this.roles.addReview(value); }
   getHandoff(id: string) { return this.roles.getHandoff(id); }

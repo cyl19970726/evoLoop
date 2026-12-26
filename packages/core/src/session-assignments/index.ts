@@ -8,6 +8,7 @@ import { fallbackSessionIdentity } from "@evoloop/contracts/session-identity";
 import { canonicalTaskInputJson, taskInputSignature } from "../task-input.js";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
 import { assertImprovementAgreed } from "../improvement-gate.js";
+import { takesNewWork } from "../roles/index.js";
 
 type AssignmentTx = Transaction & { sessionAssignments?: SessionAssignmentTransaction };
 export interface SessionAssignmentContext {
@@ -101,7 +102,8 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
     const roleId = await targetRole(tx, command.projectId, command.target);
     if (task.owner !== roleId) fail("ROLE_MISMATCH", "Task owner must match the target Session role");
     const role = requireRecord(await tx.getRole(roleId), "Role");
-    if (["retirement-pending", "retired", "rejected", "deferred"].includes(role.state))
+    // A first proposal still waiting could always be assigned to; whether it should be is not decided here.
+    if (role.state !== "candidate" && !await takesNewWork(role, tx))
       fail("ROLE_UNAVAILABLE", "Target Role cannot receive an assignment");
     await assertTaskDispatchAvailable(tx, task, command.operationId);
     await assertImprovementAgreed(tx, task, command.operationId);
