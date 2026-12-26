@@ -85,7 +85,7 @@ test("a script test file added without touching package.json is covered and actu
   const result = coverage(root);
   assert.deepEqual(result.unreached, []);
   assert.deepEqual(result.discovered.sort(), ["scripts/deep/er/zz-nested.test.mjs", "scripts/zz-added.test.mjs"]);
-  // what CI hands over, the discovery script's output, taken as the files to run
+  // the exact mechanism CI uses: the discovery script's output handed to node --test
   const listed = spawnSync(process.execPath, [join(realRoot, DISCOVERY), "--root", root], { encoding: "utf8" });
   assert.equal(listed.status, 0, listed.stderr);
   const files = listed.stdout.split("\n").filter(Boolean);
@@ -155,8 +155,8 @@ test("a failing, empty or garbled discovery stops test:unit instead of letting i
   assert.deepEqual(assertValidList(["scripts/a.test.mjs"]), ["scripts/a.test.mjs"]);
   // the wiring in package.json: the discovery is captured first with `&&`, so a failure short-circuits the whole script
   const unit = JSON.parse(readFileSync(join(realRoot, "package.json"), "utf8")).scripts["test:unit"];
-  assert.ok(unit.includes(`files=$(node ${DISCOVERY}) && [ -n "$files" ] && node scripts/lib/unit-test-runner.mjs --import=tsx `), "test:unit must capture the discovery with files=$(…), require it non-empty, and only then run the files");
-  assert.ok(/\$files\b/.test(unit.slice(unit.indexOf("unit-test-runner.mjs"))), "what was found must be handed to the runner");
+  assert.ok(unit.includes(`files=$(node ${DISCOVERY}) && [ -n "$files" ] && node --import tsx --test`), "test:unit must capture the discovery with files=$(…), require it non-empty, and only then run node --test");
+  assert.ok(/\$files\b/.test(unit));
   // and that shape really stops: a failing discovery means the test command never runs (the same sh construct as test:unit)
   const shape = discovery => `files=$(${discovery}) && [ -n "$files" ] && echo RAN $files`;
   const failed = spawnSync("sh", ["-c", shape("node -e 'process.exit(3)'")], { encoding: "utf8" });
