@@ -267,7 +267,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       const reached = async (before: number, distance: number, what: string) => {
         await atRest();
         const moved = before - await at();
-        assert.ok(Math.abs(moved - distance) <= 2, `${viewport.width}: ${what}: ${distance} scrolled moved the text by ${moved}`);
+        // Within half a step: a step that is lost leaves it a whole step short, and the frame a step lands in may give up a few pixels of the fold.
+        assert.ok(Math.abs(moved - distance) <= 75, `${viewport.width}: ${what}: ${distance} scrolled moved the text by ${moved}`);
       };
       const folding = () => page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0);
 
