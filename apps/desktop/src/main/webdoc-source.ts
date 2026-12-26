@@ -22,16 +22,24 @@ const unfinished = { problem: "这份文档这次没读完，再试一次。", o
 const later = { problem: "服务现在读不出这份文档，过一会儿再试。", offline: false };
 const reasons: Record<string, string> = { forbidden, bundle_too_large: "这份文档超过 16 MB，这里打不开。" };
 
-/** A stylesheet's link written the plain way: whatever fits this, the browser can read no other way. */
-const plainLink = /<link(?:\s+(?:rel\s*=\s*(?:"stylesheet"|'stylesheet'|stylesheet)|(?:href|type|media|crossorigin)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?))+\s*\/?>/iy;
+/** One attribute of a start tag, parted by HTML's own white space and no other: a no-break space or a vertical tab is part of a name or a value. */
+const attribute = /[\t\n\f\r /]*([^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]*)))?/y;
+/** Whether the tag that goes on at `at` says, in its first `rel`, that it is a stylesheet. */
+function isSheet(html: string, at: number): boolean {
+  attribute.lastIndex = at;
+  for (let found = attribute.exec(html); found; found = attribute.exec(html)) {
+    if (found[1]!.toLowerCase() === "rel") return (found[2] ?? found[3] ?? found[4] ?? "").toLowerCase().split(/[\t\n\f\r ]+/).includes("stylesheet");
+  }
+  return false;
+}
 /**
- * Every other `<link` is renamed, so that it is nothing. A `dns-prefetch` link has a name looked up whatever the policy, the headers and the proxy
- * say (tried in Electron). A link element can only come from these very letters.
+ * A `dns-prefetch` link has a name looked up whatever the policy, the headers and the proxy say (tried in Electron), and a frame written out in
+ * `srcdoc` would hold such a link where it cannot be seen from here. An attribute written twice counts the first time only, so what each
+ * `<link>` is for is said again in front of what it says itself, and every frame is emptied: a link and a frame can only come from these very
+ * letters. No tag is renamed, so the page is put together as it was written.
  */
-const quiet = (html: string): string => html.replace(/<link(?=[\s/>])/gi, (found: string, at: number) => {
-  plainLink.lastIndex = at;
-  return plainLink.test(html) ? found : "<link-off";
-});
+const quiet = (html: string): string => html.replace(/<(link|iframe)(?=[\t\n\f\r />])/gi, (found: string, name: string, at: number) =>
+  `${found} ${name.toLowerCase() === "iframe" ? 'srcdoc=""' : isSheet(html, at + found.length) ? 'rel="stylesheet"' : 'rel="off"'}`);
 const page = (entrypoint: string | null, body: string): Webdoc => {
   const entry = entrypoint ?? "index.html";
   return { entry, files: new Map([[entry, { type: "text/html; charset=utf-8", bytes: quiet(body) }]]) };
@@ -109,8 +117,12 @@ export function answerWebdoc(doc: Webdoc, url: string, method: string, accept = 
   return picture.test(path) || accept.startsWith("image/") ? { status: 200, headers: headers("image/svg+xml"), body: placeholder, lacking: path } : { ...nothing, lacking: path };
 }
 
-/** A picture or stylesheet from outside is stopped before anything asks for it: the console is where that is said. */
-export const blockedFrom = (message: string): string | null => /^Loading the (?:image|stylesheet) '(https?:[^']+)' violates/.exec(message)?.[1] ?? null;
+/**
+ * A picture, stylesheet, font or sound from outside is stopped before anything asks for it: the console is where that is said. One written
+ * without a scheme (`//host/…`) takes the view's own, and is outside all the same.
+ */
+export const blockedFrom = (message: string): string | null =>
+  /^Loading (?:the )?(?:image|stylesheet|font|media(?: from)?) '((?:https?|evoloop-webdoc):[^']+)' violates/.exec(message)?.[1]!.replace(`${webdocScheme}:`, "") ?? null;
 
 /** What may be asked for from inside the view: its own address, and what is written out in the Document itself. */
 export const allowedFrom = (own: string, url: string): boolean => url === own || url.startsWith(`${own}/`) || url.startsWith("data:");

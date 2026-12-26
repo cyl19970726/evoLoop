@@ -11,6 +11,8 @@ import { uuid } from "./fixture/service";
 const project = uuid(1), documentId = uuid(901), revisionId = uuid(902);
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const page = '<!doctype html><link rel="stylesheet" href="look.css"><img src="shots/one.png"><img src="shots/two.png">';
+/** The same page as it is handed to the view: its link says first what it is. */
+const given = page.replace("<link", '<link rel="stylesheet"');
 const manifest = [{ path: "look.css", mediaType: "text/css", blobId: uuid(911) }, { path: "shots/one.png", mediaType: "image/png", blobId: uuid(912) }];
 const revision = { entrypoint: "target.html", format: "html", payloadRef: uuid(910), assetsManifest: manifest };
 const base = `/documents/${documentId}/revisions/${revisionId}`;
@@ -42,7 +44,7 @@ test("the Document and its registered files are answered at their own paths, und
   const entry = at(doc, "target.html");
   assert.equal(entry.status, 200);
   assert.equal(entry.headers["Content-Type"], "text/html; charset=utf-8");
-  assert.equal(text(entry.body), page);
+  assert.equal(text(entry.body), given);
   const policy = entry.headers["Content-Security-Policy"]!;
   for (const rule of ["default-src 'none'", "script-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "sandbox"])
     assert.ok(policy.includes(rule), rule);
@@ -85,7 +87,7 @@ test("with one registered picture unreadable, the rest is read piece by piece an
     [`${base}/assets/${uuid(912)}`]: new ServiceError(409, "ORIGINAL_UNAVAILABLE", "Original hash mismatch"),
   });
   const doc = await opened(read);
-  assert.equal(text(at(doc, "target.html").body), page);
+  assert.equal(text(at(doc, "target.html").body), given);
   assert.equal(text(at(doc, "look.css").body), "img{}");
   const lost = at(doc, "shots/one.png");
   assert.ok(text(lost.body).includes("这张图没读到"));
@@ -120,17 +122,20 @@ test("what cannot be opened says why, and sends nobody elsewhere", async () => {
   await assert.rejects(readWebdoc(reads({ [`${base}/original`]: new ServiceError(401, "UNAUTHENTICATED", "no") }).read, project, documentId, revisionId), ServiceError);
 });
 
-test("a link that would have a name looked up or a connection opened is made into nothing; a stylesheet's stays", async () => {
-  const kept = ['<link rel="stylesheet" href="look.css">', "<link href='a.css' rel=stylesheet media=\"print\" />", '<LINK REL="stylesheet" TYPE="text/css" HREF="a.css">'];
-  const off = ['<link rel="dns-prefetch" href="https://x.example">', '<LINK/rel=dns-prefetch href=//x.example>', '<link rel="dns-&#112;refetch" href="https://x.example">',
-    '<link rel="preconnect" href="https://x.example">', '<link data-a=">" rel="dns-prefetch" href="https://x.example">', '<link rel="stylesheet dns-prefetch" href="https://x.example">',
-    '<link\nrel="prefetch" href="https://x.example">'];
-  const doc = await opened(reads({ [`${base}/original`]: { ...whole, body: [...kept, ...off, "<p>文字里的 link 不算</p>"].join("\n") } }).read);
+test("every link says again, in front, whether it is a stylesheet, and every frame is emptied; no tag is renamed", async () => {
+  const sheets = ['<link rel="stylesheet" href="look.css">', "<link href='a.css' rel=stylesheet media=\"print\" />", '<LINK REL="stylesheet" TYPE="text/css" HREF="a.css">',
+    '<link rel="stylesheet" id="main" integrity="sha256-x" title="t" data-x href="look.css">', '<link data-a=">" rel="STYLESHEET dns-prefetch" href="look.css">'];
+  const others = ['<link rel="dns-prefetch" href="https://x.example">', '<LINK/rel=dns-prefetch href=//x.example>', '<link rel="dns-&#112;refetch" href="https://x.example">',
+    '<link rel="preconnect" href="https://x.example">', '<link data-a=">" rel="dns-prefetch" href="https://x.example">', '<link\nrel="prefetch" href="https://x.example">',
+    // Read by a browser these are a `type` that goes on to the next real space, and then a real `rel`.
+    '<link type=a\u00a0media="x rel=dns-prefetch href=https://x.example x">', '<link type=a\u000bmedia="x rel=dns-prefetch href=https://x.example x">',
+    '<link rel="icon" href="i.png">'];
+  const rest = ['<iframe srcdoc="&lt;link rel=dns-prefetch href=https://x.example&gt;"></iframe>', "<p>文字里的 link 不算</p>"];
+  const body = ["<head>", ...sheets, ...others, "</head>", ...rest].join("\n");
+  const doc = await opened(reads({ [`${base}/original`]: { ...whole, body } }).read);
   const served = text(at(doc, "target.html").body);
-  for (const link of kept) assert.ok(served.includes(link), link);
-  for (const link of off) assert.ok(!served.includes(link), link);
-  assert.equal(served.match(/<link[\s/>]/gi)!.length, kept.length);
-  assert.ok(served.includes("<p>文字里的 link 不算</p>"));
+  const front = (tag: string, words: string) => tag.replace(/^<(link|iframe)/i, found => `${found} ${words}`);
+  assert.equal(served, ["<head>", ...sheets.map(tag => front(tag, 'rel="stylesheet"')), ...others.map(tag => front(tag, 'rel="off"')), "</head>", front(rest[0]!, 'srcdoc=""'), rest[1]!].join("\n"));
 });
 
 test("a picture or stylesheet from outside, stopped by the policy, is named", () => {
@@ -138,6 +143,10 @@ test("a picture or stylesheet from outside, stopped by the policy, is named", ()
   assert.equal(blockedFrom(`Loading the stylesheet 'http://x.example/a.css' violates the following Content Security Policy directive: "style-src 'self'".`), "http://x.example/a.css");
   assert.equal(blockedFrom(`Framing 'http://x.example/' violates the following Content Security Policy directive: "frame-src 'none'".`), null);
   assert.equal(blockedFrom("Blocked script execution in 'evoloop-webdoc://d1/target.html' because the document's frame is sandboxed."), null);
+  // Written without a scheme it takes the view's own, and is outside all the same; fonts and sounds too.
+  assert.equal(blockedFrom(`Loading the image 'evoloop-webdoc://cdn.example.com/a.png' violates the following Content Security Policy directive: "img-src 'self' data:".`), "//cdn.example.com/a.png");
+  assert.equal(blockedFrom(`Loading the font 'https://x.example/f.woff2' violates the following Content Security Policy directive: "font-src 'self' data:".`), "https://x.example/f.woff2");
+  assert.equal(blockedFrom(`Loading media from 'https://x.example/a.mp4' violates the following Content Security Policy directive: "media-src 'self' data:".`), "https://x.example/a.mp4");
 });
 
 test("from inside the Document only its own address is asked for", () => {
