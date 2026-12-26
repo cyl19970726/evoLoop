@@ -610,6 +610,8 @@ export interface PullRequestDetails extends PullRequestNow {
   files: string[];
   /** False when there are more files than `gh` names. */
   allFiles: boolean;
+  /** All files and lines, also those of files it does not name; null when `gh` does not say every one of the three. */
+  size: OwnSessionChanges | null;
   checks: PullRequestCheck[];
 }
 
@@ -625,13 +627,14 @@ export async function pullRequestState(repository: string, url: string, timeoutM
 }
 export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
   const found = await askPullRequest(repository, url,
-    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,statusCheckRollup", timeoutMs, signal);
+    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup", timeoutMs, signal);
   const text = (value: unknown) => typeof value === "string" ? value : "", list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [];
   const files = list(found.files).map(value => text((value as { path?: unknown } | null)?.path)).filter(Boolean);
+  const size = { files: found.changedFiles, added: found.additions, removed: found.deletions };
   return { ...pullRequestNow(found), title: text(found.title), body: text(found.body), base: text(found.baseRefName),
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null,
     mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
-    files, allFiles: found.changedFiles === files.length, checks: list(found.statusCheckRollup).map(checkOf) };
+    files, allFiles: found.changedFiles === files.length, size: Object.values(size).every(Number.isSafeInteger) ? size as OwnSessionChanges : null, checks: list(found.statusCheckRollup).map(checkOf) };
 }
 async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
   const cwd = await directoryExists(repository) ? repository : tmpdir();
