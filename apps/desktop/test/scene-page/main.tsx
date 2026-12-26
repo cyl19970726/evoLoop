@@ -19,10 +19,13 @@ const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, 
 let previewState: ((state: PreviewState) => void) | null = null;
 const none = { data: null, error: null, reading: false, again: () => undefined };
 
+/** Every reading asked for, once: what was never asked for was never read. */
+const asked = new Set<string>();
 const keyOf = (name: string, input: any) => name === "scene.changes" ? `changes:${input.range}` : name === "scene.tree" ? `tree:${input.path}` : name === "scene.file" ? `file:${input.path}` : "processes";
 const io: SceneIO = {
   useRead: ((name: string, input: unknown) => {
     const key = input === null ? "" : keyOf(name, input);
+    if (key) asked.add(key);
     const value = useSyncExternalStore(subscribe, () => reads.get(key));
     const again = () => note("again", key);
     // One the test refuses says so with the code the service would.
@@ -43,7 +46,7 @@ const io: SceneIO = {
   // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
   media: async (mediaId, variant) => {
     note("media", mediaId, variant);
-    const found = given.media?.[mediaId];
+    const found = (window as any).h.media?.[mediaId] ?? given.media?.[mediaId];
     return !found ? { code: "NOT_FOUND", message: "读不到。" } : found.code ? { code: found.code, message: found.message ?? "" }
       : { bytes: Uint8Array.from(atob(found.base64), letter => letter.charCodeAt(0)), mediaType: found.mediaType ?? "image/png" };
   },
@@ -106,7 +109,7 @@ function App() {
 }
 
 (window as any).h = {
-  calls, set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
+  calls, asked: () => [...asked], set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
   cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
   preview: (state: PreviewState) => previewState?.(state),
   terminal: (id: string, event: TerminalEvent) => watching.get(id)?.(event),

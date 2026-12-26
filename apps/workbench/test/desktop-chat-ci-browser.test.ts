@@ -1,6 +1,7 @@
 // The desktop client's chat and question cards, clicked in a real browser: a stopped agent, words sent, what could not be read. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
 
 // Today with one stopped agent, and a Task under way that is its.
@@ -1207,4 +1208,70 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.equal(await page.getByRole("button", { name: "打开右边" }).count(), 0);
     assert.deepEqual(await sent("preview.go"), []);
   });
+});
+
+/** A white PNG with a dark band, made here. */
+function png(width: number, height: number): number[] {
+  const rows = Buffer.alloc((width * 3 + 1) * height, 235);
+  for (let y = 0; y < height; y += 1) { rows[y * (width * 3 + 1)] = 0; if (y > height / 2 && y < height / 2 + height / 8) rows.fill(30, y * (width * 3 + 1) + 1, (y + 1) * (width * 3 + 1)); }
+  const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4); head.writeUInt32BE(data.length); tail.writeUInt32BE(crc32(body)); return Buffer.concat([head, body, tail]); };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  return [...Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))])];
+}
+
+test("the desktop chat: a picture it sent opens large, to be zoomed, gone through, copied and kept; a press beside it closes", { skip, timeout: 60_000 }, async t => {
+  const dist = await pages();
+  const picture = (name: string, n: number, width: number, height: number) => ({ mediaId: uuid(80 + n), kind: "image", state: "stored", name, width, height, byteSize: 2048, reason: null });
+  const said = { ...words("a", "两张：\n\n![窄屏](login-390.png) ![宽屏](login-1280.png)"), role: "assistant", author: { kind: "agent", id: "a", label: "开发甲" },
+    media: [picture("login-390.png", 1, 390, 1600), picture("login-1280.png", 2, 1280, 720)] };
+  const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "发图"), said], [turn()]), media: { [uuid(81)]: png(390, 1600), [uuid(82)]: png(1280, 720) } });
+  const main = page.getByRole("main"), thumb = main.getByRole("button", { name: "放大 窄屏" });
+  await thumb.click();
+  const over = page.getByRole("dialog", { name: "窄屏" });
+  await over.locator("[data-picture-stage] img").waitFor({ timeout: 5_000 });
+  await over.getByText("390 × 1600").waitFor();
+  await over.getByText("2 KB").waitFor();
+  assert.doesNotMatch(await over.innerText(), /\.png/, "called what the author wrote, not by its file name");
+  const percent = async () => Number.parseInt(await over.getByLabel("现在的大小").innerText(), 10);
+  const fit = await percent();
+  assert.ok(fit < 100);
+  await over.getByRole("button", { name: "放大" }).click();
+  assert.ok(await percent() > fit);
+  // Dragged off the picture and let go on the dark beside it: not a press that closes. Nor is one begun on the line of tools.
+  const image = await over.locator("[data-picture-stage] img").boundingBox(), stage = await over.locator("[data-picture-stage]").boundingBox();
+  await page.mouse.move(image!.x + image!.width / 2, Math.max(image!.y, stage!.y) + 40); await page.mouse.down();
+  await page.mouse.move(30, 400, { steps: 8 }); await page.mouse.up();
+  const named = await over.getByText("390 × 1600").boundingBox();
+  await page.mouse.move(named!.x + 2, named!.y + named!.height / 2); await page.mouse.down();
+  await page.mouse.move(30, 400, { steps: 4 }); await page.mouse.up();
+  assert.equal(await over.count(), 1);
+  // Tab goes round inside; the arrows go through the pictures; each opens fitted.
+  for (let n = 0; n < 12; n += 1) { await page.keyboard.press("Tab"); assert.ok(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))); }
+  await page.keyboard.press("ArrowRight");
+  const next = page.getByRole("dialog", { name: "宽屏" });
+  await next.getByText("1280 × 720").waitFor();
+  await next.getByText("2 / 2").waitFor();
+  await next.locator("[data-picture-stage] img").waitFor();
+  await next.getByRole("button", { name: "复制" }).click();
+  await next.getByRole("status").filter({ hasText: "已复制" }).waitFor();
+  const [copied] = await sent("picture.copy");
+  assert.ok(Object.keys(copied.png).length > 100);
+  await next.getByRole("button", { name: "存一份" }).click();
+  await next.getByText("存到下载了").waitFor();
+  const [kept] = await sent("picture.save");
+  assert.deepEqual([kept.name, Object.keys(kept.bytes).length], ["login-1280.png", png(1280, 720).length]);
+  await next.getByRole("button", { name: "在访达里看" }).click();
+  assert.equal((await sent("picture.reveal")).length, 1);
+  await page.keyboard.press("ArrowLeft");
+  await over.waitFor();
+  // Esc closes and focus goes back to the picture it was opened from.
+  await page.keyboard.press("Escape");
+  await over.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "放大 窄屏");
+  // A press beside the picture closes too.
+  await thumb.click();
+  await over.locator("[data-picture-stage] img").waitFor();
+  await page.mouse.click(30, 400);
+  await over.waitFor({ state: "detached" });
 });
