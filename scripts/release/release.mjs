@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { availableDiskBytes, requireDiskSpace } from "../lib/disk-space.mjs";
+import { readOnlyForGood } from "../lib/release-drain.mjs";
 import { makeAdapters } from "../ops/disk-reclaim.mjs";
 import { pruneReleases, retainedReleaseCount, validReleaseId } from "./release-retention.mjs";
 
@@ -106,8 +107,22 @@ export async function checkVersion({ url, expected, fetchVersion = fetchVersionJ
   throw new Error(`Version check failed after ${retries + 1} tries: ${last}`);
 }
 
+const fetchHealthJson = async (url, timeoutMs) => (await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })).json(); // one that may not write answers 503, with its reasons
+/** What the service that runs now says of its database, for the record of a switch back that did not come through: asked once, and never guessed. */
+async function askService(config, fetchHealth) {
+  if (!config.versionUrl) return { asked: "not asked: config.versionUrl is not set" };
+  try {
+    const health = await fetchHealth(new URL("../health", config.versionUrl).href, config.versionCheck?.timeoutMs ?? 5000);
+    if (typeof health?.status !== "string") throw new Error("not the answer of this service");
+    return { readOnly: readOnlyForGood(health), status: health.status };
+  } catch (error) { return { asked: `no answer: ${String(error.message).split("\n")[0].slice(0, 100)}` }; }
+}
+const RUNS_OLD = new Set(["start", "post-check"]); // in a switch back: where the service that answers may be the old one
+const saidOf = service => service.readOnly ? `The service that runs can only be read: its database has migrations it does not know (${service.readOnly.join(", ")}). What can be done: docs/architecture/deployment.md §2, 发布脚本的边界.`
+  : service.asked ? `Whether the service that runs can only be read is not known (${service.asked}).` : `The service that runs answers "${service.status}" and does not say that its database is newer than it is.`;
+
 // The live database named by EVOLOOP_DATABASE_URL must be exactly the one the private config expects.
-export function checkDatabaseTarget(config, env = process.env) {
+export function checkDatabaseTarget(config, env = process.env, doing = "release") {
   const url = env.EVOLOOP_DATABASE_URL;
   if (!url) throw new Error("EVOLOOP_DATABASE_URL is not set");
   let parsed;
@@ -118,7 +133,7 @@ export function checkDatabaseTarget(config, env = process.env) {
   if (name !== expected.name) problems.push(`database name "${name}" does not match the expected "${expected.name}"`);
   if (expected.host && parsed.hostname !== expected.host) problems.push(`database host does not match the expected host`);
   if (expected.port && String(parsed.port || "5432") !== String(expected.port)) problems.push(`database port does not match the expected port`);
-  if (problems.length) throw new Error(`Refusing to release: ${problems.join("; ")}`);
+  if (problems.length) throw new Error(`Refusing to ${doing}: ${problems.join("; ")}`);
 }
 
 const testEnv = env => {
@@ -297,7 +312,7 @@ export async function run(options) {
 }
 
 async function runRelease({ config, id, ref = "HEAD", execute = false, from = null, only = null, allowNoPrevious = false, allowOffMain = false, acknowledgeManualRecovery = false,
-  env: processEnv = process.env, log = console.log, runner = exec, readManifest = path => readFile(path, "utf8"), fetchVersion = undefined, sleep = undefined, now = () => new Date(), listWorkingDirectories = () => makeAdapters(config).cwds().map(process => process.cwd) }) {
+  env: processEnv = process.env, log = console.log, runner = exec, readManifest = path => readFile(path, "utf8"), fetchVersion = undefined, fetchHealth = fetchHealthJson, sleep = undefined, now = () => new Date(), listWorkingDirectories = () => makeAdapters(config).cwds().map(process => process.cwd) }) {
   const steps = selectSteps({ from, only });
   const releaseDir = join(config.releaseRoot, id);
   const sourceDir = config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir;
@@ -422,10 +437,10 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
       (state.failures ??= []).push({ step, error: error.message, at: entry.endedAt });
       if (STEPS.indexOf(step) < FIRST_DISRUPTIVE) {
         await save();
-        log(`FAILED ${step} before anything was stopped: nothing changed. Fix the cause and run again (resume with --from ${step}).`);
+        log(`FAILED ${step} before anything was stopped: ${step === "wait-idle" ? "the code and the database schema are as they were; the drain may be on and stays on" : "nothing changed"}. Fix the cause and run again (resume with --from ${step}).`);
       } else {
         // Past the stop the service is down: stop whatever is running, bring the old version back automatically.
-        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, waitIdleCompletedAt, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
+        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, fetchHealth, waitIdleCompletedAt, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
         if (step === "post-check") { acceptance.postCheck = "failed"; if (/^Version check failed/.test(error.message)) acceptance.versionCheck = { result: "failed", error: error.message }; }
         acceptance.dataMayBeChanged = STEPS.indexOf(step) >= STEPS.indexOf("migrate");
         if (state.recovery.result === "restored") {
@@ -485,26 +500,28 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
 // Stop whatever is running first (the new version may be up after a failed post-check or a half-finished start),
 // then point the link back, re-point the CLI wrapper and start the previous version. Never throws:
 // the outcome is recorded so the operator sees whether the old service is really up.
-async function recoverOldService({ config, state, execute, env, log, runner, switched, waitIdleCompletedAt }) {
+async function recoverOldService({ config, state, execute, env, log, runner, fetchHealth, switched, waitIdleCompletedAt }) {
   if (!execute) return { result: "not attempted (dry run)" };
   if (!state.previous) return { result: "not possible: no previous release was recorded" };
   const prevEnv = { ...env, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous };
   const steps = [];
   const skills = {};
+  let step = "stop";
   try {
     if (config.skillSync && !waitIdleCompletedAt) waitIdleCompletedAt = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log });
     await runner(config.hooks.stop, { cwd: state.previous, env }); steps.push("stop");
     if (config.skillSync) skills.skillSync = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log,
       stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: new Date().toISOString() }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });
-    if (switched) { await switchLink(config.currentLink, state.previous); steps.push("switch"); }
-    if (config.hooks["repoint-cli"]) { await runner(config.hooks["repoint-cli"], { cwd: state.previous, env: prevEnv }); steps.push("repoint-cli"); }
-    await runner(config.hooks.start, { cwd: state.previous, env: prevEnv }); steps.push("start");
-    await runner(config.hooks["post-check"], { cwd: state.previous, env: prevEnv }); steps.push("post-check");
+    if (switched) { step = "switch"; await switchLink(config.currentLink, state.previous); steps.push("switch"); }
+    if (config.hooks["repoint-cli"]) { step = "repoint-cli"; await runner(config.hooks["repoint-cli"], { cwd: state.previous, env: prevEnv }); steps.push("repoint-cli"); }
+    step = "start"; await runner(config.hooks.start, { cwd: state.previous, env: prevEnv }); steps.push("start");
+    step = "post-check"; await runner(config.hooks["post-check"], { cwd: state.previous, env: prevEnv }); steps.push("post-check");
     if (config.skillSync) skills.skillVerification = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log, verify: true });
     return { result: "restored", ...skills, steps, at: new Date().toISOString() };
   } catch (error) {
-    log(`RECOVERY FAILED after ${steps.join(", ") || "no step"}: ${error.message}. The service may be down or the new version may still be running; restore it by hand.`);
-    return { result: "failed", ...skills, steps, error: error.message, at: new Date().toISOString() };
+    const service = RUNS_OLD.has(step) ? { service: await askService(config, fetchHealth) } : {};
+    log(`RECOVERY FAILED after ${steps.join(", ") || "no step"}: ${error.message}. ${service.service?.readOnly ? saidOf(service.service) : "The service may be down or the new version may still be running; restore it by hand."}`);
+    return { result: "failed", ...skills, steps, failedAt: step, ...service, error: error.message, at: new Date().toISOString() };
   }
 }
 
@@ -516,7 +533,9 @@ export async function rollback(options) {
   return options.execute ? withReleaseLock(options.config, () => rollbackRelease(options)) : rollbackRelease(options);
 }
 
-async function rollbackRelease({ config, id, execute = false, log = console.log, runner = exec }) {
+async function rollbackRelease({ config, id, execute = false, env: processEnv = process.env, log = console.log, runner = exec, fetchHealth = fetchHealthJson }) {
+  // Not needed to switch the code. Where it is given, it is the database the hooks work on: a wrong one there is a mistake about which service this is.
+  if (processEnv.EVOLOOP_DATABASE_URL) checkDatabaseTarget(config, processEnv, "roll back");
   const state = await readState(config, id);
   if (!state) throw new Error(`No release record for ${id}`);
   if (!state.previous) throw new Error("No previous release recorded (first release); there is no code to roll back to");
@@ -527,7 +546,7 @@ async function rollbackRelease({ config, id, execute = false, log = console.log,
   if (current !== resolve(releaseDir)) throw new Error(`Cannot roll back ${id}: the current link points at ${current ?? "nothing"}, not at this release (${releaseDir}). It may already have been rolled back or replaced by a later release.`);
   if (!(await exists(state.previous))) throw new Error(`Cannot roll back ${id}: the previous release directory ${state.previous} no longer exists.`);
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
-  const attempt = { startedAt: new Date().toISOString(), to: state.previous };
+  const attempt = { startedAt: new Date().toISOString(), to: state.previous, steps: [] };
   const save = () => writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2));
   if (execute) (state.rollbacks ??= []).push(attempt);
   let waitIdleCompletedAt = null;
@@ -544,8 +563,19 @@ async function rollbackRelease({ config, id, execute = false, log = console.log,
       if (config.skillSync && step === "post-check") log("PLAN rollback skill-verify: compare workspace skill files read-only");
       continue;
     }
-    if (step === "switch") await switchLink(config.currentLink, state.previous);
-    else if (argv) await runner(argv, { cwd: state.previous, env });
+    try {
+      if (step === "switch") await switchLink(config.currentLink, state.previous);
+      else if (argv) await runner(argv, { cwd: state.previous, env });
+      if (step === "switch" || argv) attempt.steps.push(step);
+    } catch (error) {
+      // Nothing is taken back here: the record says how far it came, and what runs now.
+      Object.assign(attempt, { failedAt: step, error: error.message });
+      if (RUNS_OLD.has(step)) attempt.service = await askService(config, fetchHealth);
+      attempt.endedAt = new Date().toISOString();
+      await save();
+      log(`FAILED rollback ${step}: ${error.message}. ${attempt.steps.includes("switch") ? `The code is switched back to ${state.previous}.` : "The code is not switched: the current link still points at this release."}${attempt.service ? ` ${saidOf(attempt.service)}` : ""}`);
+      throw error;
+    }
     if (config.skillSync && step === "stop") {
       attempt.skillSync = await recordSkills({ config, sourceDir: env.EVOLOOP_RELEASE_SOURCE, env, runner, log,
         stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: argv ? new Date().toISOString() : null }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });

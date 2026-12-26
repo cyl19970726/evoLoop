@@ -6,7 +6,7 @@
 //
 //   node scripts/release-drain.mjs start --reason "release 0dd0baa" [--timeout-minutes 120]
 //        starts the drain and waits until the instance reports it is drained; exits 0 only then. A service that can only be read because
-//        its database is newer than it is cannot turn it on: it is turned on in the database, and what is in flight is not waited for
+//        its database is newer than it is cannot turn it on: it is turned on in the database, and what is in flight is named, not waited for
 //   node scripts/release-drain.mjs status
 //   node scripts/release-drain.mjs wait-stopped [--timeout-seconds 120]
 //        after stopping the coordinator: waits until its database lock is really released (then back up)
@@ -54,9 +54,11 @@ try {
       let now = await status();
       if (now.maintainer !== true) throw new Error("Only an instance maintainer may go on with a release here.");
       log(`the running service is older than its database (${newer.join(", ")}), writes nothing and runs no engine. ${describe(now)}`);
-      if (now.inFlight.counts.total !== 0) throw Object.assign(new Error(`Stopped: nothing here brings to its end what is still in flight, so it is not waited for. Somebody has to decide what becomes of it:\n${listInFlight(now)}`), { status: now });
-      const turnedOn = !now.holding;
-      if (turnedOn) { now = await turnOnFor(now, reason); log("drain started, in the database"); }
+      // On before anything else, also where it stops for what is in flight: whatever is installed next then takes up nothing by itself.
+      const turnedOn = !now.holding, busy = status => status.inFlight.counts.total !== 0;
+      let notOn = null;
+      if (turnedOn) try { now = await turnOnFor(now, reason); log("drain started, in the database"); } catch (error) { if (!busy(now)) throw error; notOn = error.message; }
+      if (busy(now)) throw Object.assign(new Error(`Stopped: nothing here brings to its end what is still in flight, so it is not waited for. Somebody has to decide what becomes of it (docs/architecture/deployment.md §2):\n${listInFlight(now)}\n${notOn ? `The drain: ${notOn}` : "The drain is on, and stays on."}`), { status: now });
       if (now.state !== "drained" || now.safeToStop !== true) throw Object.assign(new Error(`Not drained: ${describe(now)}.`), { status: now });
       process.stdout.write(`${JSON.stringify({ drained: true, safeToStop: true, queued: now.queued, turnedOn, readOnly: newer }, null, 2)}\n`);
     } else {

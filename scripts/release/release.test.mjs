@@ -299,6 +299,76 @@ test("rollback checks before stopping anything: the link must be this release an
   await assert.rejects(rollback({ config, id: "r1", execute: true, log: quiet, runner: sim().runner }), /not at this release/);
 });
 
+/** What GET /health of the service that runs now answers, once per question; an Error: nobody answers. */
+const health = (...answers) => { const asked = []; return { asked, fetchHealth: async url => { asked.push(url); const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer; } }; };
+const NEWER = { status: "unavailable", readOnly: { reason: "database_is_newer", migrations: ["219_a", "220_b"] } };
+const LIVE = { skipVersionCheck: false, versionUrl: "http://127.0.0.1:4999/api/version" };
+
+test("a rollback that does not come through is in the record: which step, that the code is back, and what the service says of its database", async () => {
+  for (const [step, fail] of [["start", { start: 1 }], ["post-check", { check: 1 }]]) for (const [answer, service, said] of [
+    [NEWER, { readOnly: ["219_a", "220_b"], status: "unavailable" }, /can only be read.*219_a, 220_b/],
+    [{ status: "ok" }, { readOnly: null, status: "ok" }, /does not say that its database is newer/],
+    [new Error("connect ECONNREFUSED"), { asked: "no answer: connect ECONNREFUSED" }, /is not known \(no answer/]]) {
+    const root = await fresh(), lines = [], asks = health(answer), config = { ...base(root), ...LIVE };
+    await go(root, { runner: sim().runner });
+    await assert.rejects(rollback({ config, id: "r1", execute: true, log: line => lines.push(line), runner: sim({ fail }).runner, env: {}, ...asks }), new RegExp(`${Object.keys(fail)[0]} failed`));
+    assert.equal(await readlink(join(root, "current")), join(root, "rel", "old"));
+    const { rollbacks: [attempt], ...state } = await stateOf(root, "r1");
+    assert.deepEqual([attempt.failedAt, attempt.error, attempt.steps, attempt.service, typeof attempt.endedAt, state.rollbacks],
+      [step, `${Object.keys(fail)[0]} failed`, ["stop", "switch", "start"].slice(0, step === "start" ? 2 : 3), service, "string", undefined]);
+    assert.deepEqual(asks.asked, ["http://127.0.0.1:4999/health"]);
+    assert.match(lines.at(-1), new RegExp(`FAILED rollback ${step}.*code is switched back`)); assert.match(lines.at(-1), said);
+  }
+  // Nothing was switched: the service is not asked, and it is not said that the code is back.
+  const root = await fresh(), lines = [], asks = health(); await go(root, { runner: sim().runner });
+  await assert.rejects(rollback({ config: { ...base(root), ...LIVE }, id: "r1", execute: true, log: line => lines.push(line), runner: sim({ fail: { stop: 1 } }).runner, env: {}, ...asks }), /stop failed/);
+  const [attempt] = (await stateOf(root, "r1")).rollbacks;
+  assert.deepEqual([attempt.failedAt, attempt.steps, attempt.service, asks.asked], ["stop", [], undefined, []]); assert.match(lines.at(-1), /code is not switched/);
+  // Without an address of the service there is nobody to ask, and one that came through has nothing to say.
+  await assert.rejects(rollback({ config: base(root), id: "r1", execute: true, log: quiet, runner: sim({ fail: { start: 1 } }).runner, env: {} }), /start failed/);
+  assert.deepEqual((await stateOf(root, "r1")).rollbacks[1].service, { asked: "not asked: config.versionUrl is not set" });
+});
+
+test("the automatic restore says the same of an old service that can only be read, and not that the new one may still be running", async () => {
+  const root = await fresh(), lines = [], asks = health(NEWER);
+  await assert.rejects(run({ config: { ...base(root), ...LIVE }, id: "r1", execute: true, env: ENV, log: line => lines.push(line), runner: sim({ fail: { start: 2 } }).runner, ...asks }), /start failed/);
+  const { recovery } = await stateOf(root, "r1");
+  assert.deepEqual([recovery.result, recovery.failedAt, recovery.error, recovery.steps, recovery.service], ["failed", "start", "start failed", ["stop", "switch"], { readOnly: ["219_a", "220_b"], status: "unavailable" }]);
+  const line = lines.find(text => text.startsWith("RECOVERY FAILED")); assert.match(line, /can only be read.*219_a, 220_b/); assert.doesNotMatch(line, /new version may still be running/);
+  // Whoever does not say so may be either: that stays said.
+  const other = await fresh(), more = [];
+  await assert.rejects(run({ config: { ...base(other), ...LIVE }, id: "r1", execute: true, env: ENV, log: line => more.push(line), runner: sim({ fail: { start: 2 } }).runner, ...health(new Error("no")) }), /start failed/);
+  assert.match(more.find(text => text.startsWith("RECOVERY FAILED")), /new version may still be running/);
+});
+
+test("rollback asks for the database the config names, where one is given, before it touches anything", async () => {
+  const root = await fresh(); await go(root, { runner: sim().runner });
+  for (const execute of [true, false]) {
+    const machine = sim();
+    await assert.rejects(rollback({ config: base(root), id: "r1", execute, log: quiet, runner: machine.runner, env: { EVOLOOP_DATABASE_URL: "postgres://u:p@h/evoloop_other" } }), /Refusing to roll back: .*does not match the expected "evoloop_live_db"/);
+    assert.deepEqual(machine.log, []);
+  }
+  assert.equal((await stateOf(root, "r1")).rollbacks, undefined); assert.equal(await readlink(join(root, "current")), join(root, "rel", "r1"));
+  await rollback({ config: base(root), id: "r1", execute: true, log: quiet, runner: sim().runner, env: {} });
+  assert.equal(await readlink(join(root, "current")), join(root, "rel", "old"));
+});
+
+test("before the stop nothing was changed, but the wait for idle may have left the drain on, and says so", async () => {
+  const said = async fail => { const lines = [], root = await fresh(); await assert.rejects(go(root, { runner: sim({ fail }).runner, log: line => lines.push(line) })); return lines.at(-1); };
+  assert.match(await said({ wait: 1 }), /FAILED wait-idle before anything was stopped: the code and the database schema are as they were; the drain may be on and stays on/);
+  assert.match(await said({ sh: 1 }), /before anything was stopped: nothing changed/);
+});
+
+test("a new release that stops at the wait for idle has its earlier steps done, and goes on without that step once somebody has decided", async () => {
+  const root = await fresh(), old = join(root, "rel", "old");
+  await assert.rejects(go(root, { runner: sim({ fail: { wait: 1 } }).runner }), /wait failed/);
+  assert.equal(await readlink(join(root, "current")), old);
+  const machine = sim(); await go(root, { runner: machine.runner, only: STEPS.slice(STEPS.indexOf("stop")) });
+  assert.equal(await readlink(join(root, "current")), join(root, "rel", "r1")); assert.ok(!machine.log.includes("wait"));
+  const state = await stateOf(root, "r1");
+  assert.deepEqual([state.previous, state.failedAt, STEPS.filter(step => step !== "wait-idle").every(step => state.steps.some(item => item.step === step && item.result !== "failed"))], [old, undefined, true]);
+});
+
 test("rollback of a first release (no previous) is refused with a clear reason", async () => {
   const root = await fresh(false);
   const config = base(root);
