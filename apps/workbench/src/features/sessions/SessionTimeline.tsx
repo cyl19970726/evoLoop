@@ -100,10 +100,14 @@ function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   const top = node.getBoundingClientRect().top;
   const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")], at = entries.findIndex(item => item.getBoundingClientRect().bottom > top);
   const entry = entries[at];
+  // The rows under it, in case it is gone when put back; and the first one outside the block of the list it is in: a group drawn anew loses its lines.
+  let block: Element | null = entry ?? null;
+  while (block && block.parentElement !== node) block = block.parentElement;
+  const under = entries.slice(at + 1), beyond = under.find(item => !block?.contains(item));
   return { top: node.scrollTop, height: node.scrollHeight, id: entry?.dataset.workspaceEntry ?? null,
     offset: entry ? entry.getBoundingClientRect().top - top : 0,
     pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow,
-    after: entry ? entries.slice(at + 1, at + 6).map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [] };
+    after: entry ? [...under.slice(0, 5), ...beyond ? [beyond] : []].map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [] };
 }
 /** Keeps the reading place of an agent, for the two opened last. */
 function keepPlace(scope: string, node: HTMLElement, follow: boolean) {

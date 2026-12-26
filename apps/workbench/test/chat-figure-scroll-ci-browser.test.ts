@@ -39,12 +39,18 @@ const turn = (id: string, at: string) => ({ id, state: "completed", startedAt: a
 /** A look at a picture, in the round of the words around it: looks next to each other are drawn as one row, named after the first. */
 const looked = (name: string) => ({ id: name, kind: "notice", label: "Image view", body: "", state: "completed", turnId: "turn-1", nativeItemId: name, nativeKind: "imageView",
   author: { kind: "native", id: null, label: "原生" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false }) as never;
+/** A Leader's notice with nothing after it: three or more in a row are drawn as one group, named after the first. */
+const notice = (n: number) => ({ id: `message:g${n}`, kind: "message", role: "input", phase: "unknown", body: `Session 队伍轮到任务「任务 ${n}」（${n}），请先做执行确认`, clientId: `g${n}`,
+  state: "completed", turnId: `turn-g${n}`, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: "leader-1", label: "leader-1" },
+  origin: { kind: "message", id: `g${n}`, taskId: null, taskRevisionId: null, initiatingActorId: "leader-1" }, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false }) as never;
 /** `end`: the figure a little above the latest words. `top`: at the start of what was read, with an earlier part to read. */
 const scenes = {
   end: { entries: [...lines(1, 24), figure, timelineTool("t1", "Command", "npm run test:unit", "completed", { exitCode: 0 }), timelineTool("t2", "Command", "npm run build", "completed", { exitCode: 0 }), ...lines(25, 2)], nextCursor: null as string | null },
   top: { entries: [said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
   /** What was read starts with a look at a picture, and the earlier part ends with one. */
   pictures: { entries: [looked("v2"), said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
+  /** The same of a group that opens: the earlier part ends with more of it. */
+  notices: { entries: [...[6, 7, 8, 9, 10].map(notice), said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
 };
 
 test("a scroll that starts on a page it drew is the reader's scroll", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
@@ -66,7 +72,7 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
         const earlier = url.searchParams.has("cursor") || url.searchParams.has("messagesCursor");
         if (earlier) { older++; await held; }
         if (earlier && broken) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ message: "读不到" })); return; }
-        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? [...earlierThan(part), ...(scene === "pictures" ? [looked("v1")] : [])] : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? [...earlierThan(part), ...(scene === "pictures" ? [looked("v1")] : []), ...(scene === "notices" ? [1, 2, 3].map(notice) : [])] : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
           turns: [...(part === "same" ? [] : [turn("turn-0", part === "day" ? dayBefore : stamp)]), turn("turn-1", stamp)] });
       }
       else if (url.pathname.endsWith("/timeline/updates") && broken) { status = 500; value = { message: "读不到" }; }
@@ -168,7 +174,7 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
       part = before; held = new Promise(done => { give = done; });
       const at = await open("top", { width: 1440, height: 900 }, false, seen);
       const inside = at.page.frameLocator(`[data-page-card='${pageId}'] iframe`);
-      // Sent to the button itself: a press by the pointer can miss while the list is still finding its opening place.
+      // Sent to the button itself: a press by the pointer may miss while the list is still finding its opening place.
       await inside.getByRole("button", { name: "点我" }).dispatchEvent("click");
       await inside.getByRole("button", { name: "点过了" }).waitFor();
       const log = at.page.getByRole("log"), first = at.page.locator("[data-workspace-entry=r100]");
@@ -198,7 +204,7 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
   }
 
   /** The read of the earlier part, started by arriving at the top and held until it is given. */
-  const reading = async (which: "top" | "pictures", before: Part, fails = false) => {
+  const reading = async (which: "top" | "pictures" | "notices", before: Part, fails = false) => {
     let give!: () => void;
     part = before; broken = fails;
     held = new Promise(done => { give = done; });
@@ -208,6 +214,10 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
     const to = (top: number) => log.evaluate((node: Element, where: number) => { node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 })); node.scrollTop = where; }, top);
     // A service that cannot be reached: the line saying so is up before the read, and nothing changes size when the read fails.
     if (fails) await at.page.getByRole("button", { name: "现在重试" }).waitFor();
+    if (which === "notices") {
+      await at.page.getByText("统筹的 5 条协调消息").dispatchEvent("click");
+      await at.page.locator("[data-coordination-line]").nth(4).waitFor();
+    }
     await log.evaluate((node: Element) => { node.scrollTop = 260; });
     await at.page.waitForTimeout(400);
     await to(0);
@@ -242,6 +252,17 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
     await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
     await at.settled();
     assert.equal(await at.page.locator("[data-image-views]").count(), 1, "the two looks are one row now");
+    assert.ok(Math.abs(await at.place("r100") - was) <= 2, `it stays where it was: ${was} -> ${await at.place("r100")}`);
+    await at.end();
+  });
+
+  await t.test("and where the row at the top was an opened group, drawn anew without its lines: the words under it stay", async () => {
+    const at = await reading("notices", "round");
+    const was = await at.place("r100");
+    at.give();
+    await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
+    await at.settled();
+    await at.page.getByText("统筹的 8 条协调消息").waitFor();
     assert.ok(Math.abs(await at.place("r100") - was) <= 2, `it stays where it was: ${was} -> ${await at.place("r100")}`);
     await at.end();
   });
