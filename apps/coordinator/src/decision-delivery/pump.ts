@@ -1,8 +1,8 @@
-// A decision request that closed (answered by the owner, or out of time and settled by its default) tells the Session that raised it, as an
+// A decision request that closed (answered by the owner, or out of time: a routine one by its default, any other one not to be done) tells the Session that raised it, as an
 // ordinary queued system message. The message and operation ids are fixed on the delivery row before the first try, so a restart in the
 // middle retries the same operation: the Session is told once, never twice, never not at all.
 import { claimDecisionDelivery, dueDecisionDeliveries, ensureDecisionDeliveries, expireDueDecisionRequests, markDecisionDelivered,
-  markDecisionRejected, noteDecisionDeliveryWaiting, resolveDecisionTarget, type DecisionDeliveryJob, type DeliveryPool }
+  markDecisionRejected, NOT_TO_DO, noteDecisionDeliveryWaiting, resolveDecisionTarget, type DecisionDeliveryJob, type DeliveryPool }
   from "@evoloop/adapter-postgres/decision-delivery";
 import type { AttentionPostResult } from "../session-attention/pump.js";
 
@@ -26,10 +26,11 @@ export function relayLine(relay: NonNullable<DecisionDeliveryJob["answerRelay"]>
 
 /** What the Session reads. Everything it needs to carry on is in the text: which request, what was asked, what the answer is, who and when. */
 export function decisionMessageText(job: DecisionDeliveryJob, reachedOrigin: boolean): string {
-  const head = job.kind === "expired" ? "【决定请求没等到答复，按默认处理】" : "【决定请求已有答复】";
+  const refused = job.kind === "expired" && job.expiryNote === NOT_TO_DO;
+  const head = refused ? "【决定请求没等到答复，不要做】" : job.kind === "expired" ? "【决定请求没等到答复，按默认处理】" : "【决定请求已有答复】";
   const lines = [`${head}请求 ${job.requestId}（${one(job.subject)}）`, `问题：${job.question.trim()}`];
   if (job.kind === "expired") {
-    lines.push(`到期时间：${job.expiresAt ?? "未记录"}，到期前没有人答复。`, `按默认：${job.defaultAnswer}`);
+    lines.push(`到期时间：${job.expiresAt ?? "未记录"}，到期前没有人答复。`, refused ? `结果：${NOT_TO_DO}。` : `按默认：${job.defaultAnswer}`);
   } else {
     lines.push(`答案：${job.answer}`, `理由：${job.answerReason?.trim() ? job.answerReason.trim() : "没有写理由"}`,
       `答复人：${job.answeredBy ?? "未记录"}，答复时间：${job.answeredAt ?? "未记录"}`);
@@ -37,8 +38,9 @@ export function decisionMessageText(job: DecisionDeliveryJob, reachedOrigin: boo
   }
   if (!reachedOrigin) lines.push(`这条请求原来由会话 ${job.originSessionId} 提出，它已经关闭，所以送到了你这里；请按这条结果接着做，或转给能接着做的人。`);
   if (job.verdictOn) lines.push(`这是你对任务 ${job.verdictOn.taskId} 的交付 ${job.verdictOn.deliveryId} 给的“要使用者定”。请按答复在同一份交付上重新记一次结论：observation.record 带 verdict，pass、changes 或 reject 选一个。不重新记，任务会一直停在这里。`);
-  lines.push(job.kind === "expired"
-    ? "这是系统通知：请按默认的结果从停下的地方接着做，并把结果发回原来的对话。使用者想改主意会另发消息告诉你。"
+  lines.push(refused
+    ? "这是系统通知：没有人答不等于同意。这件事先不要做，别的事接着做，并把这个结果告诉原来的对话。还要办，就重新提一条请求，不带 defaultAnswer 和 expiresAt，等对方答。"
+    : job.kind === "expired" ? "这是系统通知：请按默认的结果从停下的地方接着做，并把结果发回原来的对话。使用者想改主意会另发消息告诉你。"
     : "这是系统通知，不是使用者的新消息：请从停下的地方接着做，并把结果发回原来的对话。");
   return lines.join("\n");
 }
