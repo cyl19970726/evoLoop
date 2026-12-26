@@ -2,16 +2,19 @@
 // See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { acceptanceConditions } from "@evoloop/contracts";
+import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
 
 const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
 const conditions = ["手机宽 390，按钮不超出", "键盘弹出来，按钮还看得见"], expects = ["按钮右边留出空", "停在键盘上面"];
-/** The condition's whole line, as the service writes it from the items: it is what a record keeps, not the short 怎么试. */
-const lines = conditions.map((how, index) => `怎么试：${how}；应该看到：${expects[index]}`);
+// What counts as done is laid out by the service's own hand, and a record keeps the whole line read back out of it, not the short 怎么试.
+const items = conditions.map((how, index) => ({ how, expect: expects[index]! }));
+const acceptance = renderAcceptance(items, undefined), lines = acceptanceConditions(acceptance);
 const task = (more: Record<string, unknown> = {}) => ({
   task: { id: taskId, title: "登录页移动端修复", state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
-  revision: { id: "rev", content: "", acceptance: lines.map((line, index) => `${index + 1}. ${line}`).join("\n"), createdAt: at(1), basisSetId: null }, basis: null,
-  proposal: { consumer: tester, acceptanceMode: "agent_allowed", completionBoundary: "used", acceptanceItems: conditions.map((how, index) => ({ how, expect: expects[index] })) },
+  revision: { id: "rev", content: "", acceptance, createdAt: at(1), basisSetId: null }, basis: null,
+  proposal: { consumer: tester, acceptanceMode: "agent_allowed", completionBoundary: "used", acceptanceItems: items },
   deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], completion: { boundary: "used", met: false, handedOver: null, liveUse: null }, ...more,
 });
 /** What the one trying it said of one delivery, condition by condition. */

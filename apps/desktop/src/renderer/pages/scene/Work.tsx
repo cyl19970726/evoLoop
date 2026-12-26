@@ -5,15 +5,16 @@
 import { Check, ExternalLink, X } from "lucide-react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
-import { acceptanceConditions, type ConsumerObservation } from "@evoloop/contracts";
+import type { ConsumerObservation } from "@evoloop/contracts";
 import { dayOf, shortDay } from "../../../shared/day";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Asks, useTaskAsks } from "../task/Asks";
-import { deliveryOf, itemsOf, type Facts } from "../task/model";
-import { resultsOf, type Mark } from "../task/results";
+import { deliveryOf, type Facts } from "../task/model";
+import type { Mark } from "../task/results";
 import { knownName } from "../task/side";
 import { useSteadyRead } from "./steady";
+import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
   working: { text: "text-running", dot: "bg-running" }, yours: { text: "text-warning", dot: "bg-warning" },
@@ -68,23 +69,8 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const notes = ["PR", trial ? said(trial.observer, trial.createdAt) : view?.marks[1] === "now" ? who ?? "" : "",
     work.mergedAt ? `合并，${when(work.mergedAt)}` : "", used ? said(used.actorId, used.usedAt) : ""];
 
-  // What each thing to try came to: before the merge, and after it where somebody has looked since.
-  const items = detail ? itemsOf(detail) : [], lines = detail ? acceptanceConditions(detail.revision.acceptance) : [];
-  // A record keeps of a condition its whole line, as the service wrote it: matched by that, not by the short 怎么试 shown here.
-  const conditions = lines.length ? lines : items.map(item => item.how);
-  const records = detail?.observations ?? [];
-  const later = installedAt ? records.filter(item => item.createdAt > installedAt) : [];
-  const stages = !detail ? [] : (later.length ? [records.filter(item => item.createdAt <= installedAt!), later] : [records]).map(observations => {
-    const results = resultsOf({ ...detail, observations }, conditions);
-    return { results, standing: results.columns.findIndex(column => column.current) };
-  });
-  const rows = items.map((item, index) => {
-    const marks = stages.map(({ results, standing }): Mark => standing < 0 ? "untried" : results.rows[index]!.cells[standing] ?? "untried");
-    const last = stages.map(({ results, standing }) => ({ seen: results.rows[index]!.seen, standing })).findLast(stage => stage.seen);
-    const failed = marks.includes("failed"), earlier = !!last && last.seen!.column !== last.standing;
-    const words = last ? `${earlier ? "前一版：" : ""}${last.seen!.words}` : item.expect ? `应该看到：${item.expect}` : "";
-    return { key: index, how: item.how, marks, words, failed, ofLast: !!last && !earlier };
-  }).sort((a, b) => Number(b.failed) - Number(a.failed));
+  // What each thing to try came to.
+  const { rows, twice } = detail ? triedOf(detail, installedAt) : { rows: [], twice: false };
 
   const pr = own.pullRequest!;
   // What is read here is the branch against where it left the main line: merged, that is nothing at all, and cut short, it is not the whole.
@@ -130,16 +116,16 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           {work.taskId && !detail && <p role="status" className="text-small text-text-secondary">{read.error ? "任务没读到" : "任务还没读到"}</p>}
           {!!rows.length && <>
             {before && <p className="border-t border-border py-2 text-small text-text-secondary">上次交付试出来的</p>}
-            {stages.length > 1 && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
+            {twice && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
             <ul aria-label="逐条">
               {rows.map(row => (
                 <li key={row.key} className="flex items-start gap-3 border-t border-border py-3">
-                  {stages.length === 1 && <span className="pt-0.5"><Seen mark={row.marks[0]!} /></span>}
+                  {!twice && <span className="pt-0.5"><Seen mark={row.marks[0]!} /></span>}
                   <span className="min-w-0 flex-1">
                     <span className="block select-text font-semibold">{row.how}</span>
                     {row.words && <span className={`block select-text whitespace-pre-wrap pt-0.5 text-small ${row.failed ? "text-destructive" : "text-text-secondary"}`}>{row.words}</span>}
                   </span>
-                  {stages.length > 1 && row.marks.map((mark, at) => <span key={at} className="flex w-11 flex-none justify-center pt-0.5"><Seen mark={mark} /></span>)}
+                  {twice && row.marks.map((mark, at) => <span key={at} className="flex w-11 flex-none justify-center pt-0.5"><Seen mark={mark} /></span>)}
                 </li>
               ))}
             </ul>
