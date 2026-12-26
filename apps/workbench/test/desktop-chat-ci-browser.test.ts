@@ -440,6 +440,23 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.doesNotMatch(await page.locator("body").innerText(), /要你点|放行|会话/);
   });
 
+  await t.test("the connection is back and the conversation not read again yet: what went on before the break is not said to go on, nor offered to be stopped", async t => {
+    const running = chatOf([words("q", "看一下"), { ...step(1), state: "running", durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
+    const { page } = await open(t, dist, { chat: running });
+    const stop = page.getByRole("button", { name: "停下", exact: true });
+    await stop.waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "offline", since: at(1), heardAt: at(1), error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await stop.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "chat", { kind: "snapshot", snapshot: { ...read(running), freshness: "checking" } });
+    await push(page, "link", { state: "online", chat: true });
+    await page.waitForTimeout(150);
+    assert.equal(await stop.count(), 0);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|运行中/);
+    // Read again, and it is still at it.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(running) });
+    await stop.waitFor({ timeout: 3_000 });
+  });
+
   await t.test("offline, nothing is said to be going on, and Enter says why nothing was sent", async t => {
     const running = chatOf([words("q", "看一下"), { ...step(1), state: "running", durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
     const { page, sent } = await open(t, dist, { chat: running });

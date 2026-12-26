@@ -36,7 +36,8 @@ export function useStop(sessionId: string | null, busy: boolean, doing: { id: st
     setPress({ session: sessionId, turn: turnId, at, slow: false, trouble: null });
     const reply = await ask("turn.stop", { spaceId, sessionId, ...seen ? { current: { since: seen } } : turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
-    const stopped = reply.value.turnId ?? turnId;
+    // A run is answered without its Turn, which is the one seen here.
+    const stopped = reply.value.turnId ?? (reply.value.runId ? turnId : null);
     if (stopped) remember(stopped);
     // Nothing was found to stop, though it looked busy: said, and the button stays.
     else if (!reply.value.runId) setPress(now => now && now.at === at ? { ...now, trouble: "没找到可以停的这一轮。" } : now);

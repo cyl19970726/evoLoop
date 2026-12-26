@@ -74,6 +74,19 @@ async function lookFor(api: Api, projectId: string, sessionId: string, seen: str
   return { next };
 }
 
+/** What the board says the Session is at now. One it does not have, as a person's own Session, is at nothing here. */
+const currentOf = async (api: Api, projectId: string, sessionId: string) =>
+  (await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board"))).sessions.find(session => session.sessionId === sessionId)?.current ?? null;
+
+/** The Task's run whose Turn this is, if the Session is at one: a Turn that streams does not say that it is a run's. */
+async function runOf(api: Api, projectId: string, sessionId: string, seen: string): Promise<string | null> {
+  const current = await currentOf(api, projectId, sessionId);
+  if (current?.kind !== "run") return null;
+  // Another run has begun since.
+  if ((await api.read<{ nativeTurnId: string | null }>(projectPath(projectId, `/runtime/runs/${current.id}`))).nativeTurnId !== seen) throw ended();
+  return current.id;
+}
+
 /**
  * `turnId`: the Turn asked to stop; null when nothing was being answered. Throws when it could not be asked. `seen` is the Turn the person was
  * looking at: another one that has begun since is not stopped in its place.
@@ -87,6 +100,8 @@ export async function stopTurn(api: Api, projectId: string, sessionId: string, r
       looked = Date.now();
       const found = await lookFor(api, projectId, sessionId, seen);
       if ("running" in found) return stopWords(api, projectId, sessionId, found.running);
+      const run = seen ? await runOf(api, projectId, sessionId, seen) : null;
+      if (run) return stopRun(api, projectId, run);
       if (found.next === null) return { turnId: null };
       next = found.next;
     } else {
@@ -112,7 +127,7 @@ export async function stopTurn(api: Api, projectId: string, sessionId: string, r
  * The words are taken by their own id, which the board gives: there is nothing to look for.
  */
 export async function stopCurrent(api: Api, projectId: string, sessionId: string, since: string): Promise<Stopped> {
-  const board = await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board")), current = board.sessions.find(session => session.sessionId === sessionId)?.current;
+  const current = await currentOf(api, projectId, sessionId);
   if (!current) return { turnId: null };
   if (current.startedAt && Date.parse(current.startedAt) > Date.parse(since)) throw ended();
   return current.kind === "run" ? stopRun(api, projectId, current.id) : stopWords(api, projectId, sessionId, current.id);

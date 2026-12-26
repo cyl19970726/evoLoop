@@ -89,6 +89,23 @@ test("a member with troubles is read again when its state changes too: what was 
   await team.until(() => member().troubles === undefined, "read again");
 });
 
+test("back after a break, what was wrong before it is not said while it is read again; what still is comes back with the reading", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  from.routes = (_method, path) => path === "/seats" ? { status: 200, body: [{ projectId: uuid(1), seatId: uuid(500), roleId: uuid(100), name: "小开", createdAt: since, current: { sessionId }, sessionKey: `owned:${sessionId}`, troubles: [circles] }] } : null;
+  const spaceId = await signedIn(app, from), team = see<TeamView>(app, spaceId, { name: "team" }), link = seeLink(app, spaceId);
+  const member = () => team.last!.data!.members.find(item => item.id === uuid(500))!;
+  await team.until(item => item.freshness === "current"); await link.until(item => item.state === "online");
+  assert.deepEqual(member().troubles, [circles]);
+  let let_go = () => {};
+  from.hold.set("/seats", new Promise<void>(done => { let_go = done; }));
+  from.drop();
+  await link.until(item => item.state === "offline"); await link.until(item => item.state === "online");
+  await team.until(item => item.freshness === "checking");
+  assert.equal(member().troubles, undefined);
+  let_go();
+  await team.until(() => JSON.stringify(member().troubles) === JSON.stringify([circles]), "still so");
+});
+
 test("a team with nothing wrong is not read again after a break", async t => {
   const from = await service(t), app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
   const team = see<TeamView>(app, spaceId, { name: "team" }), link = seeLink(app, spaceId);

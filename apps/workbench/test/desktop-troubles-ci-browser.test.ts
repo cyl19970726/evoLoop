@@ -37,6 +37,15 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
     await line(page, circles).waitFor({ state: "detached", timeout: 3_000 });
   });
 
+  await t.test("nothing was found to stop: that is said, and it is not taken for stopped", async t => {
+    const { page, sent } = await open(t, dist, { chat: running(), resources: { "resource:team": team([circles]) }, clock: at(5) });
+    await line(page, circles).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).stopped = { turnId: null }; });
+    await page.getByRole("button", { name: "停下", exact: true }).first().click();
+    await page.getByRole("main").getByText("没找到可以停的这一轮。").first().waitFor({ timeout: 2_000 });
+    assert.deepEqual((await sent("draft.write")).filter(item => /stopped/.test(item.key) && item.text), [], "it is not kept as stopped by the person");
+  });
+
   await t.test("where nobody here may stop it, it is said and no button is there", async t => {
     const { page } = await open(t, dist, { chat: running(), recovery: { gate: null, hold: null, mayInterrupt: false }, resources: { "resource:team": team([circles]) } });
     await line(page, circles).waitFor({ timeout: 5_000 });

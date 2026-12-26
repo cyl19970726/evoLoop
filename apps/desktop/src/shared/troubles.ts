@@ -12,3 +12,7 @@ export const troublesNow = (of: { state: ProjectSessionState | null; troubles?: 
 /** It works and gets nowhere: the one trouble that makes an agent look stuck. */
 export const circling = (of: { state: ProjectSessionState | null; troubles?: readonly SessionTrouble[] | undefined }, offline: boolean): SessionTrouble | null =>
   troublesNow(of, offline).find(trouble => trouble.kind === "compacting_in_circles") ?? null;
+
+/** The same, with nothing said to be wrong with any of them. */
+export const withoutTroubles = <T extends { troubles?: readonly SessionTrouble[] | undefined }>(items: readonly T[]): T[] =>
+  items.map(item => { const { troubles: _, ...rest } = item; return rest as T; });
