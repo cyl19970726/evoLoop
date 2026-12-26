@@ -1120,9 +1120,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges} prNumbers={prLatest.get(entry.id)}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
     // 你上次看到这里 sits right above the first message that came after it, inside its round when the round went on.
-    return entry.id === lineBefore ? <Fragment key={key}><p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
+    return <Fragment key={key}>{entry.id === lineBefore ? <p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
       className="flex items-center gap-3 text-caption text-warning before:h-px before:flex-1 before:bg-warning/50 after:h-px after:flex-1 after:bg-warning/50 animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
-      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p>{view}</Fragment> : view;
+      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p> : null}{view}</Fragment>;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
   // ended keep the order the records give (their steps where they happened).
@@ -1132,14 +1132,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const groups = workspaceReadingGroups(round.body);
     // What the agent said on the way, before it did something more, is process; only its last words in the round are the conclusion (item 34).
     const lastSaid = [...round.body].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id;
-    return groups.map((group, index) => group.kind === "reasoning"
+    return groups.map((group, index) => <Fragment key={group.kind === "entry" ? group.entry.id : group.id}>{group.kind === "reasoning"
       ? [thoughtView(group, round.body.find((_, at) => round.body[at - 1] === group.entries.at(-1))), summaryFor(group.entries.at(-1)!.id)]
       : group.kind === "tools"
         ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} thoughts={group.thoughts} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} onAsk={fillComposer} />, summaryFor(group.entries.at(-1)!.id)]
         : group.kind === "images"
           ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} projectId={context.projectId} sessionId={ownedSessionId} />, summaryFor(group.entries.at(-1)!.id)]
           : [entryView(round, group.entry, group.entry.id, group.entry.kind === "message" && group.entry.role === "assistant" && group.entry.id !== lastSaid && groups.slice(index + 1).some(later => later.kind !== "images"),
-            group.entry.id === lastSaid ? changesOf(round) : null), summaryFor(group.entry.id)]);
+            group.entry.id === lastSaid ? changesOf(round) : null), summaryFor(group.entry.id)]}</Fragment>);
   };
   const thoughtView = (group: Extract<ReturnType<typeof workspaceReadingGroups>[number], { kind: "reasoning" }>, next: WorkspaceEntry | undefined) => {
     const thought = lonelyThought(group.entries, next);
@@ -1222,7 +1222,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
           : row.kind === "coordination-group"
             ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
             : renderRound(row.round);
-        return day && day !== before ? <Fragment key={`day:${day}:${index}`}><p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p>{view}</Fragment> : view;
+        return <Fragment key={row.kind === "round" ? row.round.key : row.id}>{day && day !== before ? <p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p> : null}{view}</Fragment>;
       })}
       {!timeline.denied && localShown.map(send => <LocalSendBubble key={send.id} send={send} projectId={context.projectId} actions={sendActions.current} now={now} />)}
       {activeTurn && (live

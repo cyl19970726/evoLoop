@@ -31,6 +31,11 @@ const figure = { id: "fig", kind: "notice", label: "Page", body: "本周下单�
   page: { id: pageId, title: "本周下单量", height: 220, createdAt: stamp, state: "available", expiresAt: null } } as never;
 const said = (n: number) => timelineAssistant(`r${n}`, `第 ${n} 段：对过一遍了，这里再说几句，让这一段有两三行那么高，好让整个对话能上下滚。`, { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } });
 const lines = (from: number, count: number) => Array.from({ length: count }, (_, n) => said(from + n));
+const dayBefore = new Date(Date.now() - 2 * 86_400_000).toISOString();
+/** What comes before the first page: more of its round, a round before it, or one of an earlier day. */
+type Part = "same" | "round" | "day";
+const earlierThan = (part: Part) => lines(60, 6).map(entry => part === "same" ? entry : { ...entry, turnId: "turn-0", ...(part === "day" ? { occurredAt: dayBefore, observedAt: dayBefore } : {}) });
+const turn = (id: string, at: string) => ({ id, state: "completed", startedAt: at, completedAt: at, origin: null });
 /** `end`: the figure a little above the latest words. `top`: at the start of what was read, with an earlier part to read. */
 const scenes = {
   end: { entries: [...lines(1, 24), figure, timelineTool("t1", "Command", "npm run test:unit", "completed", { exitCode: 0 }), timelineTool("t2", "Command", "npm run build", "completed", { exitCode: 0 }), ...lines(25, 2)], nextCursor: null as string | null },
@@ -39,7 +44,7 @@ const scenes = {
 
 test("a scroll that starts on a page it drew is the reader's scroll", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let scene: keyof typeof scenes = "end", older = 0;
+  let scene: keyof typeof scenes = "end", older = 0, part: Part = "same", held: Promise<void> | null = null;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname === "/pagehost/figure.html") { res.writeHead(200, pageHeaders("*")); res.end(withTheme(figureHtml)); return; }
@@ -54,9 +59,9 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: agent, children: [], metadata };
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) {
         const earlier = url.searchParams.has("cursor") || url.searchParams.has("messagesCursor");
-        if (earlier) older++;
-        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? lines(60, 6) : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
-          turns: [{ id: "turn-1", state: "completed", startedAt: stamp, completedAt: stamp, origin: null }] });
+        if (earlier) { older++; await held; }
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? earlierThan(part) : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
+          turns: [...(part === "same" ? [] : [turn("turn-0", part === "day" ? dayBefore : stamp)]), turn("turn-1", stamp)] });
       }
       else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null };
       else if (url.pathname.endsWith("/recovery")) { status = 404; value = { message: "无恢复记录" }; }
@@ -77,9 +82,11 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
 
-  const open = async (which: keyof typeof scenes, viewport: { width: number; height: number }, touch = false) => {
+  const open = async (which: keyof typeof scenes, viewport: { width: number; height: number }, touch = false, seen?: string) => {
     scene = which; older = 0;
     const context = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+    // What this browser kept as the last thing seen here. The figure's own frame has no storage to write to.
+    if (seen) await context.addInitScript(([key, value]: string[]) => { try { localStorage.setItem(key!, value!); } catch { /* a sandboxed frame */ } }, [`evoloop.seen.v1:entry:reader:${projectId}:owned:${sessionId}`, seen]);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}` })}`);
@@ -145,6 +152,42 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
     assert.equal(older, 1);
     await at.context.close();
   });
+
+  // What is on screen stays what it was when the earlier part comes in. A figure drawn anew goes white, loads again and forgets what was pressed in it, and what
+  // the reader is looking at stays where it is. The line of what was seen can come with that part, over a row that was already there.
+  for (const [name, before, seen] of [["of the same round", "same"], ["of the round before", "round"], ["of the day before", "day"], ["with what was last seen in it", "same", "r65"]] as const) {
+    await t.test(`an earlier part ${name} leaves what was on screen as it was`, async () => {
+      let give!: () => void;
+      part = before; held = new Promise(done => { give = done; });
+      const at = await open("top", { width: 1440, height: 900 }, false, seen);
+      const inside = at.page.frameLocator(`[data-page-card='${pageId}'] iframe`);
+      await inside.getByRole("button", { name: "点我" }).click();
+      await inside.getByRole("button", { name: "点过了" }).waitFor();
+      const log = at.page.getByRole("log"), first = at.page.locator("[data-workspace-entry=r100]");
+      const kept = { figure: (await at.frame.elementHandle())!, row: (await first.elementHandle())! };
+      // Reading back to the top asks for the earlier part, held until the place of what is on screen has been noted. The reader arrives at the top in one move,
+      // so the place the page keeps and the one noted here are the same (the wheel itself is what the test above drives).
+      await log.evaluate((node: Element) => { node.scrollTop = 260; });
+      await at.page.waitForTimeout(400);
+      assert.equal(older, 0);
+      await log.evaluate((node: Element) => { node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 })); node.scrollTop = 0; });
+      for (let tries = 0; older === 0 && tries < 40; tries++) await at.page.waitForTimeout(100);
+      assert.equal(older, 1);
+      const place = () => first.evaluate((row: Element) => Math.round(row.getBoundingClientRect().top - row.closest("[role=log]")!.getBoundingClientRect().top));
+      const was = await place();
+      assert.equal(await at.page.locator("[data-seen-line]").count(), 0);
+      give();
+      await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
+      if (seen) await at.page.locator("[data-seen-line]").waitFor();
+      await at.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      for (const [what, node] of Object.entries(kept)) assert.equal(await node.evaluate((element: Element) => element.isConnected), true, `the ${what} is the one that was there`);
+      assert.equal(await inside.getByRole("button", { name: "点过了" }).count(), 1);
+      assert.ok(Math.abs(await place() - was) <= 2, `it stays where it was: ${was} -> ${await place()}`);
+      assert.deepEqual(at.errors, []);
+      held = null; part = "same";
+      await at.context.close();
+    });
+  }
 
   await t.test("a step just opened lets go of the list when the reader scrolls from the figure", async () => {
     const at = await open("end", { width: 1440, height: 900 });
