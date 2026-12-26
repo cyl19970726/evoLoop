@@ -3,7 +3,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, openSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -291,7 +291,7 @@ function free(index, page, box, but) { const what = inTheWay(index, page, box, b
 async function asOf(folder, n, work) {
   const { index, texts } = await folder.version(n), dir = await mkdtemp(join(tmpdir(), "canvas-then-"));
   try {
-    for (const path of await folder.list()) if (!isBoard(path) && path !== INDEX) await cp(folder.at(path), join(dir, path));
+    for (const path of await folder.list()) if (!isBoard(path) && path !== INDEX) { const body = await folder.bytes(path); if (body) { await mkdir(dirname(join(dir, path)), { recursive: true }); await writeFile(join(dir, path), body); } }
     for (const [path, { text }] of Object.entries(texts)) { await mkdir(dirname(join(dir, path)), { recursive: true }); await writeFile(join(dir, path), text); }
     await writeFile(join(dir, INDEX), writeIndex(index));
     return await work(new Folder(realpathSync(dir)));

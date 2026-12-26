@@ -91,12 +91,21 @@ export class Hand {
     if (any) await this.put(all);
   }
   /** Written by the canvas's own commands, from what stands there: the person's is in it, or was meant to go. @param {string[]} paths */
-  async settled(paths) {
-    const all = await this.all(), mine = paths.filter(path => all.files[path]);
-    if (!mine.length) return;
-    for (const path of mine) { if (!all.files[path].told) all.said.push(...await this.lines(path)); await this.drop(all, path); }
-    await this.put(all);
+  async settled(paths) { const settle = await this.settling(paths); for (const path of paths) await settle(path); }
+  /** The same for boards still to be written: how each is called is known before, and it is settled when it has been written. @param {string[]} paths @returns {Promise<(path: string) => Promise<void>>} */
+  async settling(paths) {
+    const { files } = await this.all(), said = new Map();
+    for (const path of paths) if (files[path] && !files[path].told) said.set(path, await this.lines(path));
+    return async path => { const all = await this.all(); if (!all.files[path]) return; all.said.push(...said.get(path) ?? []); await this.drop(all, path); await this.put(all); };
   }
+  /** A command has changed what the person had changed before: from here on both had its change. @param {string} path @param {string} now @param {(base: any) => string} changed */
+  async goesOn(path, now, changed) {
+    const all = await this.all(), base = all.files[path] ? parsed(await readText(this.file(path, "base")), null) : null; if (!base) return;
+    const next = changed(base); if (JSON.stringify(parsed(next, null)) === JSON.stringify(parsed(now, null))) return this.settled([path]);
+    await Promise.all([writeWhole(this.file(path, "base"), next), writeWhole(this.file(path, "mine"), now), rm(this.file(path, "steps"), { force: true })]);
+  }
+  /** As the person left it; null where nothing is remembered. @param {string} path */
+  async mine(path) { return (await this.all()).files[path] ? readText(this.file(path, "mine")) : null; }
   /** For the agent, with the next thing it hears. @param {string} line */
   async say(line) { const all = await this.all(); all.said.push(line); await this.put(all); }
   /** As a person reads it. @param {string} path */

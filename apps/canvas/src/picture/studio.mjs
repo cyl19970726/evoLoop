@@ -154,7 +154,7 @@ export class Studio {
     for (const ref of said) {
       const path = resolve(file, ref.split(/[?#]/)[0]), type = TYPES[extname(path).toLowerCase()];
       if (!type || !safePath(path)) continue;
-      const body = await readFile(this.folder.at(path)).catch(() => null);
+      const body = await this.folder.bytes(path).catch(() => null);
       if (body) html = html.replaceAll(ref, `data:${type.split(";")[0]};base64,${body.toString("base64")}`);
     }
     return html;

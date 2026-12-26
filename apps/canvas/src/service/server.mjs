@@ -116,7 +116,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
         if (inner) {
           const file = inner[3], type = TYPES[extname(file).toLowerCase()];
           if (!type || !safePath(file)) return send(404, "not here", "text/plain");
-          const body = await readFile(folder.at(file)).catch(() => folder.text(file)).catch(() => null);
+          const body = await folder.bytes(file).catch(error => { if (error instanceof CanvasError) throw error; return null; });
           // A board reads its data and pictures from an origin that is not this one.
           return body ? send(200, body, type, { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }) : send(404, "not here", "text/plain");
         }

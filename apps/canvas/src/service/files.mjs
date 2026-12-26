@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export const hash = (/** @type {string | Buffer} */ text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+export const readBytes = async (/** @type {string} */ path) => readFile(path).catch(error => { if (error.code === "ENOENT") return null; throw error; });
 export const readText = async (/** @type {string} */ path) => readFile(path, "utf8").catch(error => { if (error.code === "ENOENT") return null; throw error; });
 /** A file that was written this lately may still be being written. */
 const SETTLES = 120;

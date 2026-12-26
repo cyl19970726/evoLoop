@@ -1,31 +1,22 @@
 // An agent writes files by itself and knows nothing of the canvas's lock. What it writes in the very moment in which the canvas writes: between the
-// reading and the writing, and in the moment in which one file goes and the other comes. Each is done at just that point, not by chance.
+// reading and the writing, and in the moment in which one file goes and the other comes. Each is done at just that point; the last test leaves it to chance.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { EventEmitter, once as comes } from "node:events";
+import fs, { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { Folder, hash } from "../src/service/folder.mjs";
+import { serve } from "../src/service/server.mjs";
 import { goesAlong, takeIn } from "../src/service/share.mjs";
+import { KEPT } from "../src/service/aside.mjs";
+import { ways as howAgentsWrite } from "./agent.mjs";
 import { fresh } from "./kit.mjs";
+import { A, B, both, canvas, first, list, mine, once, page, pause, theirs, ways, was } from "./race.mjs";
 
-const page = (one, two) => `<!doctype html>\n<html><body><div><p>${one}</p>\n<p>${two}</p></div>\n</body></html>\n`, A = "A.dc.html", B = "B.dc.html", pause = ms => new Promise(done => setTimeout(done, ms));
-const was = page("第一段", "预览怎么开"), first = page("我写的话", "预览怎么开"), mine = page("我写的话，又加一句", "预览怎么开"), theirs = page("第一段", "预览这样开"), both = page("我写的话，又加一句", "预览这样开");
-const list = (more = {}) => ({ v: 3, title: "一张", pages: [], order: [A, B], boards: { [A]: { x: 0, y: 0, w: 600, h: 300, title: "甲" }, [B]: { x: 700, y: 0, w: 600, h: 300, title: "乙" } }, notes: {}, ...more });
-const canvas = async () => {
-  const made = await fresh(); await writeFile(join(made, "canvas.json"), JSON.stringify(list())); for (const path of [A, B]) await writeFile(join(made, path), was);
-  const folder = await Folder.open(made), dir = folder.root, at = path => join(dir, path);
-  return { dir, folder, at, text: path => readFile(at(path), "utf8"), index: async () => JSON.parse(await readFile(at("canvas.json"), "utf8")), save: (text, from) => folder.save({ files: [{ path: A, text, base: hash(from), from }] }) };
-};
-/** Once, right before this call to the system is made for this file. @param {import("node:test").TestContext} t */
-function once(t, call, at, work) {
-  const real = fs[call]; let done = false;
-  t.mock.method(fs, call, (...given) => { if (!done && given.includes(at)) { done = true; work(); } return real(...given); }); syncBuiltinESMExports();
-  return () => { t.mock.restoreAll(); syncBuiltinESMExports(); assert.ok(done, `${call} was to be made for ${at}`); };
-}
 const { renameSync } = fs;
-const ways = { "over the old one": ["renameSync", at => writeFileSync(at, theirs)], "another in its place": ["renameSync", at => { writeFileSync(`${at}.agent`, theirs); renameSync(`${at}.agent`, at); }], "anew, while there is none": ["linkSync", at => writeFileSync(at, theirs)] };
 
 test("what an agent writes in the moment of saving stays, and so does what the person wrote", async t => {
   for (const [how, [call, write]] of Object.entries(ways)) {
@@ -84,20 +75,58 @@ test("the other side's changes are not put over what an agent writes just then: 
 });
 test("who looks in the moment in which a file is changed sees it all the same; a change that was broken off is put right", async () => {
   for (const path of [A, "canvas.json"]) {
-    const { dir, folder, at } = await canvas(), whole = await folder.read(); await folder.ownSide();
+    const { dir, folder, at } = await canvas(), whole = await folder.read(), other = await Folder.open(dir); await folder.ownSide();
     /** Moved aside, and the new one not there yet. */
-    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
-    const side = await begin("a"), looking = Folder.open(dir).then(async other => [await other.read(), await other.list(), await other.text(path)]); await pause(60); await rename(join(side, "new"), at(path));
+    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, real: path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
+    const side = await begin("a"), looking = (async () => [await other.read(), await other.list(), await other.text(path)])(); await pause(60); await rename(join(side, "new"), at(path));
     const [seen, names, text] = await looking; assert.deepEqual([seen.index, seen.files, seen.trouble], [whole.index, whole.files, whole.trouble], path); assert.ok(names.includes(path)); assert.ok(text);
-    await begin("b"); assert.equal(existsSync(at(path)), false); await (await Folder.open(dir)).guard(); assert.deepEqual((await folder.read()).index, whole.index); assert.ok(existsSync(at(path)));
+    // Nobody is there any more to end it: who opens the canvas next puts it right before looking.
+    await begin("b"); assert.equal(existsSync(at(path)), false); await Folder.open(dir); assert.deepEqual((await folder.read()).index, whole.index); assert.ok(existsSync(at(path)));
   }
   // Taken away by somebody: gone, and not waited for.
   const { folder, at, save } = await canvas(); await save(mine, was); await rm(at(A)); const from = Date.now(); assert.equal((await folder.read()).files[A], undefined); assert.ok(Date.now() - from < 1000);
+});
+test("a change that cannot be made leaves the board where it was; a board that is a link stays one, also when the program ends half way", async t => {
+  { const { folder, at, text, save } = await canvas(), real = fs.linkSync; let no = true;
+    t.mock.method(fs, "linkSync", (from, to) => { if (no && to === at(A)) { no = false; fs.unlinkSync(from); throw Object.assign(new Error("EIO"), { code: "EIO" }); } return real(from, to); }); syncBuiltinESMExports();
+    try { await assert.rejects(save(mine, was), /EIO/); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.equal(await text(A), was); assert.equal((await save(mine, was)).ok, true); assert.equal(await text(A), mine); assert.deepEqual(await folder.lost(), []); }
+  const { dir, folder, at, text, save } = await canvas(); await mkdir(at("放这")); await rename(at(A), at("放这/真的.html")); await symlink(at("放这/真的.html"), at(A));
+  assert.equal((await save(mine, was)).ok, true); assert.ok(lstatSync(at(A)).isSymbolicLink()); assert.equal(await text("放这/真的.html"), mine); await folder.guard();
+  const [side] = readdirSync(join(dir, ".canvas", "aside")).map(name => join(dir, ".canvas", "aside", name)); await writeFile(join(side, "new"), "x"); await rename(at("放这/真的.html"), join(side, "old")); await writeFile(join(side, "about.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(side, "about.json"), "utf8")), was: hash(mine) }));
+  await folder.guard(); assert.equal(await text(A), mine);
 });
 test("on a drive that knows no second name for a file it goes the same way; what was moved aside does not stay for ever", async t => {
   t.mock.method(fs, "linkSync", () => { throw Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }); }); syncBuiltinESMExports();
   const { folder, at, text, save, dir } = await canvas(), real = fs.renameSync; let done = false;
   t.mock.method(fs, "renameSync", (...given) => { if (!done && given[0] === at(A)) { done = true; writeFileSync(at(A), theirs); } return real(...given); }); syncBuiltinESMExports();
   try { assert.equal((await save(mine, was)).ok, true); assert.equal(await text(A), both); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-  const aside = join(dir, ".canvas", "aside"), names = readdirSync(aside); assert.ok(names.length); for (const name of names) await rename(join(aside, name), join(aside, name.replace(/^\d+/, String(Date.now() - 60_000)))); await folder.guard(); assert.deepEqual(readdirSync(aside), []);
+  const aside = join(dir, ".canvas", "aside"), names = readdirSync(aside); assert.ok(names.length); for (const name of names) await rename(join(aside, name), join(aside, name.replace(/^\d+/, String(Date.now() - KEPT - 1000)))); await folder.guard(); assert.deepEqual(readdirSync(aside), []);
+});
+test("the system never says that a file has changed: an agent writes, the person saves right after from what the page still has, and both stand", async t => {
+  t.mock.method(fs, "watch", () => Object.assign(new EventEmitter(), { close() {} })); syncBuiltinESMExports();
+  const { dir, at, text } = await canvas(), service = await serve(await Folder.open(dir)), { origin } = new URL(service.url);
+  const save = async (next, from) => (await fetch(`${origin}/api/save`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", origin }, body: JSON.stringify({ files: [{ path: A, text: next, base: hash(from), from }] }) })).json();
+  try {
+    const { files } = await (await fetch(`${origin}/api/state`)).json(); assert.equal(files[A].text, was); await writeFile(at(A), theirs);
+    const said = await save(first, was); assert.deepEqual([said.ok, said.texts[A]], [true, page("我写的话", "预览这样开")], "the page has what it did not know of with the answer"); assert.equal(await text(A), said.texts[A]);
+    // An older copy once more, over what the page has just heard.
+    await writeFile(at(A), page("第一段", "预览还是那样开")); const again = await save(page("我写的话，又加一句", "预览这样开"), said.texts[A]); assert.equal(again.ok, true); assert.equal(await text(A), page("我写的话，又加一句", "预览还是那样开"));
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await service.close(); }
+});
+test("a hundred times, an agent writes while the person saves, at any moment and in any way: nothing of either is gone without a word", { timeout: 60_000 }, async t => {
+  const agent = new Worker(new URL("./agent.mjs", import.meta.url)), gone = [], names = Object.keys(howAgentsWrite); let next = 0, stand = 0, refused = 0;
+  agent.setMaxListeners(30);
+  const answer = async id => { for (;;) { const [said] = await comes(agent, "message"); if (said.id === id) return said.went; } };
+  const round = async id => {
+    const { folder, at, text, save, dir } = await canvas(), how = names[id % names.length]; await save(first, was);
+    const went = answer(id); agent.postMessage({ id, at: at(A), text: theirs, how, late: Math.random() * 4 }); const { clash } = await save(mine, first), wrote = await went; await pause(130); await folder.guard();
+    // In the board; or in a version or beside it, and said.
+    const end = await text(A), kept = [...(await folder.versions()).flatMap(one => Object.values(one.files)).map(key => readFileSync(join(dir, ".canvas", "texts", key), "utf8"))], beside = join(dir, ".canvas", "replaced"); if (existsSync(beside)) for (const name of readdirSync(beside)) kept.push(readFileSync(join(beside, name), "utf8"));
+    const said = clash.length + (await folder.lost()).length + (await folder.byHand()).filter(one => /另一份放在/.test(one)).length > 0, found = words => end.includes(words) || said && kept.some(one => one.includes(words));
+    if (end === both) stand++; else if (wrote !== "written") refused++;
+    if (!found("我写的话，又加一句")) gone.push(`${how}: the person's`); if (wrote === "written" && !found("预览这样开")) gone.push(`${how}: the agent's`);
+  };
+  try { await Promise.all([1, 2, 3, 4].map(async () => { while (next < 100) await round(next++); })); } finally { await agent.terminate(); }
+  t.diagnostic(`both on the board: ${stand} of 100; the agent's program was told that there is no such file: ${refused}`); assert.deepEqual(gone, []);
 });

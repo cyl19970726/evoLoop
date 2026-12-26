@@ -1,6 +1,5 @@
 // A canvas to give away: a folder whose index.html anyone can read without a program, and beside it the canvas itself, to be opened again. Goes on any
 // website, into any archive, or through whatever a platform keeps its documents with.
-import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { INDEX, numbers } from "../board/format.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
@@ -19,7 +18,7 @@ export async function bundle(folder, studio, words = false) {
     { path: "index.html", body: Buffer.from(page) },
     { path: `canvas/${INDEX}`, body: Buffer.from(folder.withUnread(index, await folder.text(INDEX))) },
     ...boards.map(path => ({ path: `canvas/${path}`, body: Buffer.from(files[path].text) })),
-    ...await Promise.all(others.map(async path => ({ path: `canvas/${path}`, body: await readFile(folder.at(path)) }))),
+    ...(await Promise.all(others.map(async path => ({ path: `canvas/${path}`, body: await folder.bytes(path) })))).flatMap(({ path, body }) => body ? [{ path, body }] : []),
     ...(await goesAlong(folder, { words })).map(({ path, body }) => ({ path: `canvas/${path}`, body })),
   ];
 }

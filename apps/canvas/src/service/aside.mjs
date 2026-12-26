@@ -3,21 +3,28 @@
 // looked at where nobody else puts one over it. Only when it is what was read does the new one take the place. Otherwise it goes back, and whoever
 // wanted to write reads it and begins again.
 //
-// `.canvas/aside/<when>-<id>/` is one such change: `about.json` says of which file, `old` is what stood there, `new` what is to come. While `new` is in it the
-// change is not over, and at its place there may be nothing for a moment. `old` stays for some seconds after: a program that had the file open from before
-// writes into that one, and what it writes there is looked for too.
+// `.canvas/aside/<when>-<id>/` is one such change. `about.json` says of which file (`real`: where that lies, for a board that is a link), `old` is what
+// stood there, `new` what is to come. While both are there the change is not over, and at its place there may be nothing for a moment. Then `old` stays for
+// some minutes: a program that had the file open from before writes into that one, and what it writes there is looked for too. `about.json` alone stays
+// some seconds: who looked just then and saw nothing knows by it that it has to look again.
 import { randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync, linkSync, readFileSync, readdirSync, renameSync, unlinkSync } from "node:fs";
+import { constants, copyFileSync, existsSync, linkSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { SIDE } from "../board/format.mjs";
 import { hash } from "./files.mjs";
 
-/** `was` and `now` by their hash, null where there was nothing or is to be nothing. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, was: string | null, now: string | null, begun: boolean }} Change */
+/** `was` and `now` by their hash, null where there was nothing or is to be nothing. `path` is "" where it cannot be told. `stamp`: size and time of what was moved aside. `state`: which of its files are there. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, real: string, was: string | null, now: string | null, stamp: string, state: string, begun: boolean }} Change */
 
-/** So long after its change `old` may still be written to. */
-export const KEPT = 10_000;
+/** So long after its change a file that was moved aside is still looked at. One comes with every pause in somebody's typing: so many, and so many bytes. */
+export const KEPT = 600_000, MANY = 100, ROOM = 20_000_000;
+/** So long who has just looked may need to know that something was changed. */
+export const SEEN = 10_000;
+const stampOf = (/** @type {string} */ file) => { const is = statSync(file, { throwIfNoEntry: false }); return is ? `${is.size} ${is.mtimeMs}` : ""; };
+/** Whether nobody has written into it since it was moved aside: its time is as it was, and is not that of the moving itself. @param {Change} one */
+export const untouched = one => !!one.stamp && one.stamp === stampOf(join(one.dir, "old")) && one.at - Number(one.stamp.split(" ")[1]) > 100;
 const parts = (/** @type {string} */ dir) => ({ about: join(dir, "about.json"), old: join(dir, "old"), next: join(dir, "new") });
+const isText = (/** @type {Buffer} */ had, /** @type {string | Buffer} */ was) => typeof was === "string" ? had.toString("utf8") === was : had.equals(was);
 
 /** Gives a file a place where there is none; false when there is one. By a second name, so that who has it open goes on writing into it there. @param {string} from @param {string} to @returns {"same" | "copy" | false} */
 export function place(from, to) {
@@ -29,14 +36,29 @@ export function place(from, to) {
 
 /** The changes of a canvas that are under way or were made a moment ago, the oldest first. @param {string} root @returns {Change[]} */
 export function changes(root) {
-  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside")).sort(); } catch { return []; }
-  return names.flatMap(name => {
-    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir);
-    try { return [{ dir, at: parseInt(name, 10), ...JSON.parse(readFileSync(about, "utf8")), begun: existsSync(next) && existsSync(old) }]; } catch { return []; }
+  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside")).filter(name => /^\d/.test(name)).sort(); } catch { return []; }
+  return names.map(name => {
+    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => existsSync(file) ? "1" : "0").join("");
+    let said = { path: "", real: "", was: null, now: null, stamp: "" }; try { said = JSON.parse(readFileSync(about, "utf8")); } catch { /* It is just being written, or never was. */ }
+    return { dir, at: parseInt(name, 10) || 0, ...said, state, begun: state === "11" };
   });
 }
+/** Those whose time is over, or for whom there is no room. @param {Change[]} all @returns {Set<Change>} */
+export function past(all) {
+  const out = /** @type {Set<Change>} */ (new Set()); let many = 0, room = 0;
+  for (const one of all.toReversed()) { const age = Date.now() - one.at, none = one.state === "00"; if (!none) { many++; room += parseInt(one.stamp, 10) || 0; } if (age > KEPT || age > SEEN && (none || many > MANY || room > ROOM)) out.add(one); }
+  return out;
+}
 /** Whether a file stands there; one that is just being changed does. @param {string} root @param {string} path */
-export const stands = (root, path) => existsSync(join(root, path)) || changes(root).some(one => one.path === path && one.begun) || existsSync(join(root, path));
+export function stands(root, path) {
+  for (let i = 0; i < 4; i++) { if (existsSync(join(root, path))) return true; const all = changes(root).filter(one => one.path === path); if (!all.length) return false; if (all.some(one => one.begun)) return true; }
+  return false;
+}
+/** That `at` is the last of an unbroken row of changes from this one on: nobody else has written the file in between. @param {Change[]} all @param {Change} one @param {string} at its hash */
+export function onlyOurs(all, one, at) {
+  let now = one.now; for (const two of all.slice(all.indexOf(one) + 1)) if (two.path === one.path) { if (two.was !== now) return false; now = two.now; }
+  return now === at;
+}
 
 /**
  * Puts `next` where `was` stands (null: nothing); null as `next` takes it away. False, and nothing is changed, when something else stands there by now.
@@ -45,24 +67,40 @@ export const stands = (root, path) => existsSync(join(root, path)) || changes(ro
 export async function put(root, path, was, next) {
   const at = join(root, path), full = await realpath(at).catch(() => at);
   if (was === null && next === null) return !existsSync(full);
-  const dir = join(root, SIDE, "aside", `${Date.now()}-${randomUUID().slice(0, 8)}`), { about, old, next: to } = parts(dir);
+  const dir = join(root, SIDE, "aside", `${Date.now()}-${randomUUID().slice(0, 8)}`), { about, old, next: to } = parts(dir), given = next !== null && typeof next === "object" && "file" in next ? next.file : null;
+  const say = (/** @type {string | Buffer | null} */ was, stamp = stampOf(full)) => JSON.stringify({ path, real: relative(root, full), stamp, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) });
   if (next !== null) await mkdir(dirname(full), { recursive: true });
   await mkdir(dir, { recursive: true });
-  let over = false, back = /** @type {ReturnType<typeof place>} */ (false);
+  let moved = false;
   try {
-    const given = next !== null && typeof next === "object" && "file" in next ? next.file : null;
-    await writeFile(about, JSON.stringify({ path, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) }));
-    if (given) place(given, to); else await writeFile(to, /** @type {string | Buffer | null} */ (next) ?? "");
+    await writeFile(about, say(was)); if (given) place(given, to); else await writeFile(to, /** @type {string | Buffer | null} */ (next) ?? "");
     // From here to the end of the change nothing is waited for: at its place there is no file meanwhile.
     if (was !== null) {
-      try { renameSync(full, old); } catch (error) { if (/** @type {any} */ (error).code === "ENOENT") return false; throw error; }
+      try { renameSync(full, old); moved = true; } catch (error) {
+        const { code } = /** @type {any} */ (error); if (code === "ENOENT") return false; if (code !== "EXDEV") throw error;
+        return writeOver(full, was, next === null ? null : readFileSync(to));
+      }
       const had = readFileSync(old);
-      if (typeof was === "string" ? had.toString("utf8") !== was : !had.equals(was)) { back = place(old, full); unlinkSync(to); return false; }
+      if (!isText(had, was)) {
+        // Known from here on: only what is written into it later is news. `new` goes first: it never looks again as it did before anything was moved.
+        const back = place(old, full); writeFileSync(about, say(had, stampOf(old)));
+        unlinkSync(to); if (back === "same") unlinkSync(old); return false;
+      }
     }
-    over = next === null || !!place(to, full); unlinkSync(to);
+    const over = next === null || !!place(to, full); unlinkSync(to);
     return over;
-  } finally {
-    // What was broken off with nothing at its place is put right by the next one here. What stands at its place again is not kept twice.
-    if (back === "same" || !existsSync(old)) await rm(dir, { recursive: true, force: true });
-  }
+  } catch (error) {
+    // Whatever went wrong, it is not to be that nothing stands there. A new name takes no room on a full drive.
+    if (moved && !existsSync(full)) { try { if (place(old, full) === "same") unlinkSync(old); } catch { if (!existsSync(full)) renameSync(old, full); } }
+    rmSync(to, { force: true });
+    throw error;
+  } finally { if (!moved) await rm(dir, { recursive: true, force: true }); }
+}
+/** For a canvas whose `.canvas` lies on another drive, where nothing can be moved to: looked at once more and written over, as near to one another as it goes. @param {string} full @param {string | Buffer} was @param {Buffer | null} next */
+function writeOver(full, was, next) {
+  if (!isText(readFileSync(full), was)) return false;
+  if (next === null) { unlinkSync(full); return true; }
+  const beside = `${full}.${process.pid}.${randomUUID().slice(0, 6)}.tmp`; writeFileSync(beside, next);
+  if (!isText(readFileSync(full), was)) { unlinkSync(beside); return false; }
+  renameSync(beside, full); return true;
 }

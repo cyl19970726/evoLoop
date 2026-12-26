@@ -5,12 +5,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
-import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
+import { INDEX, SIDE, isBoard, joinList, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
 import { previewSize } from "../board/page.mjs";
 import { merge } from "../board/merge.mjs";
-import { joinIndex } from "../board/places.mjs";
-import { KEPT, changes, place, put, stands } from "./aside.mjs";
-import { atRest, hash, parsed, readText, writeWhole } from "./files.mjs";
+import { changes, onlyOurs, past, place, put, stands, untouched } from "./aside.mjs";
+import { atRest, hash, parsed, readBytes, readText, writeWhole } from "./files.mjs";
 import { Hand, TRIES } from "./hand.mjs";
 
 export { hash };
@@ -51,7 +50,10 @@ export class Folder {
   static async open(dir) {
     const root = canvasRoot(dir);
     if (!root) throw new CanvasError(`${resolve(dir)} 里没有 ${INDEX}。新开一张用 new`, "NO_CANVAS");
-    return new Folder(root);
+    const folder = new Folder(root);
+    // A program was ended in the middle of a change: what it had moved aside goes back before anybody looks.
+    if (changes(folder.root).some(one => one.begun)) await folder.guard().catch(() => undefined);
+    return folder;
   }
   /** @param {string} root */
   constructor(root) { this.root = realpathSync(root); this.side = join(this.root, SIDE); this.hand = new Hand(this); this.born = statSync(this.root).ino; /** @type {Promise<unknown>} */ this.turn = Promise.resolve(); /** How often it was saved here: news read before a save is older than that save. */ this.saves = 0; }
@@ -60,46 +62,67 @@ export class Folder {
   at(path) {
     if (!safePath(path)) throw new CanvasError(`文件名不行：${path}`, "PATH");
     const full = join(this.root, path);
+    if (!this.within(full)) throw new CanvasError(`${path} 指到画布外面去了`, "PATH");
+    return full;
+  }
+  /** @param {string} full */
+  within(full) {
     let up = full, real = "";
     // By what of it there is. Asked in one go: a file may be taken away between two questions.
     while (!real) try { real = realpathSync(up); } catch { up = dirname(up); }
-    if (real !== this.root && !real.startsWith(this.root + sep)) throw new CanvasError(`${path} 指到画布外面去了`, "PATH");
-    return full;
+    return real === this.root || real.startsWith(this.root + sep);
   }
   /** Moved or renamed while it was open: at the old place there is nothing any more, and nothing is to be made there. */
   async gone() { return (await stat(this.root).catch(() => null))?.ino !== this.born; }
-  /** A text of the canvas, null when there is none. Where one is just being put in the place of another there is none for a moment: that is waited for. @param {string} path @returns {Promise<string | null>} */
-  async text(path) {
-    const full = this.at(path);
-    for (let seen = "", late = Date.now() + 2000; ;) {
-      const text = await readText(full); if (text !== null) return text;
-      const all = changes(this.root).filter(one => one.path === path), begun = all.some(one => one.begun), now = all.map(one => one.dir).join();
-      // Not in the middle of a change, and none was made or ended since the last look: there is none.
-      if (!begun && now === seen || Date.now() > late) return null;
-      seen = begun ? "begun" : now; if (begun) await new Promise(done => setTimeout(done, 3));
+  /** A file of the canvas, null when there is none. Where one is just being put in the place of another there is none for a moment: that is waited for. @param {string} path @returns {Promise<Buffer | null>} */
+  async bytes(path) {
+    const full = path === INDEX ? join(this.root, INDEX) : this.at(path);
+    for (let seen = /** @type {string | null} */ (null), late = Date.now() + 2000; ;) {
+      const got = await readBytes(full); if (got) return got;
+      const all = changes(this.root).filter(one => one.path === path), now = all.map(one => `${one.dir} ${one.state}`).join(), begun = all.findLast(one => one.begun);
+      // Looked for twice, and nothing was in the middle of a change, began one or ended one in between: there is none.
+      if (!begun && now === seen) return null;
+      // The program that began it is gone, and none has put it right yet.
+      if (begun && Date.now() > late) return readBytes(join(begun.dir, "old"));
+      seen = now; if (begun) await new Promise(done => setTimeout(done, 3));
     }
   }
+  /** @param {string} path @returns {Promise<string | null>} */
+  async text(path) { return (await this.bytes(path))?.toString("utf8") ?? null; }
   /** Puts `next` where the text that was read stands; null takes it away. False, and nothing is changed, when somebody has written another by now. Runs under the lock. @param {string} path @param {string | Buffer | null} was @param {string | Buffer | null} next */
-  put(path, was, next) { this.at(path); return put(this.root, path, was, next); }
+  async put(path, was, next) {
+    // A list that is a link to outside: the canvas gets its own from here on, and what lies elsewhere is not touched.
+    if (path === INDEX && !this.within(join(this.root, INDEX))) { const text = await readText(join(this.root, INDEX)); if (text !== was || text === null) return false; await writeWhole(join(this.root, INDEX), text); }
+    this.at(path); return put(this.root, path, was, next);
+  }
   /**
-   * What a program wrote into a file it had open from before another took its place: it stands as if it had been written a moment later. And what a program
-   * that is gone has left half done. Runs under the lock.
+   * What a program wrote into a file it had open from before another took its place. And what a program that is gone has left half done. Runs under the
+   * lock, before the person's own is looked after.
    */
   async late() {
-    const all = changes(this.root), bytes = (/** @type {string} */ at) => readFile(at).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+    const all = changes(this.root), gone = past(all);
     for (const one of all) {
-      const old = join(one.dir, "old"), full = this.at(one.path), away = () => rm(one.dir, { recursive: true, force: true });
-      if (one.begun) { if (!existsSync(full) && place(old, full) === "same") { await away(); continue; } await rm(join(one.dir, "new"), { force: true }); }
-      const had = await bytes(old);
-      if (!had || [had, had.toString("utf8")].some(text => hash(text) === one.was)) { if (!had || Date.now() - one.at > KEPT) await away(); continue; }
-      await atRest(old); const came = await bytes(old) ?? had, now = await bytes(full);
-      // Over what the canvas itself put there: the person's own in that is looked after next, as with any other writing.
-      const own = () => all.some(two => two.path === one.path && two.now === (now && hash(now)));
-      if (now?.equals(came) || own() && await put(this.root, one.path, now, { file: old })) { await away(); continue; }
-      const kept = `${SIDE}/replaced/${hash(came)}-${basename(one.path)}`; await writeWhole(join(this.root, kept), came);
-      await this.hand.say(`有两个程序同时在写 ${one.path}，留下的是后写的，另一份放在 ${kept}`);
+      const old = join(one.dir, "old"), full = join(this.root, one.real), away = () => rm(one.dir, { recursive: true, force: true }), over = gone.has(one);
+      if (one.begun) {
+        try { if (!existsSync(full) && place(old, full) === "same") { await away(); continue; } } catch { /* Where it stood is gone as well. */ }
+        await rm(join(one.dir, "new"), { force: true });
+      } else if (untouched(one)) { if (over) await away(); continue; }
+      const had = one.path ? await readBytes(old) : null; let now = one.path ? await readBytes(full) : null;
+      if (one.begun && had && !now) { await this.beside(one, `换 ${one.path} 换到一半程序就停了，原处放不回去`); await away(); continue; }
+      if (!had || [had, had.toString("utf8")].some(text => hash(text) === one.was)) { if (over) await away(); continue; }
+      await atRest(old); const came = await readBytes(old) ?? had; now = await readBytes(full);
+      if (now?.equals(came)) { await away(); continue; }
+      // Over what the person wrote, and nobody since: it stands as if it had been written a moment later, and the person's own is put back into it next.
+      const mine = now && onlyOurs(all, one, hash(now)) ? await this.hand.mine(one.path) : null;
+      if (!(now && mine === now.toString("utf8") && await put(this.root, one.path, now, { file: old }))) await this.beside(one, `有两个程序同时在写 ${one.path}，画布上留了一份`);
       await away();
     }
+  }
+  /** What found no place on the canvas is kept, and the agent is told where. The file itself: a program may still be writing into it. @param {{ path: string, dir: string } | { path: string, body: string }} what @param {string} why */
+  async beside(what, why) {
+    const at = `${SIDE}/replaced/${"dir" in what ? basename(what.dir) : hash(what.body)}-${basename(what.path)}`, full = join(this.root, at);
+    if ("dir" in what) { await mkdir(dirname(full), { recursive: true }); place(join(what.dir, "old"), full); } else await writeWhole(full, what.body);
+    await this.hand.say(`${why}，另一份放在 ${at}`);
   }
   /** One thing after another within this program. @template T @param {() => Promise<T>} work @returns {Promise<T>} */
   inTurn(work) { const next = /** @type {Promise<any>} */ (this.turn).then(work, work); this.turn = /** @type {Promise<any>} */ (next).catch(() => undefined); return next; }
@@ -137,7 +160,7 @@ export class Folder {
     };
     await go("");
     // Not seen when it was just being put in the place of another.
-    for (const { path } of changes(this.root)) if (!out.includes(path) && await this.text(path) !== null) out.push(path);
+    for (const { path } of changes(this.root)) if (path && !out.includes(path) && await this.text(path) !== null) out.push(path);
     return out.sort();
   }
   async read() {
@@ -158,23 +181,33 @@ export class Folder {
   }
   /** The index as text; what it lists and this program could not read (a file still to be written, one that is too big) stays listed. @param {any} value @param {string | null} raw @param {string[]} gone taken away on purpose */
   withUnread(value, raw, gone = []) {
-    const said = parsed(raw, null)?.boards;
-    for (const [path, board] of Object.entries(said && typeof said === "object" ? said : {})) if (!value.boards[path] && !gone.includes(path)) value.boards[path] = /** @type {any} */ (board);
-    return writeIndex(value);
+    const boards = { ...value.boards };
+    for (const [path, board] of Object.entries(listed(raw))) if (!boards[path] && !gone.includes(path)) boards[path] = board;
+    return writeIndex({ ...value, boards });
   }
-  /** An agent's change to the index. What somebody else wrote there meanwhile stays, as far as the work did not touch the same. @template T @param {(now: Awaited<ReturnType<Folder["read"]>>) => Promise<T> | T} work changes `now.index` @returns {Promise<T>} */
+  /** An agent's change to the index. What somebody else wrote there meanwhile stays; where both changed the same, the command's stands and theirs is kept beside. @template T @param {(now: Awaited<ReturnType<Folder["read"]>>) => Promise<T> | T} work changes `now.index` @returns {Promise<T>} */
   changeIndex(work) {
     return this.alone(async () => {
       await this.hand.guard();
       const now = await this.read();
       if (now.broken) throw new CanvasError(`${now.trouble[0]}。先把它改对`, "BROKEN");
-      const was = structuredClone(now.index), out = await work(now), gone = Object.keys(was.boards).filter(path => !now.index.boards[path]);
-      for (let tries = 0, { raw } = now, index = now.index; !await this.put(INDEX, raw, this.withUnread(index, raw, gone)); tries++) {
+      const was = structuredClone(now.index), out = await work(now);
+      // A board that lies there and is not listed has no place yet, and none was taken from it.
+      for (const path of now.unplaced) if (!now.index.boards[path]) delete was.boards[path];
+      const gone = Object.keys(was.boards).filter(path => !now.index.boards[path]);
+      let { raw, index } = now, both = /** @type {string[]} */ ([]);
+      for (let tries = 0; !await this.put(INDEX, raw, this.withUnread(index, raw, gone)); tries++) {
+        // Written from an older copy, perhaps, or only half of it: the person's own goes back into it first.
+        await atRest(join(this.root, INDEX)); await this.hand.guard();
         const then = await this.read(); if (then.broken) throw new CanvasError(`${then.trouble[0]}。先把它改对`, "BROKEN");
         if (tries > TRIES) throw new CanvasError(`${INDEX} 一直有人在写`, "BUSY");
-        raw = then.raw; index = joinBoth(was, then.index, now.index);
+        // One that nobody has listed is as it was: its place there is only a guess.
+        for (const path of then.unplaced) if (was.boards[path]) then.index.boards[path] = was.boards[path]; else delete then.index.boards[path];
+        raw = then.raw; both = []; index = joinBoth(was, then.index, now.index, both);
       }
-      await this.hand.settled([INDEX]);
+      if (both.length && raw !== null) await this.beside({ path: INDEX, body: raw }, `改 ${INDEX} 的时候别的程序也在改，同一处（${both.map(id => now.index.boards[id] ? `“${nameOf(now.index, id)}”` : now.index.pages.find(page => page.id === id)?.name ?? { order: "先后次序", pages: "页的次序", title: "画布的名字" }[id] ?? id).join("、")}）留的是命令改的`);
+      // What the person has moved is remembered on, beside what the command has changed: somebody may still write the list from an older copy.
+      const text = await readText(join(this.root, INDEX)); if (text !== null) await this.hand.goesOn(INDEX, text, base => writeIndex(joinBoth(was, base, index, [])));
       return out;
     });
   }
@@ -331,8 +364,8 @@ export class Folder {
     const { n, files } = await this.sure(`撤掉 ${paths.join("、")} 之前`, by), stays = /** @type {string[]} */ ([]);
     await this.changeIndex(async now => {
       for (const path of paths) if (now.files[path] && now.files[path].hash !== files[path]) throw new CanvasError(`${path} 刚刚又改过，没有撤。看一眼再说`, "BUSY");
-      await this.hand.settled(paths);
-      for (const path of paths) if (await this.put(path, now.files[path]?.text ?? await readText(this.at(path)), null)) delete now.index.boards[path]; else stays.push(path);
+      const settle = await this.hand.settling(paths);
+      for (const path of paths) if (await this.put(path, now.files[path]?.text ?? await readText(this.at(path)), null)) { delete now.index.boards[path]; await settle(path); } else stays.push(path);
       now.index.order = now.index.order.filter(path => now.index.boards[path]);
     });
     if (stays.length) throw new CanvasError(`${stays.join("、")} 刚刚又改过，没有撤${stays.length < paths.length ? "，别的都撤了" : ""}。看一眼再说`, "BUSY");
@@ -345,8 +378,8 @@ export class Folder {
     const before = await this.sure(`退回第 ${n} 版之前`, by), stays = /** @type {string[]} */ ([]);
     await this.changeIndex(async now => {
       for (const [path, file] of Object.entries(now.files)) if ((!paths.length || paths.includes(path)) && file.hash !== before.files[path]) throw new CanvasError(`${path} 刚刚又改过，没有退。看一眼再说`, "BUSY");
-      await this.hand.settled(paths.length ? paths : Object.keys(now.files));
-      const { boards } = now.index, to = async (/** @type {string} */ path, /** @type {string | null} */ text) => { const was = now.files[path]?.text ?? await readText(this.at(path)); if (was !== text && !await this.put(path, was, text)) stays.push(path); };
+      const { boards } = now.index, settle = await this.hand.settling(paths.length ? paths : Object.keys(now.files));
+      const to = async (/** @type {string} */ path, /** @type {string | null} */ text) => { const was = now.files[path]?.text ?? await readText(this.at(path)); if (was === text || await this.put(path, was, text)) await settle(path); else stays.push(path); };
       for (const path of paths.length ? paths : Object.keys(then.texts)) await to(path, then.texts[path].text);
       if (!paths.length) {
         for (const path of Object.keys(now.files)) if (!then.texts[path]) await to(path, null);
@@ -377,7 +410,7 @@ export class Folder {
   async glance() {
     const mark = async (/** @type {string} */ path) => { const at = await stat(path).catch(() => null); return `${path} ${at?.ino} ${at?.size} ${at?.mtimeMs}`; };
     // What was moved aside counts too, and once more when its time is over: then it is looked at for the last time, and goes.
-    const aside = changes(this.root).map(one => join(one.dir, Date.now() - one.at > KEPT ? "over" : "old"));
+    const all = changes(this.root), gone = past(all), aside = all.filter(one => one.state !== "00").map(one => join(one.dir, gone.has(one) ? "over" : "old"));
     const [files, side] = await Promise.all([[...[INDEX, ...await this.list()].map(path => join(this.root, path)), ...aside], ["comments.json", "versions"].map(name => join(this.side, name))].map(async all => (await Promise.all(all.map(mark))).join("\n")));
     return { files, side };
   }
@@ -425,11 +458,27 @@ export class Folder {
   async size(/** @type {string} */ path) { return (await stat(this.at(path))).size; }
 }
 
-/** The index as a command made it, and what somebody else changed in the older one meanwhile; what both changed is as the command has it. @param {any} was @param {any} theirs @param {any} ours @returns {any} */
-function joinBoth(was, theirs, ours) {
-  const all = JSON.parse(joinIndex(JSON.stringify(was), JSON.stringify(theirs), JSON.stringify(ours)).text), same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b);
-  for (const key of Object.keys({ ...theirs, ...ours })) if (key !== "boards" && key !== "notes" && same(ours[key], was[key])) all[key] = theirs[key];
-  return all;
+/** The boards an index lists, as it is written. @param {string | null} raw @returns {Record<string, any>} */
+const listed = raw => { const said = parsed(raw, null)?.boards; return said && typeof said === "object" ? said : {}; };
+/** The index as a command made it, and what somebody else changed in the older one meanwhile. @param {any} was @param {any} theirs @param {any} ours @param {string[]} both gets what both changed: that is as the command has it @returns {any} */
+function joinBoth(was, theirs, ours, both) {
+  const same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b), plain = (/** @type {any} */ one) => one && typeof one === "object" && !Array.isArray(one), byId = (/** @type {any[]} */ all, /** @type {string} */ id) => all.find(one => one.id === id);
+  /** A list in the order of whoever has changed that; what either has put in or taken out is so. */
+  const row = (/** @type {any[]} */ was, /** @type {any[]} */ theirs, /** @type {any[]} */ ours, /** @type {(one: any) => string} */ key, /** @type {string} */ at) => {
+    const ids = (/** @type {any[]} */ all) => all.map(key), moved = (/** @type {any[]} */ all, from = was) => !same(ids(from).filter(id => ids(all).includes(id)), ids(all).filter(id => ids(from).includes(id)));
+    if (moved(ours) && moved(theirs) && moved(theirs, ours)) both.push(at);
+    return moved(theirs) && !moved(ours) ? joinList(was, theirs, ours, key) : joinList(was, ours, theirs, key);
+  };
+  const each = /** @type {(was: any, theirs: any, ours: any, at: string) => any} */ ((was, theirs, ours, at) => {
+    if (same(theirs, was) || same(theirs, ours)) return ours;
+    if (same(ours, was)) return theirs;
+    if (plain(theirs) && plain(ours)) return Object.fromEntries(Object.keys({ ...ours, ...theirs }).map(key => [key, each(was?.[key], theirs[key], ours[key], /^(boards|notes)$/.test(at) ? key : at || key)]).filter(([, value]) => value !== undefined));
+    if (at === "order" && [was, theirs, ours].every(Array.isArray)) return row(was, theirs, ours, String, at);
+    if (at === "pages" && [was, theirs, ours].every(Array.isArray)) return row(was, theirs, ours, page => page.id, at).map(page => byId(ours, page.id) && byId(theirs, page.id) ? each(byId(was, page.id), byId(theirs, page.id), byId(ours, page.id), page.id) : page);
+    if (!both.includes(at)) both.push(at);
+    return ours;
+  });
+  return each(was, theirs, ours, "");
 }
 
 /** Boards that differ between two versions. @param {{ files: Record<string, string> }} from @param {{ files: Record<string, string> }} to */
