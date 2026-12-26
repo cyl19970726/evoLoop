@@ -347,20 +347,23 @@ export class SceneService implements TurnStarts {
     this.again.set(key, setTimeout(() => { this.again.delete(key); this.emit(projectId, sessionId, ["changes"]); }, AGAIN_MS).unref());
   }
   private async undoState(projectId: string, sessionId: string, own: OwnScene | null, place: Place, shadow: Shadow, turn: TurnRecord | null, now: Snapshot): Promise<{ undo: SceneUndo; plan: Plan | null; undone: Set<string> | null }> {
-    const no = (reason: string, last?: UndoRecord) => ({ undo: { available: false as const, reason, restore: last ? { undoId: last.operationId, at: last.at, files: last.changes.length } : null }, plan: null, undone: last ? new Set(last.changes.map(c => c.path)) : null });
+    const no = (reason: string, last?: UndoRecord, undone = false) => ({ undo: { available: false as const, reason, restore: last ? { undoId: last.operationId, at: last.at, files: last.changes.length } : null }, plan: null,
+      undone: last && undone ? new Set(last.changes.map(c => c.path)) : null });
     if (!own) return no("只有自己开的会话能撤销");
     if (!turn) return no("还没有跑过一轮");
     if (place.stuck) return no(stuckWords(place.stuck.why));
     const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
     if (busy) return no(busy === "working" ? "这一轮还在跑，停下来以后才能撤销" : "服务还没核清这一轮停没停，核清以后才能撤销");
-    const start = startOf(turn), end = endOf(turn);
-    if (!start) return no("这一轮开始前没存成，退不回去");
-    if (!end || !turn.turnId) return no("这一轮中途断过，结束时的样子没存到，退不回去");
-    const last = (await place.journal.list()).filter(record => record.turnOperationId === turn.operationId).at(-1);
-    if (last?.kind === "undo") return no("这一轮已经撤销了", last);
-    if (now.head !== start.head || now.branch !== start.branch || turn.marks.some(mark => mark.head !== start.head)) return no("这一轮已经提交过，或者换了分支，不能再撤销");
+    const start = startOf(turn), end = endOf(turn), journal = await place.journal.list(), latest = journal.at(-1);
+    // Talk alone does not end the offer to take an undo back: it stays while the files are just as that undo left them, whatever Turns came after it.
+    const still = latest?.kind === "undo" && latest.done && latest.result === now.tree && Date.now() - Date.parse(latest.at) <= RESTORE_MS ? latest : undefined;
+    const last = journal.filter(record => record.turnOperationId === turn.operationId).at(-1);
+    if (last?.kind === "undo") return no("这一轮已经撤销了", last, true);
+    if (!start) return no("这一轮开始前没存成，退不回去", still);
+    if (!end || !turn.turnId) return no("这一轮中途断过，结束时的样子没存到，退不回去", still);
+    if (now.head !== start.head || now.branch !== start.branch || turn.marks.some(mark => mark.head !== start.head)) return no("这一轮已经提交过，或者换了分支，不能再撤销", still);
     const todo = await planTurn(shadow, turn, now);
-    if (!todo.changes.length && !todo.kept.length) return no("这一轮没有改文件");
+    if (!todo.changes.length && !todo.kept.length) return no("这一轮没有改文件", still);
     const { services, reason } = await this.atWork(projectId, sessionId, place); if (reason) return no(reason);
     if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no(todo.unlisted ? `${unlistedWords(todo.unlisted)}。这一轮没有能退的` : "这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的");
     return { undo: { available: true, turnId: turn.turnId, files: todo.changes.length, paths: todo.changes.map(c => c.path), kept: todo.kept, running: services, ...todo.moved.length ? { moved: todo.moved } : {}, ...todo.unlisted ? { unlisted: unlistedWords(todo.unlisted) } : {} }, plan: todo, undone: null };
