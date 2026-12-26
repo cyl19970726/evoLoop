@@ -25,7 +25,7 @@ export const runningFits: Check = body => Array.isArray(at(body, "items")) && (a
 export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
 
 const resources: Record<ResourceName, Check> = {
-  decisions: lists("items"), team: lists("members"), tasks: lists("items"), documents: lists("items"), goals: lists("items"), taskHandoffs: lists("items"),
+  decisions: lists("items"), team: lists("members"), tasks: lists("items"), documents: lists("items"), goals: lists("items"), taskHandoffs: lists("items"), roleTrials: body => lists("items")(body) && (at(body, "items") as unknown[]).every(item => Array.isArray(at(item, "results"))),
   task: holds("task"), document: holds("document"), stages: list, taskRevisions: list, inputs: list, milestones: lists("stages"), goalMap: lists("goals", "stages", "tasks"),
   seat: body => Array.isArray(at(at(body, "detail"), "segments")) && lists("held", "unconfirmed")(body),
   ownOptions: body => typeof at(body, "allowed") === "boolean" && lists("repositories", "models")(body),

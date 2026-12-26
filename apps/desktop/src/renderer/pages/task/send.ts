@@ -7,7 +7,7 @@ import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
 import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, unsureWords, type Kept, type Lost, type PageUp, type Sent } from "./kept";
-import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
+import { aboutSentPrefix, askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { everyMinute } from "../../../shared/day";
 import { stillWaiting } from "../../../shared/team";
 
@@ -139,7 +139,7 @@ export async function takingBack(spaceId: string, operationId: string, take: () 
   leaving.add(operationId);
   try {
     if (!await take()) return;
-    for (const prefix of [askSayKey(""), "task-say:", taskTakenPrefix]) {
+    for (const prefix of [askSayKey(""), aboutSentPrefix, "task-say:", taskTakenPrefix]) {
       const found = await ask("draft.under", { spaceId, prefix });
       for (const { key, text } of found.ok ? found.value.drafts : []) if (readKept(text)?.operationId === operationId) writeDraft(spaceId, key, "");
     }

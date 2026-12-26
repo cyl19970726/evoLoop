@@ -3,10 +3,10 @@
  * so they are one list, in the order of the sidebar. What has no facts behind it is not drawn. It is there to be looked at: what the person has to
  * decide is decided on 今天, and here is only the way to it.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
-import { axisOf, seenTo, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
+import { axisOf, seenTo, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf, readTime, turned } from "../../../shared/day";
 import { ask, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -17,12 +17,13 @@ import { knownName } from "../task/side";
 import { useTrust } from "../trust";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
+import { Face } from "./Face";
+import { Person } from "./Person";
 import { RunsOn } from "./RunsOn";
+import { TodayWork } from "./TodayWork";
+import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
 
-const faces = ["blue", "teal", "violet", "green", "amber"] as const;
-/** Always the same for one agent, whoever else is in the list. */
-const faceOf = (id: string) => `var(--role-${faces[[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 0) % faces.length]!})`;
 const columns = "grid grid-cols-[minmax(96px,158px)_minmax(150px,1.9fr)_minmax(110px,1fr)_36px] gap-x-[18px] px-4";
 
 interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: Waiting | null; at: DayTurn | null }
@@ -59,7 +60,10 @@ function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; membe
   );
 }
 
-export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+/** With less than this beside the sidebar, one agent takes the place of the list instead of standing beside it. */
+const besideFrom = 940;
+
+export function TeamPage({ person, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const teamRead = useResource("team"), dayRead = useResource("teamDay"), decisions = useResource("decisions").data, { stops, own } = useStops();
   const forYou = useForYou();
@@ -72,27 +76,72 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
   // It could not be read, and is not here yet: also while it is tried again.
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
-  const [track, room, fits] = useTrack();
-  const team = teamRead.data;
+  const [track, room, fits] = useTrack(), [body, width] = useTrack(), beside = !width || width >= besideFrom;
+  const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
+  const list = useRef<HTMLUListElement>(null), left = useRef<string | null>(null);
+  const close = useCallback(() => { left.current = one; onPerson(null); }, [one, onPerson]);
+  useEffect(() => {
+    if (!one) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || (event.target as HTMLElement).closest("input, textarea, [role=menu], [role=dialog], [role=alertdialog]")) return;
+      event.preventDefault(); close();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [one, close]);
+  // Closed with the keyboard in it: back to where it was opened.
+  useEffect(() => {
+    if (one || !left.current) return;
+    if (document.activeElement === document.body) list.current?.querySelector<HTMLElement>(`[data-member="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true });
+    left.current = null;
+  }, [one]);
   if (!team) return <><PageHead title="团队" /><NothingYet read={teamRead} thing="团队" /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
   // With no connection it is known up to the last reading what goes on.
   const known = day && offline ? readAt : now;
   const waiting = sessionsWaitingForYou(decisions), asked = decisions ? waitingInOrder(stillWaiting(decisions, new Date(now))) : [];
-  const ownerOf = (turn: DayTurn) => team.members.find(member => member.sessionIds.includes(turn.sessionId))?.id ?? day?.owners[turn.sessionId];
-  const turns = new Map<string, DayTurn[]>();
-  for (const turn of day?.turns ?? []) { const owner = ownerOf(turn); if (owner) turns.set(owner, [...turns.get(owner) ?? [], turn]); }
+  const turns = day ? turnsOfEach(day, team.members) : new Map<string, DayTurn[]>();
   const rows = team.members.map((member): Row & { bars: ReturnType<typeof stretchesOf> } => {
     const theirs = turns.get(member.id) ?? [], stop = stops.find(item => item.member.id === member.id) ?? null;
-    const one = asked.find(item => { const session = waitingSession(item); return !!session && member.sessionIds.includes(session); }) ?? null;
+    const question = asked.find(item => { const session = waitingSession(item); return !!session && member.sessionIds.includes(session); }) ?? null;
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     const works = (session: string) => session !== member.sessionId || member.state === "working";
     const at = !day?.whole ? null : theirs.filter(turn => turn.to === null && !turn.waits && works(turn.sessionId)).sort((a, b) => a.from.localeCompare(b.from)).at(-1) ?? null;
-    return { member, turns: theirs, stop, asked: one, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, whole: day.whole, works,
-      asks: one && (one.kind === "turn" || member.state !== "working") ? { since: Date.parse(waitingSince(one)), holds: one.kind === "turn" } : null, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
+    return { member, turns: theirs, stop, asked: question, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, whole: day.whole, works,
+      asks: question && (question.kind === "turn" || member.state !== "working") ? { since: Date.parse(waitingSince(question)), holds: question.kind === "turn" } : null, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
   });
   const axis = axisOf(rows.map(row => row.bars), start, now);
+
+  const standing = (some: Stop[]) => some.length > 0 && (
+    <ul aria-label="停住的" className="flex flex-col gap-2">{some.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>
+  );
+  const all = (
+    <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
+      <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
+        <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
+      </div>
+      <ul ref={list}>
+        {rows.map(row => {
+          const { member, bars } = row, count = tasksOf(row.turns);
+          return (
+            <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
+              <button type="button" data-member={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
+                <Face id={member.id} name={member.name} />
+                <span className="min-w-0 leading-[1.3]">
+                  <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
+                  {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                </span>
+              </button>
+              <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
+              <Now row={row} waiting={waiting} own={own} offline={offline} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} onToday={onToday} />
+              <span className="self-center text-right tabular-nums">{count > 0 && count}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -101,35 +150,17 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
           <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
         </button>
       )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
-      <div className="flex-1 overflow-y-auto">
-        <div className="flex flex-col gap-3.5 px-7 py-4">
-          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
-          <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
-            <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
-              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
+      <div ref={body} className="flex min-h-0 flex-1">
+        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
+          <div className="min-w-0 flex-1 overflow-y-auto">
+            <div className="flex flex-col gap-3.5 px-7 py-4">
+              {standing(stops)}
+              {all}
+              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <RunsOn now={now} zone={zone} />}
             </div>
-            <ul>
-              {rows.map(row => {
-                const { member, bars } = row, count = tasksOf(row.turns);
-                return (
-                  <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border`}>
-                    <button type="button" onClick={() => onOpenAgent(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
-                      <span aria-hidden="true" style={{ color: faceOf(member.id) }} className="flex size-[26px] flex-none items-center justify-center rounded-[7px] border border-line-strong bg-selected text-caption font-semibold">{[...member.name][0]}</span>
-                      <span className="min-w-0 leading-[1.3]">
-                        <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
-                        {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
-                      </span>
-                    </button>
-                    <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
-                    <Now row={row} waiting={waiting} own={own} offline={offline} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} onToday={onToday} />
-                    <span className="self-center text-right tabular-nums">{count > 0 && count}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <RunsOn now={now} zone={zone} />
-        </div>
+          </div>
+        )}
+        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
       </div>
     </div>
   );

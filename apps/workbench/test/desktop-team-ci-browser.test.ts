@@ -150,11 +150,16 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
   });
 
   await t.test("without a connection nothing is said to be going on", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
     await toTeam(page);
     await push(page, "link", { state: "offline", since: at("14:40"), heardAt: at("14:40"), error: { code: "UNREACHABLE", message: "连不上" } });
     await page.waitForFunction(() => document.querySelector("section[aria-label=谁在做什么] li[aria-label=开发甲]")!.textContent!.includes("离线"), undefined, { timeout: 3_000 });
     assert.equal(await colour(bars(page, "开发甲").last()), await token(page, "--idle"));
+    // Words to the lead wait in their box; the head of the page has said why already.
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click();
+    const one = page.getByRole("region", { name: "开发甲这个人" }), say = one.getByRole("textbox", { name: "想让开发甲改什么" });
+    await say.fill("交之前自己跑一遍"); assert.equal(await one.getByRole("button", { name: "发送" }).isDisabled(), true); await say.press("Enter"); await page.waitForTimeout(100);
+    assert.deepEqual([await say.inputValue(), await one.getByRole("alert").count(), (await sent("chat.send")).length], ["交之前自己跑一遍", 0, 0]);
   });
 
   await t.test("in a window of 900 all four columns are there, and no name is written where it does not fit", async t => {
@@ -210,6 +215,148 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
       await page.setViewportSize({ width, height: 700 });
       assert.deepEqual(await part.locator("b").evaluateAll((all: Element[]) => all.map(one => one.scrollWidth <= one.clientWidth)), [true, true], `all of it can be read in a window of ${width}`);
     }
+  });
+
+  await t.test("a name opens that one beside the list: what it is there for, what it was seen to do, what it was at today", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await toTeam(page);
+    const name = row(page, "开发甲").getByRole("button", { name: /开发甲/ }), one = page.getByRole("region", { name: "开发甲这个人" }), part = (what: string) => one.getByRole("region", { name: what }), lines = async (of: any) => (await of.getByRole("listitem").allInnerTexts()).map((text: string) => text.replace(/\s+/g, " ").trim());
+    await name.click(); await one.waitFor({ timeout: 5_000 });
+    assert.equal(await name.getAttribute("aria-expanded"), "true");
+    const list = page.getByRole("region", { name: "谁在做什么" });
+    assert.ok((await box(one)).left >= (await box(list)).right, "beside the list, not over it");
+    assert.match((await one.locator("header").innerText()).replace(/\s+/g, " "), /开发甲 ChatGPT，入队 9 天 跟它聊/);
+    assert.match(await part("管什么").innerText(), /自己跑过再交。[\s\S]*不碰生产数据。/);
+    // Tried with another engine, or not to be tried just then: neither is among what it can do.
+    assert.deepEqual(await lines(part("会什么")), ["读写代码 12-23 试过", "跑命令 昨天试过", "打开页面 昨天试过，不行"]);
+    // As many as in its line; the last it was at is first.
+    const work = page.getByRole("region", { name: "开发甲今天的活" });
+    assert.match(await work.getByRole("heading").innerText(), /3 件$/);
+    assert.deepEqual(await lines(work), ["设置页加搜索 在做", "登录页修复 等独立体验 2 小时", "成员计数修复 真用过"]);
+    assert.equal(await page.getByRole("region", { name: "靠什么在跑" }).count(), 0);
+    // What should be changed about it is told to the one who gives out the work, with whom it is about.
+    const say = one.getByRole("textbox", { name: "想让开发甲改什么" });
+    assert.equal(await one.getByRole("button", { name: "发送" }).isDisabled(), true);
+    await say.fill("交之前自己跑一遍"); await one.getByText("发给统筹").waitFor({ timeout: 3_000 });
+    // Refused: the words stay, and it is said why.
+    await page.evaluate(() => { (window as any).fails = { "chat.send": { code: "FORBIDDEN", message: "没有发话的权限。" } }; });
+    await say.press("Enter"); await one.getByRole("alert").getByText("没有发话的权限。").waitFor({ timeout: 3_000 });
+    assert.equal(await ink(one.getByRole("alert")), await token(page, "--text"));
+    assert.equal(await say.inputValue(), "交之前自己跑一遍");
+    await page.evaluate(() => { (window as any).fails = null; });
+    // Written down here is not yet with the service: it is said to be on its way, also when the page was left meanwhile, and not to be said twice.
+    const nowhere = async () => assert.equal(await page.getByText("放进跟统筹的对话里了").count(), 0);
+    await say.press("Enter"); await one.getByText("正在发：").waitFor({ timeout: 3_000 }); await nowhere();
+    await one.getByRole("button", { name: "关上" }).click(); await name.click(); await one.getByText("交之前自己跑一遍").waitFor({ timeout: 3_000 }); await nowhere();
+    await say.fill("再说一句"); assert.equal(await one.getByRole("button", { name: "发送" }).isDisabled(), true); await say.press("Enter");
+    // The service turned it down: the words are back, before what was written meanwhile, and it does not stay in that chat as well.
+    await page.evaluate(() => { (window as any).standing = { state: "refused", error: { code: "SESSION_CLOSED", message: "closed" } }; });
+    await one.getByRole("alert").getByText("没发出去：它的对话已经关闭，不能再收消息。").waitFor({ timeout: 6_000 }); await nowhere();
+    assert.equal(await say.inputValue(), "交之前自己跑一遍\n再说一句"); assert.equal((await sent("operation.dismiss")).length, 1);
+    // Sent, and the service cannot be asked whether it has it: only in that chat can it be said again or changed, so the way there is beside it.
+    await page.evaluate(() => { (window as any).standing = { state: "pending", unconfirmed: true }; });
+    await say.fill("交之前自己跑一遍"); await say.press("Enter"); await one.getByText("还没确认收到：").waitFor({ timeout: 6_000 }); await nowhere();
+    await one.getByRole("button", { name: "去看" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
+    await toTeam(page); if (!await one.count()) await name.click();
+    await one.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 });
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
+    const before = (await sent("chat.send")).length; await say.fill("交之前自己跑一遍"); await say.press("Enter"); await one.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 });
+    assert.equal(await say.inputValue(), ""); assert.equal(await one.getByRole("alert").count(), 0); assert.equal((await sent("chat.send")).length, before + 1);
+    assert.equal(await ink(one.getByText("放进跟统筹的对话里了")), await token(page, "--text"));
+    const { target, content, whenBusy } = (await sent("chat.send")).at(-1);
+    assert.deepEqual([target, content, whenBusy], [{ sessionKey: `owned:${uuid(200)}` }, "关于“开发甲”：交之前自己跑一遍", "interject"]);
+    // Another name: that one instead, and nothing of the first is carried over. The keyboard closes it and is back at the name.
+    const other = row(page, "复盘").getByRole("button", { name: /复盘/ });
+    await other.click(); await page.getByRole("region", { name: "复盘这个人" }).waitFor({ timeout: 3_000 });
+    assert.equal(await one.count(), 0); assert.equal(await page.getByText("放进跟统筹的对话里了").count(), 0); assert.equal(await page.getByRole("region", { name: "复盘今天的活" }).count(), 0, "it was at nothing: nothing is drawn");
+    await page.getByRole("button", { name: "关上" }).focus(); await page.keyboard.press("Escape");
+    await page.getByRole("region", { name: "复盘这个人" }).waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await other.evaluate((element: Element) => element === document.activeElement), true);
+    await page.getByRole("region", { name: "靠什么在跑" }).waitFor({ timeout: 3_000 });
+    // From a Task one comes back to the one that was open; its chat is a press away.
+    await name.click(); await work.getByRole("button", { name: /登录页修复/ }).click();
+    await page.getByRole("button", { name: "回到团队" }).click(); await one.waitFor({ timeout: 5_000 });
+    await one.getByRole("button", { name: "跟它聊" }).click();
+    await page.getByRole("heading", { name: "开发甲", level: 1 }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the last seven days of one: really used and handed over apart, with its Session of before; who looked last; nothing where the service does not say whose it was", async t => {
+    const scene = aDay(), id = uuid(107), team = (scene.resources["resource:team"] as any).data, map = scene.resources["resource:goalMap"] as any;
+    team.members = team.members.map((each: any) => each.id === id ? { ...each, roleId: uuid(307) } : each);
+    const seat = read({ detail: { seat: { createdAt: at("9:00", -20), current: { seq: 2, startedAt: at("13:20") } }, segments: [{ seq: 2, sessionKey: `owned:${uuid(207)}`, from: at("13:20"), to: null }, { seq: 1, sessionKey: `owned:${uuid(290)}`, from: at("9:00", -20), to: at("13:20") }], olderSeq: null }, held: [], unconfirmed: [] });
+    const one = (n: number, place: string, since: string, more: object = {}) => ({ ...map.data.tasks[0], id: uuid(n), title: `活 ${n}`, place, since, workSessionId: uuid(290), checkedBy: null, ...more });
+    const tasks = [one(451, "used", at("10:00", -5)), one(452, "used", at("11:00", -5)), one(453, "handed_over", at("12:00", -5)), one(454, "used", at("9:30"), { workSessionId: uuid(207), checkedBy: { id: "person", name: "负责人", at: at("9:20") } }), one(455, "used", at("10:00", -6)),
+      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { workSessionId: uuid(205) })];
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, decisions: scene.decisions, resources: { ...scene.resources, [`resource:seat:${id}`]: seat, "resource:goalMap": { ...map, data: { ...map.data, tasks } } } });
+    await toTeam(page); await row(page, "独立体验").getByRole("button", { name: /独立体验/ }).click();
+    const who = page.getByRole("region", { name: "独立体验这个人" }), week = page.getByRole("region", { name: "这周" });
+    await week.waitFor({ timeout: 5_000 });
+    assert.match((await week.innerText()).replace(/\s+/g, " "), /^这周真用过 3 件 交了 1 件，1 件在返工 真用过 交了 3 五 六 日 一 二 三 1 四$/);
+    assert.deepEqual(await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["五 2 1", "六 0 0", "日 0 0", "一 0 0", "二 0 0", "三 0 0", "四 1 0"].map(text => { const [name, used, handed] = text.split(" "); return `周${name}，真用过 ${used} 件，交了 ${handed} 件`; }));
+    // As high as there are many, and what was only handed over is not full green.
+    const bars = await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => [...each.querySelectorAll("[aria-hidden] > span")].map(bar => [bar.className, bar.getBoundingClientRect().height])));
+    assert.deepEqual(bars.map((day: unknown[]) => day.length), [2, 0, 0, 0, 0, 0, 1]);
+    assert.deepEqual([bars[0]![0]![0], bars[0]![1]![1] / bars[6]![0]![1]], ["goal-stripes", 2]);
+    assert.match((await who.getByText("最近谁验它").locator("..").innerText()).replace(/\s+/g, " "), /复盘$/);
+    // The person looked last: that is 你. One without a name is not written by a number.
+    const looked = (by: object) => push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [one(451, "used", at("10:00"), { checkedBy: by })] } });
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: true, actorId: "person", identityKind: "human" }));
+    await looked({ id: "person", name: "负责人", at: at("9:20") }); await who.getByText("你", { exact: true }).waitFor({ timeout: 3_000 });
+    await looked({ id: "agent-7", name: null, at: at("9:20") }); await who.getByText("最近谁验它").waitFor({ state: "detached", timeout: 3_000 });
+    // Not read again: how old it is stands beside each of what is drawn from it.
+    await push(page, "resource:goalMap", { ...map, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" }, data: { ...map.data, tasks } });
+    await week.getByText(/^内容截至/).waitFor({ timeout: 3_000 }); assert.equal(await who.getByText(/^内容截至/).count(), 1); assert.equal(await page.getByRole("region", { name: "独立体验今天的活" }).getByText(/^内容截至/).count(), 1);
+    // The seat's Sessions are older still: then that is how old it is.
+    await push(page, `resource:seat:${id}`, { ...seat, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" }, readAt: at("9:01") });
+    await week.getByText(/^内容截至 0?9:01/).waitFor({ timeout: 3_000 }); await push(page, `resource:seat:${id}`, seat);
+    // Its seat had more Sessions than were read: fewer than there were are not said to be all.
+    await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks } }); await push(page, `resource:seat:${id}`, read({ ...(seat as any).data, detail: { ...(seat as any).data.detail, olderSeq: 1 } }));
+    await week.waitFor({ state: "detached", timeout: 3_000 }); await push(page, `resource:seat:${id}`, seat); await week.waitFor({ timeout: 3_000 });
+    // From a service that does not say whose work a Task is: not that it did nothing.
+    await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: tasks.map(({ workSessionId: _, checkedBy: __, ...rest }: any) => rest) } });
+    await week.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "resource:goalMap", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+    await week.getByText("没读到").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("one agent in a window of 900 takes the place of the list; what was not read is not said to be nothing", async t => {
+    const scene = aDay(), failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }, gone = { ...failed, error: { code: "HTTP_404", message: "" } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, [`resource:role:${uuid(105)}`]: failed, [`resource:roleTrials:${uuid(105)}`]: failed }, decisions: scene.decisions });
+    await page.setViewportSize({ width: 900, height: 800 }); await toTeam(page);
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click();
+    const one = page.getByRole("region", { name: "开发甲这个人" }), can = one.getByRole("region", { name: "会什么" });
+    await one.waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "谁在做什么" }).count(), 0);
+    assert.deepEqual([await one.getByRole("region", { name: "管什么" }).getByText("没读到").count(), await can.getByText("没读到").count()], [1, 1]);
+    // A service that has no trials to tell of is not one that failed.
+    await push(page, `resource:roleTrials:${uuid(105)}`, gone); await can.waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await one.getByRole("region", { name: "开发甲今天的活" }).getByRole("listitem").count(), 3);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(each => each.scrollWidth > each.clientWidth + 1)), false);
+    // The list is gone from under the press: the keyboard is in what came instead, and goes back when that is closed.
+    assert.equal(await one.getByRole("button", { name: "关上" }).evaluate((element: Element) => element === document.activeElement), true);
+    await one.getByRole("button", { name: "关上" }).click();
+    await row(page, "开发甲").waitFor({ timeout: 3_000 });
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.member), uuid(105));
+    // Who stands still is said on its own page too.
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click();
+    await page.getByRole("region", { name: "开发乙这个人" }).getByRole("list", { name: "停住的" }).getByText("开发乙 停了 2 小时").waitFor({ timeout: 3_000 });
+    // Wide again: both are there.
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByRole("region", { name: "开发乙这个人" }).count(), 1);
+  });
+
+  await t.test("words said from one's page before the app was closed: there when the service has them; told, not sent again, when nobody can say", async t => {
+    const scene = aDay(), sentAs = (n: number, how: string) => [`about-sent:${uuid(n)}`, JSON.stringify({ operationId: uuid(700 + n), said: [`说给 ${n} 的`, how] })] as const;
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, drafts: Object.fromEntries([sentAs(105, "handed"), sentAs(106, "going")]),
+      standings: { [uuid(805)]: { state: "applied" }, [uuid(806)]: { state: "applied" } } });
+    await toTeam(page); await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click();
+    await page.getByRole("region", { name: "开发甲这个人" }).getByText("放进跟统筹的对话里了").waitFor({ timeout: 5_000 });
+    // The client never answered that it had these: that nothing is left of them does not say that they got there.
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click();
+    const one = page.getByRole("region", { name: "开发乙这个人" });
+    await page.getByText(/跟统筹说的一句话，不知道发出去没有/).first().waitFor({ timeout: 5_000 }); assert.equal(await one.getByText("放进跟统筹的对话里了").count(), 0);
+    assert.equal(await one.getByRole("textbox", { name: "想让开发乙改什么" }).inputValue(), ""); assert.equal((await sent("chat.send")).length, 0);
   });
 
   await t.test("nobody has read anything yet: the page says so instead of an empty list", async t => {
