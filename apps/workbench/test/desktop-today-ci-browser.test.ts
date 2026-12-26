@@ -4,6 +4,7 @@ import { test, type TestContext } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
+import { longerThan, rowsAt } from "./helpers/text-rows";
 
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
 function projectOf(count: number) {
@@ -1078,9 +1079,8 @@ test("today: in a list narrowed by the goals beside it the name stands over what
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), tester = uuid(101), owner = uuid(100);
   const items = [{ how: "打开", expect: "打得开" }, { how: "导出", expect: "导得出" }, { how: "搜索", expect: "搜得到" }], acceptance = renderAcceptance(items, undefined), lines = acceptanceConditions(acceptance);
-  // A name long enough to take its whole half wherever the two stand side by side, in narrower fonts than this machine's too, a reason of 46
-  // characters, and the longest words ever put before one.
-  const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，财务对账时不用再开两张表来回对，导出的文件按门店和日期分开放，重名的门店带上城市，超过一万行的时候分成几个文件打包下载", [uuid(412)]: "结算页金额换行" };
+  // A reason of 46 characters, and the longest words ever put before one.
+  const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，", [uuid(412)]: "结算页金额换行" };
   const reason = "苹果手机上没看成：手边没有苹果手机，只在电脑的模拟窗口里看过，字号调大以后会不会换行还不知道";
   assert.equal(reason.length, 46);
   const detail = (id: string, unchecked?: string) => read({
@@ -1092,10 +1092,11 @@ test("today: in a list narrowed by the goals beside it the name stands over what
     closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null,
     completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" },
       records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: tester, usedAt: at(10), where: "正式站", seen: "安卓上一行放得下", result: "good", createdAt: at(10) }] } } });
-  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
-    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+  const goalMap = () => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
       tasks: Object.keys(names).map(id => ({ id, title: names[id], goalId: null, stageId: null, place: "used", since: at(10), waitingOn: null, waitingTaskId: null,
-        owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) }),
+        owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": goalMap(),
     "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:goals": read({ items: [{ id: "g1", outcome: "订单页让对账的人一次办完" }], nextCursor: null }),
     "resource:stages": read([{ id: "s1", goalId: "g1", state: "active", deliverable: "导出和搜索能直接给财务用" }]),
@@ -1115,6 +1116,10 @@ test("today: in a list narrowed by the goals beside it the name stands over what
         cut: said.scrollHeight > said.clientHeight + 1, lines: Math.round(said.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(said).lineHeight)) };
     }, Object.keys(names));
   };
+  // A name long enough to take its whole half wherever the two stand side by side: half of the widest list there is.
+  names[uuid(411)] = await longerThan(shipped.locator(`[data-shipped="${uuid(411)}"] > span`).nth(1), 1136 / 2, names[uuid(411)]!);
+  await push(page, "resource:goalMap", goalMap());
+  await shipped.getByText(names[uuid(411)]!, { exact: true }).waitFor({ timeout: 5_000 });
   const narrowed = await laid();
   assert.ok(Math.abs(narrowed.list - 742) <= 2, `with the goals beside it: ${narrowed.list}`);
   assert.deepEqual([narrowed.beside, narrowed.cut], [false, false], "stacked, and the long reason is whole");
@@ -1143,26 +1148,9 @@ test("today: at the narrowest window a name just over one row is not left with o
   await toToday(page);
   const name = page.getByRole("region", { name: "今天上线的" }).getByText(title, { exact: true });
   await name.waitFor({ timeout: 5_000 });
-  // Folded on purpose, in a box one letter narrower than the name is long, and counted in characters: how wide one is differs between machines.
-  const rows = await name.evaluate((element: HTMLElement) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    element.style.whiteSpace = "nowrap";
-    const long = range.getBoundingClientRect().width;
-    element.style.whiteSpace = "";
-    const sides = parseFloat(getComputedStyle(element).paddingLeft) + parseFloat(getComputedStyle(element).paddingRight);
-    element.style.width = `${Math.ceil(long - long / element.textContent!.length + sides)}px`;
-    const text = element.firstChild as Text, on: number[] = [];
-    for (let at = 0, top = -Infinity; at < text.length; at += 1) {
-      range.setStart(text, at);
-      range.setEnd(text, at + 1);
-      const box = range.getBoundingClientRect();
-      if (box.top - top > box.height / 2) { on.push(0); top = box.top; }
-      on[on.length - 1]! += 1;
-    }
-    element.style.width = "";
-    return on;
-  });
+  // Folded on purpose, in a box one letter narrower than the name is long.
+  const [folded] = await rowsAt(name, [1 - 1 / title.length]);
+  const rows = folded!.rows.map(row => row.length);
   // Folded the plain way, the last character is left alone there.
   assert.ok(rows.length === 2 && rows[1]! > 1, `two rows, the second more than one character: ${rows}`);
 });
