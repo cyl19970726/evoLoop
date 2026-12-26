@@ -13,7 +13,7 @@ import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import { stopTurn } from "./stop";
+import { stopCurrent, stopTurn, type Stopped } from "./stop";
 import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
@@ -254,8 +254,10 @@ export class Space {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
     if (event.kind === "session.state") {
-      const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
-      if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
+      const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, next = team && withSessionState(team, event.sessionId, event.state);
+      // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
+      const again = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
+      if (next) { this.patch({ name: "team" }, next); if (again) touched.push({ name: "team" }); }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     }
     return touched;
@@ -539,10 +541,11 @@ export class Space {
     catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** One press of "停下" (main/stop.ts). */
-  async stop(sessionId: string, runId?: string, seen?: string): Promise<Reply<{ turnId: string | null }>> {
+  async stop(sessionId: string, what: { runId?: string | undefined; seen?: string | undefined; current?: { since: string } | undefined }): Promise<Reply<Stopped>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有停。" } };
     try {
-      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId, seen) };
+      const { api, info: { projectId } } = this.deps;
+      return { ok: true, value: await (what.current ? stopCurrent(api, projectId, sessionId, what.current.since) : stopTurn(api, projectId, sessionId, what.runId, what.seen)) };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {

@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { AlertTriangle, Check } from "lucide-react";
-import { stillWaiting, type TeamMember } from "../../shared/team";
+import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
 import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
@@ -138,7 +138,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const ready = stops.filter(stop => stop.member.chat && (stop.state === "ready" || releases.pin(stop.id))), standing = stops.filter(stop => !ready.includes(stop));
   // Works and gets nowhere: said with those that stand, though it can only be stopped, not set going.
   const offline = link === "offline" || link === "stopped";
-  const stuck = members.flatMap((member): Stuck[] => { const trouble = circling(member, offline); return trouble ? [{ member, words: trouble.words, percent: trouble.percent }] : []; });
+  // One whose Turn asked the person something waits for them: it stands under 等你 with its question, once.
+  const asking = new Set(open ? askedNow(open).map(question => question.sessionId) : []);
+  const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
   // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   // An agent whose Task waits for the person is not also listed as being at something.
@@ -269,7 +271,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={mapRead.data} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={mapRead.data} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

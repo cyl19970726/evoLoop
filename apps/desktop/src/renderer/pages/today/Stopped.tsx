@@ -55,14 +55,14 @@ const standing = ({ state, why, cause }: Stop): string => state === null ? "没�
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
   : why ?? cause ?? "没读到原因";
 
-/** Works and gets nowhere: `words` and `percent` are the service's (canvas board 92). */
-export interface Stuck { member: TeamMember; words: string; percent: number | undefined }
+/** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
+export interface Stuck { member: TeamMember; since: string; words: string; percent: number | undefined }
 
 const small = "flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60";
 
-/** The one press of its chat's "停下", for the Turn it is in. Stopping needs the same two rights as there. */
-function StuckRow({ stuck: { member, words, percent }, onOpenAgent }: { stuck: Stuck; onOpenAgent: (memberId: string) => void }) {
-  const { stop } = useStop(member.sessionId, true, null);
+/** Stops what it is at now, a Task's run or a Turn: its chat is not read here. Stopping needs the same two rights as there. */
+function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { stuck: Stuck; onOpenAgent: (memberId: string) => void }) {
+  const { stop } = useStop(member.sessionId, true, { since });
   const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", member.sessionId).data?.mayInterrupt === false;
   const note = stop.trouble ?? (stop.phase === "slow" ? "还没停下来" : null);
   return (

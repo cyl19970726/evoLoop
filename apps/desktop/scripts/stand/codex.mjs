@@ -126,6 +126,8 @@ async function special(thread, turnId, text, item) {
     item("item/started", value); await pause(60);
     item("item/completed", { ...value, status: exitCode ? "failed" : "completed", aggregatedOutput, exitCode, durationMs });
   };
+  // Asked only to confirm a Task, whose title may hold a keyword: that is for its Run to play.
+  if (text.includes("请先做执行确认")) return false;
   if (text.includes("读几个文件")) {
     for (const file of ["login.tsx", "login.css", "shell.tsx", "settings.tsx", "settings.css", "breakpoints.css"]) await step(`cat web/${file}`, [{ type: "read", path: join(thread.cwd, "web", file) }], 800);
     await step("npm run check:layout", [], 41_000, "390  ok\n360  ok\n");
@@ -157,6 +159,8 @@ async function special(thread, turnId, text, item) {
       item("item/started", value); spend(thread, turnId, Math.round(size * 0.97), size); spend(thread, turnId, 0, size); item("item/completed", value);
       spend(thread, turnId, Math.round(size * 0.91), size);
       for (let waited = 0; waited < (n < 2 ? 200 : 3000) && !active.stop; waited += 100) await pause(100);
+      // Going in circles already, it asks the person once, and goes on in circles when it is answered.
+      if (n === 2 && text.includes("让我选")) await question(thread.id, turnId);
     }
   } else if (text.includes("让我选")) {
     say("搜索框的位置会影响页头高度，需要你定：", "commentary");

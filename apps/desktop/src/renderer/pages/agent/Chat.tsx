@@ -133,7 +133,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
   const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", sessionId).data?.mayInterrupt === false;
-  const mayStop = mayDecide && !refused;
+  // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.
+  const stops = busy && mayDecide && !refused && !offline ? stopping : undefined;
   const stoppedIds = [...byYou].join();
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
@@ -204,7 +205,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
-      <Troubles troubles={troublesNow(now, offline)} stop={mayStop ? stopping : undefined} />
+      <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
@@ -231,7 +232,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={busy && mayStop && !offline ? stopping : undefined} onSent={() => list.current?.toEnd()} {...composer} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </Changed.Provider></ChatContext.Provider>
   );

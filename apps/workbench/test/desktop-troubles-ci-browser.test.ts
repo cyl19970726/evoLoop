@@ -43,6 +43,15 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
     assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
   });
 
+  await t.test("with the conversation not read, why is said and no button that would do nothing", async t => {
+    const { page, sent } = await open(t, dist, { chat: running(), resources: { "resource:team": team([circles]) } });
+    await line(page, circles).waitFor({ timeout: 5_000 });
+    await push(page, "chat", { kind: "snapshot", snapshot: { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } });
+    await page.getByRole("button", { name: "停下", exact: true }).first().waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await line(page, circles).count(), 1);
+    assert.equal((await sent("turn.stop")).length, 0);
+  });
+
   await t.test("a model the engine does not know is one line at the head, and nothing else is different", async t => {
     const { page } = await open(t, dist, { chat: running(), resources: { "resource:team": team([unknown]) } });
     await line(page, unknown).waitFor({ timeout: 5_000 });
@@ -138,7 +147,7 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     const stop = rows.nth(0).getByRole("button", { name: "停下这一轮" });
     await stop.click();
     assert.equal(await rows.nth(0).getByRole("button", { name: "正在停" }).isDisabled(), true);
-    assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+    assert.deepEqual((await sent("turn.stop")).map(({ spaceId: _, ...said }) => said), [{ sessionId, current: { since: circles.since } }], "whatever it has been at since then, and nothing that comes after");
     await pass(page, 3_100);
     await rows.nth(0).getByText("还没停下来").waitFor({ timeout: 2_000 });
     await stop.waitFor({ timeout: 2_000 });
@@ -146,6 +155,41 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     await push(page, "resource:team", withStopped(members()));
     await rows.filter({ hasText: "开发甲" }).waitFor({ state: "detached", timeout: 3_000 });
     await page.getByText("1 个停住了", { exact: true }).waitFor({ timeout: 2_000 });
+  });
+
+  await t.test("a Task's run has no Turn to name: it is stopped all the same, and only what was at nothing is said to be so", async t => {
+    const { page } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:team": members([circles]) } });
+    await toToday(page);
+    const row = page.getByRole("list", { name: "停住的" }).getByRole("listitem"), none = row.getByText("没找到可以停的这一轮。");
+    await page.evaluate((runId: string) => { (window as any).stopped = { turnId: null, runId }; }, uuid(803));
+    await row.getByRole("button", { name: "停下这一轮" }).click();
+    await row.getByRole("button", { name: "正在停" }).waitFor({ timeout: 2_000 });
+    await page.waitForTimeout(150);
+    assert.equal(await none.count(), 0);
+    await pass(page, 3_100);
+    await page.evaluate(() => { (window as any).stopped = { turnId: null }; });
+    await row.getByRole("button", { name: "停下这一轮" }).click();
+    await none.waitFor({ timeout: 2_000 });
+  });
+
+  await t.test("one whose Turn asked the person something waits for them: it stands under 等你 alone", async t => {
+    const question = { id: uuid(420), title: "要不要连设置页一起改？", detail: "", proposedBy: "开发甲", at: at(3), sessionId, turnId: "t1", version: 1, taskId: null,
+      questions: [{ id: "q", header: "范围", question: "要不要连设置页一起改？", options: [{ label: "要", description: "" }, { label: "不要", description: "" }], isOther: false }] };
+    const decisions = (sessionQuestions: unknown[]) => read({ items: [], observedAt: at(59), sessionQuestions, recentlyAnswered: [], recentlyExpired: [] });
+    // With a Task in hand, whose row stands under 正在做, and with none, where the agent has a row of its own there.
+    for (const work of [resources["resource:openWork"], read({ more: false, tasks: [] })]) {
+      const { page } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:openWork": work, "resource:team": members([circles]), "resource:decisions": decisions([question]) } });
+      await toToday(page);
+      await page.getByRole("region", { name: "等你" }).getByText("要不要连设置页一起改？").waitFor({ timeout: 5_000 });
+      const row = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "开发甲" }).first(), stuck = page.getByRole("main").getByText("可能卡住");
+      await row.waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
+      assert.equal(await stuck.count(), 0, "said of it a second time");
+      // Answered, and it goes on in circles: it is back where it was.
+      await push(page, "resource:decisions", decisions([]));
+      await page.getByRole("list", { name: "停住的" }).getByText(circles.words).waitFor({ timeout: 3_000 });
+      await row.getByText("可能卡住").waitFor({ timeout: 3_000 });
+    }
   });
 
   await t.test("alone it is no all clear either; an agent on no Task says it in its own row; one press leads to it", async t => {
