@@ -9,7 +9,7 @@ import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileTe
 import { WayIcon } from "./HowToSend";
 import { useRise } from "./rise";
 import { Standing } from "./Standing";
-import { inLine } from "./where";
+import { inLine, messageIdOf, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
@@ -87,7 +87,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
   const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
-  const { landed, places } = useContext(Standing);
+  const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const rise = useRise(mine ? { words: entry.body, said: entry.occurredAt } : null);
   const pictures = usePictures(entry);
@@ -97,7 +97,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   // Read by the Turn that was running when they were said.
-  const went = landed.has(entry.id) && !pending && !broke && !gone;
+  const went = wentIn(entry) && !pending && !broke && !gone;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
@@ -115,7 +115,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
       {!halting && <WayIcon way="queue" size={14} />}
-      <span>{halting ? "停好就送" : `${inLine(places.get(entry.id.slice("message:".length)))}${waiting ? `：${waiting}` : ""}`}</span>
+      <span>{halting ? "停好就送" : `${inLine(places.get(messageIdOf(entry)))}${waiting ? `：${waiting}` : ""}`}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}

@@ -11,7 +11,7 @@ import { client, see, service, signedIn, tempDir } from "./fixture/setup";
 import { canInterject, profileOf } from "../src/main/resources";
 import { effortSaid, modelName } from "../src/renderer/pages/agent/who";
 import { litAmong, offered, rememberedWay, whenBusy, type Busy } from "../src/renderer/pages/agent/ways";
-import { inLine, interjected, placesInLine } from "../src/renderer/pages/agent/where";
+import { inLine, placesInLine, wentIn } from "../src/renderer/pages/agent/where";
 
 // ---- Who answers ----------------------------------------------------------------------------------------------------------------------
 
@@ -101,27 +101,16 @@ const input = (id: string, second: number, more: Record<string, unknown> = {}) =
 const reply = (id: string, second: number, turnId = "t1") => ({ id, kind: "message", role: "assistant", turnId, occurredAt: at(second) }) as unknown as WorkspaceEntry;
 const stretch = (entries: WorkspaceEntry[]) => [{ sessionKey: "owned:s1", handover: null, entries, turns: [] }] as unknown as ChatSegment[];
 
-test("words went into the running Turn when they carry their sender's ID and the Turn had already begun", () => {
-  // Read back from the record: the service keeps the native item, under its own ID, with the client ID the sender chose.
-  assert.deepEqual([...interjected(stretch([input("native:a", 1), reply("r", 2), input("native:b", 3, { clientId: "x" })]))], ["native:b"]);
-  // A Turn a Task began, then words from the person.
-  assert.deepEqual([...interjected(stretch([input("native:task", 1, { origin: { kind: "run", id: "run" } }), input("message:x", 3, { clientId: "x", nativeItemId: "in" })]))], ["message:x"]);
-  // Words that began a Turn carry an ID too: nothing came before them in it.
-  assert.deepEqual([...interjected(stretch([input("native:a", 1, { clientId: "a" })]))], []);
-  assert.deepEqual([...interjected(stretch([input("message:a", 1, { clientId: "a", nativeItemId: "n" }), reply("r", 2)]))], []);
-  // Another Turn's entries before them do not count.
-  assert.deepEqual([...interjected(stretch([reply("r", 1, "t0"), input("native:a", 2, { clientId: "a" })]))], []);
-  // An ID that is not the message's own says nothing.
-  assert.deepEqual([...interjected(stretch([reply("r", 1), input("message:a", 2, { clientId: "other" })]))], []);
-  // Words with no ID, or in no Turn.
-  assert.deepEqual([...interjected(stretch([reply("r", 1), input("native:a", 2)]))], []);
-  assert.deepEqual([...interjected(stretch([reply("r", 1), input("native:a", 2, { clientId: "a", turnId: null })]))], []);
-});
-
-test("the receipt, put in before the record has the words, is taken at its word", () => {
-  // Only words that went into a running Turn are given a client ID there (main/outbox.ts), with or without the Turn's ID.
-  assert.deepEqual([...interjected(stretch([input("message:a", 2, { clientId: "a", nativeItemId: null, turnId: null })]))], ["message:a"]);
-  assert.deepEqual([...interjected(stretch([input("message:a", 2, { clientId: "a", nativeItemId: null })]))], ["message:a"]);
+test("words went into a running Turn when the record keeps the ID their sender chose, and only then", () => {
+  // Just sent: the receipt this client puts in before the record has the words, filled in only for words that went into a running Turn.
+  assert.equal(wentIn(input("message:a", 1, { clientId: "a", nativeItemId: null, turnId: null })), true);
+  // Read again: the service keeps the native item, under its own ID, with the sender's.
+  assert.equal(wentIn(input("native:b", 2, { clientId: "x" })), true);
+  // Said while it was idle, which began a Turn; ordinary words; what a Task began a Turn with: the service gives none of them an ID.
+  assert.equal(wentIn(input("native:c", 3)), false);
+  assert.equal(wentIn(input("message:d", 4, { state: "pending", turnId: null })), false);
+  assert.equal(wentIn(input("native:task", 5, { origin: { kind: "run", id: "run" } })), false);
+  assert.equal(wentIn(reply("r", 6)), false);
 });
 
 // ---- The line ----------------------------------------------------------------------------------------------------------------------------
@@ -137,8 +126,10 @@ test("a message's place in line counts what anybody sent before it and nobody ha
   assert.equal(inLine(places.get("mine")), "排第 2");
 });
 
-test("what was read, refused, or is being read stands in no line", () => {
-  const places = placesInLine(view([input("native:read", 1), queued("b", 3)], [out("no", 2, { state: "refused" }), out("begun", 2, { state: "sending" }), out("c", 4, { state: "sending" })]), new Set(["op-begun"]));
+test("only what is really waiting stands in the line: not what was read, is being sent, may not have arrived, or was refused", () => {
+  const places = placesInLine(view([input("native:read", 1), queued("b", 3)], [out("no", 2, { state: "refused" }), out("going", 2, { state: "sending" }), out("lost", 2, { state: "unconfirmed" }),
+    // Drawn above the Turn it begins.
+    out("begun", 2), out("c", 4)]), new Set(["op-begun"]));
   assert.deepEqual([...places], [["b", 1], ["c", 2]]);
 });
 
@@ -146,15 +137,13 @@ test("the same message both kept by the service and on its way from here is coun
   assert.deepEqual([...placesInLine(view([queued("a", 2)], [out("a", 2), out("b", 3)]), new Set())], [["a", 1], ["b", 2]]);
 });
 
-test("what cannot be counted is not numbered: read only in part, or behind words that may never have arrived", () => {
+test("what cannot be counted is not numbered: where the conversation is read only in part", () => {
   // Nothing read before the first that waits, and there is more above.
   const partly = placesInLine(view([queued("a", 2), queued("b", 3)], [], "more"), new Set());
   assert.deepEqual([...partly], [["a", null], ["b", null]]);
   assert.equal(inLine(partly.get("a")), "排着");
   // Read back past the first that waits: the count holds.
   assert.deepEqual([...placesInLine(view([reply("r", 1), queued("a", 2)], [], "more"), new Set())], [["a", 1]]);
-  // One that nobody knows about: what comes after it is not numbered, what came before still is.
-  assert.deepEqual([...placesInLine(view([queued("a", 2)], [out("u", 3, { state: "unconfirmed" }), out("c", 4)]), new Set())], [["a", 1], ["u", null], ["c", null]]);
 });
 
 // ---- Read from the service -------------------------------------------------------------------------------------------------------------

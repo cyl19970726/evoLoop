@@ -20,7 +20,7 @@ import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
 import { WayIcon } from "./HowToSend";
 import { useRise } from "./rise";
-import { Standing } from "./Standing";
+import { Standing, usePlaces } from "./Standing";
 import { inLine } from "./where";
 import { useStop } from "./useStop";
 import { Troubles } from "./Troubles";
@@ -150,6 +150,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
   const { rows, left } = placeSending(built, new Map(segments.flatMap(segment => segment.turns.map(turn => [turn.id, turn] as const))), going.map(message => ({ message, at: memo.sentAt.get(message.operationId)! })));
   const placed = new Set(going.filter(item => !left.includes(item)).map(item => item.operationId));
+  const places = usePlaces(view, placed);
   // What reading further up changes, whatever row happens to be on top.
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
@@ -207,7 +208,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
   return (
-    <ChatContext.Provider value={actions}><Changed.Provider value={changed}>
+    <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -238,7 +239,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {footer ?? (maySpeak
         ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
-    </Changed.Provider></ChatContext.Provider>
+    </Standing.Provider></Changed.Provider></ChatContext.Provider>
   );
 }
 
@@ -272,7 +273,7 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; halting: boolean; onWithdrawn: (message: OutgoingMessage) => void;
 }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
-  const { places } = useContext(Standing), rise = useRise(message.other ? null : { operationId });
+  const places = useContext(Standing), rise = useRise(message.other ? null : { operationId });
   // "Sending" is said only when it takes a moment.
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 1200); return () => clearTimeout(timer); }, []);

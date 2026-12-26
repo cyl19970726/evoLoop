@@ -45,7 +45,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
 
   // ---- Who answers, and where words go while it is busy ----------------------------------------------------------------------------------
   const recovery = useResourceIf("recovery", sessionId).data, models = useListIf("ownOptions", !model).data?.models;
-  const effort = recovery?.profile ? recovery.profile.effort : recovery && model ? null : undefined;
+  // A service that does not say how hard it thinks has nothing written for it.
+  const effort = recovery?.profile ? recovery.profile.effort : undefined;
   // Asked only while it is busy.
   const can = useResourceIf("interjectable", busy && !held ? sessionId : null).data?.can;
   const state: Busy = { busy, held, stopping, can: can ?? null };
