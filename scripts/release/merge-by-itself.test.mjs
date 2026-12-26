@@ -172,6 +172,7 @@ test("money, no way back, the gate itself, a method page, a loosened check: aske
   for (const [over, fact, category] of [
     [{ files: ["scripts/release/merge-gate.mjs"] }, /改了关卡自己：scripts\/release\/merge-gate\.mjs/, "irreversible"],
     [{ files: ["bin/merge-gate"] }, /改了关卡自己/, "irreversible"], [{ files: ["bin/release"] }, /改了关卡自己/, "irreversible"],
+    [{ files: ["apps/coordinator/src/merge-review.ts"] }, /改了关卡自己：apps\/coordinator\/src\/merge-review\.ts/, "irreversible"],
     [{ files: [".agents/skills/method-daily-use/SKILL.md"] }, /改了手册页/, "irreversible"],
     [{ relaxed: ["有，少跑了一组"] }, /放松检查：有，少跑了一组/, "irreversible"], [{ relaxed: ["没有", "说不准，要看"] }, /说不准/, "irreversible"], [{ relaxed: [""] }, /空的/, "irreversible"],
     [{ body: "碰钱：有，改前 1，改后 2\n退得回去：能" }, /PR 写的碰钱：有，改前 1，改后 2/, "spend"],
