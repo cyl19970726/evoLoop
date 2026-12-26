@@ -40,6 +40,8 @@
 
 `runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
 
+**开着的时候写错，有几处照启动那份。** `runtime.grants`：看型号名单、恢复执行服务、重新核对一个 Run；`scheduling`：建新定时。它们本来就只认启动那份，`/health` 照样写 `closed`。开会话、派活、发消息每次都读现在这份。
+
 **改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。`runtime.grants` 或 `runtime.delegationTemplates` 启动时就写错的，受管编排整个不跑，它名下的活等着，不会换个身份开。
 
 ## 1. Leader 结果通知

@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, mine, ok, origin, projectId, restart, service, serviceLog, until } from "./own-session-harness.js";
+import { at, mine, ok, origin, projectId, restart, service, serviceLog, tokens, until } from "./own-session-harness.js";
 
 const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
 const put = (content: unknown) => writeFileSync(at("integrations.json"), JSON.stringify(content), { mode: 0o600 });
@@ -29,6 +29,12 @@ const reads = async () => {
   const path = "src/money.js", commit = execFileSync("git", ["-C", at("app"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   return mine("/references/git", { operationId: randomUUID(), referenceId: randomUUID(), repositoryId: "app", path, commit, contentHash: createHash("sha256").update(readFileSync(at(`app/${path}`))).digest("hex") });
 };
+/** Asks for a Session of the team, which is authorized in `runtime.grants`. */
+const team = async () => {
+  const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` }, body: JSON.stringify({ type: "runtime.session.reserve",
+    projectId, operationId: randomUUID(), sessionId: randomUUID(), roleId: randomUUID(), cwd: at("app"), authorizationScope: "team", sandbox: "danger-full-access", approvalPolicy: "never", model: "gpt-6-sol" }) });
+  return { status: reply.status, body: await reply.json() as { code: string; message: string } };
+};
 /** In a test and not in `before`: the one of the harness, which writes the file, is not waited for by another. */
 const prepare = async () => {
   put({ ...file("integrations.json"), repositories: [{ projectId, repositoryId: "app", root: at("app"), allowedPaths: ["src/"] }] });
@@ -41,7 +47,8 @@ test("wrong while the service runs: an own Session is opened and goes on, what t
   assert.deepEqual(await configuration(), closed("as_started", "closed"));
   await own(); assert.equal(service().pid, pid);
   const read = await reads(); assert.equal(read.status, 200, JSON.stringify(read.body));
-  const models = await mine("/runtime/models"); assert.equal(models.status, 503); assert.match(models.body.message, /runtime\.grants/);
+  const refused = await team(); assert.deepEqual([refused.status, refused.body.code], [503, "CONFIGURATION_SECTION_CLOSED"]); assert.match(refused.body.message, /runtime\.grants/);
+  put(right()); assert.deepEqual([await configuration(), (await team()).status], [{ state: "ok", sections: [] }, 403]); put(wrong());
 });
 
 test("wrong at the start: the service starts all the same, own Sessions work, its state is told, and corrected it says what waits for a restart", async () => {
