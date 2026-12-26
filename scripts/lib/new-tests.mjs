@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the test files a pull request adds or changes many times over, several at once. A test that is red once in four runs passes the suite
-// most of the time, gets into main, and is then red on everybody else's pull request: of the 39 red runs of one day 22 were like that, 20 of them from
-// tests less than a day old. Red here means: this test does not say the same thing twice, make it so before it goes in.
+// most of the time, gets into main, and is then red on everybody else's pull request. Red here means: this test does not say the same thing
+// twice, make it so before it goes in.
 //   node scripts/lib/new-tests.mjs --kind unit|browser [--base <commit>] [--times 12] [--seconds 270] [file ...]
 // Files named take the place of the ones that differ from --base. Integration tests are left out: their files share databases and cannot run beside themselves.
 import { execFileSync } from "node:child_process";
@@ -30,12 +30,15 @@ export function unitTests(root = repoRoot) {
 }
 
 const once = async (file, { cwd, execArgv, timeout }) => {
-  const reds = [], started = Date.now(); let count = 0;
+  const reds = [], started = Date.now(); let count = 0, said = "";
   const tests = run({ files: [file], cwd, isolation: "process", execArgv, timeout });
   // A file in which nothing ran is reported as one passed test with the name of the file.
   tests.on("test:pass", ({ name, details }) => { if (details.type !== "suite" && name !== file && !name.endsWith(`/${file}`)) count += 1; });
   tests.on("test:fail", ({ name, details }) => { if (details.type !== "suite") reds.push({ name, why: String(details.error?.cause?.stack ?? details.error?.cause ?? details.error) }); });
+  tests.on("test:stderr", ({ message }) => { said = (said + message).slice(-4000); });
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
+  // A file that does not start says why only on stderr; node reports it as "test failed".
+  if (!count && !reds.some(({ name }) => name !== file && !name.endsWith(`/${file}`))) reds.splice(0, reds.length, { name: "(no test ran)", why: said.trim() || "nothing on stderr" });
   return { file, reds, count, took: Date.now() - started };
 };
 
@@ -55,11 +58,11 @@ export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds 
   }));
   let good = true;
   for (const [file, all] of runs) {
-    const path = relative(cwd, file) || file, red = all.filter(one => one.reds.length || !one.count), slowest = Math.round(Math.max(...all.map(one => one.took)) / 1000);
+    const path = relative(cwd, file) || file, red = all.filter(one => one.reds.length), slowest = Math.round(Math.max(...all.map(one => one.took)) / 1000);
     say(`${red.length ? "✖" : "✔"} ${path}: ${all.length} times, ${red.length} red, at most ${slowest} s`);
     if (!red.length) continue;
     good = false;
-    const names = new Map(); for (const one of red) for (const { name, why } of one.reds.length ? one.reds : [{ name: "(no test ran)", why: "" }]) names.set(name, [...names.get(name) ?? [], why]);
+    const names = new Map(); for (const one of red) for (const { name, why } of one.reds) names.set(name, [...names.get(name) ?? [], why]);
     for (const [name, whys] of names) say(`    red ${whys.length} of ${all.length}: ${name}\n${whys[0].split("\n").slice(0, 14).map(line => `      ${line}`).join("\n")}`);
   }
   return good;
