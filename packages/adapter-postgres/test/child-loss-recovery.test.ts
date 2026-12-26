@@ -317,7 +317,8 @@ test("a queue claim, a paused provider or unconfirmed model settings keep the ga
     assert.equal((await gate(held.s)).phase, "blocked");
     assert.deepEqual(await systemDecisions(held.s), []);
   } finally {
-    await pool.query("UPDATE runtime_provider_hold SET state='released',released_at=now(),released_by='test' WHERE project_id=$1 AND hold_id=$2", [p, holdId]);
+    // Over for an hour: nobody is told of a stuck Session in the minutes after a pause ends, and the tests below ask who is told.
+    await pool.query("UPDATE runtime_provider_hold SET state='released',released_at=now()-interval '1 hour',released_by='test' WHERE project_id=$1 AND hold_id=$2", [p, holdId]);
   }
 });
 
@@ -670,7 +671,7 @@ test("a sender that cannot be told is noted once and left; a failed post is trie
 });
 
 /** The attention pump of one Session at a time, with its stalls: who is told is the Leader, or the requirements Session when there is one. */
-async function told(options: { requirements?: boolean; onCallFirstMs?: number } = {}) {
+async function told(options: { requirements?: boolean; onCallFirstMs?: number; refused?: RegExp } = {}) {
   const to = { sessionId: await newSession(), actorId: "lead" };
   const store = pgSessionAttentionStore(pool, { childLossMinAgeMs: 0, onCallFirstMs: async () => options.onCallFirstMs ?? 60_000 });
   const notices: string[] = [];
@@ -678,7 +679,10 @@ async function told(options: { requirements?: boolean; onCallFirstMs?: number } 
   const pump = new SessionAttentionPump({ store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === about) },
     canWrite: () => true, requirementsSessions: async () => options.requirements ? [to] : [],
     standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? to,
-    post: async (_project, _to, content) => { notices.push(content); return { ok: true }; }, onError: error => { throw error; } });
+    post: async (_project, _to, content) => {
+      if (options.refused?.test(content)) return { ok: false, reason: "no room", definitelyRejected: true };
+      notices.push(content); return { ok: true };
+    }, onError: error => { throw error; } });
   return { notices, to: to.sessionId, round: async (sessionId: string) => { about = sessionId; await pump.tick(); } };
 }
 /** What is looked at when the gate has been closed for so many minutes. */
@@ -725,6 +729,19 @@ test("the queue behind a Turn that is never read back, told since the loss, stan
   assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
   await onCallFor(s, 31); await heard.round(s); await heard.round(s);
   assert.equal(heard.notices.length, 1);
+});
+
+test("the queue behind it was to be told and never got through: the Turn that is still not read back is told after the half hour", async () => {
+  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const heard = await told({ requirements: true, refused: /会话卡住/ });
+  await stallsAt(0); await heard.round(s);
+  const { attention_id: stall } = await openStall(s);
+  assert.equal((await pool.query("SELECT state FROM session_attention_delivery WHERE attention_id=$1", [stall])).rows[0].state, "blocked");
+  await onCallFor(s, 29); await heard.round(s);
+  assert.deepEqual(heard.notices, []);
+  await onCallFor(s, 31); await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /执行连接中断/);
 });
 
 test("the queue behind it was told and is over: the Turn that is still not read back is told after the half hour", async () => {
