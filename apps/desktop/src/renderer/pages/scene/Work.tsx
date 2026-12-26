@@ -6,7 +6,7 @@ import { Check, ExternalLink, X } from "lucide-react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { ConsumerObservation } from "@evoloop/contracts";
-import { dayOf, shortDay } from "../../../shared/day";
+import { shortDay } from "../../../shared/day";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Asks, useTaskAsks } from "../task/Asks";
@@ -56,8 +56,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const branch = useSteadyRead("scene.changes", { range: "branch" }).data;
   const asks = useTaskAsks(work.taskId ?? "");
 
-  const when = (at: string) => dayOf(at, zone) === dayOf(new Date(), zone)
-    ? new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : shortDay(at, zone);
+  const when = (at: string) => shortDay(at, zone);
   const newest = <T,>(items: readonly T[] | undefined, at: (item: T) => string) => items?.reduce<T | undefined>((best, item) => !best || at(item) >= at(best) ? item : best, undefined);
   // There is no 上线后 before it is installed: what was written after the merge and before that is still of the trial.
   const installedAt = installed.has(work.step) ? work.mergedAt : null;
