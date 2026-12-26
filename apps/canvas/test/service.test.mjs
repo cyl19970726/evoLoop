@@ -1,12 +1,15 @@
 // The canvas on disk and served on this machine: nobody's change is lost, nothing reaches outside the folder, and no other website is answered.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs, { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { setInner } from "../src/board/change.mjs";
 import * as format from "../src/board/format.mjs";
 import { Folder, hash, tellThread } from "../src/service/folder.mjs";
@@ -211,7 +214,7 @@ test("a system that is late to tell of a changed file, or never does: what chang
   /** What is told when it is told, and that nothing follows it. */
   const next = async () => { for (const late = Date.now() + 15_000; !told.length && Date.now() < late;) await pause(50); await pause(1300); return told.splice(0); };
   for (const how of ["says nothing", "has none left"]) {
-    t.mock.method(fs, "watch", () => { if (how === "has none left") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); return Object.assign(new EventEmitter(), { unref() {} }); }); syncBuiltinESMExports();
+    t.mock.method(fs, "watch", () => { if (how === "has none left") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); return Object.assign(new EventEmitter(), {}); }); syncBuiltinESMExports();
     const folder = await Folder.open(dir), stop = folder.watch(what => told.push(Object.keys(what).filter(key => what[key]).join("+")));
     try {
       await pause(1300); assert.deepEqual(told.splice(0), [], how);
@@ -233,4 +236,13 @@ test("who stops looking at the folder holds nobody up, and who still looks goes 
   }
   // The quickest of three: what else runs on this machine may hold up one of them.
   assert.ok(Math.min(...took) < 20, took.join(" "));
+});
+
+test("a program that looked at the folder ends by itself, also when a folder was made in it meanwhile", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
+  const words = `import { mkdir, writeFile } from "node:fs/promises"; import { join } from "node:path"; import { Folder } from ${JSON.stringify(new URL("../src/service/folder.mjs", import.meta.url).href)};
+    const [dir] = process.argv.slice(-1), folder = await Folder.open(dir), stop = folder.watch(() => undefined); await new Promise(done => setTimeout(done, 200));
+    await mkdir(join(dir, "later", "still"), { recursive: true }); await writeFile(join(dir, "later", "still", "a.dc.html"), ""); await new Promise(done => setTimeout(done, 700)); stop(); console.log("done");`;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", words, "--", dir], { cwd: fileURLToPath(new URL("..", import.meta.url)), timeout: 30_000 });
+  assert.equal(stdout, "done\n");
 });

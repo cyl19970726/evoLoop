@@ -372,12 +372,13 @@ export class Folder {
   /** @typedef {(name: string | null) => void} Ear @type {Set<Ear> | null} */ #ears = null;
   /**
    * Who is told when the system says that something changed. The system is asked once and never told to stop: on a Mac that holds up the whole program,
-   * mostly for a tenth of a second, at times for nine. What it still says then reaches nobody, and it keeps no program from ending.
+   * mostly for a tenth of a second, at times for nine. What it still says then reaches nobody. It keeps no program
+   * from ending; that is said at the start, since `unref` leaves out the folders that Linux comes to watch later.
    */
   hearing() {
     if (this.#ears) return this.#ears;
     const ears = this.#ears = /** @type {Set<Ear>} */ (new Set());
-    try { const watcher = watch(this.root, { recursive: true }, (_event, name) => { for (const ear of [...ears]) ear(name === null ? null : String(name)); }); watcher.on("error", () => undefined); watcher.unref(); } catch { /* No more of them to be had on this machine: looking every second is enough. */ }
+    try { const watcher = watch(this.root, { recursive: true, persistent: false }, (_event, name) => { for (const ear of [...ears]) ear(name === null ? null : String(name)); }); watcher.on("error", () => undefined); } catch { /* No more of them to be had on this machine: looking every second is enough. */ }
     return ears;
   }
   /** What the person took out of the canvas, kept beside it as well: not every page that shows the canvas can save a file. @param {string} name @param {Buffer} body @returns {Promise<string>} its name there */
