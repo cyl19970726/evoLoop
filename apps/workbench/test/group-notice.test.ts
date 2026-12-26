@@ -2,7 +2,7 @@
 // and what may be said from the service's record of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { z } from "zod";
+import { sessionMessageCommands } from "@evoloop/contracts/session-messages";
 import { findNotice, noticeId, noticeStatus, told, type NoticeRecord, type SentRecord } from "../src/features/groups/groupNotice.ts";
 
 const groupId = "7f3c9a1e-52d4-4b0a-9c6d-2e8b1f4a7c90";
@@ -11,7 +11,7 @@ test("the notice for one change of one group has one id, and each further try an
   assert.equal(noticeId(groupId, 2, 0), noticeId(groupId, 2, 0), "every page reads the same message");
   const ids = [noticeId(groupId, 2, 0), noticeId(groupId, 2, 1), noticeId(groupId, 3, 0), noticeId(groupId, 3, 1), groupId];
   assert.equal(new Set(ids).size, ids.length);
-  for (const id of ids) assert.ok(z.uuid().safeParse(id).success, `${id} is a message id the service takes`);
+  for (const id of ids) assert.ok(sessionMessageCommands[0].shape.messageId.safeParse(id).success, `${id} is a message id the service takes`);
 });
 
 test("only a message the assistant has had counts as told", () => {
