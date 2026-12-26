@@ -74,7 +74,7 @@ type Row = QueryResultRow;
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const rowProject = (r: Row): Project => ({ id: r.project_id, title: r.title, createdAt: iso(r.created_at) });
 const rowDocument = (r: Row): Document => ({ projectId: r.project_id, id: r.document_id, title: r.title, version: r.version, currentRevisionId: r.current_revision_id, adoptedRevisionId: r.adopted_revision_id, kind: r.kind, status: r.status, primaryTaskId: r.primary_task_id ?? null,
-  ...(r.organization_review ? { organizationReview: r.organization_review } : {}), ...(r.report_day ? { reportDay: r.report_day_text } : {}),
+  ...(r.organization_review ? { organizationReview: r.organization_review } : {}), ...(r.report_day_text ? { reportDay: r.report_day_text } : {}),
   ...(r.kind === "organization_review" && r.document_created_at ? { createdAt: iso(r.document_created_at), updatedAt: iso(r.document_updated_at) } : {}),
   origin: r.origin_task_id ? { taskId: r.origin_task_id, taskRevisionId: r.origin_task_revision_id, runId: r.origin_run_id ?? null } : null });
 const rowDocumentRevisionFields = (r: Row): Omit<DocumentRevision, "body"> => ({ projectId: r.project_id, documentId: r.document_id, id: r.revision_id,
@@ -121,7 +121,8 @@ function decodeDocumentListCursor(value: string, daily: boolean): DocumentListCu
     throw new DomainError("INVALID_CURSOR", "文档列表游标无效；请从第一页重新读取");
   }
 }
-const documentProjection = `SELECT d.*, d.report_day::text AS report_day_text, t.task_id AS primary_task_id, current_revision.organization_review,
+// Through to_jsonb, so it is null in a database of before migration 218: the tests of what migrates one read and write Documents in it.
+const documentProjection = `SELECT d.*, to_jsonb(d)->>'report_day' AS report_day_text, t.task_id AS primary_task_id, current_revision.organization_review,
   current_revision.created_at AS document_updated_at,
   CASE WHEN d.kind='organization_review' THEN (SELECT min(history.created_at) FROM document_revision history
     WHERE history.project_id=d.project_id AND history.document_id=d.document_id) END AS document_created_at
@@ -1009,7 +1010,7 @@ class PgTransaction extends PgReader implements Transaction {
   }
   async insertDocument(d: Document): Promise<void> {
     this.assertScope(d.projectId);
-    // The day is named only where there is one: Documents are also stored in databases of before migration 218, by the tests of what migrates them.
+    // The day is named only where there is one, here and for reports alone in updateDocument: see documentProjection.
     await this.client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,adopted_revision_id,kind,status,origin_task_id,origin_task_revision_id,origin_run_id${d.reportDay ? ",report_day" : ""}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11${d.reportDay ? ",$12" : ""})`, [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, d.kind, d.status, d.origin?.taskId ?? null, d.origin?.taskRevisionId ?? null, d.origin?.runId ?? null, ...(d.reportDay ? [d.reportDay] : [])]);
   }
   async insertDocumentRevision(r: DocumentRevision): Promise<void> {
@@ -1022,7 +1023,7 @@ class PgTransaction extends PgReader implements Transaction {
   }
   async updateDocument(d: Document, expectedVersion: number): Promise<void> {
     this.assertScope(d.projectId);
-    const r = await this.client.query("UPDATE process_document SET title=$3, version=$4, current_revision_id=$5, adopted_revision_id=$6,kind=$8,status=$9,report_day=$10 WHERE project_id=$1 AND document_id=$2 AND version=$7 RETURNING version", [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, expectedVersion, d.kind, d.status, d.reportDay ?? null]);
+    const r = await this.client.query(`UPDATE process_document SET title=$3, version=$4, current_revision_id=$5, adopted_revision_id=$6,kind=$8,status=$9${d.kind === "report" ? ",report_day=$10" : ""} WHERE project_id=$1 AND document_id=$2 AND version=$7 RETURNING version`, [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, expectedVersion, d.kind, d.status, ...(d.kind === "report" ? [d.reportDay ?? null] : [])]);
     if (!r.rowCount) throw await this.versionConflict("process_document", "document_id", d.id);
   }
   async insertTask(t: Task): Promise<void> {

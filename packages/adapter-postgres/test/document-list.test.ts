@@ -134,19 +134,20 @@ const refused = async (command: Record<string, unknown>, who: Principal = lead) 
   await workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never) as { status: string; code?: string; message?: string };
 
 test("日报: the reports that say which day they are of, the latest day first, every one of a day, delivered or not, and in no other report list", async () => {
-  const days = ["2026-12-20", "2026-12-23", "2026-12-21", "2026-12-23", "2026-12-22"];
+  const days = ["2026-12-20", "2026-12-23", "2026-12-24", "2026-12-23", "2026-12-22", "2026-12-23"];
   const made = [];
-  for (const [i, reportDay] of days.entries()) made.push(await save(`跑群 ${i}`, "report", { reportDay }));
-  const untold = await save("开发日报 2026-12-23 的核对记录", "report");
-  // Written in another order than their days, and two of one day: the later written comes first.
+  for (const [i, reportDay] of days.entries()) made.push(await save(`日报 ${i}`, "report", { reportDay }));
+  const untold = await save("日报 2026-12-23 的核对记录", "report");
+  // Written in another order than their days. Of three of one day the later written comes first, and a page (three rows) ends between them.
   await stamp(made.map((d, i) => ({ documentId: d.documentId, at: `2026-12-2${9 - i}T00:00:00.5Z` })));
-  await deliver(made[1]!, "# 跑群 1");
+  await deliver(made[1]!, "# 日报 1");
   const daily = await readAll("daily_report");
-  assert.deepEqual(daily.map(d => [d.title, d.reportDay]), [["跑群 1", "2026-12-23"], ["跑群 3", "2026-12-23"], ["跑群 4", "2026-12-22"], ["跑群 2", "2026-12-21"], ["跑群 0", "2026-12-20"]]);
-  assert.deepEqual((await readAll("daily_report", undefined, "跑群 3")).map(d => d.title), ["跑群 3"]);
-  const titles = async (kind: "report" | "delivery_report" | "other_report") => (await readAll(kind)).map(d => d.title).filter(title => /跑群|核对记录/.test(title));
-  assert.deepEqual([await titles("delivery_report"), await titles("other_report")], [[], ["开发日报 2026-12-23 的核对记录"]]);
-  assert.equal((await titles("report")).length, 6, "they are reports all the same");
+  assert.deepEqual(daily.map(d => [d.title, d.reportDay]), [["日报 2", "2026-12-24"], ["日报 1", "2026-12-23"], ["日报 3", "2026-12-23"],
+    ["日报 5", "2026-12-23"], ["日报 4", "2026-12-22"], ["日报 0", "2026-12-20"]]);
+  assert.deepEqual((await readAll("daily_report", undefined, "日报 3")).map(d => d.title), ["日报 3"]);
+  const titles = async (kind: "report" | "delivery_report" | "other_report") => (await readAll(kind)).map(d => d.title).filter(title => /^日报 /.test(title));
+  assert.deepEqual([await titles("delivery_report"), await titles("other_report")], [[], ["日报 2026-12-23 的核对记录"]]);
+  assert.equal((await titles("report")).length, 7, "they are reports all the same");
   assert.equal((await workflow.getDocument(lead, p, made[0]!.documentId)).document.reportDay, "2026-12-20");
   assert.equal("reportDay" in (await workflow.getDocument(lead, p, untold.documentId)).document, false);
   // A place in one list is no place in the other: their orders differ.

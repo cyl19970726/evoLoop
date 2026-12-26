@@ -73,7 +73,7 @@ Task 头说明当前目标和状态；接受任务或改变执行语义（目标
 - `revision_number` 在每份文档内从 1 连续编号，`(project_id, document_id, revision_number)` 唯一，也是修订列表分页的索引。插入前触发器锁住文档行、取已有最大值加 1；调用方显式给出序号会被拒绝（`23514`），所以逐行导入历史时不会悄悄换掉源主机的序号，导入方式须另定。完整的 `pg_dump`/`pg_restore` 不受影响：触发器在 post-data 段、表数据载入之后才创建（已用 `pg_restore --list` 核对顺序）。迁移 069 沿 `previous_revision_id` 链回填，不是单链（分叉、多个根或断链）的文档按 `created_at, revision_id` 编号。发布前的检查与发布后的 `VACUUM` 见[发布新版本](deployment.md#2-发布新版本)。
 - 缺失资源后补或原件修改要形成新修订；相同原件重新可达只追加观察，不改正文和 hash。历史下载也受当前权限约束。
 
-文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。
+文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。`report_day` 是哪一天的日报，可空，只有 `report` 能写（迁移 218）。
 
 ### 关系：导航链接和固定依据分开
 
