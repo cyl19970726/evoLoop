@@ -20,14 +20,21 @@ const WITHHELD = "有一个等使用者回答的问题";
 const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
 const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
 
+/** How long a seat's question waits for this service to be able to write again, before the seat is told that nobody can be asked. */
+const SAVE_WITHIN_MS = 30_000;
+
 /** Lives inside the existing runner cycle. It does not start Turns or own another work queue. */
 export class NativeInputBridge {
   private runtime: RuntimePort | null = null;
   private unsubscribe: (() => void) | null = null;
   private pending = new Set<Promise<void>>();
+  /** What waits for this service to be able to write again, by the connection it came from. */
+  private waits = new Set<{ connectionId: string; end(): void }>();
   constructor(private readonly deps: {
     service: NativeInputService;
     canWrite(): boolean;
+    /** True as soon as this service may write; false when that takes longer than `withinMs`, or when it will not any more (it stops). */
+    whenWritable(withinMs?: number): Promise<boolean>;
     projects(): Promise<string[]>;
     principal(projectId: string, actorId: string): Promise<Principal | null>;
     session(projectId: string, sessionId: string): Promise<RuntimeSessionRecord | null>;
@@ -51,12 +58,34 @@ export class NativeInputBridge {
   }
   async opened(): Promise<void> {
     const connectionId = this.runtime?.nativeInputConnectionId?.();
-    if (!connectionId || !this.deps.canWrite()) return;
-    for (const projectId of await this.deps.projects())
+    if (!connectionId || !await this.deps.whenWritable()) return;
+    for (const projectId of await this.deps.projects()) {
+      // Gone while that was waited for: what the next connection brought is not to be ended in the name of this one.
+      if (this.runtime?.nativeInputConnectionId?.() !== connectionId) return;
       await this.deps.service.invalidateConnections(projectId, connectionId);
+    }
   }
+  /**
+   * Refused on the spot, a question would be lost because of a few seconds in which this service could not write. The reader of the engine's
+   * messages does not wait for this, so other Sessions go on. Recording the same event twice changes nothing.
+   */
   private async observe(runtime: RuntimePort, event: NativeInputEvent): Promise<void> {
-    if (!this.deps.canWrite()) throw new Error("Native input persistence is unavailable");
+    const until = Date.now() + SAVE_WITHIN_MS, connectionId = event.type === "closed" ? event.connectionId : event.request.connectionId;
+    for (let failed = 0; ;) {
+      if (!await this.writable(connectionId, until - Date.now())) throw new Error("Native input persistence is unavailable");
+      try { return await this.record(runtime, event); }
+      catch (error) { if (error instanceof DomainError || (this.deps.canWrite() && ++failed >= 2)) throw error; }
+    }
+  }
+  private async writable(connectionId: string, withinMs: number): Promise<boolean> {
+    if (this.deps.canWrite()) return true;
+    return new Promise((resolve, reject) => {
+      const wait = { connectionId, end: () => done(false) }, done = (can: boolean) => { this.waits.delete(wait); resolve(can); };
+      this.waits.add(wait);
+      this.deps.whenWritable(Math.max(0, withinMs)).then(done, reject);
+    });
+  }
+  private async record(runtime: RuntimePort, event: NativeInputEvent): Promise<void> {
     if (event.type === "closed") {
       await this.deps.service.closed(event.projectId, event.id, event.connectionId, event.reason, event.observedAt);
       return;
@@ -111,7 +140,11 @@ export class NativeInputBridge {
     }
     await this.deps.service.finishResponse(projectId, claimed.id, connectionId, "submitted", this.deps.now());
   }
-  async drain(): Promise<void> { await Promise.all([...this.pending]); }
+  /** Everything under way is over. Asked for when a connection was closed: whoever asked over it is gone, so that is not waited for. */
+  async drain(): Promise<void> {
+    for (const wait of [...this.waits]) if (wait.connectionId !== this.runtime?.nativeInputConnectionId?.()) wait.end();
+    await Promise.allSettled([...this.pending]);
+  }
   detach(): void { this.unsubscribe?.(); this.unsubscribe = null; this.runtime = null; }
 
   private async replyReason(principal: Principal, record: NativeInputRecord): Promise<string | null> {

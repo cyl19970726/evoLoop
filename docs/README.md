@@ -2,35 +2,37 @@
 
 本目录维护 evoLoop 的产品定义、目标架构、开发方法及可公开研究。第一次了解产品，沿下方理解路径阅读；已有具体工作，再用任务入口定位章节。产品页描述期望体验，当前实现程度另见[阶段路线](roadmap.md#当前基线)，不要把设计中的完整旅程当成已上线服务。
 
-## 先建立一条完整认识
-
-evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产品卫星图](product/definition.md#四张产品卫星图)给出共同模型（另两张是分工和任务改进，2026-12-08 增补）：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
-
-整套系统的关系（想要的效果、场景、班子、能力、底座）和能力今天走到哪，先看[核心模型](product/core-model.md)。
-
 ## 产品文档地图
 
-产品文档按四张卫星图组织，每页回答一个问题（DEC-063）。四张卫星图都在[产品定义](product/definition.md#四张产品卫星图)里，其余各页从其中一张展开。
+整套东西按一张全图理解：**你 → 七层**，另有**谁说了算、两个圈、一直活着**三样贯着每一层（[DEC-079](decisions.md#用户已确定的方向)）。想清楚的和今天到哪，看[全图](product/core-model.md)。下面是同一张图，右边换成每个位置的主页。
 
-[![产品文档地图：入口是产品定义、核心场景、我的一天和核心模型；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
+[![文档地图，和全图同一张图同一套号：左边是谁说了算，中间从你往下七层，右边是每层的主页，下面是两个圈和一直活着](assets/product-docs-map.png)](assets/product-docs-map.html)
+
+图里点不进去，进主页点下表。每一页开头写着它在哪一层、上一页下一页是谁。
 
 [打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
 
-| 组 | 页 | 回答什么 |
+| 位置 | 主页 | 挂在下面的 |
 | --- | --- | --- |
-| 入口 | [产品定义](product/definition.md) | 这是什么，四张卫星图 |
-| 入口 | [核心模型](product/core-model.md) | 效果到底座怎样倒推，能力怎样拼，今天到哪 |
-| 入口 | [核心场景](product/core-scenarios.md) | 八条场景，从使用者的位置看 |
-| 入口 | [我的一天](product/my-day.md) | 使用者每天看什么、做什么 |
-| 经营交付 | [任务与过程文档](product/tasks-and-documents.md) | 一件事怎样交代清楚并做完 |
-| 经营交付 | [每天的需求从哪来](product/daily-requirements.md) | 当天的发现怎样变成明天的需求 |
-| 经营交付 | [决定与授权](product/decisions-and-authority.md) | 什么要使用者定，答完怎样续上 |
-| 经营交付 | [Leader](product/leader.md) | Leader 读什么、定什么、交给谁 |
-| 组织改进 | [复盘](product/review.md) | 为什么返工，改了之后是否更好 |
-| 分工 | [角色与分工](product/division-core-flow.md) | 有哪些角色，各自收什么交什么 |
-| 任务改进 | [方法沉淀](product/method.md) | 一类任务怎样越做越好 |
-| 走到哪了 | [阶段路线](roadmap.md) | 里程碑的一生、当前基线和带日期的实测 |
-| 参考 | [项目工作台](product/workbench.md)、[决定记录](decisions.md) | 按需查 |
+| 整张图 | [全图](product/core-model.md) | |
+| 一 要什么结果 | [产品定义](product/definition.md) | [我的一天](product/my-day.md) |
+| 二 用在哪些真事上 | [九件真事](product/core-model.md#二-用在哪些真事上) | [核心场景](product/core-scenarios.md)的八条接力 |
+| 三 一件任务怎么走完 | [任务与过程文档](product/tasks-and-documents.md) | [核心场景](product/core-scenarios.md#人和-agent-怎样在两类入口间接力)里怎么接力的几节 |
+| 四 谁来做，怎么配合 | [角色与分工](product/division-core-flow.md) | [Leader](product/leader.md) |
+| 五 每个人要会什么 | [能力、怎么拼](product/core-model.md#五-每个人要会什么) | |
+| 六 规矩和账 | [架构总览](architecture/overview.md) | [项目数据](architecture/project-data.md)、[接口合同](architecture/contracts.md)、[存储](architecture/storage.md) |
+| 七 模型、电脑、渠道 | [Session 运行时](architecture/session-runtime.md) | [Codex 接入](architecture/codex-integration.md)、[消息 Connector](architecture/message-connectors.md)、[桌面客户端](architecture/desktop-client.md) |
+| 两个圈 | [复盘](product/review.md)、[能力循环](product/core-model.md#能力循环) | [每天的需求从哪来](product/daily-requirements.md)、[方法沉淀](product/method.md) |
+| 谁说了算 | [决定与授权](product/decisions-and-authority.md) | |
+| 一直活着 | [全图 · 一直活着](product/core-model.md#一直活着) | [部署与迁移](architecture/deployment.md)、[运行值守](development/runtime-operations.md) |
+
+进度只看[阶段路线](roadmap.md)；定过什么看[决定记录](decisions.md)；网页工作台的整体设计（不再加功能）在[项目工作台](product/workbench.md)。
+
+## 先建立一条完整认识
+
+evoLoop 面向一个人与多个 Agent 持续推进的软件项目。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
+
+[四张产品卫星图](product/definition.md#四张产品卫星图)各讲全图里的一段：经营交付讲第三层一件事怎么走完，分工讲第四层，组织改进和任务改进是两个圈。它们共用同一组任务、交付与反馈；Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。
 
 外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。
 
@@ -40,7 +42,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 先沿下面三步建立问题、完整经历和界面认识；已有具体工作可直接使用下一节的任务入口。每页都保留目标行为与实际证据的边界，当前能做什么另查[阶段路线](roadmap.md#当前基线)。
 
-1. **[产品定义](product/definition.md)**：先看经营交付、组织改进、分工、任务改进四张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
+1. **[全图](product/core-model.md)和[产品定义](product/definition.md)**：先看全图认清一样东西在哪一层、哪个圈，再读价值理由和 J1—J6 短地图，要看接力细节时看四张卫星图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
 2. **[核心场景](product/core-scenarios.md)**：先读八条场景的索引，再沿[需求到 Leader 安排](product/leader.md#场景-1从需求到-leader-安排)、[业务执行到独立使用](product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)、[Evocation 与 User Session 联合改进](product/review.md#场景-3evocation-与-user-session-怎样改进组织与方法)读完整接力。它区分目标责任、局部实跑和未验的长期效果。
 3. **[项目工作台](product/workbench.md)**：从人的当前问题理解产品职责与业务验收，再从[前端文档](frontend/README.md)进入信息架构、页面、交互和实现。应能设计一次“交付已产生、使用仍失败”的回看和接续；不同布局可以成立，不要求把每个实体做成顶级入口。
 
@@ -86,7 +88,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
 | [产品定义](product/definition.md) | 用户要去哪里，哪些场景值得做，什么体验算成功 | 负责该产品变化的 session |
-| [核心模型](product/core-model.md) | 效果、场景、班子、能力、底座的关系，能力怎样拼，各走到哪一步 | 负责该产品变化的 session |
+| [全图](product/core-model.md) | 整套东西是什么关系：七层和三样，一样东西该放哪，今天各到哪 | 负责该产品变化的 session |
 | [核心场景](product/core-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
 | [三部分支撑机制](product/definition.md#两个维度四个组成部分) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
 | [每天的需求从哪来](product/daily-requirements.md) | 发现如何进入任务、需求谁判断 | 对应领域与整体协调责任者 |

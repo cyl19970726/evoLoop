@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,6 +18,8 @@ const sleep = (ms: number) => new Promise(resolveWait => setTimeout(resolveWait,
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 };
+/** An id is given to somebody else once its process is gone. With when it started, it is that very process or none. */
+const startOf = (pid: number): string => { try { return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)]).toString().trim(); } catch { return ""; } };
 
 test("a closed App Server stdin ends in-flight work as unknown without an uncaught EPIPE", async t => {
   const adapter = testAdapter("stdin-closed-live");
@@ -71,16 +74,16 @@ test("an invalid server request is answered alone and the shared connection keep
 test("close stops tools the App Server started through its process group", { skip: process.platform === "win32" }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-codex-group-"));
   const pidFile = join(directory, "sleeper.pid");
-  let sleeper = 0;
+  let sleeper = 0, started = "";
   t.after(async () => {
-    if (sleeper && alive(sleeper)) try { process.kill(sleeper, "SIGKILL"); } catch { /* already gone */ }
+    if (started && startOf(sleeper) === started) try { process.kill(sleeper, "SIGKILL"); } catch { /* already gone */ }
     await rm(directory, { recursive: true, force: true });
   });
   const adapter = testAdapter("grandchild", {}, [pidFile]);
   await adapter.open();
   sleeper = Number(await readFile(pidFile, "utf8"));
   assert.ok(Number.isSafeInteger(sleeper) && sleeper > 0);
-  assert.equal(alive(sleeper), true);
+  assert.equal(alive(sleeper), true); started = startOf(sleeper);
   await adapter.close();
   const deadline = Date.now() + 3_000;
   while (alive(sleeper) && Date.now() < deadline) await sleep(25);

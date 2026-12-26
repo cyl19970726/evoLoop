@@ -134,6 +134,8 @@ export type Command = z.infer<typeof commandSchema> | import("./manifests.js").M
 export type CommandInput = z.input<typeof commandSchema> | import("./manifests.js").ManifestCommandInput;
 export type LeaderWorkRequestType = "work.plan.set" | "work.dependencies.set" | "work.review.set";
 export interface Project { id: string; title: string; createdAt: string }
+/** `GET /api/projects/:projectId`. `timeZone`: the IANA name the project lives by, from the service's private configuration; null when none is written. */
+export interface ProjectReading extends Project { timeZone: string | null }
 export interface Document {
   projectId: string; id: string; title: string; version: number;
   currentRevisionId: string; adoptedRevisionId: string | null; kind: DocumentKind | null; status: DocumentStatus;

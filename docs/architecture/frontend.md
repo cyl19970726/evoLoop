@@ -1,5 +1,7 @@
 # 前端架构：项目工作台与共同 API
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[终端和预览隧道](terminal-and-preview.md) ｜ 下一页：[项目工作台设计](../product/workbench.md)
+
 使用者的主要入口换成 Mac 桌面客户端（第一版已合进主线），见[桌面客户端](desktop-client.md)；下面这个旧入口和它指向的正文只讲现有网页工作台。
 
 本文正文已迁移至[前端架构](../frontend/architecture.md)。以下保留原有标题锚点，供已发布的深链继续使用；请从对应标题进入新正文。

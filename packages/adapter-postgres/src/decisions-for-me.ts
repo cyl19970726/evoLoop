@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ClosedDecision, DecisionItem, DecisionRequest, DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery,
   DecisionRequestWaitingEvidence, DecisionsForMe } from "@evoloop/contracts/decision-requests";
-import { DELIVERY_SELECT, deliveryOf } from "./decision-delivery.js";
+import { DELIVERY_SELECT, deliveryOf, NOT_TO_DO } from "./decision-delivery.js";
 
 const iso = (v: Date | string): string => v instanceof Date ? v.toISOString() : v;
 const mayReadRequests = (principal: Principal, projectId: string, requestedBy: string, requestedFrom: string): boolean =>
@@ -39,7 +39,7 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, principa
   for (const q of questions.rows) items.push({ kind: "task_question", id: q.event_id, title: q.title, detail: "Task 讨论里有一个问题指名问你，还没有回答", proposedBy: q.actor_id,
     at: iso(q.created_at), taskId: q.task_id, discussionId: q.discussion_id, eventId: q.event_id });
   const subject = hasDecisionAuthority(principal, projectId, "task") ? principal.decisionSubject ?? null : null;
-  // A request whose time has run out no longer waits: it is settled by its default (the delivery pump closes it a moment later).
+  // A request whose time has run out no longer waits: it is settled without an answer (the delivery pump closes it a moment later).
   const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND $3=ANY(recipient_subjects) AND state='open'
       AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at,request_id`, [projectId, actorId, subject]);
   for (const r of requests.rows) items.push({ kind: "decision_request", id: r.request_id, title: r.subject, detail: r.question, proposedBy: r.requested_by, at: iso(r.created_at),
@@ -63,7 +63,7 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, principa
 }
 
 const closedOf = (r: Record<string, any>): ClosedDecision => ({ id: r.request_id, title: r.subject, question: r.question, state: r.state, proposedBy: r.requested_by, taskId: r.task_id,
-  sessionId: r.session_id, turnId: r.anchor_turn_id, answer: r.state === "answered" ? r.answer : r.default_answer, reason: r.answer_reason ?? null, answeredBy: r.answered_by ?? null,
+  sessionId: r.session_id, turnId: r.anchor_turn_id, answer: r.state === "answered" ? r.answer : r.expiry_note === NOT_TO_DO ? null : r.default_answer, reason: r.answer_reason ?? null, answeredBy: r.answered_by ?? null,
   at: iso(r.state === "answered" ? r.answered_at : r.expired_at), expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer ?? null,
   expiryNote: r.expiry_note ?? null, category: r.category ?? null, delivery: deliveryOf(r), ...(r.answer_relay ? { answerRelay: r.answer_relay } : {}) });
 

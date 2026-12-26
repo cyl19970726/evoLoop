@@ -1,5 +1,7 @@
 # 包架构：实现边界与运行装配
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[存储](storage.md) ｜ 下一页：[技术选型](technology-selection.md)
+
 这一页回答要加代码的人先要知道的事：仓库里有哪些工作区，每个负责什么、不负责什么；哪些工作区会成为进程，每个进程持有哪份数据；源码之间允许怎样依赖。读完应该能判断一段新逻辑该放进哪个包，以及它能导入谁、不能导入谁。
 
 依据是根 `package.json` 的工作区声明、各工作区的 `package.json` 和 `src/` 目录；本页和代码不一致时以代码为准。系统由什么组成、责任怎样划分见[架构总览](overview.md)，状态与失败语义见[领域合同](contracts.md)，表和迁移见[存储设计](storage.md)，部署在哪台主机见[部署与迁移](deployment.md)，为什么选这些技术见[技术选型](technology-selection.md)。
@@ -12,7 +14,7 @@
 
 ## 1. 有哪些工作区
 
-根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **16 个**：`packages/` 下 11 个，`apps/` 下 5 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
+根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **17 个**：`packages/` 下 11 个，`apps/` 下 6 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
 
 | 工作区 | 负责什么 | 不负责什么 | 主要依赖 |
 | --- | --- | --- | --- |
@@ -32,6 +34,7 @@
 | `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |
 | `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
 | `apps/hub` | Hub 进程：独立的 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份（见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求)）；可托管工作台的构建产物 | 保存 Task、Document 正文或 Session 的原生记录；和协调服务共用数据库；因为是 Hub 管理员就自动获得项目权限 | `fastify`、`pg`；不依赖任何工作区包 |
+| `apps/canvas` | 画布：一面和智能体共用的墙，每块画板是一个 HTML 文件（DEC-078）。自己是一个完整的程序，也是一个 skill：把这个文件夹单独拷走，有 Node 和浏览器就能用 | 认识 evoLoop：除了 README 里的下载地址，哪里都不出现它；不依赖任何工作区包，也没有工作区依赖它。放在哪、怎么存成文档、怎么挂任务，写在 `.agents/skills/evoloop-canvas`；人和智能体用的是同一条命令 `apps/canvas/bin/canvas.mjs` | 没有依赖；截图和自查用本机的 Chrome |
 
 **contracts 里唯一允许的计算。** 服务端和浏览器必须得出同一个结果、又不依赖任何平台的纯计算，放在 contracts 里由两边共用，免得各写一份后结论不一致。这类函数只读入参，不读时钟、存储或网络，新加的要在 `packages/contracts/test/` 里配单测。现有的是：`role-skills.ts` 的 `decideSkill`（技能是否被选中及理由）、`task-attention.ts` 的 `taskAttentionSource`（任务关注的来源），以及 `scheduling.ts` 的每日规则推算 `scheduleZoneFormat`、`scheduleWallClock`、`dailyRuleInstant`（core 的到期计算和工作台的“下次时间”预览共用）。新增前先确认它确实需要两边一致，否则放在 core。
 
@@ -46,6 +49,7 @@
 | 工作台 | 浏览器加载 `apps/workbench` 的构建产物 | contracts、ui | 不持有数据；每次读写都经共同 API |
 | Mac 客户端 | 使用者打开应用 | contracts、ui | 本机 SQLite 里的一份副本和没发出去的草稿；令牌加密存放，钥匙在系统钥匙串 |
 | CLI | `apps/cli`，每条命令一个进程 | contracts | 不持有项目数据；`machine join` 在本机保存机器凭据；协调服务只在设置了 `EVOLOOP_MACHINE_DIR` 时从那个目录读取，没有默认位置 |
+| 画布 | 智能体或人运行 `apps/canvas/bin/canvas.mjs open`，每张打开的画布一个，没人看 8 小时后自己关 | 不装配工作区包 | 那张画布的文件夹；只听 `127.0.0.1` |
 | Codex App Server | 协调服务经 Codex 适配包启动，所有 Session 共用一个 | — | Thread 与 Turn 的原生历史 |
 | Claude Code | 协调服务经 Claude 适配包启动，每个 Turn 一个 | — | 原生会话；适配器在协调服务一侧另记 Turn 账本 |
 | 消息平台网关 | 配置后才有的本机进程，不在本仓库 | — | 平台凭据和原始事件 |
@@ -78,7 +82,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 
 箭头 A → B 只表示 A 的 `package.json` 声明了 B、源码里可以导入 B；不表示运行时的请求、数据复制或权威转移。
 
-[![源码依赖分三层：最上是五个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 和 desktop 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
+[![源码依赖分三层：上面是五个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 和 desktop 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；左下是 canvas，它不依赖谁，也没有谁依赖它；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
 
 [打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
 
@@ -89,6 +93,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | 边界包各管一个外部系统 | 依赖 contracts 和自己的平台 SDK；只有 `adapter-postgres` 另依赖 core（复用到期计算、任务关注评估和规范 JSON 等纯函数）。边界包之间不互相依赖 |
 | 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
 | 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 和 `desktop` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
+| canvas 不和谁相连 | 它不依赖任何工作区包，也没有工作区依赖它，图上它没有线。evoLoop 认识它，它不认识 evoLoop：接法只在 `.agents/skills/evoloop-canvas`，经命令行用它；`scripts/skills/evoloop-canvas.test.mjs` 检查这个方向 |
 
 这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区的源码，下面几种情况会失败：
 

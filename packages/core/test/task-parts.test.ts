@@ -35,3 +35,18 @@ test("a document number in capitals is the same document", async () => {
   await assert.rejects(assertDeliveryParts(reader, { id: "t", projectId } as Task, { ...install, technicalResult: "passed", parts: [as("document", "退回", loud)] }), /是同一份，算不了两样/);
   assert.equal(same({ ...install, parts: [as("document", "退回", back)] }, { ...back, parts: [as("document", "装法", loud)] }), true);
 });
+
+test("an address is a pull request's by where the number stands, however it is written; a page that only has the same words is not", async () => {
+  const reader = { getTaskProposal: async () => null } as unknown as Reader;
+  const bring = (artifactRef: string) => assertDeliveryParts(reader, { id: "t", projectId } as Task, { ...install, technicalResult: "passed", parts: [as("link", "帖子", { artifactRef, artifactRevision: "2026-12-26" })] });
+  for (const ref of ["https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7/checks", "https://github.com/o/r/pull/7.diff", "https://github.com/o/r//pull/7/checks", "https://github.com/o/r/pulls/7", "https://GitHub.com/O/R/Pull/7/checks",
+    "https://github.com\\o\\r\\pull\\7\\checks", "https://github.com/o/r/x/../pull/7/checks", "https://github.com/o/r/%70ull/7", "https://api.github.com/repos/o/r/pulls/7", "https://git.example.test/api/v3/repos/o/r/pulls/7/files", "https://patch-diff.githubusercontent.com/raw/o/r/pull/7.diff",
+    // Behind another site's address, or an API that names the repository by its number.
+    "https://vscode.dev/github/o/r/pull/7", "https://vscode.dev/github.com/o/r/pull/7", "https://web.archive.org/web/2026/https://github.com/o/r/pull/7", "https://git.example.test/api/v3/repositories/12/pulls/7",
+    "https://web.archive.org/web/2026/https://www.github.com/o/r/pull/7", "https://web.archive.org/web/2026/https://git.example.test/o/r/pull/7", "https://web.archive.org/web/2026/https://api.github.com/repos/o/r/pulls/7"])
+    await assert.rejects(bring(ref), /PR 只能当主件/, ref);
+  for (const ref of ["https://example.test/guide/how-to/pages/pull/3", "https://example.test/pull/3", "https://example.test/docs/pull/7-ways", "https://example.test/o/r/pull/7-ways", "https://github.com/o/r/pulls", "https://example.test/a?next=/o/r/pull/7"]) await bring(ref);
+  // As the main piece it may not: whoever shows the Task reads a number out of that address and would show pull request 3 in its place.
+  for (const artifactRef of ["https://example.test/guide/how-to/pages/pull/3", "https://example.test/a?next=/o/r/pull/7", "https://example.test/a/b/c/pull/./3", "repo:docs/pull/3", "git:github.com/o/r/pull/7/checks"])
+    await assert.rejects(assertDeliveryParts(reader, { id: "t", projectId } as Task, { ...install, technicalResult: "passed", artifactRef, artifactRevision: "2026-12-26", parts: [as("document", "退回", back)] }), /会被当成 PR/, artifactRef);
+});

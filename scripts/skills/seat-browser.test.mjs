@@ -2,14 +2,14 @@
 // off the owner's browser profile, argument parsing, and one real round in a headless Chrome when this machine has one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { chromeArgs, findChrome, isOurChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
+import { appOn, chromeArgs, findChrome, isOurChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, startChrome, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
 
 const cli = resolve(fileURLToPath(import.meta.url), "../../../.agents/skills/seat-browser/seat-browser.mjs");
 const run = promisify(execFile);
@@ -98,6 +98,25 @@ test("the guide names the image tool and ends with its marker", () => {
   assert.match(GUIDE, /\[seat-browser\] end of guide$/);
 });
 
+test("a browser that does not start says how far it came, whether it still runs and what it printed last", { skip: process.platform === "win32" }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "seat-start-")), paths = statePaths({ SEAT_BROWSER_HOME: home }), pretend = join(home, "chrome");
+  const start = async body => {
+    await mkdir(paths.profile, { recursive: true }); await rm(join(paths.profile, "DevToolsActivePort"), { force: true });
+    await writeFile(pretend, `#!/bin/sh\necho $$ > "${home}/pid"\n${body}\n`, { mode: 0o755 });
+    return startChrome(pretend, paths, undefined, 1500).then(() => assert.fail("it started"), error => error.message);
+  };
+  const gone = async () => { const pid = Number(await readFile(join(home, "pid"), "utf8")); for (let i = 0; i < 40; i += 1) { try { process.kill(pid, 0); } catch { return true; } await new Promise(ok => setTimeout(ok, 50)); } return false; };
+  try {
+    const silent = await start(`for n in $(seq 1 40); do echo "line $n" >&2; done; exec sleep 30`);
+    assert.match(silent, /did not start within 1\.5 s/); assert.match(silent, /never wrote down its debugging port/); assert.match(silent, /still running/);
+    assert.match(silent, /line 40/); assert.doesNotMatch(silent, /line 5\b/, "only the last lines"); assert.equal(await gone(), true, "it is not left behind");
+    const deaf = await start(`printf '1\\n/devtools/browser/x\\n' > "${paths.profile}/DevToolsActivePort"; exec sleep 30`);
+    assert.match(deaf, /wrote down port 1, which did not answer/); assert.match(deaf, /printed nothing/); assert.doesNotMatch(deaf, /line 40/, "what an earlier start printed"); assert.equal(await gone(), true);
+    const died = await start(`echo "cannot open display" >&2; exit 7`);
+    assert.match(died, /exited while starting/); assert.match(died, /code 7/); assert.match(died, /cannot open display/);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 let chrome = null;
 try { chrome = findChrome(); } catch { chrome = null; }
 
@@ -140,5 +159,101 @@ test("a real round: open, snapshot, type, click, console, screenshot, refuse out
     await seat("close").catch(() => undefined);
     server.close();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("attach takes only a port of this machine, and only a desktop app behind it", async () => {
+  const home = await mkdtemp(join(tmpdir(), "seat-attach-"));
+  let about = {};
+  const server = createServer((request, response) => {
+    if (about.elsewhere) { response.writeHead(302, { location: about.elsewhere }).end(); return; }
+    response.setHeader("content-type", "application/json"); response.end(JSON.stringify(about));
+  });
+  await new Promise(ok => server.listen(0, "127.0.0.1", ok));
+  const { port } = server.address(), attach = async word => (await run(process.execPath, [cli, "attach", ...(word === undefined ? [] : [word])], { env: { ...process.env, SEAT_BROWSER_HOME: home }, timeout: 30_000 })).stdout;
+  try {
+    for (const bad of [undefined, "0", "65536", "9222x", "example.com:9222", "127.0.0.1:9222", "ws://example.com/devtools/browser/x", "1e3", "-1"]) await assert.rejects(attach(bad), /number of a debugging port on this machine/, String(bad));
+    about = { "User-Agent": "Mozilla/5.0 Chrome/140.0 Safari/537.36", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/one` };
+    await assert.rejects(attach(String(port)), /could be the owner's own/);
+    about = { "User-Agent": "Mozilla/5.0 Chrome/140.0 Electron/45.0 Safari/537.36", webSocketDebuggerUrl: "ws://example.com:9222/devtools/browser/one" };
+    assert.deepEqual(await appOn(port), { port, url: `ws://127.0.0.1:${port}/devtools/browser/one`, electron: true }, "the address it names is not followed, only this machine's port");
+    about = { "User-Agent": "Electron/45.0", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/other` };
+    assert.equal(await appOn(port), null);
+    about = { elsewhere: "http://example.com/json/version" };
+    assert.equal(await appOn(port), null, "sent elsewhere, it does not go");
+    await assert.rejects(attach(String(port)), /no app answers/);
+    await assert.rejects(stat(join(home, "state.json")), "nothing refused is remembered");
+  } finally { server.close(); await rm(home, { recursive: true, force: true }); }
+});
+
+test("attached to an app that is open: the same commands act on it, and close leaves it running", { skip: chrome ? false : "no Chrome on this machine", timeout: 180_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "seat-app-")), env = { ...process.env, SEAT_BROWSER_HOME: join(home, "seat"), ...(process.platform === "linux" ? { SEAT_BROWSER_NO_SANDBOX: "1" } : {}) };
+  const seat = async (...args) => (await run(process.execPath, [cli, ...args], { env, timeout: 60_000 })).stdout;
+  // An app that falls over as soon as somebody signs in.
+  const server = createServer((request, response) => { if (request.url.startsWith("/quit")) apps.at(-1).kill("SIGKILL"); if (request.url === "/quit-waited-for") return; response.setHeader("content-type", "text/html"); response.end("<!doctype html><title>Shown inside</title><form onsubmit=\"event.preventDefault(); document.title = 'took ' + this.b.value; this.remove()\"><input name=\"a\"><input name=\"b\" type=\"password\"></form>"); });
+  await new Promise(ok => server.listen(0, "127.0.0.1", ok));
+  const inside = `http://127.0.0.1:${server.address().port}/`;
+  await writeFile(join(home, "app.html"), `<!doctype html><title>The app</title><form onsubmit="event.preventDefault(); if (this.t.value === 'quit') { new Image().src = INSIDE + 'quit'; return; } this.remove(); document.getElementById('out').textContent = 'in at ' + this.a.value + ' with ' + this.t.value.length">
+    <input name="a" value="https://before.example"><input name="t" type="password"><button>Go</button></form><p id="out"></p><script>const INSIDE = "INSIDE";
+    // Nothing else is answered while the page waits, and it is never answered: the app is gone in the middle of what was asked of the page.
+    const quitNow = () => { const asked = new XMLHttpRequest(); asked.open('GET', INSIDE + 'quit-waited-for', false); asked.send(); };
+    document.querySelector('[type=password]').addEventListener('keydown', event => {
+      if (event.target.value === 'quit at Enter') quitNow();
+      // Gone when it is first looked for, there again after that; then the app quits when it is asked what the page says.
+      if (event.target.value === 'quit when asked why') { event.preventDefault(); let looked = 0; const all = document.querySelectorAll.bind(document); document.querySelectorAll = what => { if (what === '[role=alert]') quitNow(); return looked++ ? all(what) : []; }; }
+    }); console.error("said by the app")</script>`.replace('"INSIDE"', JSON.stringify(inside)));
+  await writeFile(join(home, "token"), "a-token\n"); await writeFile(join(home, "quit"), "quit\n");
+  // A Chrome that says it is an Electron app stands in for one. Each start has another id on its port.
+  const apps = [], open = async (port, dir) => {
+    const app = spawn(chrome, [...chromeArgs({ profile: join(home, dir) }, { width: 900, height: 700 }, env).filter(arg => arg !== "--remote-debugging-port=0" && arg !== "about:blank"), `--remote-debugging-port=${port}`, "--user-agent=Test Electron/45.0", inside], { stdio: "ignore" });
+    apps.push(app);
+    const file = join(home, dir, "DevToolsActivePort");
+    for (let tries = 0; tries < 200; tries += 1) { const at = port || Number((await readFile(file, "utf8").catch(() => "")).split("\n")[0]); if (at && (await appOn(at))) { await fetch(`http://127.0.0.1:${at}/json/new?file://${join(home, "app.html")}`, { method: "PUT" }); return { app, port: at }; } await new Promise(ok => setTimeout(ok, 100)); }
+    throw new Error("the app did not start");
+  };
+  const ended = app => new Promise(ok => { if (app.exitCode !== null || app.signalCode) ok(); else app.once("exit", ok); });
+  try {
+    const { app, port } = await open(0, "one");
+    await seat("open", inside);
+    const attached = await seat("attach", String(port));
+    assert.match(attached, /"The app" file:/, "the app's own page, not the web page inside it"); assert.match(attached, /said by the app/);
+    assert.match(attached, /view: 900x/, "its window keeps its size");
+    for (const refused of [["open", inside], ["viewport", "390x844"]]) await assert.rejects(seat(...refused), /attached to the app/);
+    // A web page the app shows inside has a sign-in of its own: the token is for the app, and goes nowhere else.
+    const inTabs = await seat("tabs"), number = /(\d+)[^\n]*Shown inside/.exec(inTabs)[1], own = /(\d+)[^\n]*The app/.exec(inTabs)[1];
+    await seat("tabs", number); await assert.rejects(seat("login", `${inside}some/page`, "--token-file", join(home, "token")), /not the app's own/); await assert.rejects(seat("login", "--token-file", join(home, "token")), /not the app's own/);
+    assert.equal((await seat("eval", "document.title + '|' + document.forms[0].b.value")).includes("a-token"), false); assert.match(await seat("tabs", own), /app\.html/);
+    const signedIn = await seat("login", `${inside}some/page`, "--token-file", join(home, "token"));
+    assert.match(signedIn, /signed in/); assert.ok(!signedIn.includes("a-token"));
+    assert.equal((await seat("text", "#out")).trim(), `in at ${new URL(inside).origin} with 7`);
+    assert.match(await seat("console"), /said by the app/);
+    const shot = /screenshot: (.+\.png)/.exec(await seat("shot"))?.[1]; assert.equal((await readFile(shot)).subarray(1, 4).toString(), "PNG");
+    assert.match(await seat("tabs"), /Shown inside/); assert.match(await seat("status"), new RegExp(`attached: the app on port ${port}`));
+    assert.match(await seat("close"), /not closed/);
+    assert.equal(app.exitCode, null); assert.ok(await appOn(port), "still open");
+    assert.match(await seat("status"), /browser: running, pid \d+/, "its own browser is what it was");
+    assert.match(await seat("eval", "document.title"), /Shown inside/);
+
+    await seat("attach", String(port)); app.kill("SIGKILL"); await ended(app);
+    await assert.rejects(seat("shot"), /is gone; `close` goes back/);
+    const other = await open(port, "two");
+    await assert.rejects(seat("shot"), /another one answers there now/);
+    await seat("close"); await seat("attach", String(other.port));
+    // Nobody is told to close it and try again: that would hand the token over once more, or let go of an app that is signed in.
+    const unsure = (still, when) => error => { assert.match(error.stderr, /^error: cannot tell whether it is signed in[^\n]*closed[^\n]*\n$/, when); assert.equal(error.stderr.includes("still on the sign-in page just before"), still, when); return true; };
+    const before = Date.now(); await assert.rejects(seat("login", inside, "--token-file", join(home, "quit")), unsure(false)); await ended(other.app); assert.ok(Date.now() - before < 30_000, "waited for one that is gone");
+    // It falls over in the middle of Enter itself, or of the last question: the token is handed over all the same.
+    for (const when of ["quit at Enter", "quit when asked why"]) {
+      const { app: falls, port: at } = await open(0, when.replaceAll(" ", "-")); await writeFile(join(home, "token"), when);
+      await seat("close"); await seat("attach", String(at));
+      await assert.rejects(seat("login", inside, "--token-file", join(home, "token")), unsure(when === "quit when asked why", when)); await ended(falls);
+    }
+    const third = await open(0, "three");
+    await seat("reset"); assert.ok(await appOn(third.port), "reset ends its own browser only"); assert.match(await seat("status"), /not running/);
+  } finally {
+    await seat("close").catch(() => undefined); await seat("close").catch(() => undefined);
+    for (const app of apps) { app.kill("SIGKILL"); await ended(app); }
+    server.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

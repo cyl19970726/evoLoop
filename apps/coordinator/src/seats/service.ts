@@ -4,6 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
@@ -48,6 +49,8 @@ export interface SeatServiceDeps {
   signer(projectId: string, sessionId: string): Promise<string | null>;
   /** A message was queued in a Session: let the dispatcher look now. */
   posted(): void;
+  /** What is wrong with how the engine works in a Session now. Absent: nobody looks. */
+  troubles?(projectId: string, sessionId: string): SessionTrouble[];
   canWrite(): boolean;
   now(): string;
 }
@@ -134,10 +137,11 @@ export class SeatService {
     const stopped = unsettled ? recoveryBlock(unsettled)
       : !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
         ? await this.stopped(reader, seat.currentSessionId) : null;
+    const troubles = seat.currentSessionId ? this.deps.troubles?.(seat.projectId, seat.currentSessionId) : null;
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
       sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : stopped,
-      heldCount: held.filter(value => value.seatId === seat.seatId).length };
+      heldCount: held.filter(value => value.seatId === seat.seatId).length, ...(troubles?.length ? { troubles } : {}) };
   }
 
   async list(principal: Principal, projectId: string): Promise<SeatSummary[]> {

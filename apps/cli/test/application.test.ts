@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { test, mock } from "node:test";
+import { fileURLToPath } from "node:url";
 import { commandSchema } from "@evoloop/contracts";
 import { runCli } from "../src/application.ts";
 
@@ -443,7 +444,7 @@ test("the CLI entry point reads resident queue attempts and preserves ordinary r
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const entry = new URL("../src/main.ts", import.meta.url).pathname;
+  const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
   const invoke = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", entry, ...args], {
       env: { ...process.env, EVOLOOP_API_URL: `http://127.0.0.1:${address.port}`, EVOLOOP_TOKEN: "local-fixture", EVOLOOP_PROJECT: project },

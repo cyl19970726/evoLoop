@@ -10,6 +10,7 @@ import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contrac
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
 import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
@@ -17,6 +18,7 @@ import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { problemNow, pullRequestProblem } from "./pull-request-words.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -49,6 +51,8 @@ export interface OwnSessionServiceDeps {
   say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
   /** Takes back words still held at a seat. */
   unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
+  /** What is wrong with how the engine works in a Session now. Absent: nobody looks. */
+  troubles?(projectId: string, sessionId: string): SessionTrouble[];
   /** Reads the records again, so that the authorizations made from them are current. */
   refresh(): Promise<void>;
   /** Projects' records that still need work. */
@@ -211,13 +215,15 @@ export class OwnSessionService {
     let changes: OwnSession["changes"] = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+    const problem = changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem;
     const starting = record.state === "preparing" && facts.activity !== "working";
+    const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
-      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem: record.problem,
+      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
-      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, changes, pullRequest: record.pullRequest,
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest,
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -719,8 +725,7 @@ export class OwnSessionService {
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    // Where one is open it was to be brought up to date: it is there, so it is not said to be missing. The client knows both ways of saying it.
-    else await this.move(record, { pullRequestMessageId: null, problem: `${record.pullRequest?.state === "open" ? "PR 没更新成" : "没建成 PR"}：${facts.missing}`,
+    else await this.move(record, { pullRequestMessageId: null, problem: pullRequestProblem(facts, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 

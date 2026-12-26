@@ -8,7 +8,7 @@
 //   stop      `test-pg.mjs stop --name NAME`; the reclaim job also stops it once its worktree is merged and gone
 // Binaries come from EVOLOOP_PG_BIN_DIR (a PostgreSQL 18 bin directory), as in the backup documentation.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,9 +54,33 @@ export async function start({ root, name, worktree, branch, binDir, exec = execF
   return { dir, port, url: `postgres://evoloop@127.0.0.1:${port}/${database}` };
 }
 
+/**
+ * The process id of the server that runs on this data directory, or null. The number in postmaster.pid alone does not say so: one that was
+ * killed leaves it behind, and by now it may be another program's, or another server's. pg_ctl signals whoever has it. A server works in its
+ * data directory; its command does not always name it (`pg_ctl restart`, PGDATA). Throws when that cannot be found out.
+ */
+export function serverOn(data, exec = execFileSync) {
+  let pid = 0, command = "";
+  try { pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]); } catch { return null; }
+  if (!Number.isSafeInteger(pid) || pid <= 1) return null;
+  // Without a UTF-8 locale lsof writes a path that is not ASCII as escapes.
+  const ask = (file, args) => String(exec(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "en_US.UTF-8" } }));
+  try { command = ask("ps", ["-ww", "-o", "command=", "-p", String(pid)]).trim(); }
+  // ps says 1 when there is no such process. Anything else says nothing about the server, whose directory is about to be removed.
+  catch (error) { if (error.status === 1) return null; throw error; }
+  if (!/(?:^|\/)postgres(?: |$)/.test(command)) return null;
+  try {
+    const its = statSync(process.platform === "linux" ? `/proc/${pid}/cwd` : /^n(.+)$/m.exec(ask("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]))[1]), here = statSync(data);
+    return its.dev === here.dev && its.ino === here.ino ? pid : null;
+  } catch (error) { throw new Error(`process ${pid} is a server, and where it works cannot be found out: nothing is stopped or removed (${error.message.split("\n")[0]})`); }
+}
+
+/** Stops the server and removes its directory; one that does not stop keeps it. */
 export function stop({ root, name, binDir, exec = execFileSync }) {
-  const dir = instancePath(root, name);
-  try { exec(join(binDir, "pg_ctl"), ["-D", join(dir, "data"), "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* not running */ }
+  const dir = instancePath(root, name), data = join(dir, "data");
+  if (serverOn(data, exec)) try { exec(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
+  const still = serverOn(data, exec);
+  if (still) throw new Error(`process ${still} still runs on ${data}, which is kept; is EVOLOOP_PG_BIN_DIR right?`);
   rmSync(dir, { recursive: true, force: true });
   return dir;
 }

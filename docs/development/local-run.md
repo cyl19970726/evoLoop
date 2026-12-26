@@ -1,5 +1,7 @@
 # 本机运行与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[文档维护](documentation.md) ｜ 下一页：[组织复盘观察期修复](organization-review-period-repair.md)
+
 本页说明怎样在一台机器上运行和恢复 evoLoop：环境与启动、身份与集成配置、运行时、备份与恢复。新实例当前打开了什么、用过什么，以[阶段路线的当前基线](../roadmap.md#当前基线)为准；部署形态见[部署与迁移](../architecture/deployment.md)。各项运行机制的打开与核对步骤见[运行接线手册](runtime-operations.md)。
 
 ## 环境与启动
@@ -325,7 +327,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **停服时同步受管工作区的技能。** 私有发布配置的 `skillSync.workspaces` 列出仓库外工作区的绝对路径，可用 `baseBranch`、`remote` 指定主干和远端。本次 `wait-idle` 排空成功且 `stop` 已完成后，脚本在启动前更新工作区。这两个钩子的完成时间是会话空闲的依据。旧配置中的 `skillSync.sessions` 仍能读取，停服时无需查询协调服务。分步执行如果只跑 `stop`，记录会注明缺少本次排空依据。
 
-- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。
+- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。技能从工作区里直接跑的程序也一样比、一样更新，现在只有画布 `apps/canvas/`；那里只比发布带的文件，用画布留下的文件不算差异。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。席位的画布开着没关也算正在使用，这个工作区这次不更新；用完要 `stop`。
 - 工作区技能目录里有、发布里没有的文件算**多出的文件**：席位会把它当技能读到，所以这个工作区记为未同步（核对记为不一致），但发布从不删除它，逐个列在 `skillSync.leftovers` 和核对结果的 `extraFiles` 里，人看过后清掉。发布里有的文件照常更新。
 - 空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交、且工作树完全干净（含未跟踪文件，那可能是没提交的活）时才能切到游离提交，原分支保留。
 - 在发布记录的 `acceptance.skillSync.workspaces` 中，每个工作区都有同步前后的提交 `from`、`to`，无法读到的提交记为 `null`。移动方式在 `mode`，跳过原因在 `reason`，本轮的排空和停服依据在 `skillSync.stoppedWindow`。
@@ -367,6 +369,13 @@ git diff --check
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
 
+**一个测试文件不退出，会红、写出名字，别的文件照样跑完。** `test:unit` 照旧用 `node --test`，加了两样：
+
+- `--test-timeout=400000`：一条测试 400 秒没答完就算红。按最外面那一条 `test` 的总时间算，里面的小测试一起算；`describe` 里的每条各算各的。CI 上最长的一条，几趟在 98 到 157 秒之间，这个数是最慢那趟的两倍半。
+- `--import ./scripts/lib/left-open.mjs`：一个文件的测试都完了，60 秒还没退出，就写 `测试都完了 60 秒还没退出：<路径>（还留着：…）`，退出码 1。常见的是断言红了，起的服务没关；收尾要放在 `t.after` 里，不要写在断言后面。60 秒从登记过的测试头一次全做完算起，所以不要在文件最外层等完一条测试，再登记下一条。
+
+管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
+
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业
@@ -376,6 +385,7 @@ git diff --check
 - **命名规则就是入口。** 以 `-ci-browser.test.ts` 结尾的文件进 CI；其余 `*-browser.test.ts` 仍只在本机运行，和以前一样。
 - **冻结的旧名单。** `scripts/lib/browser-tests.mjs` 里的 `LEGACY` 只收迁移前就在 CI 跑、但名字不以 `-ci-browser` 结尾的 6 个文件（button-colors、flow-view、runtime-fault-display、session-live-shape、task-used-waits、theme-switch），**不要往里加**，新测试按命名规则取名。名单里的文件不存在时，发现会报错退出。
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
+- **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
 - **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。
@@ -469,7 +479,7 @@ git diff --check
 
 ```bash
 export EVOLOOP_TRY_PR_CONFIG=<仓库外的配置文件>
-node scripts/ops/try-pr.mjs up <PR 号> --head <40 位提交>
+node scripts/ops/try-pr.mjs up <PR 号> --head <40 位提交> [--desktop]
 node scripts/ops/try-pr.mjs status
 node scripts/ops/try-pr.mjs down
 ```
@@ -485,7 +495,8 @@ node scripts/ops/try-pr.mjs down
 - 上一趟为什么收的，`status` 会说。各步输出的末尾（最多 4 MB）留在 `workspace/try-pr-last.log`，里面的令牌抹掉了。
 - 没有把这台机器的登录递给 PR 的代码：环境变量只给路径和语言，家目录是这一趟自己的。但它是以你的用户身份在跑，要找还是找得到，所以只开自己仓库里的 PR。
 
-现在只管网页。桌面端还不能这样开。
+- **桌面端**：`--desktop` 再把 PR 的客户端也打包开起来，窗口看不见，不抢焦点，不进 Dock；数据目录和钥匙串都是这一趟自己的。改到 `apps/desktop` 的 PR 不带它就不开。`status` 打印端口，用 `seat-browser attach <端口>` 连上去看和点，`login <网页地址> --token-file <文件>` 登录。外面套的那层壳（`apps/desktop/scripts/stand/shell`）用装好的这一版，不用 PR 里的。现在会弹到窗口外面的这几样（系统确认框、通知、打开网址、角标）不弹，记在 `client/outside.log`；PR 要是新加了别的弹法，这层壳不认识，会弹出来；数据目录要是指到别处，客户端当场退。系统确认框一律当“取消”，所以要点了系统框才往下走的那一步看不成。
+- 空的试场看不到“交付以后”的页面。`apps/desktop/scripts/stand/work.mjs` 用试场自己的身份造任务、交付、验收、关闭，用法在文件开头。它要的目录是 `status` 里的“试场目录”。
 
 ### 每日边界核对
 

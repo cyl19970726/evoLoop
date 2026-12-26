@@ -1,17 +1,21 @@
-// What is said when the pull request was asked for and the push did not go through: that none was made, or, where one is open, that it was not
-// brought up to date (own-sessions, checkPullRequest).
+// What is said when the pull request was asked for and is not there: that none was made; where one is open, that it was not brought up to date;
+// and once the push went through, that it is the pull request that was not found (own-sessions, checkPullRequest). What was written then is
+// said of the working directory as it is when it is read (pull-request-words.ts); what is stored stays.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { at, ok, rows, until } from "./own-session-harness.js";
+import { at, ok, restart, rows, until } from "./own-session-harness.js";
 
 test("no pull request yet, and one that is already open, are told apart", async () => {
   mkdirSync(at("bin"), { recursive: true });
   writeFileSync(at("bin/gh"), `#!/bin/sh
 if [ "$2" = create ]; then touch '${at("bin/opened")}'; echo https://github.com/example/app/pull/7; exit; fi
 if [ "$2" = view ]; then echo '{"state":"OPEN"}'; exit; fi
+if [ -f '${at("bin/unread")}' ]; then exit 1; fi
+if [ -f '${at("bin/closed")}' ]; then echo '[]'; exit; fi
 if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.com/example/app/pull/7","state":"OPEN"}]'; else echo '[]'; fi
 `, { mode: 0o755 });
   const hook = join(at("origin.git"), "hooks", "pre-receive");
@@ -39,4 +43,42 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
   const stale = await until("told", view, value => !!value.problem);
   assert.equal(stale.problem, "PR 没更新成：推送没成功，GitHub 上还是旧的一版。");
   assert.equal(stale.pullRequest.number, 7);
+  const said = async () => (await view()).problem, stored = async () => (await rows<{ problem: string }>("SELECT problem FROM own_session WHERE own_session_id=$1", [id]))[0]!.problem;
+  // Changed again since: it says so. Then the agent, or its owner by hand, gets it there without being asked: nothing is out of date any more.
+  writeFileSync(join(cwd, "more.txt"), "又又改了一处\n"); writeFileSync(join(cwd, "extra.txt"), "多一个\n");
+  assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 2 个文件。");
+  assert.equal((await ok("/own-sessions")).find((item: { id: string }) => item.id === id).problem, await said(), "the list says the same");
+  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
+  git("add", "-A"); git("commit", "-q", "-m", "手工提交");
+  assert.equal(await said(), stale.problem, "committed and not pushed");
+  rmSync(hook); git("push", "-q", "origin", "HEAD");
+  assert.equal(await said(), null);
+  assert.equal(await stored(), stale.problem);
+  writeFileSync(join(cwd, "more.txt"), "推成以后又改了\n"); assert.equal(await said(), "推上去了，但后来又改了 1 个文件，还没推。", "it is not the older version that is there");
+  git("checkout", "--", "more.txt"); assert.equal(await said(), null);
+  refuse();
+
+  // Pushed this time: that the pull request is not found does not make it out of date.
+  rmSync(hook);
+  const again = async (text: string) => {
+    await until("idle again", view, value => value.activity === "idle");
+    writeFileSync(join(cwd, "more.txt"), text);
+    await ok(`/own-sessions/${id}/pull-request`, { operationId: randomUUID() });
+    return until("told again", view, value => !!value.problem);
+  };
+  writeFileSync(at("bin/unread"), "");
+  assert.equal((await again("第三处\n")).problem, "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。");
+  rmSync(at("bin/unread")); writeFileSync(at("bin/closed"), "");
+  const gone = await again("第四处\n");
+  assert.equal(gone.problem, "推上去了，但 PR 可能已经关了或者合了。");
+  assert.equal(gone.pullRequest.number, 7, "what became of it is looked up apart from this");
+
+  writeFileSync(join(cwd, "more.txt"), "第五处\n");
+  assert.equal(await said(), "推上去了，但后来又改了 1 个文件，还没推。");
+  await restart();
+  assert.equal(await said(), "推上去了，但后来又改了 1 个文件，还没推。");
+  writeFileSync(join(cwd, "more.txt"), "第四处\n");
+  assert.deepEqual([await said(), await stored()], [gone.problem, gone.problem], "taken back: nothing was changed since");
+  writeFileSync(join(cwd, "more.txt"), "第六处\n"); git("commit", "-q", "-a", "-m", "又提交一次");
+  assert.deepEqual([await said(), await stored()], ["推上去了，但后来又有新的提交，还没推。", gone.problem]);
 });

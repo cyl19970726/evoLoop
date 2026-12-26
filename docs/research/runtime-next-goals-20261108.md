@@ -1,5 +1,7 @@
 # 运行时后续目标：Session 能力配置、登录与通信
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[会话间通信与 DeepSeek 执行模型](session-communication-and-deepseek-20261108.md) ｜ 下一页：[工作台原型覆盖审阅](workbench-prototype-review.md)
+
 > 性质：目标与提议，**不是采纳决定**。初稿 2026-11-08。2026-11-09 按使用者反馈改写了第 2 节的出发点（§2.0）：
 > - 先做到每个 Session 带了什么都看得见；
 > - skill 按范围选择，不固定内容版本；
