@@ -41,7 +41,7 @@ function Side(props: Props) {
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
   const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
-  const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0) : null);
+  const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0, props.own!.activity) : null);
   const running = useSteadyRead("scene.processes", work && tab === "pr" ? {} : null).data?.services[0]?.port ?? null;
   // An address pressed in the chat: the preview is turned to, and goes there. One that is not among the services is asked for all the same, and
   // the service says whether it may be seen.

@@ -1,58 +1,62 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
+import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { ownState } from "../src/renderer/shell/state";
 import { workShown } from "../src/shared/work";
 
-const of = (step: OwnSessionWorkStep, who: string | null = "独立体验", versions = 1, failures = 0) => workShown({ step, failures }, who, versions);
+interface Case { who?: string | null; versions?: number | null; failures?: number; why?: string; activity?: ProjectSessionState }
+const of = (step: OwnSessionWorkStep, { who = "独立体验", versions = 1, failures = 0, why, activity = "idle" }: Case = {}) =>
+  workShown({ step, failures, why: why ?? null }, who, versions, activity);
+const rows = (all: Array<[OwnSessionWorkStep, Case, string, string, Array<string | null>]>) => {
+  for (const [step, given, words, tone, marks] of all) {
+    const got = of(step, given)!;
+    assert.deepEqual([step, given, got.words, got.tone, got.marks], [step, given, words, tone, marks]);
+  }
+};
+const none = [null, null, null, null];
 
-test("each step has its words and its four marks: made, tried, out, used", () => {
-  const rows: Array<[OwnSessionWorkStep, string, Array<string | null>]> = [
-    ["not_registered", "还没登记成任务", ["done", null, null, null]],
-    ["checks_running", "在跑检查", ["now", null, null, null]],
-    ["checks_failed", "检查没过，它在改", ["red", null, null, null]],
-    ["conflict", "和主线冲突，它在改", ["red", null, null, null]],
-    ["trying", "独立体验在试", ["done", "now", null, null]],
-    ["fixing", "在改", ["done", "red", null, null]],
-    ["leader", "组长在看", ["done", "red", null, null]],
-    ["to_merge", "试过了，等合并", ["done", "done", "now", null]],
-    ["asks_owner", "等你一句", ["done", "done", "yours", null]],
-    ["to_install", "合了，等装上", ["done", "done", "now", null]],
-    ["owner_only", "装上了，只有你看得到", ["done", "done", "done", null]],
-    ["to_use", "独立体验在再看一遍", ["done", "done", "done", "now"]],
-    ["used_bad", "在改", ["done", "done", "done", "red"]],
-    ["used", "用过了，都对", ["done", "done", "done", "done"]],
-    ["closed", "PR 关了", ["done", null, null, null]],
-  ];
-  for (const [step, words, marks] of rows) assert.deepEqual([step, of(step)!.words, of(step)!.marks], [step, words, marks]);
-});
+test("each step has its words and its four marks: made, tried, out, used", () => rows([
+  ["not_registered", {}, "还没登记成任务", "idle", ["done", null, null, null]],
+  ["checks_running", {}, "在跑检查", "working", ["now", null, null, null]],
+  ["trying", {}, "独立体验在试", "working", ["done", "now", null, null]],
+  ["to_merge", {}, "试过了，等合并", "working", ["done", "done", "now", null]],
+  ["asks_owner", {}, "等你一句", "yours", ["done", "done", "yours", null]],
+  ["to_install", {}, "合了，等装上", "working", ["done", "done", "now", null]],
+  ["owner_only", {}, "装上了，只有你看得到", "done", ["done", "done", "done", null]],
+  ["to_use", {}, "独立体验在再看一遍", "working", ["done", "done", "done", "now"]],
+  ["used_bad", {}, "在改", "working", ["done", "done", "done", "red"]],
+  ["used", {}, "用过了，都对", "done", ["done", "done", "done", "done"]],
+  ["closed", {}, "PR 关了", "idle", ["done", null, null, null]],
+]));
 
-test("waiting on the person is the only yellow one; used is green, and what nobody is on is grey", () => {
-  assert.equal(of("asks_owner")!.tone, "yours");
-  assert.equal(of("used")!.tone, "done");
-  assert.equal(of("closed")!.tone, "idle");
-  assert.equal(of("not_registered")!.tone, "idle");
-  assert.equal(of("fixing")!.tone, "working");
-});
+test("在改 is said only while the session is doing something", () => rows([
+  ["checks_failed", { activity: "working" }, "检查没过，它在改", "working", ["red", null, null, null]],
+  ["checks_failed", {}, "检查没过", "idle", ["red", null, null, null]],
+  ["conflict", { activity: "starting" }, "和主线冲突，它在改", "working", ["red", null, null, null]],
+  ["conflict", { activity: "closed" }, "和主线冲突", "idle", ["red", null, null, null]],
+  ["fixing", { activity: "working", failures: 2 }, "在改，第 2 次", "working", ["done", "red", null, null]],
+  ["fixing", { activity: "working" }, "在改", "working", ["done", "red", null, null]],
+  ["fixing", { activity: "blocked", failures: 1 }, "没过，第 1 次", "idle", ["done", "red", null, null]],
+  ["fixing", {}, "没过", "idle", ["done", "red", null, null]],
+]));
 
-test("a new version under trial and a count of failures are said; who is not known is left out", () => {
-  assert.equal(of("trying", "独立体验", 2)!.words, "在试新的一版");
-  assert.equal(of("fixing", null, 1, 3)!.words, "在改，第 3 次");
-  assert.equal(of("trying", null)!.words, "在试");
-  assert.equal(of("to_use", null)!.words, "在再看一遍");
-});
+test("what is not sure is neither ticked nor drawn as failed", () => rows([
+  // Three times sent back: the one time the Leader is certainly looking, and the trial certainly failed.
+  ["leader", { failures: 3 }, "组长在看", "working", ["done", "red", null, null]],
+  ["leader", { failures: 2 }, "停住了", "idle", ["done", null, null, null]],
+  ["leader", { versions: 0 }, "停住了", "idle", none],
+  ["leader", { versions: null }, "停住了", "idle", none],
+  // Said why: the checks are not running, or it was merged without the trial having come out right.
+  ["checks_running", { why: "PR 又改成草稿了。" }, "还没到试", "idle", ["now", null, null, null]],
+  ["to_install", { why: "没等试完就合了。" }, "合了，等装上", "working", ["done", null, "now", null]],
+]));
 
-test("a step this client does not know is not guessed at", () => {
+test("a new version under trial is said; who is not known is left out; a step this client does not know is not guessed at", () => {
+  assert.equal(of("trying", { versions: 2 })!.words, "在试新的一版");
+  assert.equal(of("trying", { who: null })!.words, "在试");
+  assert.equal(of("to_use", { who: null })!.words, "在再看一遍");
   assert.equal(of("a_newer_one" as OwnSessionWorkStep), null);
-});
-
-test("with the Leader, not tried is not drawn as failed: never handed in, it is the making that is red", () => {
-  assert.deepEqual(of("leader", null, 1, 0)!.marks, ["done", "red", null, null]);
-  assert.deepEqual(of("leader", null, 0, 2)!.marks, ["done", "red", null, null]);
-  assert.deepEqual(of("leader", null, 0, 0)!.marks, ["red", null, null, null]);
-  // Before the Task is read neither is known, and no mark is made up.
-  assert.deepEqual(workShown({ step: "leader", failures: 0 }, null, null)!.marks, [null, null, null, null]);
 });
 
 test("in the list, 用过了 stands where the day would, and never over what the session is doing now", () => {

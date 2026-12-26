@@ -35,6 +35,8 @@ function Seen({ mark }: { mark: Mark }) {
   return <span role="img" aria-label="还没试" className="flex size-[18px] flex-none rounded-full border-[1.5px] border-line-strong" />;
 }
 
+/** The steps at which nothing of what is there now has been handed in, or no one can say. */
+const behind = new Set<OwnSessionWorkStep>(["checks_running", "checks_failed", "conflict", "leader"]);
 /** The steps that come only once it is installed. */
 const installed = new Set<OwnSessionWorkStep>(["owner_only", "to_use", "used_bad", "used"]);
 
@@ -49,7 +51,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const members = useResource("team").data?.members ?? [];
   const name = (id: string) => knownName(id, space.actorId, members);
   const tester = detail?.proposal?.consumer ?? null, who = tester ? name(tester) : null;
-  const view = workShown(work, who, detail ? detail.deliveries?.length ?? 0 : null);
+  const view = workShown(work, who, detail ? detail.deliveries?.length ?? 0 : null, own.activity);
   const branch = useSteadyRead("scene.changes", { range: "branch" }).data;
   const asks = useTaskAsks(work.taskId ?? "");
 
@@ -75,7 +77,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
     const last = stages.map(({ results, standing }) => ({ seen: results.rows[index]!.seen, standing })).findLast(stage => stage.seen);
     const failed = marks.includes("failed"), earlier = !!last && last.seen!.column !== last.standing;
     const words = last ? `${earlier ? "前一版：" : ""}${last.seen!.words}` : item.expect ? `应该看到：${item.expect}` : "";
-    return { key: index, how: item.how, marks, words, failed };
+    return { key: index, how: item.how, marks, words, failed, seen: !!last };
   }).sort((a, b) => Number(b.failed) - Number(a.failed));
 
   const pr = own.pullRequest!;
@@ -84,7 +86,10 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const sum = counted ? counted.reduce((all, file) => ({ added: all.added + file.added, removed: all.removed + file.removed }), { added: 0, removed: 0 }) : null;
   const member = tester ? members.find(each => each.roleId === tester || each.sessionIds.includes(tester)) : undefined;
   const watch = (work.step === "trying" || work.step === "to_use") && member && onOpenAgent;
-  const wrong = (work.step === "used" || work.step === "owner_only") && work.taskId && onOpenTask;
+  // Used, the Task is closed and there is nowhere left to say it was wrong.
+  const wrong = work.step === "owner_only" && work.taskId && onOpenTask;
+  // What was tried is of the delivery before, where what is there now has not been handed in.
+  const before = behind.has(work.step) && rows.some(row => row.seen);
 
   return (
     <section aria-label="任务" className="flex min-h-0 flex-1 flex-col">
@@ -100,7 +105,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
               <i aria-hidden="true" className={`size-[7px] rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线，没读到最新的"}
             </p>}
           </div>
-          {view && work.step !== "not_registered" && view.marks.some(Boolean) && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
+          {view && work.step !== "not_registered" && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
             {view.marks.map((mark, at) => (
               <li key={stepNames[at]} className="relative flex min-w-0 flex-col items-center gap-1.5 text-center">
                 {at > 0 && <i aria-hidden="true" className={`absolute right-[calc(50%+17px)] top-[9px] h-px w-[calc(100%-34px)] ${mark ? "bg-(--role-green)" : "bg-line-strong"}`} />}
@@ -118,6 +123,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           </div>}
           {work.taskId && !detail && <p role="status" className="text-small text-text-secondary">{read.error ? "任务没读到" : "任务还没读到"}</p>}
           {!!rows.length && <>
+            {before && <p className="border-t border-border py-2 text-small text-text-secondary">上次交付试出来的</p>}
             {stages.length > 1 && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
             <ul aria-label="逐条">
               {rows.map(row => (

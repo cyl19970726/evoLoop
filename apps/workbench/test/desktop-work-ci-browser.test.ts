@@ -47,7 +47,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   await t.test("it failed twice and is being changed: what failed is first, with what was seen, and the count is said", async t => {
     const detail = task({ deliveries: [delivery(1), delivery(2)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "按钮被键盘挡住"]]), looked(2, 2, [["passed", "按钮右边离屏幕 24"], ["failed", "横过来拿还是挡住"]])] });
-    const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }) }), detail));
+    const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }), activity: "working" }), detail));
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").filter({ hasText: "在改，第 2 次" }).waitFor({ timeout: 5_000 });
     assert.deepEqual(await marks(panel), ["做：完", "试：没过", "上线：还没到", "真用过：还没到"]);
@@ -56,6 +56,18 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
       [["键盘弹出来，按钮还看得见", "横过来拿还是挡住"], ["手机宽 390，按钮不超出", "按钮右边离屏幕 24"]]);
     assert.match(await panel.innerText(), /1 个文件/);
     assert.match(await panel.innerText(), /\+24\s+−9/);
+    // At rest nobody is changing it.
+    await push(page, "resource:ownSessions", read([session({ work: work("fixing", { failures: 2 }), version: 2 })]));
+    await panel.getByRole("status").filter({ hasText: "没过，第 2 次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    // Stopped for something other than three failures: what was tried is said to be of the delivery before.
+    await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "有一条没看成。" }), version: 3 })]));
+    await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：还没到", "真用过：还没到"]);
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了。" }), version: 4 })]));
+    await panel.getByRole("status").filter({ hasText: "还没到试" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
   });
 
   await t.test("the steps come from the service as they change; one this client does not know is only explained", async t => {
@@ -69,9 +81,12 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("status").filter({ hasText: "用过了，都对" }).waitFor({ timeout: 5_000 });
     assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：完", "真用过：完"]);
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 用过了/ }).waitFor({ timeout: 5_000 });
-    await to("asks_owner", {}, 3);
+    assert.equal(await panel.getByRole("button", { name: "我用着不对" }).count(), 0);
+    await to("owner_only", {}, 3);
+    await panel.getByRole("button", { name: "我用着不对" }).waitFor({ timeout: 5_000 });
+    await to("asks_owner", {}, 4);
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 等你/ }).waitFor({ timeout: 5_000 });
-    await to("a_newer_one", { why: "这一步这台客户端还不认得" }, 4);
+    await to("a_newer_one", { why: "这一步这台客户端还不认得" }, 5);
     await panel.getByText("这一步这台客户端还不认得").waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByRole("list", { name: "走到哪" }).count(), 0);
   });
@@ -101,6 +116,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const { page } = await open(t, dist, scene(session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("to_install", { mergedAt: at(20), why: "没等试完就合了。" }) }), detail));
     const panel = await toTab(page, "任务");
     await panel.getByRole("list", { name: "逐条" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：在做", "真用过：还没到"]);
     assert.equal(await panel.getByText("上线后").count(), 0);
     assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
     await panel.getByRole("button", { name: "看改动" }).waitFor();
