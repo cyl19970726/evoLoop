@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { NEW_TASK_METHOD, type TaskMethodInfo } from "@evoloop/contracts";
+import { namedKinds, type TaskPart } from "@evoloop/contracts/task-parts";
+import { INTERFACE_TASK_METHOD } from "@evoloop/core";
 import { currentSkillCommit, readFixedSkill } from "../session-preparation/skills.js";
 
 const run = promisify(execFile);
@@ -13,14 +15,17 @@ export type TaskMethodForHandoff = { state: "skill"; method: TaskMethodReference
 
 /**
  * A method skill is a project skill whose front matter says `metadata.kind: task-method`. `metadata.title` is the name people read,
- * `metadata.maturity` is `trial` (the default) or `approved`. Any other skill is not a method.
+ * `metadata.maturity` is `trial` (the default) or `approved`. `metadata.parts` names what a Task of the kind hands in (`PR、文档`); a page
+ * without that line says nothing about it, and the fields are then left out. Any other skill is not a method.
  */
 export function parseMethodSkill(name: string, body: string): TaskMethodInfo | null {
   const front = /^---\n([\s\S]*?)\n---\n/.exec(body)?.[1];
   if (!front) return null;
   const field = (key: string) => new RegExp(`^\\s+${key}:\\s*(.+?)\\s*$`, "m").exec(front)?.[1]?.replace(/^["']|["']$/g, "");
   if (field("kind") !== "task-method") return null;
-  return { name, title: field("title") || name, maturity: field("maturity") === "approved" ? "approved" : "trial" };
+  const line = /^[ \t]+parts:[ \t]*(\S.*?)[ \t]*$/m.exec(front)?.[1]?.replace(/^["']|["']$/g, ""), { kinds, unknown } = namedKinds(line ?? "");
+  return { name, title: field("title") || name, maturity: field("maturity") === "approved" ? "approved" : "trial",
+    ...(kinds.length && { parts: kinds }), ...(unknown.length && { unknownParts: unknown }) };
 }
 
 /** Reads method skills from the service's own source checkout at its current commit; a commit's answers never change, so they are kept. */
@@ -73,12 +78,32 @@ export function taskMethodLines(method: TaskMethodForHandoff, audience: "executo
   return `方法「${title}」（${maturity === "approved" ? "已认可" : "试行"}）。${use}` + (read ? `\n${read}` : "");
 }
 
+/** Whether a Task follows the prototype page beside its own method: it changes what users see and has the drawing among its pieces. */
+export const readsPrototypePage = (method: string | null | undefined, affectsInterface: boolean | undefined, parts: TaskPart[] | null | undefined): boolean =>
+  affectsInterface === true && method !== INTERFACE_TASK_METHOD && !!parts?.some(part => part.kind === "prototype" && !part.without);
+
+/** The lines a handoff adds for that second page. `read` as in taskMethodLines. */
+export function prototypePageLines(page: TaskMethodForHandoff, audience: "executor" | "acceptor", read: string | null): string {
+  if (page.state !== "skill") return "这件任务还改使用者看得到的页面。照原型改界面的那一页现在读不到：每一轮把画稿和做出来的并排比，验的人先读页面，再比画稿。";
+  return `这件任务还改使用者看得到的页面，画稿这一样照「${page.method.title}」那一页${audience === "executor"
+    ? "的“怎么做”：每一轮把画稿和做出来的并排比。" : "的“怎么验”：先读页面，再和画稿并排比。"}` + (read ? `\n${read}` : "");
+}
+
 /**
  * What an acceptance handoff says about the method. The acceptor reads the same commit and hash the executor was given, through its
  * own Role's fixed-skill route; the read is a CLI subcommand because an acceptance message does not know the acceptor's CLI path.
  */
 export function acceptorMethodGuidance(method: TaskMethodForHandoff, projectId: string, roleId: string | null): string {
-  const read = method.state === "skill" && roleId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roleId)
-    ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'` : null;
-  return taskMethodLines(method, "acceptor", read);
+  return taskMethodLines(method, "acceptor", acceptorRead(method, projectId, roleId));
+}
+/** The same for the prototype page of a Task that follows it beside its own method. */
+export const acceptorPrototypeGuidance = (page: TaskMethodForHandoff, projectId: string, roleId: string | null): string =>
+  prototypePageLines(page, "acceptor", acceptorRead(page, projectId, roleId));
+
+/** Without a Role there is no command to read it with, but which version it is has to be told all the same. */
+function acceptorRead(method: TaskMethodForHandoff, projectId: string, roleId: string | null): string | null {
+  if (method.state !== "skill") return null;
+  return roleId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roleId)
+    ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'`
+    : `固定版本：${method.method.name}，提交 ${method.method.commit}，哈希 ${method.method.contentHash}。`;
 }

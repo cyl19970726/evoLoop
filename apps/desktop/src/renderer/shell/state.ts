@@ -1,5 +1,6 @@
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import { circling } from "../../shared/troubles";
 
 /** A Session's state in the words and colours of the canvas. */
 export const sessionStates: Record<ProjectSessionState, { word: string; dot: string }> = {
@@ -11,6 +12,8 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
+/** It is working, and compacts in circles. */
+export const maybeStuck = { word: "可能卡住", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
 export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
   if (asks) return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
@@ -18,6 +21,7 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
   if (session.state === "kept") return { dot: "bg-idle", side: "先留着" };
   if (session.state === "ending") return { dot: "bg-idle", side: "正在结束" };
+  if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word, sideClass: "text-warning" };
   const now = stateNow(session.activity, offline);
   return session.activity === "idle" || session.activity === "closed" ? { dot: now.dot, side: day } : { dot: now.dot, side: now.word };
 }

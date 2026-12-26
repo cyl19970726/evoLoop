@@ -45,7 +45,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
   const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity }), [session.id, session.sessionId, session.activity]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles }), [session.id, session.sessionId, session.activity, session.troubles]);
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";

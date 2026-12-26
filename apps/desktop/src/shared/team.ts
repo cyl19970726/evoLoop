@@ -1,4 +1,5 @@
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ChatTarget } from "./bridge";
 
@@ -16,6 +17,8 @@ export interface TeamMember {
   state: ProjectSessionState | null;
   /** All open Sessions of this row, the one above included. */
   sessionIds: string[];
+  /** What is wrong with how the engine works in the Session above, when it was last read. Absent when nothing is, or from an older service. */
+  troubles?: SessionTrouble[];
 }
 export interface TeamView { members: TeamMember[] }
 

@@ -144,8 +144,9 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
         () => deps.ids.next(), deps.sessionLineBusinessActor, deps.taskTimingAuthority, to.actorId);
     }
     if (!hasDecisionAuthority(principal, projectId, "task")) fail("FORBIDDEN", "Task decision authority required");
-    if ((await tx.getTaskProposal(task.id))?.parts)
-      fail("TASK_PARTS_UNSUPPORTED", "这件任务写了要交几样（parts），不能交给个人：组长批的时候系统只交一份文档，别的没地方放。派给一个席位，或者先把 parts 改成 []。");
+    const { parts } = await tx.getTaskProposal(task.id) ?? {};
+    if (parts) fail("TASK_PARTS_UNSUPPORTED", `这件任务写了要交几样（parts），不能交给个人：组长批的时候系统只交一份文档，别的没地方放。派给一个席位；真要交给个人，用 task.update ${parts.some(part => part.fromMethod)
+      ? "同时把 method 换成不带零件的方法（或 null）、把 parts 写成 []，只改 parts 不行，方法页要的拿不掉" : "先把 parts 写成 []"}。`);
     await requirePersonalRecipient(deps, projectId, to.actorId);
     if (!tx.sessionLines) fail("CAPABILITY_UNAVAILABLE", "Session lines unavailable");
     await tx.sessionLines.assertNotQueuedInLine(task.id, operationId);

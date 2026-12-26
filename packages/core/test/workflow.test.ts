@@ -1374,6 +1374,180 @@ test("a Task that changes what users see is created, or made one, only with meth
   assert.equal((await old.service.getTask(principal, projectId, taskA)).revision!.method, "method-prototype-ui");
 });
 
+/** Method pages as the service reads them: 改软件 asks for a PR, 写手册 for a document, the other names nothing, the last one is misspelt. */
+const pages: Record<string, { title: string; parts?: ("pull_request" | "document" | "prototype" | "link")[]; unknownParts?: string[] }> = {
+  "method-change-software": { title: "改软件", parts: ["pull_request"] }, "method-manual": { title: "写手册", parts: ["document"] },
+  "method-prototype-ui": { title: "照原型改界面" }, "method-plain": { title: "定时工作" }, "method-misspelt": { title: "写错了", parts: ["pull_request"], unknownParts: ["截屏"] } };
+async function pieces(extra: Partial<ConstructorParameters<typeof WorkflowService>[0]> = {}) {
+  const asked: string[] = [], f = fixture({ requireInterfaceMethod: true, taskMethods: { describe: async (name: string) => { asked.push(name); return pages[name] ? { name, maturity: "trial" as const, ...pages[name] } : null; }, resultReviewer: () => null }, ...extra });
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "document.create", projectId, operationId: f.operation(), documentId, title: "画稿", body: "r1" });
+  const doc = await f.service.getDocument(principal, projectId, documentId);
+  const picture = (path: string) => ({ path, blobId: `00000000-0000-4000-8000-0000000009${path.length}`, contentHash: "c".repeat(64), size: 10, mediaType: "image/png" });
+  f.uow.state.documentRevisions[doc.current.id]!.assetsManifest = [picture("current/home.png"), picture("target/home.png")];
+  await f.service.execute(principal, { type: "document.adopt", projectId, operationId: f.operation(), documentId, expectedVersion: 1, revisionId: doc.current.id, reason: "Accepted" });
+  const words = { title: "搜索搜不到", content: "让人搜得到", acceptance: "搜得到", owner: ownerRoleId };
+  const run = (data: Record<string, unknown>) => f.service.execute(principal, { projectId, operationId: f.operation(), ...data } as never);
+  const create = (more: Record<string, unknown>, taskId = taskA) => run({ type: "task.create", taskId, ...words, ...more });
+  const detail = () => f.service.getTask(principal, projectId, taskA);
+  const update = async (more: Record<string, unknown>) => run({ type: "task.update", taskId: taskA, expectedVersion: (await detail()).task.version, ...words, reason: "Edit", ...more });
+  const parts = async () => (await detail()).proposal?.parts;
+  const ok = (result: { status: string }) => assert.equal(result.status, "applied", JSON.stringify(result));
+  const refused = (code: string, result: Awaited<ReturnType<typeof run>>) => { assert.equal(result.status === "rejected" ? result.code : result.status, code, JSON.stringify(result)); return result.status === "rejected" ? result.message : ""; };
+  return { f, asked, run, create, update, parts, detail, ok, refused };
+}
+const prOfPage = { kind: "pull_request", name: "PR", fromMethod: true }, drawingOfPage = { kind: "prototype", name: "画稿", fromMethod: true };
+
+test("a Task takes the pieces its method page names; a page that names none, and `new`, give none", async () => {
+  const t = await pieces();
+  t.ok(await t.create({ method: "method-change-software" }));
+  assert.deepEqual(await t.parts(), [prOfPage]);
+  for (const method of ["method-plain", "method-prototype-ui", "new", null]) {
+    const bare = await pieces();
+    bare.ok(await bare.create({ method }));
+    assert.equal(await bare.parts(), undefined, `${method}`);
+  }
+  // Whoever registers cannot write the mark, and a PR the page did not ask for does not get it.
+  await assert.rejects(t.create({ method: "method-plain", parts: [prOfPage] }, taskB), /Unrecognized key: \\"fromMethod\\"|unrecognized_keys/);
+  const own = await pieces();
+  own.ok(await own.create({ method: "method-plain", parts: [{ kind: "pull_request" }] }));
+  assert.deepEqual(await own.parts(), [{ kind: "pull_request", name: "PR" }]);
+});
+
+test("a list written out is the whole list: a default left off it is refused with the lines to copy, and `without` keeps the reason", async () => {
+  const t = await pieces();
+  const message = t.refused("TASK_PARTS_INVALID", await t.create({ method: "method-change-software", parts: [{ kind: "document", name: "装法说明" }] }));
+  assert.match(message, /方法「改软件」默认要PR，parts 里没写。要PR就加上 \{"kind":"pull_request"\}；不要，也写上，带原因：\{"kind":"pull_request","without":"为什么不要"\}/);
+  t.refused("TASK_PARTS_INVALID", await t.create({ method: "method-change-software", parts: [] }));
+  t.ok(await t.create({ method: "method-change-software", parts: [{ kind: "document", name: "装法说明" }, { kind: "pull_request", without: "只改说明" }] }));
+  assert.deepEqual(await t.parts(), [{ kind: "document", name: "装法说明" }, { ...prOfPage, without: "只改说明" }], "taken away, with the reason, and still the page's");
+  t.ok(await t.update({ parts: [{ kind: "pull_request" }, { kind: "document", name: "装法说明" }] }));
+  assert.deepEqual(await t.parts(), [prOfPage, { kind: "document", name: "装法说明" }]);
+  t.refused("TASK_PARTS_INVALID", await t.update({ parts: [{ kind: "document", name: "装法说明" }] }));
+  // Two of the kind a page asks for: one is the page's.
+  const manual = await pieces();
+  manual.ok(await manual.create({ method: "method-manual", parts: [{ kind: "document", name: "装法" }, { kind: "document", name: "退回" }] }));
+  assert.deepEqual(await manual.parts(), [{ kind: "document", name: "装法", fromMethod: true }, { kind: "document", name: "退回" }]);
+  // Eight is what a Delivery can carry; the page's own does not go past it.
+  const eight = Array.from({ length: 8 }, (_, index) => ({ kind: "document", name: `第 ${index + 1} 份` })), full = await pieces();
+  full.ok(await full.create({ method: "method-plain", parts: eight }));
+  assert.match(full.refused("TASK_PARTS_INVALID", await full.update({ method: "method-change-software" })), /有 9 样，最多 8 样/);
+});
+
+test("the pieces are worked out again only when the method, the list or 改不改页面 changes", async () => {
+  const t = await pieces();
+  t.ok(await t.create({ method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "document", name: "装法说明" }] }));
+  const agreed = [prOfPage, { kind: "document", name: "装法说明" }];
+  t.asked.length = 0;
+  t.ok(await t.update({ title: "搜索搜得到" }));
+  assert.deepEqual([await t.parts(), t.asked], [agreed, []], "a new title keeps the list and does not read the page");
+  // The page has changed since: the Task keeps what it was registered with.
+  pages["method-change-software"]!.parts = ["pull_request", "link"];
+  try {
+    t.ok(await t.update({ acceptance: "搜得到，也点得开" }));
+    t.ok(await t.update({ parts: [{ kind: "pull_request" }, { kind: "document", name: "装法说明" }] }));
+    assert.deepEqual(await t.parts(), agreed, "the same list again is no change");
+    assert.match(t.refused("TASK_PARTS_INVALID", await t.update({ parts: [{ kind: "pull_request" }] })), /默认要链接/);
+    pages["method-change-software"]!.parts = ["document"];
+    t.ok(await t.update({ parts: [{ kind: "pull_request" }, { kind: "document", name: "装法" }] }));
+    assert.deepEqual(await t.parts(), [prOfPage, { kind: "document", name: "装法", fromMethod: true }], "what the page asked for when the Task was registered stays the page's");
+    t.ok(await t.update({ method: "method-plain", parts: [{ kind: "pull_request" }, { kind: "document", name: "装法说明" }] }));
+    assert.deepEqual(await t.parts(), [{ kind: "pull_request", name: "PR" }, { kind: "document", name: "装法说明" }], "under another page the same PR is somebody's own");
+  } finally { pages["method-change-software"]!.parts = ["pull_request"]; }
+  // Another method: what the old page asked for goes, what somebody asked for stays.
+  t.ok(await t.update({ method: "method-change-software", parts: agreed.map(({ kind, name }) => ({ kind, name })) }));
+  t.ok(await t.update({ method: "method-plain" }));
+  assert.deepEqual(await t.parts(), [{ kind: "document", name: "装法说明" }]);
+  t.ok(await t.update({ method: "method-change-software" }));
+  assert.deepEqual(await t.parts(), agreed);
+  // A Task registered before its page named anything does not gain a piece by being renamed.
+  const old = await pieces(), known = pages["method-change-software"]!.parts!;
+  delete pages["method-change-software"]!.parts;
+  try { old.ok(await old.create({ method: "method-change-software" })); } finally { pages["method-change-software"]!.parts = known; }
+  old.ok(await old.update({ title: "换个标题" }));
+  assert.equal(await old.parts(), undefined);
+});
+
+test("a Task that changes what users see takes the drawing with its page's pieces, and may then follow another method; the pictures are required all the same", async () => {
+  const t = await pieces(), page = { affectsInterface: true, documentIds: [documentId] };
+  t.refused("TASK_VISUAL_EVIDENCE_REQUIRED", await t.create({ method: "method-change-software", affectsInterface: true }));
+  // Without a drawing among the pieces the rule is what it was, words and all.
+  for (const more of [{ method: "method-plain" }, { method: "method-plain", parts: [{ kind: "pull_request" }] }, {}])
+    assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await t.create({ ...page, ...more })), /必须写 method: method-prototype-ui/);
+  // One thing to put right is said as one: taking the other method as well would lose the page 改软件 and its PR.
+  const once = (message: string) => { assert.doesNotMatch(message, /要补|必须写 method/); return message; };
+  assert.match(once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }] }))), /画稿拿不掉，加上 \{"kind":"prototype"\}/);
+  once(t.refused("TASK_PARTS_INVALID", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype", without: "小毛病" }] })));
+  once(t.refused("TASK_METHOD_PARTS_UNKNOWN", await t.create({ ...page, method: "method-misspelt" })));
+  for (const more of [{}, { parts: [{ kind: "pull_request" }] }]) once(t.refused("TASK_METHOD_UNKNOWN", await t.create({ ...page, ...more, method: "method-change-softwre" })));
+  t.ok(await t.create({ ...page, method: "method-change-software" }));
+  assert.deepEqual(await t.parts(), [prOfPage, drawingOfPage]);
+  assert.equal((await t.detail()).revision!.visualEvidence?.affectsInterface, true);
+  t.refused("TASK_PARTS_INVALID", await t.update({ parts: [{ kind: "pull_request" }] }));
+  // Not a page after all: the drawing that came by itself goes; and it comes back with the page.
+  t.ok(await t.update({ affectsInterface: false }));
+  assert.deepEqual(await t.parts(), [prOfPage]);
+  t.ok(await t.update(page));
+  assert.deepEqual(await t.parts(), [prOfPage, drawingOfPage]);
+  // A drawing somebody wrote is enough under a page that names nothing, and it cannot be taken off again.
+  const own = await pieces();
+  own.ok(await own.create({ ...page, method: "method-plain", parts: [{ kind: "prototype" }] }));
+  assert.deepEqual(await own.parts(), [{ kind: "prototype", name: "画稿" }]);
+  own.refused("TASK_INTERFACE_METHOD_REQUIRED", await own.update({ parts: [] }));
+  own.ok(await own.update({ title: "换个标题" }));
+  // Two drawings: the page's is the one that was, wherever it stands; not a page any more, the other one stays.
+  const two = await pieces(), names = (list: string[]) => ({ parts: [{ kind: "pull_request" }, ...list.map(name => ({ kind: "prototype", name }))] });
+  two.ok(await two.create({ ...page, method: "method-change-software", ...names(["首页", "设置页"]) }));
+  const marked = async () => (await two.parts())!.filter(part => part.fromMethod).map(part => part.name);
+  assert.deepEqual(await marked(), ["PR", "首页"]); two.ok(await two.update(names(["设置页", "首页"]))); assert.deepEqual(await marked(), ["PR", "首页"]);
+  two.ok(await two.update({ affectsInterface: false })); assert.deepEqual(await two.parts(), [prOfPage, { kind: "prototype", name: "设置页" }]);
+  // Written while the Task stops changing what users see: the page did not ask for that one.
+  const asked = await pieces(); asked.ok(await asked.create({ ...page, method: "method-change-software" }));
+  asked.ok(await asked.update({ affectsInterface: false, parts: [{ kind: "pull_request" }, { kind: "prototype" }] })); assert.deepEqual(await asked.parts(), [prOfPage, { kind: "prototype", name: "画稿" }]);
+  // What somebody wrote before a page asked for its kind is still there when the page goes, whatever happened in between.
+  const kept = async (first: Record<string, unknown>, steps: Record<string, unknown>[], name: string) => {
+    const task = await pieces(); task.ok(await task.create(first)); for (const step of steps) task.ok(await task.update(step));
+    assert.deepEqual((await task.parts())?.filter(part => part.name === name).map(part => part.fromMethod), [undefined], JSON.stringify(steps)); return (await task.parts())!.map(part => part.name); };
+  const software = { ...page, method: "method-change-software" }, off = { affectsInterface: false }, both = names(["首页", "设置页"]);
+  assert.deepEqual(await kept({ parts: [{ kind: "pull_request" }] }, [{ method: "method-change-software" }, { method: null }], "PR"), ["PR"]);
+  assert.deepEqual(await kept({ method: "method-change-software", ...names(["流程图"]) }, [page, off], "流程图"), ["PR", "流程图"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [off, page, off], "设置页"), ["PR", "设置页"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [names(["设置页", "主页"]), off], "设置页"), ["PR", "设置页"]);
+  assert.deepEqual(await kept({ ...software, ...both }, [names(["设置页"]), off], "设置页"), ["PR", "设置页"]);
+  // An interface Task from before the rule: a title goes through and adds nothing.
+  const old = await pieces({ requireInterfaceMethod: false });
+  old.ok(await old.create(page));
+  (old.f.service as unknown as { deps: { requireInterfaceMethod?: boolean } }).deps.requireInterfaceMethod = true;
+  old.ok(await old.update({ title: "换个标题" }));
+  assert.equal(await old.parts(), undefined);
+});
+
+test("a Task a Flow takes over brings no drawing by itself, and is told so", async () => {
+  const flows = { current: async () => [{ name: "code-change", version: 1, teamVersion: 1, spec: { for: { taskKind: ["defect"] }, checks: [{ id: "check", to: ["check"], required: true }] } }],
+    get: async () => null, stepActors: async () => ["checker"], boundStepActors: async () => ["checker"], pick: async () => "checker" };
+  const t = await pieces(), transaction = t.f.uow.transaction.bind(t.f.uow), page = { affectsInterface: true, documentIds: [documentId], kind: "defect" };
+  t.f.uow.transaction = (project, action) => transaction(project, tx => action(Object.assign(tx, { flows }) as never));
+  assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await t.create({ ...page, method: "method-change-software" })), /由流转 code-change 接走，带不了几样东西，所以画稿不会自动带上/);
+  assert.match(t.refused("TASK_PARTS_UNSUPPORTED", await t.create({ ...page, method: "method-change-software", parts: [{ kind: "pull_request" }, { kind: "prototype" }] })), /由流转 code-change 接走/);
+  t.ok(await t.create({ ...page, method: "method-prototype-ui" }));
+  // Turned into one that changes a page afterwards: the same words.
+  const run = (data: Record<string, unknown>) => t.run({ taskId: taskB, title: "搜索搜不到", content: "让人搜得到", acceptance: "搜得到", owner: ownerRoleId, ...data });
+  t.ok(await run({ type: "task.create", method: "method-change-software", kind: "defect", affectsInterface: false }));
+  assert.match(t.refused("TASK_INTERFACE_METHOD_REQUIRED", await run({ type: "task.update", expectedVersion: 1, reason: "改页面", ...page })), /由流转 code-change 接走/);
+});
+
+test("a page whose `parts` names no kind of piece registers nothing, and does not stop a Task already registered with it", async () => {
+  const t = await pieces();
+  assert.match(t.refused("TASK_METHOD_PARTS_UNKNOWN", await t.create({ method: "method-misspelt" })), /方法「写错了」那一页的 parts 写了不认得的零件：截屏。只认 PR、画稿、文档、链接/);
+  t.ok(await t.create({ method: "method-change-software" }));
+  pages["method-change-software"]!.unknownParts = ["截屏"];
+  try { t.ok(await t.update({ title: "换个标题" })); t.refused("TASK_METHOD_PARTS_UNKNOWN", await t.update({ parts: [{ kind: "pull_request" }, { kind: "link" }] })); }
+  finally { delete pages["method-change-software"]!.unknownParts; }
+  // `merged` with a page that asks for no PR could never be handed in.
+  assert.match(t.refused("TASK_PARTS_INVALID", await t.create({ method: "method-manual", completionBoundary: "merged" }, taskB)), /永远交不成/);
+  t.ok(await t.update({ completionBoundary: "merged" }));
+});
+
 test("closing a Task whose method is new or on trial asks the configured identity to look once; approved, no method, or the closer being that identity asks nobody", async () => {
   async function closeWith(method: string | undefined, reviewer: string | null = "user") {
     const f = fixture(methods(reviewer));

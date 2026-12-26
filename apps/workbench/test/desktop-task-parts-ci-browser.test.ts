@@ -83,15 +83,16 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
     assert.equal(await piece.evaluate((element: HTMLElement) => element === element.ownerDocument.activeElement), false);
   });
 
-  await t.test("a drawing this client cannot show is named by the title to find it by", async t => {
-    const { page } = await open(t, dist, scene(detail(), { words: "", pictures: [], html: true }));
+  await t.test("a drawing of web format among several is looked at here, under its own name", async t => {
+    const { page } = await open(t, dist, scene(detail(), { words: "第一步：先停掉定时任务。", pictures: [], html: [uuid(701)] }));
     await kit.toTask(page);
     const list = await rows(page.getByRole("region", { name: "请你看" }));
     await stood(page);
     await list.getByRole("button", { name: listed[1]! }).click();
-    const piece = page.getByRole("region", { name: "画稿「导出页画稿」" });
-    await piece.getByText("这份是网页格式，这里看不了。在网页工作台的“文档”里按这个名字打开。").waitFor({ timeout: 5_000 });
-    assert.equal(await piece.getByText("导出页三种状态", { exact: true }).count(), 1);
+    const panel = page.locator("main").getByRole("tabpanel", { name: "交来的" });
+    await panel.getByRole("region", { name: "画稿画面" }).waitFor({ timeout: 5_000 });
+    await panel.getByText("画稿「导出页画稿」").waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText(/网页工作台/).count(), 0);
   });
 
   await t.test("asked only for an opinion, the same list", async t => {
