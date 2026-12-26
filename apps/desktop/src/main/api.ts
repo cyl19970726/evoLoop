@@ -99,7 +99,7 @@ export class Api {
     socket.once("close", () => { if (line?.connecting) line.destroy(); });
     return socket;
   }
-  read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }
+  read<T>(path: string, timeoutMs = this.deps.timeoutMs ?? 15_000): Promise<T> { return this.exchange(path, {}, timeoutMs); }
   /** An `UnreachableError` here says nothing about whether it was done. */
   write<T>(path: string, body: unknown, timeoutMs = this.deps.timeoutMs ?? 15_000): Promise<T> {
     return this.exchange(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }, timeoutMs);

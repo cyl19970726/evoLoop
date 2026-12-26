@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
 import { Client } from "./client";
 import { Previews } from "./preview";
+import { Webdocs } from "./webdoc";
 import { serveRequests } from "./ipc";
 import { declareScheme, servePages } from "./page";
 import { Vault, type Cipher } from "./vault";
@@ -34,7 +35,8 @@ else {
     // The window of our own page: the preview views lie on it.
     const previews = new Previews({ window: () => BrowserWindow.getAllWindows()[0] ?? null,
       tunnel: (spaceId, sessionId, port) => client.opened(spaceId)?.engine.openTunnel(sessionId, port) ?? Promise.reject(new Error("gone")) });
-    const client: Client = new Client({ dir, preview: previews, vault: new Vault(join(dir, "keys"), keychain),
+    const webdocs = new Webdocs({ window: () => BrowserWindow.getAllWindows()[0] ?? null });
+    const client: Client = new Client({ dir, preview: previews, webdoc: webdocs, vault: new Vault(join(dir, "keys"), keychain),
       // Six connections to one address are the most a session makes. Each event stream has a session of its own, so it never keeps a read waiting.
       fetch: (url, init, lane) => sessions.fromPartition(lane ?? "service").fetch(url, init),
       network: () => net.isOnline(),
@@ -42,14 +44,14 @@ else {
     Menu.setApplicationMenu(menu());
     // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens no `http:` address.
     serveRequests(client, openOutside, url => shell.openExternal(url));
-    app.on("before-quit", () => { letWindowsClose(); previews.close(); client.stop(); });
+    app.on("before-quit", () => { letWindowsClose(); previews.close(); webdocs.close(); client.stop(); });
     const open = () => {
       const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());
       window.on("show", look); window.on("hide", look); window.on("minimize", look); window.on("restore", look);
       window.on("focus", () => client.lookedAt());
       // A page that starts over knows nothing of the views it had put up.
-      window.webContents.on("did-start-navigation", details => { if (details.isMainFrame && !details.isSameDocument) previews.hideAll(); });
-      window.webContents.on("render-process-gone", () => previews.hideAll());
+      window.webContents.on("did-start-navigation", details => { if (details.isMainFrame && !details.isSameDocument) { previews.hideAll(); webdocs.hideAll(); } });
+      window.webContents.on("render-process-gone", () => { previews.hideAll(); webdocs.hideAll(); });
     };
     // A click on the Dock icon.
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length) show(); else open(); });
