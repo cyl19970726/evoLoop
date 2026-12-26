@@ -10,7 +10,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const projectId = id(1), taskId = id(2), roleId = id(3), firstLink = id(4), secondLink = id(5), sessionId = id(10);
 const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
 const recipient: Principal = { actorId: "recipient", projectIds: [projectId], permissions: ["task", "document", "session"] };
-function fixture() {
+function fixture(roleState = "active", accepted = true) {
   const task: Task = { projectId, id: taskId, version: 1, currentRevisionId: id(6), title: "Shared Role Task",
     content: "fixed", contentDocumentId: id(7), contentRevisionId: id(8), kind: null, acceptance: "result", owner: roleId, state: "todo" };
   let profile: SessionProfileRecord | null = null;
@@ -25,7 +25,7 @@ function fixture() {
   bases.set(firstRevision.id, { projectId, taskId, taskRevisionId: firstRevision.id,
     id: firstRevision.basisSetId!, members: [], sealed: true });
   let busy = false;
-  const tx = { getTask: async () => task, getRole: async () => ({ projectId, id: roleId, state: "active" }),
+  const tx = { getTask: async () => task, getRole: async () => ({ projectId, id: roleId, state: roleState }), getLastStandingRevision: async () => accepted ? { state: "active" } : null,
     getRuntimeSession: async () => ({ projectId, id: sessionId, roleId, state: "ready" }),
     getTaskRevision: async (_taskId: string, revisionId: string) => revisions.get(revisionId) ?? null,
     getBasisSet: async (_taskId: string, revisionId: string) => bases.get(revisionId) ?? null,
@@ -70,6 +70,19 @@ test("two HostLinks sharing a Role remain distinct and prior assignment stays in
   assert.equal(f.assignment?.target.kind === "external" && f.assignment.target.linkId, secondLink);
   assert.equal(f.history[0]?.target.kind === "external" && f.history[0].target.linkId, firstLink);
   assert.equal(f.task.version, 1);
+});
+
+test("a Task is assigned within a Role whose revision is pending, by the one accepted last; not within one never accepted or on its way out", async () => {
+  for (const state of ["trial", "active", "candidate", "deferred"]) {
+    const f = fixture(state);
+    await f.apply(f.setOwned());
+    assert.equal(f.assignment?.state, "assigned", state);
+  }
+  for (const [state, accepted] of [["candidate", false], ["deferred", false], ["rejected", false], ["retirement-pending", true], ["retired", true]] as const) {
+    const f = fixture(state, accepted);
+    await assert.rejects(() => f.apply(f.setOwned()), (error: { code?: string }) => error.code === "ROLE_UNAVAILABLE", `${state} ${accepted}`);
+    assert.equal(f.assignment, null);
+  }
 });
 
 test("direct acceptance requires exact recipient and current fixed Task revision", async () => {

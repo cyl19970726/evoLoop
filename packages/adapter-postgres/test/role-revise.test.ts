@@ -6,8 +6,11 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { RoleProposal } from "@evoloop/contracts/roles";
+import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgSchedulingStore, ScheduleStoreConflict } from "../src/scheduling.ts";
+import { PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
+import { roleActorCheck } from "../../../apps/coordinator/src/resident-queue/role-actor.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^evoloop(?:_[a-z0-9]+)*_test$/.test(decodeURIComponent(new URL(url).pathname.slice(1))))
@@ -136,14 +139,27 @@ test("role.revise refuses a closed Role and invalid first Task or review date; r
   assert.deepEqual([role?.version, role?.state, role?.proposal.title], [1, "candidate", "Another role"]);
 });
 
-test("while a revision is pending, the Role is given Tasks and its Schedule makes one when due; one never accepted, or on its way out, gets neither", async () => {
+test("while a revision is pending, the Role is given Tasks, its Schedule and its daily Task make one when due, and who is named for it acts for it; one never accepted, or on its way out, has none of it", async () => {
+  const actsFor = roleActorCheck({ role: (project, read) => uow.read(project, read), projectWriter: async () => true,
+    configuration: async () => ({ enabled: true, roleActors: [...named].map(roleId => ({ projectId, actorId: "worker", roleId })) }) });
+  const named = new Set<string>(), daily = new Map<string, string>();
   const store = new PgSchedulingStore(pool), first = await task("first task of those given work", "manager");
   const run = async (roleId: string, command: Record<string, unknown>) => {
     const result = await workflow.execute(reviewer, { projectId, operationId: randomUUID(), roleId, ...command } as Parameters<typeof workflow.execute>[1]);
     assert.equal(result.status, "applied", JSON.stringify(result));
   };
-  /** What becomes of a Task written for it and of a Schedule of its own that is due. */
+  /** A Task of its own that is copied every day, set while it stands. */
+  const everyDay = async (roleId: string) => {
+    const taskId = randomUUID();
+    const result = await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId, title: "Daily work", content: "# Daily work", acceptance: "done", owner: roleId, documentIds: [],
+      timing: { executeAtUtc: "2026-11-11T00:00:00.000Z", timezone: "UTC", repeat: "daily" } });
+    assert.equal(result.status, "applied", JSON.stringify(result));
+    daily.set(roleId, taskId);
+  };
+  let day = 11;
+  /** What becomes of a Task written for it, of a Schedule of its own that is due, of the next day of its daily Task, and of who is named for it. */
   const given = async (roleId: string) => {
+    named.add(roleId);
     const made = await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId: randomUUID(), title: "New work", content: "# New work", acceptance: "done", owner: roleId, documentIds: [] });
     const scheduleId = randomUUID(), revisionId = randomUUID(), planned = "2026-11-09T23:00:00.000Z", before = "2026-11-09T22:00:00.000Z";
     const definition: Parameters<typeof store.create>[0] = { projectId, id: scheduleId, version: 1, currentRevisionId: revisionId, state: "active", watermarkUtc: before,
@@ -153,15 +169,17 @@ test("while a revision is pending, the Role is given Tasks and its Schedule make
     await store.create(definition);
     const due = await store.materialize(definition, planned, now, "created", "tick").then(value => value.state, (error: unknown) => { if (error instanceof ScheduleStoreConflict) return error.message; throw error; });
     const [tasks] = await rows<{ n: number }>("SELECT count(*)::int AS n FROM schedule_occurrence o JOIN task t ON t.project_id=o.project_id AND t.task_id=o.task_id WHERE o.project_id=$1 AND o.schedule_id=$2 AND t.owner=$3", [projectId, scheduleId, roleId]);
-    return [made.status === "rejected" ? made.code : made.status, due, tasks!.n];
+    const copies = !daily.has(roleId) ? 0 : (await new PgTaskTimingStore(pool).tick(projectId, `2026-11-${String(++day).padStart(2, "0")}T00:00:00.000Z`, "reviewer", roleId, taskTimingScopeId(daily.get(roleId)!))
+      .catch((error: unknown) => { if (error instanceof TaskTimingTickPartialError) return error.completed; throw error; })).filter(item => item.created).length;
+    return [made.status === "rejected" ? made.code : made.status, due, tasks!.n, copies, await actsFor(projectId, "worker", roleId)];
   };
-  const yes = ["applied", "created", 1], no = ["TASK_OWNER_ROLE_REQUIRED", "scheduled Task owner Role must be active or trial", 0];
+  const yes = ["applied", "created", 1, 1, true], no = ["TASK_OWNER_ROLE_REQUIRED", "scheduled Task owner Role must be active or trial", 0, 0, false];
   const propose = (roleId: string) => run(roleId, { type: "role.propose", proposal: proposal(first) });
   const decide = (roleId: string, expectedVersion: number, decision: string) => run(roleId, { type: "role.decide", expectedVersion, decision, reason: "decided" });
 
   const known = randomUUID();
   await propose(known); assert.deepEqual(await given(known), no, "nobody has accepted it yet");
-  await decide(known, 1, "accept-trial"); assert.deepEqual(await given(known), yes);
+  await decide(known, 1, "accept-trial"); await everyDay(known); assert.deepEqual(await given(known), yes);
   await run(known, { type: "role.revise", expectedVersion: 2, proposal: proposal(first, { title: "Wider scope" }), reason: "try a wider scope" });
   assert.deepEqual(await given(known), yes, "a revision waits to be accepted");
   await decide(known, 3, "defer"); assert.deepEqual(await given(known), yes, "the revision was put off");
@@ -171,7 +189,7 @@ test("while a revision is pending, the Role is given Tasks and its Schedule make
   await decide(never, 2, "reject"); assert.deepEqual(await given(never), no);
 
   const leaving = randomUUID();
-  await propose(leaving); await decide(leaving, 1, "accept-trial");
+  await propose(leaving); await decide(leaving, 1, "accept-trial"); await everyDay(leaving);
   await run(leaving, { type: "role.review", expectedVersion: 2, decision: "retire", effectEvidence: "none", effectEvidenceRefs: ["task:trial"], costEvidence: "two days", costEvidenceRefs: ["run:cost"], baselineComparison: "no better", reason: "not needed" });
   assert.deepEqual(await given(leaving), no, "on its way out");
   await run(leaving, { type: "role.retire", expectedVersion: 3, reason: "closed", knowledgeDisposition: "kept", runtimeDisposition: "none was opened" });

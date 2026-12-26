@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { acceptanceLayout } from "@evoloop/contracts";
+import { takesNewWork } from "@evoloop/core/roles";
 import { computeDue } from "@evoloop/core/scheduling";
 import type { ScheduleRevision } from "@evoloop/contracts/scheduling";
 import { canonicalUtcExample } from "@evoloop/contracts/task-timing";
 import type { TaskTimingCommand, TaskTimingInput, TaskTimingQueries, TaskTimingSeriesPage, TaskTimingView } from "@evoloop/contracts/task-timing";
 import { DomainError } from "@evoloop/contracts/ports";
+import { PgRoleQueries } from "./roles.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const iso = (value: Date | string): string => new Date(value).toISOString();
@@ -189,8 +191,8 @@ async function copyUseDueAt(client: PoolClient, projectId: string, sourceTaskId:
 }
 async function validateTemplate(client: PoolClient, projectId: string, template: Template): Promise<void> {
   if (!uuid.test(template.owner)) throw new TaskTimingConflict("Task owner must be a real Role");
-  const role = await client.query(`SELECT state FROM role_definition WHERE project_id=$1 AND role_id=$2 FOR SHARE`, [projectId, template.owner]);
-  if (!role.rows[0] || !["active", "trial"].includes(role.rows[0].state)) throw new TaskTimingConflict("Task owner Role is not active or trial");
+  const role = await client.query(`SELECT role_id AS id,state FROM role_definition WHERE project_id=$1 AND role_id=$2 FOR SHARE`, [projectId, template.owner]);
+  if (!await takesNewWork(role.rows[0] ?? null, new PgRoleQueries(client, projectId))) throw new TaskTimingConflict("Task owner Role is not active or trial");
   if (template.stageId) {
     const stage = await client.query(`SELECT state FROM project_stage WHERE project_id=$1 AND stage_id=$2 FOR SHARE`, [projectId, template.stageId]);
     if (stage.rows[0]?.state !== "active") throw new TaskTimingConflict("Task stage is no longer active");
