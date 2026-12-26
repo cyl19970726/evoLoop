@@ -114,7 +114,8 @@ export async function clearSessionAttentionSkip(db: Queryable, projectId: string
 }
 
 /** A queue that has waited the whole threshold qualifies on its own. If its connection is
- * unavailable now, report both facts; the queue timestamp does not date the disconnection. */
+ * unavailable now, report both facts; the queue timestamp does not date the disconnection.
+ * While the instance winds down an idle Session with work in its queue is meant to be so. */
 export async function refreshSessionStalls(db: Queryable, minutes: number, connectionId: string | null, now: Date): Promise<void> {
   await db.query(`WITH idle_due AS MATERIALIZED (
       SELECT * FROM session_idle_queue_signal WHERE started_at < $3::timestamptz - interval '5 minutes'
@@ -124,7 +125,7 @@ export async function refreshSessionStalls(db: Queryable, minutes: number, conne
       WHERE s.started_at < $3::timestamptz - $1::int * interval '1 minute'
       UNION ALL
       SELECT project_id,session_id,cause,started_at,message_id,source_id,priority,session_state,native_thread_id,entry_id
-        FROM idle_due
+        FROM idle_due WHERE NOT EXISTS (SELECT 1 FROM instance_drain WHERE state='draining')
     ), due AS (
       SELECT DISTINCT ON (s.project_id,s.session_id) s.project_id,s.session_id,
         CASE WHEN s.cause='queue_overdue' AND s.session_state='ready' AND o.thread_id=s.native_thread_id AND

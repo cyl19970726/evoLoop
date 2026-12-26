@@ -150,7 +150,7 @@
 
 **命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下，还没送达的确认请求一并取消（见下文“确认的等待”）；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 
-**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时（只因为上面这类会自行放开的原因在等的，也算更早；限流和恢复门除外），调度程序对排头一项依次做：
+**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时（因为下文“确认的等待”里排空、引擎没就绪、提供方暂停、会话在忙这几种原因在等的，也算更早；插话结果不明的不算），调度程序对排头一项依次做：
 
 1. `task.assignment.set` 把 Task 分派给这个 Session 的业务身份，并发一条带固定 Task 修订的执行确认请求消息。
 2. 等 Session 用 `task.assignment.acknowledge` 确认（`verdict=confirm`、`plan`、`expectedRevisionId`）或退回（`verdict=return`、`missing`）。

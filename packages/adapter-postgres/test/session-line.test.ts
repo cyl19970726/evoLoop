@@ -15,6 +15,7 @@ import { SessionMessagePump } from "../../../apps/coordinator/src/session-messag
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
 import { PgSessionMessages } from "../src/session-messages.ts";
+import { refreshSessionStalls } from "../src/session-attention.ts";
 import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -1046,11 +1047,44 @@ test("what was said before an entry goes before it, also when both waited for th
   await cleanLine();
 });
 
+test("an entry does not wait behind words that need somebody, nor behind words whose interjection is not known", async () => {
+  await cleanLine();
+  const said = await postQueuedAt("2026-12-14T08:43:16Z"), taskId = await newTask("Goes past them");
+  await atTime("2026-12-14T08:44:04Z", () => append(taskId));
+  const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+  const older = () => workflow.hasOlderQueuedMessage(lead, p, session, "2026-12-14T08:44:04Z");
+  for (const [reason, waits] of [["DRAINING: later", true], ["MESSAGE_GRANT_MISSING: no grant", false], ["DRAINING: later", true]] as const) {
+    await queueMessages.noteBlocked(p, said, reason);
+    assert.equal(await older(), waits, reason);
+  }
+  await pool.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,actor_id,content,mode,source_kind,source_id,expected_turn_id,from_message_id,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'lead','said','steer','message',$5,'turn-gone',$6,'unknown',1,now(),now())`, [p, session, randomUUID(), randomUUID(), randomUUID(), said]);
+  assert.equal(await older(), false);
+  await line.tick();
+  assert.equal((await entryOf(taskId)).state, "starting");
+  await cleanLine();
+});
+
+test("nobody is told of an idle Session with work in its queue while the instance winds down", async () => {
+  await cleanLine();
+  const taskId = await newTask("Waits for the release");
+  await append(taskId);
+  const told = async () => (await pool.query("SELECT 1 FROM session_stall_incident WHERE project_id=$1 AND session_id=$2 AND cause='idle_queue' AND resolved_at IS NULL", [p, session])).rowCount;
+  const inTenMinutes = new Date(Date.now() + 600_000);
+  await pool.query("UPDATE instance_drain SET state='draining'");
+  try { await refreshSessionStalls(pool, 30, null, inTenMinutes); assert.equal(await told(), 0); }
+  finally { await pool.query("UPDATE instance_drain SET state='active'"); }
+  await refreshSessionStalls(pool, 30, null, inTenMinutes);
+  assert.equal(await told(), 1);
+  await cleanLine();
+});
+
 for (const code of ["RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY"])
   test(`an entry waits while its request does for ${code}, which is over by itself`, async () => {
     await cleanLine();
     const { taskId, messageId } = await askedEntry(`Waits for ${code}`);
     await queueMessages.noteBlocked(p, messageId, `${code}: later`);
+    assert.equal((await messageRow(messageId)).blocked_reason, `${code}: later`);
     await ticks(makePump(), 2);
     assert.equal((await entryOf(taskId)).state, "starting");
     await cleanLine();
