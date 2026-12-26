@@ -87,7 +87,7 @@ test("a group is said to be quiet only once its assistant got the notice, and th
 
   await banner.getByRole("button", { name: "我来回：接管这个群", exact: true }).click();
   // The roster has the group as taken over and the message was refused: nothing says the assistant is quiet.
-  await notice("none").getByText("没查到发给群助手的通知，它可能仍在群里发消息。").waitFor({ timeout: 30000 });
+  await notice("none").getByText("查不到通知记录，拿不准它知不知道，它可能仍在群里发消息。").waitFor({ timeout: 30000 });
   assert.equal(fake.posts.length, 1);
   assert.doesNotMatch(await banner.innerText(), claimsQuiet);
 
@@ -117,7 +117,7 @@ test("a group is said to be quiet only once its assistant got the notice, and th
   // Handing it back has a message of its own: refused, the page says the assistant may still be keeping quiet.
   fake.state.refuse = true;
   await banner.getByRole("button", { name: "交还给群助手", exact: true }).click();
-  await notice("none").getByText("交还的通知还没发给群助手，它可能还不回群里。").waitFor({ timeout: 30000 });
+  await notice("none").getByText("查不到交还的通知记录，它可能还不回群里。").waitFor({ timeout: 30000 });
   assert.equal(fake.posts.length, 4);
   fake.state.refuse = false;
   await again.click();
@@ -138,6 +138,9 @@ test("a roster that was not read is said to be unread, not to be empty", { skip 
   assert.ok(asked > 0);
   assert.match(await team.page.locator('[data-team-tile="出了状况"]').innerText(), /群名册没读到/);
   assert.doesNotMatch(await team.page.locator("#team-flagged-block").innerText(), /没有出状况的。/);
+  const sentence = await team.page.locator("[data-team-sentence]").innerText();
+  assert.match(sentence, /群名册没读到/);
+  assert.doesNotMatch(sentence, /没有事等你定/);
 
   const agent = await open(`sessions?session=${encodeURIComponent(`owned:${sessionId}`)}`, 1440, 900, unread);
   await agent.page.locator("[data-group-unread]").getByText("群名册没读到").waitFor({ timeout: 60000 });

@@ -116,6 +116,8 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     sessionStateText: session => status.rowStatusOf(session).text };
   const groupFlags = teamGroups.flagged.length;
   const groupsUnread = teamGroups.unread ? "群名册没读到" : "";
+  // A count of nothing is not said while the roster, which it would count from, was not read.
+  const countText = (count: number) => !count && groupsUnread ? "—" : String(count);
   // A group whose customer waited past its limit waits on its owner: when that is the reader, it is one of the things that wait on them.
   const groupsAsking = teamGroups.flagged.filter(reading => reading.word === "you" && reading.group.ownerActorId === principal.actorId).map(reading => reading.group.label);
   const groupNames = `${groupsAsking.slice(0, 2).join("、")}${groupsAsking.length > 2 ? ` 等 ${groupsAsking.length} 个群` : ""}`;
@@ -126,9 +128,9 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
       ? `${people.length} 个智能体里 ${[doing && `${doing} 个正在做`, idle && `${idle} 个闲着`, stopped && `${stopped} 个停住了`].filter(Boolean).join("，")}${tasks.data ? `，${holding} 个手上有活` : ""}。`
       : `${people.length} 个智能体现在${idle === people.length ? "都闲着" : `${idle} 个闲着`}${tasks.data ? `，${holding} 个手上有活` : ""}。`,
     // What waits is named in the sentence itself, as the drawing does: the first clause of each question, two at most.
-    decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : groupAsk ? "" : "团队现在没有事等你定。" : "",
+    decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : groupAsk || groupsUnread ? "" : "团队现在没有事等你定。" : "",
     groupAsk,
-    groupsUnread && `${groupsUnread}。`,
+    groupsUnread && `${groupsUnread}，有没有群在等你还不知道。`,
     spend?.today != null ? `今天用了 ${amountText(spend.today)}${usualText ? `，${usualText}` : ""}。` : "",
   ].join("");
 
@@ -138,12 +140,12 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     {sessions.data.page.nextCursor && <Notice tone="waiting">智能体较多，下面只包含已读到的前 {agents.length} 个。</Notice>}
     <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 desktop:grid-cols-4" data-team-tiles="">
       {/* A group counted here is not on 今天: the count then leads to the list on this page that names it. */}
-      <Tile hot={asked.length + groupsAsking.length > 0} label="团队的事等你" figure={decisions.data ? String(asked.length + groupsAsking.length) : "—"} unit="件" to={groupsAsking.length ? "#team-flagged" : href(projectId, "overview")}
+      <Tile hot={asked.length + groupsAsking.length > 0} label="团队的事等你" figure={decisions.data ? countText(asked.length + groupsAsking.length) : "—"} unit="件" to={groupsAsking.length ? "#team-flagged" : href(projectId, "overview")}
         sub={!decisions.data ? "等你的事这次没有读到" : [asked.length + groupsAsking.length
           ? [...asked.slice(0, 2).map(item => shortQuestion(item.title)), ...groupsAsking.slice(0, 2).map(label => `${label} 没回`)].slice(0, 2).join(" · ") : groupsUnread ? "" : "没有要你定的", groupsUnread].filter(Boolean).join(" · ")} />
       <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${tasks.data ? ` · ${holding} 个手上有活` : ""}`}
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
-      <Tile label="出了状况" figure={tasks.data ? String(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
+      <Tile label="出了状况" figure={tasks.data ? countText(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
         sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || "没有出状况的"} />
       <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1] ?? "" : ""} to="#team-spend-block"
         sub={spend ? [usualText ?? `近 7 天 ${amountText(spend.week)}`, limitText].filter(Boolean).join(" · ") : usage.isError ? "用量这次没有读到" : "正在读用量"}
@@ -286,7 +288,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
   const groupAsked = groupFlags.filter(reading => reading.word === "you").length;
   const total = asked.length + rows.length + groupFlags.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
-    <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} />
+    <Heading id="team-flagged" text="出了状况的" count={tasksRead && (total || !ctx.groups.unread) ? String(total) : undefined} warn={total > 0} />
     {attentionNote && <p className="m-0 text-small text-text-secondary" role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
     {tasksError && tasksRead && <p className="m-0 text-small text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}

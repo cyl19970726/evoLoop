@@ -52,13 +52,15 @@ export function GroupSessionBanner({ context, sessionId }: { context: MutationCo
   const sent = notice.data;
   const kind = sent?.kind ?? "hold";
   const status = sent ? noticeStatus(sent.record) : null;
+  // Never read: whether a notice is owed is not known, on a held group or a handed back one.
+  const notRead = notice.isError && sent === undefined;
   // What the assistant has had. Once a hand-back has reached it there is nothing left to say; a takeover or a pause says it as long as it lasts.
-  const noticeLine = (held || (kind === "back" && status !== "delivered")) && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small" role="status"
-    data-group-notice={post.busy ? "sending" : status ?? (notice.isError ? "unread" : "reading")}>
-    <span className={cn(status === "delivered" || status === "waiting" || status === null ? "text-text-secondary" : "text-warning")}>
-      {post.busy ? "正在发通知…" : status ? noticeWords[kind][status] : notice.isError ? "通知送没送到，这次没读到。" : "正在查通知送到没有…"}
+  const noticeLine = (held || notRead || (kind === "back" && status !== "delivered")) && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small" role="status"
+    data-group-notice={post.busy ? "sending" : status ?? (notRead ? "unread" : "reading")}>
+    <span className={cn(status === "delivered" || status === "waiting" || (status === null && !notRead) ? "text-text-secondary" : "text-warning")}>
+      {post.busy ? "正在发通知…" : status ? noticeWords[kind][status] : notRead ? held ? "通知送没送到，这次没读到。" : "发给群助手的通知这次没读到。" : "正在查通知送到没有…"}
       {status === "waiting" && sent?.record?.message.blockedReason ? `卡在：${sent.record.message.blockedReason}` : ""}</span>
-    {!post.busy && !status && notice.isError && <Button variant="link" size="inline" onClick={() => void notice.refetch()}>重读</Button>}
+    {!post.busy && notRead && <Button variant="link" size="inline" onClick={() => void notice.refetch()}>重读</Button>}
     {!post.busy && sent && status && canSendAgain(status) && canDecide && <Button size="compact" disabled={busy}
       onClick={() => { setDone(null); tell(kind === "back" ? told.back : group.state === "paused" ? told.pause : told.take, "", noticeId(group.id, group.version, sent.next)); }}>再送一次</Button>}
   </p>;
