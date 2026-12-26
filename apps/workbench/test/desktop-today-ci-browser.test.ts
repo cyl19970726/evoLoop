@@ -951,4 +951,8 @@ test("today: what went live today stands in one list, and is ticked only where i
   await push(page, "resource:goalMap", { ...map(tasks), freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } });
   await shipped.getByText("没读到最新的").waitFor({ timeout: 5_000 });
   assert.doesNotMatch(await shipped.locator("h2").innerText(), /件/);
+  // Not read at all, nothing is said of one closed today: not that it was never used.
+  await push(page, "resource:goalMap", { data: null, readAt: null, freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } });
+  await shipped.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(await shipped.getByRole("listitem").getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["还没读到", "还没读到", "还没读到"]);
 });
