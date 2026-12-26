@@ -14,12 +14,12 @@ export const pause = ms => new Promise(done => setTimeout(done, ms));
 export const till = async (what, say, most = 12_000) => { for (const late = Date.now() + most; Date.now() < late; await pause(60)) { const got = await what().catch(() => null); if (got) return got; } assert.fail(`waited for: ${say}`); };
 
 /** A page on a canvas, of one board unless told otherwise, and what a person's hand does there. */
-export async function onPage(work, { files = { "A.dc.html": board() }, index = { boards: { "A.dc.html": { x: 0, y: 0, w: 600, h: 300, title: "甲" } }, notes: {} } } = {}) {
+export async function onPage(work, { files = { "A.dc.html": board() }, index = { boards: { "A.dc.html": { x: 0, y: 0, w: 600, h: 300, title: "甲" } }, notes: {} }, size = { width: 1200, height: 800 } } = {}) {
   const dir = await fresh(); for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
   await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "一张", pages: [], order: Object.keys(index.boards), ...index }));
   let folder = await Folder.open(dir), service = await serve(folder); const made = await Chrome.start();
   try {
-    await made.page({ width: 1200, height: 800 }, async page => {
+    await made.page(size, async page => {
       await page.open(service.url); await page.run("window.canvasReady"); await page.run("void (window.first = true)");
       const at = (tag, file = "A.dc.html") => page.run(`(() => { const frame = document.querySelector('.board[data-file="${file}"] iframe'), box = frame.getBoundingClientRect(), z = box.width / parseFloat(frame.style.width), el = frame.contentDocument.querySelector("${tag}").getBoundingClientRect(); return [box.x + (el.x + 12) * z, box.y + (el.y + el.height / 2) * z]; })()`);
       const mouse = (type, [x, y], count) => page.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: count });

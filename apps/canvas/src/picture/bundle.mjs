@@ -4,9 +4,10 @@ import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { INDEX, numbers, writeIndex } from "../board/format.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
+import { goesAlong } from "../service/share.mjs";
 
-/** @param {import("../service/folder.mjs").Folder} folder @param {import("./studio.mjs").Studio} studio @returns {Promise<Array<{ path: string, body: Buffer }>>} the page first */
-export async function bundle(folder, studio) {
+/** @param {import("../service/folder.mjs").Folder} folder @param {import("./studio.mjs").Studio} studio @param {boolean} [words] what was said on it goes along @returns {Promise<Array<{ path: string, body: Buffer }>>} the page first */
+export async function bundle(folder, studio, words = false) {
   const { index, files, broken, trouble } = await folder.read(), boards = [...numbers(index).keys()];
   if (broken) throw new CanvasError(`${trouble[0]}。先把它改对`, "BROKEN");
   if (!boards.length) throw new CanvasError("画布还是空的", "EMPTY");
@@ -19,5 +20,6 @@ export async function bundle(folder, studio) {
     { path: `canvas/${INDEX}`, body: Buffer.from(writeIndex(index)) },
     ...boards.map(path => ({ path: `canvas/${path}`, body: Buffer.from(files[path].text) })),
     ...await Promise.all(others.map(async path => ({ path: `canvas/${path}`, body: await readFile(folder.at(path)) }))),
+    ...(await goesAlong(folder, { words })).map(({ path, body }) => ({ path: `canvas/${path}`, body })),
   ];
 }

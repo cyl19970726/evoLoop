@@ -1,7 +1,7 @@
 // What people who used it for real work ran into, each as they did it: in a real browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chrome, onPage, pause, till } from "./hands.mjs";
 
@@ -24,9 +24,55 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await press(".tb.all"); await fly(); assert.notEqual(await stood(), was); assert.equal(await text(".tb.all"), "回刚才那里"); await press(".tb.all"); await fly(); assert.equal(await stood(), was);
     await key("f", { code: "KeyF", modifiers: cmd, windowsVirtualKeyCode: 70 }); await type("7"); await till(async () => await text(".find .where") === "7 · 第 7 件事", "board 7 to be found first");
   }, wall)),
+  t.test("in a narrow window what was spoken of is seen, not covered by the list or by the box", () => onPage(async ({ page, folder, press, many }) => {
+    await folder().say({ file: "11.dc.html", text: "这里再大一点" }, "使用者"); await folder().say({ text: "整面墙说的", spot: { x: 6000, y: 3000 } }, "使用者"); await till(async () => await many(".pin") === 2, "both marks");
+    const box = what => page.run(`(() => { const b = document.querySelector(${JSON.stringify(what)}).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()`), rows = () => page.run(`[...document.querySelectorAll(".panel .list-row")].map(one => one.innerText)`);
+    await press(".bar.corner button"); await press(".panel .list-row", { nth: (await rows()).findIndex(one => one.includes("这里再大一点")) }); await pause(600);
+    const [left, top, right, bottom] = await box('.board[data-file="11.dc.html"]'), [, list] = await box(".panel"), [, say] = await box(".say"); assert.ok(left >= 0 && right <= 390 && top >= 60 && bottom <= list && right - left > 250 && say >= list, `${[left, top, right, bottom]} ${list} ${say}`);
+    await page.run(`[...document.querySelectorAll(".panel .list-row")].find(one => one.innerText.includes("整面墙说的")).click()`); await pause(600); const seen = await box('.board[data-file="1.dc.html"]'); assert.ok(seen[0] >= 0 && seen[1] >= 0 && seen[3] <= list, "not an empty piece of wall");
+  }, { ...wall, size: { width: 390, height: 780 } })),
+  t.test("areas are found by their names, whatever the space in them; far off a board is one thing, and a double click goes to it", () => onPage(async ({ page, press, text, key, type, many, click }) => {
+    const seen = () => page.run(`document.querySelector('.board[data-file="6.dc.html"]').getBoundingClientRect().width`), find = async words => { await key("f", { code: "KeyF", modifiers: cmd, windowsVirtualKeyCode: 70 }); await key(...all); await type(words); };
+    await find("二　层 怎么走"); await till(async () => await text(".find .where") === "二 层　怎么走", "the area"); await find("第一段话"); await till(async () => await many(".find .hits button") === 12, "the boards they are on"); await press(".find .hits button", { nth: 2 }); await pause(500); assert.match(await text(".find .where"), /^3 · /); await key(...Esc);
+    for (let i = 0; i < 30 && await seen() > 120; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY: 120, modifiers: cmd }); await pause(60); }
+    const spot = await page.run(`(() => { const b = document.querySelector('.board[data-file="6.dc.html"]').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height * 0.7]; })()`), was = await seen(); await click(spot, 2); await pause(500); assert.equal(await many(".pick.typing"), 0); assert.ok(await seen() > was * 3, `${was} ${await seen()}`);
+  }, { ...wall, index: { ...wall.index, notes: { s1: { ...wall.index.notes.s1, name: "二 层　怎么走" } } } })),
+  t.test("something new outside is not in sight any more: all of it is seen again; where one stood is shown for a moment", () => onPage(async ({ page, dir, folder, press, text, many }) => {
+    await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY: -500, modifiers: cmd }); await pause(100); await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY: -500, modifiers: cmd }); await pause(300);
+    await press(".tb.all"); await pause(500); assert.equal(await text(".tb.all"), "回刚才那里"); assert.match(await text(".pick.stood"), /刚才在这里/); await till(async () => await many(".pick.stood") === 0, "it to go by itself");
+    await writeFile(join(dir, "13.dc.html"), files["1.dc.html"]); await folder().changeIndex(({ index }) => { index.boards["13.dc.html"] = { x: 9000, y: 0, w: 900, h: 500, title: "新来的" }; index.order.push("13.dc.html"); });
+    await till(async () => await text(".tb.all") === "看全部", "the way to see the new one"); await press(".tb.all"); await pause(500); const right = await page.run(`document.querySelector('.board[data-file="13.dc.html"]').getBoundingClientRect().right`); assert.ok(right > 0 && right <= 1200, String(right));
+  }, wall)),
+  t.test("one sees whether the agent has what was said", () => onPage(async ({ folder, press, key, type, text, many }) => {
+    await key(...C); await press('.name[data-file="6.dc.html"] .what'); await type("改短一点"); await key(...Enter); await till(async () => await many(".pin") === 1, "the mark"); await press(".bar.corner button"); await till(async () => await text(".panel .standing") === "它还没看到", "not seen yet"); assert.equal(await many(".pin.busy"), 0);
+    await folder().told([1]); await till(async () => await text(".panel .standing") === "它看到了，在办" && await many(".pin.busy") === 1, "seen"); await folder().reply(1, "改好了", "智能体"); await till(async () => await many(".standing") === 0 && await many(".pin.busy") === 0, "answered");
+  }, wall)),
+  t.test("Enter is the end of one line; a button made taller keeps its words in the middle; what the person did is not ringed as the agent's", () => onPage(async ({ page, dir, click, type, key, press, many }) => {
+    const at = join(dir, "1.dc.html"), now = () => readFile(at, "utf8"), one = await now(); await writeFile(at, one.replace("第一段话", "它换的话")); await till(async () => await many(".pick.newer") === 1, "the agent's change to be ringed");
+    await click("h1", 2, "1.dc.html"); await key(...all); await type("我写的标题"); await key(...Enter); assert.equal(await many(".pick.typing"), 0); await till(async () => />我写的标题<\/h1>/.test(await now()), "the title to be in the file"); await pause(400); assert.equal(await many(".pick.newer"), 1, "only what the agent changed");
+    await click("div.go", 1, "1.dc.html"); await till(async () => await many(".pick .grip") > 0, "it to be chosen"); const box = await page.run(`(() => { const b = document.querySelector(".pick .grip[data-grip='s']").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`), mouse = (type, y, count = 1) => page.send("Input.dispatchMouseEvent", { type, x: box[0], y, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: count });
+    await mouse("mousePressed", box[1]); for (let i = 1; i <= 6; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box[0], y: box[1] + i * 5, button: "left", buttons: 1 }); await pause(20); } await mouse("mouseReleased", box[1] + 30); await till(async () => /padding-top: [\d.]+px/.test(await now()), "the room round the words to grow");
+    const style = /class="go" style="([^"]*)"/.exec(await now())[1], [top, bottom] = ["top", "bottom"].map(side => Number(new RegExp(`padding-${side}: ([\\d.]+)px`).exec(style)?.[1])); assert.ok(top > 12 && top === bottom && !/height/.test(style), style);
+  }, { files: { "1.dc.html": files["1.dc.html"].replace("</div>\n</body>", '<div class="go" style="display:inline-block;padding:10px 20px;background:#1c5fd6;color:#fff">去办</div></div>\n</body>') }, index: { boards: { "1.dc.html": boards["1.dc.html"] }, notes: {} } })),
+  t.test("a colour is told as it is, and the size as one sees it", () => onPage(async ({ page, click, press, type, key }) => {
+    const told = name => page.run(`[...document.querySelectorAll('.panel input[aria-label="${name}"]')].at(-1)?.value`);
+    await click("div.go", 1, "1.dc.html"); await press('.bar.right button[title*="样子"]'); await till(async () => await told("底色") === "#1c5fd6", "its colour"); const high = await page.run(`document.querySelector(".board iframe").contentDocument.querySelector(".go").offsetHeight`); assert.equal(Number(await told("高")), high);
+    await press('.panel input[aria-label="底色"]:not([type=color])'); await key(...all); await type("green"); await key(...Enter); await till(async () => await told("底色") === "#008000", "green to be told");
+  }, { files: { "1.dc.html": files["1.dc.html"].replace("</div>\n</body>", '<div class="go" style="display:inline-block;padding:10px 20px;background:#1c5fd6;color:#fff">去办</div></div>\n</body>') }, index: { boards: { "1.dc.html": boards["1.dc.html"] }, notes: {} } })),
+  t.test("what was written while one wrote over it is told, and may stand instead", () => onPage(async ({ dir, click, type, key, press, text }) => {
+    const at = join(dir, "1.dc.html"), now = () => readFile(at, "utf8"); await click("h1", 2, "1.dc.html"); await key(...all); await type("我写的标题"); await writeFile(at, (await now()).replace("第 1 块讲的事", "它同时写的标题")); await pause(700); await key(...Enter);
+    await till(async () => />我写的标题</.test(await now()), "the person's to stand"); assert.match(await text(".toasts"), /你写的时候，这里刚被改成“它同时写的标题”，留下的是你的/); await press('.toast[data-kind="theirs"] button'); await till(async () => />它同时写的标题</.test(await now()), "the other to stand");
+  }, wall)),
+  t.test("one board of an earlier version comes back alone", () => onPage(async ({ dir, folder, press, text, many }) => {
+    await folder().keep("两块", "智能体"); await folder().changeIndex(({ index }) => { delete index.boards["2.dc.html"]; index.order = ["1.dc.html"]; }); await rm(join(dir, "2.dc.html")); await writeFile(join(dir, "1.dc.html"), html("<h1>后来改的</h1>")); await till(async () => await many(".board") === 1, "it to be gone");
+    await press('.bar.right button[data-tab="versions"]'); await press(".panel .list-row"); const nth = (await till(async () => { const all = await text(".dialog-in"); return all?.includes("把这一块放回来") && all; }, "the versions")).indexOf("第 2 件事") > (await text(".dialog-in")).indexOf("第 1 件事") ? 1 : 0;
+    await press(".pair h3 .tb", { nth }); await till(async () => /第 2 块讲的事/.test(await readFile(join(dir, "2.dc.html"), "utf8")), "the file"); assert.equal(await many(".dialog"), 0); assert.match(await readFile(join(dir, "1.dc.html"), "utf8"), /后来改的/); await till(async () => (await folder().read()).index.boards["2.dc.html"]?.title === "2 · 第 2 件事", "its place and its name");
+  }, { files: { "1.dc.html": files["1.dc.html"], "2.dc.html": files["2.dc.html"] }, index: { boards: { "1.dc.html": boards["1.dc.html"], "2.dc.html": boards["2.dc.html"] }, notes: {} } })),
   t.test("words begun and left are kept and marked", () => onPage(async ({ page, folder, press, key, type, many }) => {
     await key(...C); await press('.name[data-file="6.dc.html"] .what'); await type("写了一半"); await key(...Esc); assert.equal(await many(".pin.begun"), 1);
-    await press(".pin.begun"); assert.equal(await page.run(`document.querySelector(".say textarea")?.value`), "写了一半"); await key(...Enter);
+    await press(".pin.begun"); assert.equal(await page.run(`document.querySelector(".say textarea")?.value`), "写了一半"); await type("，再加几个字");
+    // The page is gone with the box still open, and comes again.
+    const url = await page.run("location.origin"); await page.open(`${url}/`); await page.run("window.canvasReady"); await press(".pin.begun"); assert.equal(await page.run(`document.querySelector(".say textarea")?.value`), "写了一半，再加几个字"); await key(...Enter);
     await till(async () => (await folder().comments()).threads[0]?.file === "6.dc.html", "the words to be sent"); await till(async () => await many(".pin.begun") === 0, "the mark to go");
   }, wall)),
   t.test("what an agent changed is ringed, on the wall and beside the version before", () => onPage(async ({ dir, folder, press, many, page }) => {

@@ -64,8 +64,8 @@ export class Hand {
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
       if (lost.length) {
-        const n = await this.folder.keepAs(`智能体重画${name}之前，里面有使用者改的`, "使用者", { [path]: mine });
-        all.lost = [...all.lost, { file: path, words: lost[0], version: n, at: new Date().toISOString() }].slice(-6);
+        const n = await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine });
+        all.lost = [...all.lost, { file: path, words: lost[0].replace(/^(“[^”]*”)：[\w-]+: .*$/s, "$1的样子"), version: n, at: new Date().toISOString() }].slice(-6);
         all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${lost.join("；")}。他那时的样子在第 ${n} 版。`);
       }
       if (text === now) { await this.drop(all, path); continue; }
@@ -84,6 +84,8 @@ export class Hand {
     for (const path of mine) { if (!all.files[path].told) all.said.push(...await this.lines(path)); await this.drop(all, path); }
     await this.put(all);
   }
+  /** As a person reads it. @param {string} path */
+  async called(path) { return (await this.name(path)).replace(/（[^（）]*）$/, ""); }
   /** @param {string} path */
   async name(path) { const { index } = await this.folder.read(), n = numbers(index).get(path); return n ? `第 ${n} 块“${nameOf(index, path)}”（${path}）` : path; }
   /** @param {string} path */
@@ -127,6 +129,11 @@ function byWords(one, text, mine) {
   const doc = parse(text), said = (/** @type {import("../board/parse.mjs").El} */ el) => words(el).replace(/\s+/g, " ").trim(), all = [...walk(doc.scope)].filter(el => !el.raw);
   // The agent has it already, in its own way.
   if (one.now && said(one.now) && !one.look && all.some(el => said(el) === said(/** @type {any} */ (one.now)))) return text;
+  // Or just as the person left it, somewhere else on the board now.
+  if (one.now) {
+    const tag = mine.slice(one.now.start, one.now.openEnd), like = (/** @type {string} */ whole, /** @type {import("../board/parse.mjs").El[]} */ els) => els.filter(el => whole.slice(el.start, el.openEnd) === tag && said(el) === said(/** @type {any} */ (one.now))).length;
+    if (like(text, all) >= like(mine, [...walk(parse(mine).scope)])) return text;
+  }
   if (!one.was) return null;
   const was = said(one.was), there = was ? all.filter(el => said(el) === was && !el.kids.some(kid => kid.type === "el" && said(kid) === was)) : [];
   if (!one.now) return there.length ? null : text;

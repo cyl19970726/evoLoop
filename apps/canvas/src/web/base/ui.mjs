@@ -88,7 +88,9 @@ export function toast(text, act = null, ms = act ? 9000 : 3600, kind = act ? act
   made.dataset.kind = kind;
   if (!lines.isConnected) document.body.append(lines);
   lines.append(made); while (lines.children.length > 3) lines.firstElementChild?.remove();
-  setTimeout(() => made.remove(), ms);
+  // Whoever is writing is not looking: what offers something stays till they are done.
+  const leave = () => { const at = document.activeElement; if (act && made.isConnected && (writing(at) || at?.localName === "iframe")) setTimeout(leave, 1500); else made.remove(); };
+  setTimeout(leave, ms);
   return made;
 }
 export const clearToast = (/** @type {string} */ kind) => { for (const one of [...lines.children]) if (/** @type {HTMLElement} */ (one).dataset.kind === kind) one.remove(); };

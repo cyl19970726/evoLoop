@@ -1,0 +1,100 @@
+// One canvas in two places: given away, changed on both sides, put together again. Each time it goes out, how it was then is remembered here and goes
+// along; what both sides have of that is where they parted, and from there each side's changes can be told.
+import { readFile, readdir, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { INDEX, SIDE, isBoard, nameOf, numbers } from "../board/format.mjs";
+import { tellDifferences } from "../board/differ.mjs";
+import { merge } from "../board/merge.mjs";
+import { joinIndex, withNames } from "../board/places.mjs";
+import { hash, parsed, readText, writeWhole } from "./files.mjs";
+import { CanvasError } from "./folder.mjs";
+
+/** @typedef {import("./folder.mjs").Folder} Folder */
+/** @typedef {{ v: 1, at: string, index: import("../board/format.mjs").Index, texts: Record<string, string>, assets: Record<string, string> }} Shared */
+const MOST = 8, NAME = /^[0-9a-f]{16}\.json$/;
+
+/** @param {Folder} folder @returns {Promise<Map<string, Shared>>} */
+async function shared(folder) {
+  const dir = join(folder.side, "shared"), out = /** @type {Map<string, Shared>} */ (new Map());
+  for (const name of await readdir(dir).catch(() => [])) if (NAME.test(name)) { const said = parsed(await readText(join(dir, name)), null); if (said?.index && said.texts) out.set(name, said); }
+  return out;
+}
+/** Those it had when it was sent, by name alone: what was given to one is not to be read by the next. @param {Folder} folder @returns {Promise<Set<string>>} */
+async function known(folder) { const said = parsed(await readText(join(folder.side, "shared", "known.json")), []); return new Set([...await shared(folder)].map(([name]) => name).concat(Array.isArray(said) ? said.filter(name => typeof name === "string" && NAME.test(name)) : [])); }
+/** The same canvas has the same name wherever it lies. @param {Folder} folder @returns {Promise<{ name: string, now: Shared }>} */
+async function asItIs(folder) {
+  const { index, files } = await folder.read(), assets = /** @type {Record<string, string>} */ ({}), said = [...Object.values(files).map(file => file.text), JSON.stringify(index.notes)].join("\n");
+  // Files no board speaks of are nobody's business elsewhere, their names neither.
+  for (const path of (await folder.list()).sort()) if (!isBoard(path) && path !== INDEX && said.includes(basename(path))) assets[path] = hash(await readFile(folder.at(path)));
+  const what = { index, texts: Object.fromEntries(Object.keys(files).sort().map(path => [path, files[path].text])), assets };
+  return { name: `${hash(JSON.stringify(what))}.json`, now: { v: 1, at: new Date().toISOString(), ...what } };
+}
+/** @param {Folder} folder @param {string} name @param {Shared} what */
+async function remember(folder, name, what) {
+  await folder.ownSide(); await writeWhole(join(folder.side, "shared", name), JSON.stringify(what));
+  const old = [...await shared(folder)].sort(([, a], [, b]) => b.at.localeCompare(a.at)).slice(MOST);
+  for (const [gone] of old) await rm(join(folder.side, "shared", gone), { force: true });
+}
+/** What goes along with a canvas that is given away. @param {Folder} folder @param {{ words?: boolean }} [options] @returns {Promise<Array<{ path: string, body: Buffer }>>} */
+export async function goesAlong(folder, { words = false } = {}) {
+  const { name, now } = await asItIs(folder); await remember(folder, name, now);
+  const said = words ? await readText(join(folder.side, "comments.json")) : null;
+  const file = (/** @type {string} */ one, /** @type {unknown} */ what) => ({ path: `${SIDE}/shared/${one}`, body: Buffer.from(JSON.stringify(what)) });
+  return [file(name, now), file("known.json", [...await known(folder)].sort()), ...said ? [{ path: `${SIDE}/comments.json`, body: Buffer.from(said) }] : []];
+}
+
+/**
+ * The other side's changes put into this canvas. Where both changed the same place, what stands here stays and it is said what the other had.
+ * @param {Folder} folder @param {Folder} other @param {string} who by whom the words of the other side are @returns {Promise<{ came: string[], clash: string[], words: number, version: number }>}
+ */
+export async function takeIn(folder, other, who) {
+  const [ours, theirs, given] = await Promise.all([shared(folder), known(other), other.read()]);
+  if (given.broken) throw new CanvasError(`对方的 ${given.trouble[0]}`, "BROKEN");
+  const [, base] = [...ours].filter(([name]) => theirs.has(name)).sort(([, a], [, b]) => b.at.localeCompare(a.at))[0] ?? [];
+  if (!base) throw new CanvasError("认不出两边是从哪一版分开的：对方那份要是用 export --format folder 或 zip 从这张画布带出去的，才合得起来", "APART");
+  const { n } = await folder.sure("合进对方改的之前", "智能体"), came = /** @type {string[]} */ ([]), clash = /** @type {string[]} */ ([]), had = await folder.list(), brought = await other.list();
+  const label = (/** @type {string} */ path, /** @type {import("../board/format.mjs").Index} */ index) => { const at = numbers(index).get(path); return at ? `第 ${at} 块“${nameOf(index, path)}”` : path; };
+  await folder.changeIndex(async now => {
+    const wrote = /** @type {Array<[string, string | null]>} */ ([]);
+    const joined = joinIndex(JSON.stringify(base.index), JSON.stringify(given.index), JSON.stringify(now.index)), index = /** @type {import("../board/format.mjs").Index} */ (JSON.parse(joined.text));
+    for (const path of new Set([...Object.keys(base.texts), ...Object.keys(given.files)])) {
+      const was = base.texts[path] ?? null, own = now.files[path]?.text ?? null, new_ = given.files[path]?.text ?? null;
+      if (new_ === was || new_ === own) { if (own !== null && !index.boards[path]) index.boards[path] = now.index.boards[path]; if (own === null) delete index.boards[path]; continue; }
+      if (own === was) { wrote.push([path, new_]); if (new_ === null) { delete index.boards[path]; came.push(`撤掉了 ${label(path, now.index)}`); } else { index.boards[path] ??= given.index.boards[path]; came.push(was === null ? `加了 ${label(path, given.index)}` : `改了 ${label(path, now.index)}：${tellDifferences(was, new_).join("；")}`); } continue; }
+      if (new_ === null) { index.boards[path] ??= now.index.boards[path]; clash.push(`${label(path, now.index)}：对方撤掉了，你这边改过。留着没撤`); continue; }
+      if (own === null) { index.boards[path] ??= given.index.boards[path]; wrote.push([path, new_]); clash.push(`${label(path, given.index)}：你这边撤掉了，对方改过。先放回来了`); continue; }
+      const both = merge(was ?? "", own, new_), text = both ?? merge(was ?? "", own, new_, true) ?? own;
+      if (text !== own) wrote.push([path, text]);
+      if (both === null) clash.push(`${label(path, now.index)}：两边改了同一处，留的是你这边的。对方改的是：${tellDifferences(was ?? "", new_).join("；")}`); else came.push(`改了 ${label(path, now.index)}：${tellDifferences(was ?? "", new_).join("；")}`);
+    }
+    for (const path of brought.filter(one => !isBoard(one) && one !== INDEX)) {
+      const body = await readFile(other.at(path)), own = had.includes(path) ? hash(await readFile(folder.at(path))) : null, new_ = hash(body);
+      if (own === new_ || base.assets[path] === new_) continue;
+      if (own === null || own === base.assets[path]) await writeWhole(folder.at(path), body); else clash.push(`${path}：两边都换了这个文件，留的是你这边的`);
+    }
+    index.order = [...new Set([...index.order ?? [], ...Object.keys(index.boards)])].filter(path => index.boards[path]);
+    const walls = joined.back.filter(one => !/^(加了|去了) \{/.test(one)).map(one => withNames(one, index)); if (walls.length) came.push(`墙上：${walls.slice(0, 12).join("；")}${walls.length > 12 ? `；还有 ${walls.length - 12} 样` : ""}`);
+    await folder.hand.settled(wrote.map(([path]) => path));
+    for (const [path, text] of wrote) if (text === null) await rm(folder.at(path), { force: true }); else await writeWhole(folder.at(path), text);
+    now.index = index;
+  });
+  const words = await takeWords(folder, other, who), at = await asItIs(other);
+  await remember(folder, at.name, at.now);
+  return { came, clash, words, version: n };
+}
+/** What was said on the other side, after what was said here; one that is here already gets the answers it has not. @param {Folder} folder @param {Folder} other @param {string} who */
+async function takeWords(folder, other, who) {
+  const { threads } = await other.comments(); if (!threads.length) return 0;
+  const by = (/** @type {string} */ name) => name === "使用者" ? who : name, same = (/** @type {{ at: string, text: string }} */ a, /** @type {{ at: string, text: string }} */ b) => a.at === b.at && a.text === b.text;
+  return folder.changeComments(all => {
+    let many = 0;
+    for (const { told: _told, ...one } of threads) {
+      const here = all.threads.find(two => same(one, two)), answers = one.replies.map(reply => ({ ...reply, by: by(reply.by) }));
+      if (!here) { all.threads.push({ ...one, id: all.next++, by: by(one.by), version: 0, replies: answers }); many++; continue; }
+      const fresh = answers.filter(reply => !here.replies.some(two => same(reply, two)));
+      if (fresh.length) { here.replies.push(...fresh); here.replies.sort((a, b) => a.at.localeCompare(b.at)); delete here.told; many++; }
+      if (one.state === "done" && here.state !== "done") here.state = "done";
+    }
+    return many;
+  });
+}

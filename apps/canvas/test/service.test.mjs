@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { setInner } from "../src/board/change.mjs";
 import * as format from "../src/board/format.mjs";
 import { Folder, hash } from "../src/service/folder.mjs";
+import { putBack } from "../src/service/hand.mjs";
 import { serve } from "../src/service/server.mjs";
 import { board, fresh, idOf } from "./kit.mjs";
 
@@ -107,6 +108,17 @@ test("asked to close while somebody looks, it waits until they have gone", { tim
   } finally { look.abort(); await made.close(); }
 });
 
+test("two write the same words at the same time: one stands, and what gave way is kept for as long as one wants it", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); const from = board("<p>一句</p>"), at = join(dir, "A.dc.html"); await writeFile(at, from); const folder = await Folder.open(dir), save = text => folder.save({ files: [{ path: "A.dc.html", text, base: hash(from), from }] });
+  assert.equal((await save(board("<p>甲写的</p>"))).ok, true); assert.deepEqual((await save(board("<p>乙写的</p>"))).clash, ["A.dc.html"]); assert.match(await readFile(at, "utf8"), /甲写的/);
+  const last = (await folder.versions()).at(-1); assert.match(last.say, /^第 1 块“.*”同一处两边都改了，这是没留下的那份$/); assert.match((await folder.version(last.n)).texts["A.dc.html"].text, /乙写的/);
+});
+test("what the person gave its look is not told as lost when the board was drawn anew round it", () => {
+  const page = (...parts) => `<!doctype html>\n<html><body>\n<div>\n${parts.join("\n")}\n</div>\n</body></html>\n`, plain = '<button style="font-size:15px">我来接</button>', big = '<button style="font-size:19px;background-color:#15803d">我来接</button>';
+  const base = page("<h1>待办</h1>", plain, "<p>两小时没人回</p>"), mine = page("<h1>待办</h1>", big, "<p>两小时没人回</p>"), anew = kept => page('<section style="display:flex"><b>1</b><b>2</b></section>', "<h2>等我回的</h2>", `<article><header>林小雨</header>${kept}</article>`);
+  assert.deepEqual(putBack(base, mine, anew(big), true).lost, []); assert.equal(putBack(base, mine, anew(big), true).text, anew(big));
+  assert.match(putBack(base, mine, anew('<a class="x">接</a>'), true).lost.join(), /我来接/);
+});
 test("an agent's copy from between two of the person's writings takes neither away; words it changed knowing them stand", { timeout: 20_000 }, async () => {
   const dir = await fresh(), at = join(dir, "a.dc.html"), text = () => readFile(at, "utf8"), html = (title, line) => `<!doctype html>\n<html><body>\n<div>\n<h1>${title}</h1>\n<p>${line}</p>\n<ul><li>一</li><li>二</li></ul>\n</div>\n</body></html>\n`;
   await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(at, html("标题", "一行")); const folder = await Folder.open(dir);

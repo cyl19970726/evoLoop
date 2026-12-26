@@ -3,7 +3,8 @@ import { boardsOn, bounds, nameOf, noteSize, numbers, overlap } from "../../boar
 import { differences } from "../../board/differ.mjs";
 import { tellPlaces } from "../../board/places.mjs";
 import { INKS, KINDS, kindOf } from "../wall/notes.mjs";
-import { S, commit, flush, lastDone, takeBack } from "../base/store.mjs";
+import { S, commit, flush, lastDone, select, takeBack } from "../base/store.mjs";
+import { fitBoard } from "../wall/camera.mjs";
 import { net } from "../base/net.mjs";
 import { clock } from "./comments.mjs";
 import { dialog, h, icon, iconButton, menu, toast } from "../base/ui.mjs";
@@ -46,7 +47,7 @@ function mapsOf(moved, then, n) {
 export async function compare(n) {
   await flush();
   const then = await net.version(n), was = then.files, all = [...new Set([...then.index.order ?? [], ...S.index.order])], pairs = all.filter(path => was[path]?.text !== S.files.get(path)?.text || (then.index.boards[path]?.title ?? "") !== (S.index.boards[path]?.title ?? "") || then.index.boards[path]?.w !== S.index.boards[path]?.w || then.index.boards[path]?.h !== S.index.boards[path]?.h);
-  const room = (/** @type {boolean} */ big) => (Math.min(innerWidth - 56, 1320) - 80) / (big ? 1 : 2);
+  const narrow = innerWidth <= 720, room = (/** @type {boolean} */ big) => (Math.min(innerWidth - 56, 1320) - (narrow ? 42 : 80)) / (big || narrow ? 1 : 2);
   const view = (/** @type {string} */ path, /** @type {any} */ board, /** @type {number | undefined} */ version, /** @type {boolean} */ here, /** @type {string[]} */ rings) => {
     if (!here) return h("div.view.none", { style: { height: "160px" } }, version ? "那时还没有" : "现在没有了");
     const frame = h("iframe", { loading: "lazy", sandbox: "allow-scripts", tabIndex: -1, title: path, src: net.run(path, "still", { version, rings }), style: { width: `${board.w}px`, height: `${board.h}px` } }), box = h("div.view", { title: "放大、缩小" }, frame);
@@ -57,9 +58,16 @@ export async function compare(n) {
   /** The two of one board beside each other, what differs ringed in both; a press shows them large, one above the other. */
   const pair = (/** @type {string} */ path) => {
     const all = was[path] && S.files.has(path) ? differences(was[path].text, S.files.get(path)?.text ?? "") : [], ids = (/** @type {"was" | "now"} */ side) => [...new Set(all.flatMap(one => one[side]?.id ?? []))].slice(0, 60);
-    const box = h("div.pair", { onclick: (/** @type {Event} */ event) => { if (!(event.target instanceof Element) || !event.target.closest(".view")) return; const big = box.classList.toggle("big"); for (const one of box.querySelectorAll(".view")) /** @type {any} */ (one).lay?.(big); } }, h("h3", null, nameOf(S.index.boards[path] ? S.index : then.index, path)),
+    const box = h("div.pair", { onclick: (/** @type {Event} */ event) => { if (!(event.target instanceof Element) || !event.target.closest(".view")) return; const big = box.classList.toggle("big"); for (const one of box.querySelectorAll(".view")) /** @type {any} */ (one).lay?.(big); } }, h("h3", null, nameOf(S.index.boards[path] ? S.index : then.index, path), was[path] ? h("button.tb.edge", { type: "button", onclick: () => oneBack(path) }, icon("reset", 14), S.files.has(path) ? "这一块换回来" : "把这一块放回来") : null),
       h("div.side", null, h("div.cap", null, `第 ${n} 版`), view(path, then.index.boards[path], n, !!was[path], ids("was"))), h("div.side", null, h("div.cap", null, "现在"), view(path, S.index.boards[path], undefined, S.files.has(path), ids("now"))));
     return box;
+  };
+  let close = () => {};
+  /** One board as it was in that version, the others as they are now. */
+  const oneBack = (/** @type {string} */ path) => {
+    commit(`第 ${n} 版的一块`, { files: { [path]: was[path].text }, index: draft => { const at = then.index.boards[path], here = /** @type {any} */ (draft.boards[path]); if (!at) return; if (here) { for (const key of ["title", "w", "h"]) if (at[key] === undefined) delete here[key]; else here[key] = at[key]; } else { draft.boards[path] = { ...at }; if (at.page && !draft.pages.some(page => page.id === at.page)) delete draft.boards[path].page; if (!draft.order.includes(path)) draft.order.push(path); } } });
+    const one = lastDone(); close();
+    if (S.index.boards[path]) { select({ boards: [path] }); fitBoard(path); } toast(`${nameOf(S.index, path)}：换成了第 ${n} 版的`, { label: "退回来", run: () => takeBack(one) }, 9000, "undo");
   };
   // What stands loose on the wall: its words then and now.
   const old = then.index.notes ?? {}, same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b), notes = [...new Set([...Object.keys(old), ...Object.keys(S.index.notes)])].filter(id => !same({ ...old[id], x: 0, y: 0 }, { ...S.index.notes[id], x: 0, y: 0 }) || !old[id] !== !S.index.notes[id]);
@@ -74,5 +82,5 @@ export async function compare(n) {
     ...notes.length ? [h("div.pair", null, h("h3", null, "墙上"), h("div.side", null, h("div.cap", null, `第 ${n} 版`), notes.map(id => said(old[id], "那时还没有"))), h("div.side", null, h("div.cap", null, "现在"), notes.map(id => said(S.index.notes[id], "现在没有了"))))] : [],
     ...moved.length || words ? [h("div.pair", null, h("h3", null, `换了位置：${[moved.length ? `${moved.length} 块` : "", words ? `${words} 处字` : ""].filter(Boolean).join("，")}`), ...mapsOf(moved, then.index, n))] : [],
     ...(then.index.title ?? "") !== (S.index.title ?? "") ? [h("div.pair", null, h("h3", null, `画布的名字：${then.index.title ?? "没有"} → ${S.index.title ?? "没有"}`))] : []];
-  dialog(`第 ${n} 版和现在`, rows.length ? rows : [h("p.empty", null, "一样，没有变。")], { wide: true });
+  close = dialog(`第 ${n} 版和现在`, rows.length ? rows : [h("p.empty", null, "一样，没有变。")], { wide: true });
 }

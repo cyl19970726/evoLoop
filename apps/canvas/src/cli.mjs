@@ -2,10 +2,10 @@
 // versions, take it along. No dependency and nothing to build; Chrome is needed only for pictures and the check.
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { openSync, realpathSync } from "node:fs";
+import { existsSync, openSync, realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { after, areaCalled, areasOf, carry, closeAfter, inTheWay, placeIn } from "./board/areas.mjs";
@@ -15,6 +15,8 @@ import { tellDifferences } from "./board/differ.mjs";
 import { search } from "./board/parse.mjs";
 import { stillPage } from "./board/page.mjs";
 import { tellPlaces } from "./board/places.mjs";
+import { unzip } from "./picture/zip.mjs";
+import { takeIn } from "./service/share.mjs";
 import { bundle } from "./picture/bundle.mjs";
 import { tellFaults } from "./picture/check.mjs";
 import { serve } from "./service/server.mjs";
@@ -25,13 +27,14 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
   new DIR --title 名字                    新开一张（已经有 canvas.json 就只是用它）
   tidy DIR [--page 页]                    照现在的行列排整齐
   add DIR 文件 --title 结论 --w 1280 --h 720 [--page 页] [--in 哪一片 | --after 第几块 | --under 文件]   空出一个位置，文件不在就先写个空的
+  add DIR 已有的文件 --title 新标题           改标题，别的不动；改大小用 --w --h
   list DIR [字]                           有哪几片、哪几块；给了字，就说在哪几块里
   move DIR 第几块… --in 哪一片 | --after 第几块 [--close]   挪过去，头上的字跟着走；--close 把空出来的补上
   remove DIR 第几块…                      撤掉，先留一版，找得回
   open DIR [--show]                       开给人看，回一个地址；--show 顺手在默认浏览器里打开
   status DIR | stop DIR [--now]           开着没有 | 关上；人还开着看，就等他关了页面再停，--now 是立刻
   check DIR [文件…]                       程序先挑毛病；有“必须改”的就退出 1
-  shot DIR [文件…] [--wall] [--in 哪一片] [--version 第几版] [--scale 2]   截图，回图片路径；--wall 是整面墙，--in 是墙上的一片
+  shot DIR [文件…] [--wall] [--in 哪一片] [--version 第几版] [--scale 2] [--out 文件夹]   截图，回图片路径，再截会换掉旧的；--wall 是整面墙，--in 是墙上的一片
   said DIR [--all]                        人说了什么
   wait DIR [--seconds 600]                等人说话，说了就回来；没人说，到时候退出 3
   answer DIR 第几条 "回一句" [--done]      回在原处
@@ -39,7 +42,8 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
   keep DIR "改了什么" | versions DIR | diff DIR [从] [到]
   restore DIR 第几版 [第几块…]             退回那一版，或只退几块；现在的先留一版
   export DIR --format png|pdf|html|zip --out 路径 [文件…]
-  export DIR --format folder --out 新文件夹    index.html 谁都能看，canvas/ 里是画布本身，能再打开
+  export DIR --format folder --out 新文件夹 [--words]    index.html 谁都能看，canvas/ 里是画布本身，能再打开；说过的话要带就加 --words
+  merge DIR 对方发来的文件夹或.zip [--by 名字]    两边各改了一阵，合到一起；改在同一处的留这边的，列出来给人定
 `;
 
 /** @type {Record<string, (folder: Folder, words: string[], flags: Record<string, any>) => Promise<number | void>>} */
@@ -48,8 +52,10 @@ const commands = {
     if (!file || !isBoard(file)) throw new CanvasError("要一个 .dc.html 或 .html 的文件名", "USE");
     const other = folder.another(file);
     if (other) throw new CanvasError(`${other} 是另一张画布，要加就加到那一张：add ${join(folder.root, other)}`, "USE");
-    const at = await folder.changeIndex(async ({ index, files }) => {
-      const w = whole(flags.w, 1280), h = whole(flags.h, 720), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
+    const at = await folder.changeIndex(async ({ index, files, unplaced }) => {
+      // Boards that lie there and were not put anywhere yet are shown where there is room: they are in nobody's way, and are given a place each in its turn.
+      const loose = unplaced.includes(file) ? index.boards[file] : null; for (const path of unplaced) delete index.boards[path]; index.order = index.order.filter(path => index.boards[path]);
+      const w = whole(flags.w, loose?.w ?? 1280), h = whole(flags.h, loose?.h ?? 720), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
       const page = beside ? index.boards[beside].page : area ? index.notes[area.id].page : flags.page ? index.pages.find(one => one.id === flags.page || one.name === flags.page)?.id ?? addPage(index, flags.page) : flags.under ? index.boards[flags.under]?.page : undefined;
       const under = flags.under ? index.boards[flags.under] : null;
       if (flags.under && !under) throw new CanvasError(`没有 ${flags.under} 这一块`, "GONE");
@@ -182,14 +188,13 @@ const commands = {
     const { threads } = await folder.comments(), { index } = await folder.read(), list = threads.filter(thread => flags.all || thread.state !== "done");
     if (!list.length) return say(flags.all ? "还没有人说过什么。" : "没有等着办的话。");
     say(list.map(thread => tellThread(thread, index) + (thread.state === "done" ? "\n  （好了）" : "")).join("\n\n"));
-    await asItWas(folder, list.filter(thread => thread.state !== "done" && !thread.told));
     await folder.told(list.map(thread => thread.id));
   },
   async wait(folder, _words, flags) {
     const until = Date.now() + (Number(flags.seconds) || 600) * 1000;
     for (;;) {
       const { threads } = await folder.comments(), fresh = threads.filter(thread => thread.state !== "done" && !thread.told);
-      if (fresh.length) { const { index } = await folder.read(); say(fresh.map(thread => tellThread(thread, index)).join("\n\n")); await asItWas(folder, fresh); await folder.told(fresh.map(thread => thread.id)); return 0; }
+      if (fresh.length) { const { index } = await folder.read(); say(fresh.map(thread => tellThread(thread, index)).join("\n\n")); await folder.told(fresh.map(thread => thread.id)); return 0; }
       const left = until - Date.now();
       if (left <= 0) { const open = threads.filter(thread => thread.state !== "done" && thread.replies.at(-1)?.by !== "智能体"); say(`这段时间没有人说话。${open.length ? `说过还没回的：${open.map(thread => `#${thread.id}`).join("、")}，用 said 看。` : ""}`); return 3; }
       await new Promise(done => { const stop = folder.watch(what => { if (what.side) { clearTimeout(timer); stop(); done(undefined); } }), timer = setTimeout(() => { stop(); done(undefined); }, Math.min(left, 30_000)); });
@@ -232,19 +237,36 @@ const commands = {
       if (words.length || flags.page) throw new CanvasError("文件夹里是整张画布，不能只挑几块。只给几块，用 png、pdf、html", "USE");
       const to = resolve(flags.out);
       if ((await readdir(to).catch(() => [])).length) throw new CanvasError(`${to} 里已经有东西了，换个新文件夹`, "USE");
-      const files = await with_(folder, studio => bundle(folder, studio));
+      const files = await with_(folder, studio => bundle(folder, studio, flags.words));
       for (const { path, body } of files) { await mkdir(dirname(join(to, path)), { recursive: true }); await writeFile(join(to, path), body, { flag: "wx" }); }
-      return say(to);
+      say(to); return wordsStay(folder, flags);
     }
-    const only = await chosen(folder, words), made = await with_(folder, studio => studio.picture({ format: flags.format ?? "pdf", files: only.length ? only : undefined, page: flags.page, scale: Number(flags.scale) || 2 }));
+    const only = await chosen(folder, words), made = await with_(folder, studio => studio.picture({ format: flags.format ?? "pdf", files: only.length ? only : undefined, page: flags.page, scale: Number(flags.scale) || 2, words: flags.words }));
     // Several pictures come as one .zip, whatever the ending asked for.
     const ending = extname(flags.out), at = !ending ? join(resolve(flags.out), made.name) : made.type === "application/zip" && ending !== ".zip" ? resolve(`${flags.out.slice(0, -ending.length)}.zip`) : resolve(flags.out);
     await mkdir(dirname(at), { recursive: true }); await writeFile(at, made.body); say(at);
+    if (flags.format === "zip") await wordsStay(folder, flags);
+  },
+  async merge(folder, [from], flags) {
+    if (!from) throw new CanvasError("用法：merge 我的画布 对方发来的文件夹或 .zip", "USE");
+    const at = resolve(from), room = /\.zip$/i.test(at) ? await mkdtemp(join(tmpdir(), "canvas-from-")) : null;
+    try {
+      if (room) for (const { name, body } of unzip(await readFile(at))) { const to = join(room, name); if (!to.startsWith(room + sep)) continue; await mkdir(dirname(to), { recursive: true }); await writeFile(to, body); }
+      const other = await Folder.open(room ?? at);
+      if (other.root === folder.root) throw new CanvasError("这就是同一张画布", "USE");
+      const { came, clash, words, version } = await takeIn(folder, other, flags.by ?? "对方");
+      say(came.length ? `对方的已经合进来：\n${came.map(one => `  ${one}`).join("\n")}` : "对方的画没有新的改动。");
+      if (words) say(`对方说的话 ${words} 条，记在“${flags.by ?? "对方"}”名下，用 said 看`);
+      if (clash.length) say(`要人定的 ${clash.length} 处：\n${clash.map(one => `  ${one}`).join("\n")}`);
+      say(`合之前的样子是第 ${version} 版`);
+    } finally { if (room) await rm(room, { recursive: true, force: true }); }
   },
   /** One board as a page that stands on its own, on standard output. */
   async page(folder, [file]) { const { files, index } = await folder.read(); if (!files[file]) throw new CanvasError(`没有 ${file} 这一块`, "GONE"); process.stdout.write(stillPage(files[file].text, { title: nameOf(index, file) })); },
 };
 
+/** What was said on a canvas may not be meant for the one who gets it. @param {Folder} folder @param {Record<string, any>} flags */
+const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); };
 /** After these an agent reads what came of it. */
 const NEEDS = ["check", "shot", "said", "wait", "answer", "keep", "diff"];
 const pause = (/** @type {number} */ ms) => new Promise(done => setTimeout(done, ms));
@@ -254,8 +276,6 @@ const changeSaid = (/** @type {{ added: string[], changed: string[], removed: st
 const addPage = (/** @type {import("./board/format.mjs").Index} */ index, /** @type {string} */ name) => { const id = `p${randomUUID().slice(0, 6)}`; if (!index.pages.length && Object.keys(index.boards).length) index.pages.push({ id: "p1", name: "第 1 页" }); index.pages.push({ id, name }); return id; };
 /** In a repository, and not left out of it. @param {string} root @returns {Promise<boolean>} */
 const followsCommits = root => new Promise(done => { const real = realpathSync(root); execFile("git", ["-C", real, "check-ignore", "-q", join(real, INDEX)], error => done(error?.code === 1)); });
-/** How it stood when the person said it: what is done about it can be looked at beside that, whether or not anybody thought of keeping one. @param {Folder} folder @param {Array<{ id: number }>} threads */
-const asItWas = async (folder, threads) => { if (threads.length) await folder.keep(`说第 ${threads.map(one => one.id).join("、")} 条的时候`, "使用者").catch(() => undefined); };
 /** @param {import("./board/format.mjs").Index} index @param {string} said */
 function called(index, said) { const area = areaCalled(index, said); if (!area) throw new CanvasError(`没有哪一片叫“${said}”，或者不止一片。有哪几片，用 list 看`, "GONE"); return area; }
 /** @param {import("./board/format.mjs").Index} index @param {string | undefined} page @param {{ x: number, y: number, w: number, h: number }} box @param {string[]} but */
@@ -301,16 +321,25 @@ async function running(folder) {
     if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(now.url)) return null;
     const answer = await fetch(`${now.url}api/who`, { signal: AbortSignal.timeout(1500) });
     const who = await answer.json();
+    // Its folder was moved from under it: it ends, and the address is free for the new place.
+    if (who.root !== folder.root && !existsSync(who.root)) await close(folder, now);
     return who.root === folder.root ? { ...now, eyes: who.eyes } : null;
   } catch { return null; }
 }
 /** A service of its own for one picture or check; what is open for the person is left alone. @template T @param {Folder} folder @param {(studio: import("./picture/studio.mjs").Studio) => Promise<T>} work */
 async function with_(folder, work) { const made = await serve(folder); try { return await work(made.studio); } finally { await made.close(); } }
 
+/** @param {Folder} folder @returns {Promise<string[]>} */
+async function unread(folder) {
+  const [{ trouble }, { broken }] = await Promise.all([folder.read(), folder.comments()]);
+  return [...trouble.filter(say => /读不懂|文件名里只能有/.test(say)), ...broken ? [".canvas/comments.json 读不懂，说过的话都看不到了；修好它，或等下一句话时它会改名留在旁边"] : []];
+}
 /** @param {string[]} args @returns {Promise<number>} what the program ends with */
-export const main = args => run(args).catch(error => { const known = error instanceof CanvasError || error?.code?.startsWith?.("ERR_PARSE_ARGS"); process.stderr.write(`${known ? error.message : error.stack}\n`); return 2; });
+export const main = args => run(args).catch(error => { const known = error instanceof CanvasError || error?.code?.startsWith?.("ERR_PARSE_ARGS"), said = /EACCES|EPERM|EROFS/.test(error?.code) ? `这里写不进去：${error.path ?? ""}。换个能写的地方，或把权限打开` : error?.code === "ENOSPC" ? "磁盘满了，没有写成" : known ? error.message : error.stack; process.stderr.write(`${said}\n`); return 2; });
+// Read by something that has seen enough, such as `head`.
+process.stdout.on("error", error => { if (/** @type {any} */ (error).code === "EPIPE") process.exit(); throw error; });
 async function run(/** @type {string[]} */ args) {
-  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "words", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
   const [name, dir, ...words] = positionals;
   if (!name || values.help || name === "help") { process.stdout.write(HELP); return name || values.help ? 0 : 2; }
   if (name === "new") {
@@ -327,10 +356,15 @@ async function run(/** @type {string[]} */ args) {
   }
   const work = commands[name];
   if (!work) { process.stderr.write(`没有 ${name} 这个命令\n\n${HELP}`); return 2; }
+  if (dir && isBoard(dir)) throw new CanvasError(`先写画布的文件夹，再写哪一块：${name} ${dirname(dir)} ${basename(dir)}`, "USE");
   const folder = await Folder.open(dir ?? ".");
   if (folder.root !== realpathSync(resolve(dir ?? "."))) process.stderr.write(`用的是里面的 ${folder.root}\n`);
+  // What cannot be read is said, whatever was asked for.
+  if (name !== "serve") for (const wrong of await unread(folder)) process.stderr.write(`${wrong}\n`);
   if (NEEDS.includes(name)) await folder.guard();
-  const end = await work(folder, words, values) || 0;
+  // A board may be told by where it lies on the disk.
+  const real = (/** @type {string} */ path) => { try { return realpathSync(path); } catch { return resolve(path); } }, named = words.map(word => { const at = isBoard(word) && !existsSync(join(folder.root, word)) ? real(word) : ""; return at.startsWith(folder.root + sep) ? at.slice(folder.root.length + 1).split(sep).join("/") : word; });
+  const end = await work(folder, named, values) || 0;
   // What the person did by hand goes with the next thing the agent hears, whatever it asked for.
   if (NEEDS.includes(name)) for (const line of await folder.byHand()) say(`\n${line}`);
   return end;

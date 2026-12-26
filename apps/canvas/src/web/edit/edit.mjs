@@ -50,21 +50,21 @@ const needsAnew = (/** @type {string} */ board) => /\{\{|<sc-|<dc-import/.test(t
 export function attribute(name, value) { const board = S.sel.board; if (board) commit("改属性", { files: each(board, S.sel.els, (html, id) => setAttr(html, id, name, value)) }, { merge: `attr:${name}:${S.sel.els.join()}` }); }
 
 /** Everything chosen that may go. */
-export function removeChosen() {
+export function removeChosen(how = "删掉") {
   const { board, els } = S.sel, picked = chosen(), free = picked.filter(one => !one.locked);
   if (picked.length && !free.length) return toast("锁住了，先解开");
   if (els.length && board) {
     const marks = free.map(one => one.id), files = each(board, marks, remove);
-    commit("删掉", { files }); select({ boards: [] });
+    commit(how, { files }); select({ boards: [] });
     return;
   }
   const files = free.filter(one => one.kind === "board").map(one => one.id), notes = new Set(free.filter(one => one.kind === "note").map(one => one.id));
   for (const id of [...notes]) if (S.index.notes[id].kind === "section") for (const inside of within(id)) (inside.kind === "board" ? files.push(inside.id) : notes.add(inside.id));
   if (!files.length && !notes.size) return;
-  commit(files.length ? `删掉 ${files.length} 块` : "删掉", { files: Object.fromEntries(files.map(file => [file, null])), index: draft => { for (const file of files) { delete draft.boards[file]; if (draft.launch?.file === file) delete draft.launch; } draft.order = draft.order.filter(path => draft.boards[path]); for (const id of notes) delete draft.notes[id]; } });
+  commit(files.length ? `${how} ${files.length} 块` : how, { files: Object.fromEntries(files.map(file => [file, null])), index: draft => { for (const file of files) { delete draft.boards[file]; if (draft.launch?.file === file) delete draft.launch; } draft.order = draft.order.filter(path => draft.boards[path]); for (const id of notes) delete draft.notes[id]; } });
   select();
   const one = lastDone();
-  if (files.length) toast(files.length === 1 ? "删掉了一块" : `删掉了 ${files.length} 块`, { label: "放回来", run: () => takeBack(one) }, 9000, "undo");
+  if (files.length) toast(files.length === 1 ? `${how}了一块` : `${how}了 ${files.length} 块`, { label: "放回来", run: () => takeBack(one) }, 9000, "undo");
 }
 /** What lies in a section and goes with it: half its width and half its height are in. @param {string} id */
 export function within(id) {
@@ -409,4 +409,14 @@ export function changeTable(what, by) {
   }
   commit(by > 0 ? "表格加一格" : "表格去一格", { files: { [file]: next } });
   if (by < 0) select({ boards: [at.board] });
+}
+
+/** A box made taller or lower. One that holds only words with as much room above as below keeps them in its middle: the room grows, not the box round it.
+ * @param {HTMLElement} el @param {number} tall @param {string} [was] its own style before the hand was on it @returns {Record<string, string>} */
+export function tallBy(el, tall, was = el.style.cssText) {
+  const now = el.style.cssText; el.style.cssText = was;
+  const look = getComputedStyle(el), above = parseFloat(look.paddingTop), below = parseFloat(look.paddingBottom), inner = el.offsetHeight - above - below, room = (tall - inner) / 2, words = [...el.children].every(kid => getComputedStyle(kid).display === "inline" || kid.localName === "br") && !!el.textContent?.trim();
+  const pads = words && !el.style.height && above > 0 && Math.abs(above - below) < 1 && room >= 0 && look.boxSizing;
+  el.style.cssText = now;
+  return pads ? { "padding-top": `${Math.round(room * 10) / 10}px`, "padding-bottom": `${Math.round(room * 10) / 10}px` } : { height: `${tall}px`, ...look.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} };
 }

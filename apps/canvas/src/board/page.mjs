@@ -67,7 +67,7 @@ const inScript = (/** @type {unknown} */ value) => JSON.stringify(value).replace
  * what came out). @param {{ file: string, sources: Record<string, string>, runtime: string, base: string, mode: "play" | "still", values?: Record<string, unknown>, rings?: string[] }} given
  */
 export function runPage({ file, sources, runtime, base, mode, values = {}, rings = [] }) {
-  const ringed = rings.length ? `<style>${rings.map(id => `[data-cv="${id}"]`).join(",")}{outline:4px solid #e8590c!important;outline-offset:2px!important}</style>` : "";
+  const ringed = rings.length ? `<style>${rings.map(id => `[data-cv="${id}"]`).join(",")}{outline:max(3px,calc(100vw / 240)) solid #e8590c!important;outline-offset:max(2px,calc(100vw / 480))!important}</style>` : "";
   const html = sources[file], doc = parse(html);
   if (doc.scope.tag !== "x-dc") {
     // A page of its own making: as it is, with our ear in front of its scripts.

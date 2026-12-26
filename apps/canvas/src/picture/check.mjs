@@ -29,21 +29,31 @@ export function lookAtPage({ w, h, small }) {
   }
   const shown = (/** @type {Element} */ el) => { let seen = 1; for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity); return seen; };
 
+  const away = /** @type {Map<Element, { el: Element, text: string, side: string, n: number }>} */ (new Map());
   for (const { el, boxes, text, node } of texts) {
     if (/\{\{[^}]*\}\}/.test(text)) add("没填上", `“${short(text)}” 还是空位的写法`, el);
     const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
     if (el.closest("[data-scrolled]")) continue;
-    if (right > w + 1 || left < -1 || bottom > (grows ? Math.max(h, 0) : h) + 1 || top < -1) { add("出框", `“${short(text)}” 伸到画框外面`, el); continue; }
+    // Which way it goes too far, and how far: “cut off” alone sends one looking at the wrong thing.
+    const past = (/** @type {{ left: number, top: number, right: number, bottom: number }} */ edge) => /** @type {Array<[string, number]>} */ ([["右边", right - edge.right], ["左边", edge.left - left], ["下边", bottom - edge.bottom], ["上边", edge.top - top]]).sort((a, b) => b[1] - a[1])[0];
+    const gone = (/** @type {{ left: number, top: number, right: number, bottom: number }} */ edge) => left >= edge.right || right <= edge.left || top >= edge.bottom - 1 || bottom <= edge.top + 1;
+    // From the innermost out: a layer that hides it altogether is told once for all it hides, a piece cut off by itself.
+    let told = false;
     for (let at = /** @type {HTMLElement | null} */ (el); at && at !== document.body; at = at.parentElement) {
-      const look = getComputedStyle(at), box = at.getBoundingClientRect();
+      const look = getComputedStyle(at), box = at.getBoundingClientRect(), clips = /hidden|clip/.test(`${look.overflowX} ${look.overflowY}`);
+      if (clips && at !== el && gone(box)) { const all = away.get(at); if (all) all.n++; else away.set(at, { el, text, side: past(box)[0], n: 1 }); told = true; break; }
       const cutX = look.overflowX !== "visible" && (right > box.right + 1 || left < box.left - 1), cutY = look.overflowY !== "visible" && (bottom > box.bottom + 2 || top < box.top - 2);
-      if ((cutX && !/auto|scroll/.test(look.overflowX) || cutY && !/auto|scroll/.test(look.overflowY)) && !look.webkitLineClamp?.match(/\d/)) { add(look.textOverflow === "ellipsis" ? "省略" : "切断", `“${short(text)}” ${look.textOverflow === "ellipsis" ? "被省略号截掉了" : "被切掉了一截"}`, el); break; }
+      if ((cutX && !/auto|scroll/.test(look.overflowX) || cutY && !/auto|scroll/.test(look.overflowY)) && !look.webkitLineClamp?.match(/\d/)) { add(look.textOverflow === "ellipsis" ? "省略" : "切断", `“${short(text)}” ${look.textOverflow === "ellipsis" ? "被省略号截掉了" : `${past(box)[0]}被切掉 ${Math.ceil(past(box)[1])}px`}`, el); told = true; break; }
       if (/absolute|fixed/.test(look.position)) break;
     }
+    if (told) continue;
+    if (right > w + 1 || left < -1 || bottom > (grows ? Math.max(h, 0) : h) + 1 || top < -1) { const [side, far] = past({ left: 0, top: 0, right: w, bottom: h }); add("出框", `“${short(text)}” 伸到画框${side}外面 ${Math.ceil(far)}px`, el); continue; }
     // Words that run out of the box they stand in, onto what is beside it.
     const holder = /** @type {HTMLElement} */ (node.parentElement), box = holder.getBoundingClientRect();
     if (getComputedStyle(holder).display !== "inline" && right > box.right + 2 && getComputedStyle(holder).overflowX === "visible" && box.width > 0) add("撑破", `“${short(text)}” 比它的框宽 ${Math.round(right - box.right)}`, el);
   }
+
+  for (const { el, text, side, n } of away.values()) add("切断", `“${short(text)}”${n > 1 ? `等 ${n} 处` : ""} 整个看不见：在外面那一层的${side}以外，被它裁掉了。画的就是往下滚的一页，在那一层写 data-scrolled`, el);
 
   for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
     const a = texts[i], b = texts[j];
@@ -101,6 +111,18 @@ export function lookAtPage({ w, h, small }) {
       for (let top = document.elementFromPoint(at.x, at.y); top && !top.contains(svg) && !svg.contains(top); top = top.parentElement) { const color = parts(getComputedStyle(top).backgroundColor); if (color && color[3] > 0.98) { under++; break; } }
     }
     if (seen > 3 && under === seen) add("线没了", "这条线整条被一个有底色的框盖住了：把框挪到线的下面，或去掉底色", line);
+  }
+  // Words half under a filled box of something else, with the other half to be seen: what lies over them was not made to.
+  for (const { el, boxes, text } of texts) {
+    if (el.closest("svg, [data-scrolled]") || shown(el) < 0.1) continue;
+    let under = 0, seen = 0, by = "";
+    for (const box of boxes) for (const y of [0.25, 0.5, 0.78]) for (let i = 1; i < 8; i++) {
+      const x = box.left + box.width * i / 8, at = box.top + box.height * y; if (x < 1 || at < 1 || x > w - 1 || at > h - 1) continue;
+      const first = document.elementFromPoint(x, at); let covered = false;
+      for (let top = first; top && !top.contains(el) && !el.contains(top); top = top.parentElement) { const look = getComputedStyle(top), color = parts(look.backgroundColor); if (color && color[3] > 0.98 && Number(look.opacity) > 0.98) { covered = true; by ||= short(/** @type {HTMLElement} */ (top).innerText ?? ""); break; } }
+      if (covered) under++; else if (first && (first === el || el.contains(first) || first.contains(el))) seen++;
+    }
+    if (under > 3 && seen > 3) add("盖住", `“${short(text)}” 有一截被${by ? `“${by}”那一块` : "一个有底色的框"}盖住了。是弹出来的就不用管，是挡着了就挪开`, el, { like: "字有一截被别的框盖住了。是弹出来的就不用管，是挡着了就挪开", at: `${short(text)}”被“${by || "一个有底色的框"}` });
   }
   reach.remove();
   for (const img of document.images) if (img.complete && !img.naturalWidth) add("没图", `图片 ${short(img.getAttribute("src") ?? "")} 没有出来`, img);

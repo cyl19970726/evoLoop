@@ -54,6 +54,9 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   };
   /** A page that is only taken anew is back in a moment. */
   const leave = () => { if (leaving && !open.size) setTimeout(() => { if (leaving && !open.size) onIdle(); }, 4000).unref(); };
+  /** Its folder was moved: whoever looks is told, and this service ends, so that nothing goes on at the old place. */
+  let moved = false;
+  const there = setInterval(async () => { if (moved || !await folder.gone()) return; moved = true; tell("moved", null); setTimeout(onIdle, 300); }, 1500); there.unref();
   const unwatch = folder.watch(what => { news(what).catch(error => log(`读新内容出错：${error.message}`)); });
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
@@ -141,7 +144,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   idle?.unref();
   return {
     port: at, url: `${origin}/`, key, studio,
-    close: async () => { if (idle) clearInterval(idle); unwatch(); for (const answer of open) answer.end(); await studio.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); },
+    close: async () => { clearInterval(there); if (idle) clearInterval(idle); unwatch(); for (const answer of open) answer.end(); await studio.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); },
   };
 }
 /** @param {import("node:http").IncomingMessage} ask @param {number} most @returns {Promise<Buffer>} */
