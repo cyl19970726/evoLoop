@@ -84,7 +84,7 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
             </div>
           );
           // Under what could not be seen once out: what had been seen of it until then, in grey, for it no longer stands.
-          const spoken = kept ?? latest, before = spoken && columns[spoken.column]!.current ? found!.unseenOut?.before : null;
+          const spoken = kept ?? latest, before = spoken && columns[spoken.column]!.current ? found!.dot?.before : null;
           // Nothing in any of them, not even a circle: every record there is kept other words here, so the condition is new.
           const anew = !!found && found.cells.every(cell => cell === null);
           return (

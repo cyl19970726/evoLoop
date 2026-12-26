@@ -6,12 +6,19 @@ import { resultsOf } from "../task/results";
 const wordless = "有一条没看成";
 
 /**
- * What could not be looked at once it was out: of the conditions resultsOf leaves unseen, the words last written; null: none. The Task's page reads
- * the same, so the two say one thing.
+ * What the Task's page draws the yellow dot by, as resultsOf has it: how many conditions of the delivery that stands, and of the one last said so
+ * its number, how many conditions there are, and the words, "" where none were written. Null: no dot.
  */
-export function uncheckedOut(detail: Facts): string | null {
+export function unseenOf(detail: Facts): { count: number; number: number; of: number; words: string } | null {
   // A record keeps of a condition its whole line, as the service wrote it, so that is what it is matched by.
-  const left = resultsOf(detail, acceptanceConditions(detail.revision.acceptance)).rows.flatMap(row => row.unseenOut ? [row.unseenOut] : []);
-  const last = left.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-  return last ? last.words || wordless : null;
+  const conditions = acceptanceConditions(detail.revision.acceptance);
+  const dots = resultsOf(detail, conditions).rows.flatMap((row, index) => row.dot ? [{ ...row.dot, number: index + 1 }] : []);
+  const last = dots.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  return last ? { count: dots.length, number: last.number, of: conditions.length, words: last.words } : null;
+}
+
+/** The words of it alone; null: nothing is left unlooked at. */
+export function uncheckedOut(detail: Facts): string | null {
+  const unseen = unseenOf(detail);
+  return unseen ? unseen.words || wordless : null;
 }

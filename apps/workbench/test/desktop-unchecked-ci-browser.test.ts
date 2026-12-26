@@ -36,7 +36,7 @@ test("today and the Task's page say one thing of what could not be looked at onc
 
   await toToday(page);
   const shipped = page.getByRole("region", { name: "今天上线的" });
-  await shipped.getByText(why, { exact: true }).waitFor({ timeout: 5_000 });
+  await shipped.getByText(`没看成：${why}`, { exact: true }).waitFor({ timeout: 5_000 });
   await shipped.getByRole("img", { name: "有一条没看成" }).waitFor({ timeout: 5_000 });
 
   await shipped.getByRole("button").first().click();
@@ -72,7 +72,7 @@ test("today and the Task's page say one thing of what could not be looked at onc
   await shipped.getByText("安卓上对", { exact: true }).waitFor({ timeout: 5_000 });
 });
 
-test("not looked at before it went out and said nothing of since: the tab does not read 过了, and 今天 still says it was used", { skip, timeout: 120_000 }, async t => {
+test("not looked at before it went out and said nothing of since: yellow on 今天 though said to serve, and the tab does not read 过了", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), why = "要合了才看得到";
   const used = { id: uuid(900), taskId, deliveryId: uuid(302), actorId: tester, usedAt: at(7), where: "正式站", seen: "安卓上对", result: "good", createdAt: at(7) };
@@ -83,7 +83,8 @@ test("not looked at before it went out and said nothing of since: the tab does n
   const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:goalMap": goals, [resource]: made, "resource:team": team } });
   await toToday(page);
   const shipped = page.getByRole("region", { name: "今天上线的" });
-  await shipped.getByRole("img", { name: "用过了" }).waitFor({ timeout: 5_000 });
+  await shipped.getByRole("img", { name: "有一条没看成" }).waitFor({ timeout: 5_000 });
+  await shipped.getByText(`没看成：${why}`, { exact: true }).waitFor({ timeout: 5_000 });
   await shipped.getByRole("button").first().click();
   const left = page.getByRole("region", { name: "说明和验收" });
   await left.getByRole("tab", { name: "验收 1 条没看成", exact: true }).click();
