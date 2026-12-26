@@ -231,6 +231,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       const list = page.locator(".workspace-timeline-scroll");
       const cdp = await context.newCDPSession(page);
       await cdp.send("Animation.enable");
+      await page.evaluate("globalThis.__name = fn => fn"); // tsx keeps names with a helper the page does not have
       await page.evaluate(() => {
         const n = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!, log: unknown[] = ((window as any).__t = []);
         const d = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
