@@ -8,6 +8,7 @@ import type { UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harnes
 import type { Principal } from "@evoloop/contracts";
 import { groupHarnessConfigurationSchema, type GroupHarnessEntry } from "../src/group-harness/configuration.ts";
 import { GroupHarnessPump, type OriginStore } from "../src/group-harness/pump.ts";
+import { ConfigurationRefused, ConfigurationSectionClosed } from "../src/configuration-sections.ts";
 import { originNoticeText } from "../src/group-harness/origins.ts";
 import { CALLER_SESSION_HEADER, CALLER_THREAD_HEADER, ORIGIN_MESSAGE_HEADER, recordCommandOrigin, recordSeatSender, type TaskOriginStore } from "../src/group-harness/origin-routes.ts";
 
@@ -117,6 +118,27 @@ test("a notice goes to the group's Session at the time; a retired group, a refus
   const back = await run(o => { o.group.ready = false; });
   await back.pump.notifyOrigins(entry());
   assert.deepEqual(back.marked, [["done:r2", "RECORD_ONLY"]]);
+});
+
+test("while the private configuration is wrong a notice is told and waits, however long; corrected, it goes out by itself, once; another error is still its own", async () => {
+  const run = async (wrong: Error) => {
+    const origins = originStore(), counted: string[] = [], posted: string[] = [], errors: unknown[] = [];
+    origins.store.countFailure = async (_task, key, reason) => { counted.push(reason); if (counted.length >= 5) origins.marked.push([key, reason]); return counted.length >= 5; };
+    let now: Error | null = wrong;
+    const pump = new GroupHarnessPump({
+      canWrite: () => true, entries: async () => [entry({ mode: "act" })], now: () => "2026-12-24T03:00:00.000Z", onError: error => { errors.push(error); }, store: quietStore,
+      items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
+      origins: () => origins.store, post: async (_e, sessionId) => { if (now) throw now; posted.push(sessionId); return { ok: true }; },
+    });
+    for (let round = 0; round < 6; round++) await pump.notifyOrigins(entry({ mode: "act" }));
+    const told = errors.length;
+    now = null; await pump.notifyOrigins(entry({ mode: "act" })); await pump.notifyOrigins(entry({ mode: "act" }));
+    return { counted, told, posted, marked: origins.marked };
+  };
+  for (const wrong of [new ConfigurationSectionClosed("residentQueue"), new ConfigurationRefused(["runtime.dailyBudget"])])
+    assert.deepEqual(await run(wrong), { counted: [], told: 6, posted: [sessionA], marked: [["done:r2", "posted"]] }, wrong.name);
+  const lost = await run(Object.assign(new Error("reused"), { code: "OPERATION_REUSED" }));
+  assert.deepEqual([lost.counted.length, lost.posted, lost.marked], [5, [], [["done:r2", "ERROR:OPERATION_REUSED"]]]);
 });
 
 test("an entry disabled, removed or made invalid loses its acting moment, so acting again acts only on what comes after", async () => {

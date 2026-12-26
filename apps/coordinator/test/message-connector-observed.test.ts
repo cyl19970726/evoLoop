@@ -3,6 +3,7 @@ import {writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {loadIntegrations} from "../src/configuration.ts";
+import {closes} from "./configuration-sections-fixture.js";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
 import {ConnectorIngressPump,type ConnectorIngressPumpDeps,type DeliveryDecision} from "../src/message-connectors/pump.ts";
@@ -36,14 +37,14 @@ test("private configuration defaults to legacy and rejects ambiguous enrollments
   const read=async(rows?:unknown[])=>{
     await writeFile(file,JSON.stringify({messageConnectors:{enabled:true,observedReplies:rows,
       gateway:{executable:"/synthetic",configPath:"/private"}}}),{mode:0o600});
-    return (await loadIntegrations(file,{allowedRoots:null})).messageConnectors;
+    return loadIntegrations(file,{allowedRoots:null});
   };
   try {
-    assert.equal((await read())?.observedReplies,undefined);
-    assert.deepEqual((await read([entry]))?.observedReplies,[entry]);
+    assert.equal((await read()).messageConnectors?.observedReplies,undefined);
+    assert.deepEqual((await read([entry])).messageConnectors?.observedReplies,[entry]);
     for(const rows of [[entry,entry],[{...entry,protocol:"unspecified"}],[{...entry,applicationId:"bad.id"}],
       [entry,{...entry,bindingId:randomUUID()}],[{...entry,enabled:undefined}]])
-      await assert.rejects(read(rows),/Invalid integration configuration/);
+      await closes(read(rows),"messageConnectors",JSON.stringify(rows));
   }finally{await rm(file,{force:true});}
 });
 

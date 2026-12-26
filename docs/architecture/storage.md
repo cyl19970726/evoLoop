@@ -113,7 +113,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
 | `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
 | `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
-| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行；没有行就是未登记 |
+| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行。现在没有页面读它，新的关联记在 `stage_milestone.ladder_keys` |
 | `stage_milestone` / `_history` | 118 | 阶段作为里程碑的四个字段：简称、截止日、怎样核对、为哪些验证层级提供证据 |
 | `task_stage` / `_history` | 118 | Task 归属哪个阶段，或不归属的理由；与 Task 修订链分开存 |
 | `task_work_plan` | 042 | 可选的计划开始、截止和优先级，不替代 Task 状态 |
@@ -159,7 +159,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `task_session_assignment` / `_revision` | 032 | Task 指派到哪个 Session：`assigned`、`accepted`、`released`，带确认方式和证据 |
 | `task_assignment_confirmation` | 087 | 按分派版本记录执行确认：`verdict`、`plan`、`missing`、`expectedRevisionId`，不可变；`confirm` 必须有 plan，`return` 必须有 missing |
 | `session_recovery_gate` / `session_recovery_decision` | 034、039、083 | 每个 Session 一道恢复门；决定是 `retry_failed` 或 `resume`，每个门版本至多一个。预检失败（`requested` → `failed`，没有原生 Turn、没有队伍占用）不再关门；派发后的原生拒绝、未知或中断结果和真实失败仍然关门 |
-| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，或协调器据原生历史证实未启动时写的 `never_started`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
+| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，协调器据原生历史证实未启动时写的 `never_started`，或引擎在开始前就拒绝时写的 `refused_at_start`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
 | `session_message_review_nomination` | 181、186 | 统筹或需求点名架构审核的凭据，和那条消息在同一事务里写入，不可改：点名人的身份类别、收件会话、固定 Task 修订、消息全文；`review_ref`（186，由全文里的点名行算出）是所点的 `仓库#PR`，合并闸门和流转都读它 |
 | `session_message_rate_limited_attempt` | 190 | 模型服务没有容量时被拒的那次处理，整行保存、只追加；有了这一行，原处理才能移走，消息才能带着 `retry_at` 回到队列 |
 | `session_message_manual_stop_evidence` / `_preflight` | 049、050 | 外部核实停止原消息 Turn 的证据，只追加；新停止必须指向停止前抓取的身份锚点 |
@@ -343,7 +343,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 | --- | --- |
 | 位置 | `packages/adapter-postgres/schema/NNN_*.sql` 是 SQL；`packages/adapter-postgres/migrations/NNN_*.mjs` 是 node-pg-migrate 的包装，读入同号 SQL。`053_ordinary_submission_work_change` 只有 `.mjs`，SQL 写在包装里 |
 | 执行 | `npm run db:migrate`（`apps/coordinator/src/migrate.ts`），所有待执行迁移在一个事务里按编号顺序执行，记录在 `pgmigrations` 表；发布脚本在停写备份之后执行这一步，协调服务启动时不自动改 schema |
-| 编号 | 当前最大是 135。没有使用的编号：060、061、071–077、080、082、086、088、091–093、098、100、123、125、129、130。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
+| 编号 | 现在的最大号看 `schema/` 目录里编号最大的那个文件。中间有没用上的空号。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
 | 不回退 | 迁移不提供自动回退（`down = false` 或不定义 `down`）。要撤销就写一个新的向前迁移；`packages/adapter-postgres/rollback/` 放事先写好的撤销语句（例如 118），用时复制到下一个编号 |
 | 旧代码能不能跑 | 名字以 `_older_code_runs` 结尾的，是说上一版代码在它跑过的库上照样能读能写；别的迁移跑过以后，切回去的旧版本只能看（[部署 · 发布脚本的边界](deployment.md#发布脚本的边界)） |
 | 已执行的不改 | 已经执行过的迁移文件不编辑，变更追加新文件；数据不可逆时用向前修复或备份恢复 |

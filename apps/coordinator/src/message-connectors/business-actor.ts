@@ -11,7 +11,8 @@ export async function currentConnectorBusinessActor(session:RuntimeSessionRecord
   if(!await projectWriter(session.projectId,actorId))return false;
   const own=current.ownSessionActors?.find(value=>value.projectId===session.projectId&&value.sessionId===session.id)?.actorId;
   if(own&&own!==actorId)return false;
-  const resident=current.residentQueue?.enabled ? current.residentQueue.roleActors.find(value=>
+  // Not read for an own Session, whose identity is named one by one.
+  const resident=!own&&current.residentQueue?.enabled ? current.residentQueue.roleActors.find(value=>
     value.projectId===session.projectId&&value.roleId===session.roleId)?.actorId : undefined;
   const cli=current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,
     session.projectId,session.id,session.actorId,undefined,session.roleId)?.cliActorId : undefined;

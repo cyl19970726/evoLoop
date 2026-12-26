@@ -10,6 +10,7 @@ import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SchedulingService } from "@evoloop/core/scheduling";
 import type { Principal } from "@evoloop/contracts";
 import { SchedulingPump } from "../../apps/coordinator/src/scheduling/pump.js";
+import { ConfigurationRefused, ConfigurationSectionClosed } from "../../apps/coordinator/src/configuration-sections.js";
 import { ScheduleDirectDispatcher } from "../../apps/coordinator/src/scheduling/direct-dispatch.js";
 import { sessionDenial, type DirectAuthorizationConfig } from "../../apps/coordinator/src/scheduling/direct-authorization.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -45,12 +46,12 @@ async function rig(t: import("node:test").TestContext) {
     .then(r => ({ code: (r as { code?: string }).code ?? r.status }), (error: { code?: string; message: string }) => ({ code: error.code ?? error.message }));
   await applied(lead, { type: "project.create", title: "Direct dispatch" });
   const role = fixtureRoleId("scheduled-role"); await seedFixtureRole(pool, projectId, role);
-  const session = async (cwd = "/tmp/direct", who: Principal = sessionActor, businessActor = who.actorId) => {
+  const session = async (cwd = "/tmp/direct", who: Principal = sessionActor, businessActor = who.actorId, ofRole = role) => {
     const sessionId = randomUUID();
-    await applied(who, { type: "runtime.session.reserve", sessionId, roleId: role, cwd, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
+    await applied(who, { type: "runtime.session.reserve", sessionId, roleId: ofRole, cwd, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
     await runtime.beginSessionCreate(projectId, sessionId);
     const saved = (await deps.uow.read(projectId, r => r.getRuntimeSession(sessionId)))!;
-    await runtime.bindSession(projectId, sessionId, { owner: "evoloop-codex-app-server", projectId, sessionId, roleId: role, cwd, authorizationScope: "project",
+    await runtime.bindSession(projectId, sessionId, { owner: "evoloop-codex-app-server", projectId, sessionId, roleId: ofRole, cwd, authorizationScope: "project",
       nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`, resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox,
         approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
     businessActors.set(sessionId, businessActor);
@@ -58,12 +59,13 @@ async function rig(t: import("node:test").TestContext) {
   };
   const store = new PgSchedulingStore(pool);
   /** The private configuration as the dispatcher sees it, changeable between triggers: which Sessions' runtime grants exist. */
-  const config = { enabled: true, granted: new Set<string>(), reads: 0, allGranted: true, recipientDenied: new Map<string, string>(), errors: [] as string[] };
-  const dispatcher = new ScheduleDirectDispatcher({ pool, workflow: { execute: (who, command) => workflow.execute(who, command as never) as never }, newId: randomUUID,
+  const config = { enabled: true, granted: new Set<string>(), reads: 0, allGranted: true, recipientDenied: new Map<string, string>(), errors: [] as string[], closed: null as Error | null,
+    /** Who these Sessions are cannot be read now. */ unread: new Map<string, Error>() };
+  const dispatcher = new ScheduleDirectDispatcher({ pool, workflow: { execute: async (who, command) => { if (config.closed) throw config.closed; return await workflow.execute(who, command as never) as never; } }, newId: randomUUID,
     sessionDenial: sessionDenial(pool, async (): Promise<DirectAuthorizationConfig> => { config.reads++; return { runtime: { enabled: config.enabled },
       hasRuntimeGrant: scope => config.allGranted || config.granted.has(scope.cwd), allowedRuntimeCwd: async () => true }; }),
     recipientDenial: async (_project, sessionId) => config.recipientDenied.get(sessionId) ?? null,
-    sessionLineBusinessActor: async (_project, sessionId) => businessActors.get(sessionId) ?? null,
+    sessionLineBusinessActor: async (_project, sessionId) => { const wrong = config.unread.get(sessionId); if (wrong) throw wrong; return businessActors.get(sessionId) ?? null; },
     onError: error => config.errors.push(error.message) });
   // Pinned to 03:00 UTC of YESTERDAY, not to the moment the test runs: the daily budget counts calendar days, so a base near midnight UTC makes T0 + a few hours fall on the next day
   // (seen at 22:24 UTC); and a base at 03:00 of today is still in the future before 03:00 (the schedule refuses a watermark ahead of now, seen at 01:5x UTC).
@@ -80,9 +82,9 @@ async function rig(t: import("node:test").TestContext) {
   };
   const fire = async (hoursAfter: number) => new SchedulingService(store).tick(lead, projectId, new Date(T0 + hoursAfter * HOUR + 60_000).toISOString(), ["scope"]);
   const dispatchAt = async (hoursAfter: number) => dispatcher.process(projectId, lead, new Date(T0 + hoursAfter * HOUR + 120_000).toISOString());
-  const setList = async (sessions: string[]) => {
-    const current = await pool.query("SELECT version FROM direct_dispatch_list WHERE project_id=$1 AND role_id=$2", [projectId, role]);
-    return applied(lead, { type: "schedule.directList.set", roleId: role, expectedVersion: current.rows[0]?.version ?? 0, sessionIds: sessions, reason: "direct list" });
+  const setList = async (sessions: string[], ofRole = role) => {
+    const current = await pool.query("SELECT version FROM direct_dispatch_list WHERE project_id=$1 AND role_id=$2", [projectId, ofRole]);
+    return applied(lead, { type: "schedule.directList.set", roleId: ofRole, expectedVersion: current.rows[0]?.version ?? 0, sessionIds: sessions, reason: "direct list" });
   };
   const setPolicy = async (scheduleId: string, fields: Record<string, unknown> = {}) => {
     const current = await pool.query("SELECT version FROM schedule_dispatch_policy WHERE project_id=$1 AND schedule_id=$2", [projectId, scheduleId]);
@@ -113,6 +115,57 @@ test("a direct list Session whose business identity is the controller is refused
   assert.deepEqual(await r.lineOf(own), []);
   assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["fell_back", "NOT_AVAILABLE:CONTROLLER_SESSION"]]);
   assert.deepEqual((await r.notices(taskId)).map(row => row.kind), ["direct_dispatch_blocked", "task_todo"]);
+});
+
+test("while a section of the configuration is wrong a scheduled Task waits for its Session, and does not go to the Leader", async t => {
+  const r = await rig(t), session = await r.session();
+  await r.setList([session]);
+  const scheduleId = await r.makeSchedule();
+  await r.setPolicy(scheduleId); await r.fire(1);
+  const taskId = await r.taskOfOccurrence(scheduleId);
+  for (const wrong of [new ConfigurationSectionClosed("leaderResultNotices"), new ConfigurationRefused(["leaderResultNotices"])]) {
+    r.config.closed = wrong;
+    assert.deepEqual(await r.dispatchAt(1), { dispatched: 0, fellBack: 0 }, wrong.name);
+  }
+  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["pending", ""]]);
+  assert.deepEqual([await r.notices(taskId), await r.lineOf(session)], [[], []]);
+  assert.ok(r.config.errors.length === 2 && r.config.errors.every(line => /waits.*leaderResultNotices/.test(line)));
+  r.config.closed = null;
+  assert.deepEqual(await r.dispatchAt(1), { dispatched: 1, fellBack: 0 });
+  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.session_id]), [["dispatched", session]]);
+});
+
+test("while it cannot be read who a Session is, its scheduled Task waits, and the rest of the round goes on: another Role's Task, the next authorization and the daily Tasks", async t => {
+  const r = await rig(t), other = fixtureRoleId("other-role"); await seedFixtureRole(r.pool, r.projectId, other);
+  const unread = await r.session(), free = await r.session("/tmp/other", undefined, undefined, other);
+  await r.setList([unread]); await r.setList([free], other);
+  let clock = r.T0, daily = 0;
+  const pump = new SchedulingPump({ store: r.store, canWrite: () => true, enabled: () => true, now: () => new Date(clock).toISOString(),
+    credentials: () => [{ token: "t".repeat(40), actorId: "lead", projectIds: [r.projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+    grants: () => ["scope", "next"].map(scopeId => ({ projectId: r.projectId, actorId: "lead", scopeId, roleId: r.role })),
+    taskTiming: { tick: async () => { daily++; return []; } } as never, directDispatch: r.dispatcher });
+  const template = { title: "Of another Role", content: "# Work", acceptance: "Done", owner: other };
+  // Due half an hour before the two others: it is looked at first.
+  const waiting = await r.makeSchedule({ rule: { kind: "interval", anchorUtc: new Date(r.T0 - HOUR / 2).toISOString(), everyMinutes: 60 } });
+  const beside = await r.makeSchedule({ template }), next = await r.makeSchedule({ template, authorization: { scopeId: "next", roleId: r.role, authorizedBy: r.lead.actorId, expiresAtUtc: null } });
+  for (const schedule of [waiting, beside, next]) await r.setPolicy(schedule);
+  const states = () => Promise.all([waiting, beside, next].map(async schedule => (await r.logOf(schedule)).map(row => row.state).join()));
+  clock = r.T0 + HOUR + 60_000;
+  r.config.unread.set(unread, new ConfigurationSectionClosed("residentQueue"));
+  await pump.tickOnce();
+  assert.deepEqual([await states(), daily], [["pending", "dispatched", "dispatched"], 2]);
+  // Of a file that is refused whole nothing is known either.
+  r.config.unread.set(unread, new ConfigurationRefused());
+  await pump.tickOnce();
+  assert.deepEqual([(await states())[0], await r.notices(await r.taskOfOccurrence(waiting))], ["pending", []]);
+  // Twice a round: each authorization of the project looks at what waits.
+  assert.ok(r.config.errors.length === 4 && r.config.errors.every(line => line.startsWith("Direct dispatch waits: Invalid integration configuration")), r.config.errors.join("\n"));
+  // Any other error is not this: it is not hidden.
+  r.config.unread.set(unread, new Error("the database is away"));
+  await assert.rejects(pump.tickOnce(), /the database is away/);
+  r.config.unread.clear();
+  await pump.tickOnce();
+  assert.deepEqual((await r.logOf(waiting)).map(row => [row.state, row.session_id]), [["dispatched", unread]]);
 });
 
 test("a controller-created Session with another business identity is not mistaken for the controller's own", async t => {

@@ -18,6 +18,10 @@ test("pause fences the deterministic Session and Run before either Run or resolv
   state = "active";
   assert.equal(await admit(project, "run", loopIntentId(dispatch, "run")), true);
   assert.equal(await admit(project, "run", randomUUID()), true); // Ordinary non-loop Runs keep their existing grant path.
+  // No loop runs while a section it needs is wrong: what is its own waits, and is neither started under another identity nor refused.
+  const closed = managedRuntimeAdmission(pool, "runtime.grants");
+  for (const kind of ["session", "run"] as const) await assert.rejects(closed(project, kind, loopIntentId(dispatch, kind)), /runtime\.grants is wrong/);
+  assert.equal(await closed(project, "run", randomUUID()), true);
 });
 test("native network configuration belongs to the actual reservation actor", () => {
   const grant = {projectId: randomUUID(), actorId: "network-owner", roleId: "review", authorizationScope: "scope",
