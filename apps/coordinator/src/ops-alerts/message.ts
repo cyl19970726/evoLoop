@@ -24,6 +24,13 @@ export interface AlertDetails {
   /** A lost child's record: every team Turn it cut off (at most 20) and how many there were. */
   turns?: Array<{ sessionId: string; role: string | null; kind: "message" | "run" | null; originalId: string; sender: string | null; state: string | null;
     gateBlocked: boolean; resumedBySystem: boolean }>; turnTotal?: number;
+  /** What the engine said about itself (runtime/engine-troubles.ts): how many compactions in a row, how full after the last; the engine connection it was heard on. */
+  times?: number; percent?: number; connectionId?: string | null;
+  /**
+   * How that ended: it was well again, another model came in its place, the Session is closed or being closed, or the engine was disconnected or the
+   * service started anew, and nothing is known of before. That does not say that an engine is there again.
+   */
+  troubleEnded?: "well" | "replaced" | "closed" | "forgotten";
 }
 
 const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
@@ -90,6 +97,17 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     const listed = turns.map(t => `${t.role ?? "未命名职责"}（${t.sessionId.slice(0, 8)}）的${t.kind === "run" ? `Run ${t.originalId.slice(0, 8)}` : `消息 ${t.originalId.slice(0, 8)}${t.sender ? `（发送方 ${t.sender}）` : ""}`}${t.resumedBySystem ? "，已自动接回" : t.gateBlocked ? "，仍挡着" : ""}`).join("；");
     const extra = (details.turnTotal ?? turns.length) - turns.length;
     text = `【evoLoop 记录·运营值守】Codex 子进程断开（${lossText(details.lossReason)}，${details.lostAt ?? openedAt}），打断了 ${details.turnTotal ?? turns.length} 轮：${listed || "无"}${extra > 0 ? ` 等另外 ${extra} 轮` : ""}。被打断的消息不重发，Run 不重跑；没自动接回的会话另有告警。这是记录，不用回复。`;
+  } else if (kind === "model_unknown" || kind === "compacting_in_circles") {
+    const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`, circles = kind === "compacting_in_circles", since = details.since ?? openedAt;
+    const model = details.model ? ` ${details.model}` : "", what = circles ? "原地打转" : `引擎认不出型号${model}`, lasted = duration(since, resolvedAt ?? openedAt);
+    if (event === "opened") text = circles
+      ? `【evoLoop 告警·运营值守】会话 ${who} 在原地打转：记忆压缩了 ${details.times ?? "几"} 次，每次压完还占 ${details.percent ?? "?"}%，读几样就又满了（${since} 起）。系统不会替你停，请去看一眼，要停就停下这一轮。`
+      : `【evoLoop 告警·运营值守】会话 ${who} 用的型号${model}，引擎不认识，按默认设置在跑，可能变慢或出错（${since} 起）。请核对型号的名字和引擎的型号清单。`;
+    else if (details.troubleEnded === "forgotten") text = `【evoLoop 更新】会话 ${who} 的“${what}”到此结束：引擎断开过，或者服务重新开过，以前的不算了。再出现会另发一条。`;
+    else if (details.troubleEnded === "replaced") text = `【evoLoop 更新】会话 ${who} 的“${what}”到此结束：换了一个型号，引擎还是不认识，另发一条。`;
+    else if (details.troubleEnded === "closed") text = `【evoLoop 更新】会话 ${who} 开始关了，“${what}”到此结束，共 ${lasted}。`;
+    else text = circles ? `【evoLoop 恢复】会话 ${who} 不再原地打转，共 ${lasted}（${since} 至 ${resolvedAt}）。这一轮停了，或者压缩以后又有地方了。`
+      : `【evoLoop 恢复】会话 ${who} 又跑了一轮，引擎没再说不认识型号${model}，共 ${lasted}（${since} 至 ${resolvedAt}）。`;
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
     text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;

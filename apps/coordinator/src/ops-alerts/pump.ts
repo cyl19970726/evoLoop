@@ -1,12 +1,13 @@
 import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { endedSessionQuotaAlerts, listQuotaBlockedSessions, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
-  resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { alertableSessions, endedSessionQuotaAlerts, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+  resolveEngineTroubleAlert, resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
-import { sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
+import type { EngineTroubles } from "../runtime/engine-troubles.js";
+import { ALERT_KINDS, sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
 
 export interface AlertSettings { enabled: boolean; pollIntervalMs: number; stallMinutes: number; schedulingStallMinutes?: number | undefined; outlet: AlertOutletConfig }
 /** What the alert pump may read of the scheduler (the scheduling pump's own status), and how often that pump ticks. */
@@ -46,7 +47,7 @@ export class OpsAlertPump {
     /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
     childLossHoldMs?: number;
     /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
-    childLossMinAgeMs?: number; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
+    childLossMinAgeMs?: number; scheduling?: SchedulingProbe; engineTroubles?: Pick<EngineTroubles, "now">; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
     now?: () => Date; send?: (outlet: AlertOutletConfig, message: AlertMessage) => Promise<OutletResult>; onError?: (error: unknown) => void; onGiveUp?: (line: string) => void }) {}
   start(): void { if (!this.stopped) return; this.stopped = false; this.schedule(1000); }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
@@ -70,7 +71,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileEngineTroubles(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }
@@ -188,6 +189,34 @@ export class OpsAlertPump {
   }
 
   /**
+   * What the engine says about itself in a Session: that it does not know the model, that it compacts in circles (runtime/engine-troubles.ts). One
+   * alert per episode (key `engine:<kind>:<session>:<ms it began>`), opened when the pump sees it and resolved when it is gone. That is known in the
+   * memory of this process only, so what an engine connection before this one said ends without a word that all is well. One that comes and goes
+   * between two looks is not reported; nor is a model that was fine for a while between them: while it is unknown again it is the same alert. It goes
+   * only to the configured outlet, and stops nothing.
+   */
+  private async reconcileEngineTroubles(projectId: string): Promise<void> {
+    if (!this.deps.engineTroubles) return;
+    const { pool } = this.deps, { connectionId, sessions } = this.deps.engineTroubles.now(projectId), at = this.now().toISOString();
+    const open = await openEngineTroubleAlerts(pool, projectId);
+    if (!open.length && !sessions.length) return;
+    const team = await alertableSessions(pool, projectId, [...new Set([...sessions, ...open].map(value => value.sessionId))]);
+    const present = sessions.flatMap(({ sessionId, troubles }) => troubles.map(trouble => ({ sessionId, trouble, key: `engine:${trouble.kind}:${sessionId}:${Date.parse(trouble.since)}` })))
+      .filter(({ sessionId }) => team.has(sessionId));
+    for (const alert of open) {
+      const same = alert.details.connectionId === connectionId;
+      const other = present.find(({ sessionId, trouble }) => alert.kind === "model_unknown" && sessionId === alert.sessionId && trouble.kind === alert.kind);
+      if (present.some(({ key }) => key === alert.alertKey) || same && other && other.trouble.model === alert.details.model) continue;
+      const troubleEnded = !team.has(alert.sessionId) ? "closed" : !same ? "forgotten" : other ? "replaced" : "well";
+      await resolveEngineTroubleAlert(pool, { projectId, alertKey: alert.alertKey, resolvedAt: at, details: { ...alert.details, troubleEnded } });
+    }
+    for (const { sessionId, trouble: { kind, since, model, times, percent }, key } of present) {
+      const details: AlertDetails = { sessionId, role: team.get(sessionId)!.role, since, ...(model ? { model } : {}), ...(times ? { times, percent: percent! } : {}), connectionId };
+      await openEngineTroubleAlert(pool, { projectId, alertKey: key, kind, sessionId, openedAt: at, details });
+    }
+  }
+
+  /**
    * Stall: no new Run for `stallMinutes`, no Run running now, and work waits that no provider pause explains (a pause explains only the Sessions on that provider). The clock starts at the last Run, or at the last
    * release of a provider pause (work only resumes after it), or at the project's creation. Ordinary message Turns are not Runs and count for nothing here, in either
    * direction: they neither keep a stall from being announced (a periodic request shorter than the time would otherwise silence it for ever) nor end one that was
@@ -260,9 +289,10 @@ export class OpsAlertPump {
     const send = this.deps.send ?? ((outlet, message) => sendAlert(outlet, message));
     // A message given up on (all its tries used) is not picked again, so it never keeps newer alerts out of the batch.
     // A lost child's record (`child_loss`) is over when it is written: only its opening message is sent.
+    // A kind only a newer version knows is left for that version.
     const rows = (await pool.query(`SELECT * FROM ops_alert WHERE project_id=$1 AND (open_delivered_at IS NULL AND open_attempts<$2
-        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2 AND kind<>'child_loss') ORDER BY opened_at,alert_key LIMIT 20`,
-      [projectId, MAX_DELIVERY_ATTEMPTS])).rows;
+        OR open_delivered_at IS NOT NULL AND state='resolved' AND resolved_delivered_at IS NULL AND resolved_attempts<$2 AND kind<>'child_loss') AND kind=ANY($3) ORDER BY opened_at,alert_key LIMIT 20`,
+      [projectId, MAX_DELIVERY_ATTEMPTS, ALERT_KINDS])).rows;
     for (const row of rows) {
       if (!this.deps.canWrite()) return;
       for (const event of ["opened", "resolved"] as const) {

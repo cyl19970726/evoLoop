@@ -5,45 +5,60 @@ description: 一面能拖、能放大、能圈着说话的墙，每块画板是�
 
 # 画布
 
-一张画布是一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件。你写文件，人在网页里看；两边随时都能改，改动会合到一起。
+一张画布是一个文件夹，每块画板是一个 HTML 文件。你写文件，人在网页里看、拖、改字、圈着说话，两边的改动会合到一起。
 
-放在会话工作目录的 `.local/canvas/名字/`：evoLoop 仓库的 git 不收 `.local/`，客户端的网页预览也列得出来。别的仓库先看 `.gitignore`；`new` 说“会跟着提交”，就换个地方。放到工作目录外面，预览打不开。**工作目录随会话一起没**：要留的先 `pack` 成文档，见下。
+**先读 [apps/canvas/SKILL.md](../../../apps/canvas/SKILL.md)**：一轮怎么走、怎么画人才看得懂、怎么自查、人说了话怎么接。那是画布自己的说明书，谁都能用。这里只写 evoLoop 多出来的事。
 
 ```bash
-C=<本 SKILL.md 所在目录>/canvas.mjs      # 在 evoLoop 里通常是 .agents/skills/evoloop-canvas/canvas.mjs
-D=.local/canvas/名字                      # 画布目录
+C=.agents/skills/evoloop-canvas/canvas.mjs    # 画布的命令全在这里，另加一条 pack
+D=.local/canvas/名字                          # 画布目录
 node $C new $D --title "这张画布讲什么"
-node $C add $D Main.dc.html --title "这一块的结论" --w 1280 --h 720
-node $C open $D                           # 回一个 http://127.0.0.1:… 的地址，给人看
+node $C open $D                               # 回一个地址，给人看
 ```
 
-## 一轮怎么走
+## 放在哪
 
-1. **先想清楚要让人看懂什么。** 列出几块、每块的结论各是什么，再动手。怎么画见 [references/drawing.md](references/drawing.md)，画之前读一遍。
-2. **先开给人看，再填。** 用 `add` 把几块的位置和标题先摆上，`open`，然后一块一块写。人能看着它长出来。
-3. **写文件。** 直接写、直接改 `.dc.html`，开着的网页自己会变。写法见 [references/format.md](references/format.md)。
-4. **自查，过了才说画好了。**
-   - `check`：程序挑出裁掉的字、叠住的字、太小、看不清、没填上的空位。“必须改”的改到没有为止。
-   - `shot --wall` 和 `shot 第几块`：**用看图工具真的打开图看**，再用自己的话说看到了什么。没看过的截图不算查过。
-   - 换一双没有背景的眼睛读一遍：每块只看标题和图，能不能说出它讲了什么。
-5. **留一版**：`keep 画布目录 "改了什么"`。人能把两版并排看，也能退回去。
-6. **听人说。** 人在墙上点一处说的话，用 `said` 看，`wait` 等；改完用 `answer 画布目录 第几条 "改了什么" --done` 回在原处。人说“这个”“这里”的时候，先 `view`，它告诉你人正看着哪块、点着什么。“第几块”是标题开头的编号（“67 · …”）；标题没编号的，按墙上写的那个数。命令里也这么填。
+放在会话工作目录的 `.local/canvas/名字/`：这个仓库的 git 不收 `.local/`。放到工作目录外面，客户端的预览打不开。
 
-## 开给人看
+`open` 之后把地址给人。客户端的网页预览会在这个会话下列出它。人说看完了，或这件活收尾时再 `stop`；拿不准就开着。开着的时候这个工作区装新版时不会更新。
 
-- `open` 之后把地址给人。进程开在画布目录里，evoLoop 客户端的网页预览会在这个会话下列出它。
-- 在 Claude Code 桌面里，用它的浏览器面板打开那个地址。都没有时加 `--show`，在默认浏览器里开。
-- 人点“存出去”，文件留在画布目录的 `.canvas/out/`；普通浏览器里还会照常下载一份。
-- 页面断开 8 小时后自己关；再 `open` 还是原来的地址。`stop` 随时关。
+**工作目录随会话一起没**，要留的先存成文档。
 
-## 人改了之后
+## 存成文档
 
-人会自己改字、挪东西、删东西。**动手改一块之前先重新读那个文件**，在它现在的样子上改，不要拿你记得的旧稿整份盖上去。人正在写的那一处，以人写完的为准；所以改完再读一遍，看你要的还在不在。
+下面几种时候要存：开发要照着做；要请人定下哪一版；要当交付或验收的依据；会话结束后还要留着。文档的每个修订都固定，画布再改也不会悄悄变。
 
-## 做成文档，挂到任务
+1. `check` 没有“必须改”的，留一版：`node $C keep $D "给开发的第一版"`。
+2. 用你的绑定 CLI 看自己是谁、项目是哪个（见 `evoloop-onboarding`），再做导入请求：
 
-画布是工作中的稿；要给别人照着做、要留住是哪一版，就做成 evoLoop 文档。见 [references/evoloop.md](references/evoloop.md)。
+   ```bash
+   node $C pack $D --project PROJECT_UUID --author ACTOR_ID --out 私有目录/import.json
+   evoloop request document.import --project PROJECT_UUID --file 私有目录/import.json
+   ```
 
-## 只在本机
+3. 核回执，读回修订（`evoloop document DOCUMENT_UUID --project PROJECT_UUID --revision REVISION_UUID`），再删掉那份请求文件。
 
-服务只听 `127.0.0.1`，画板跑在隔开的框里，碰不到别的页面，也出不了本机（Google 字体除外）。画布里不放密钥和口令；要公开的仓库里，画的是编的数据，不放真名、真订单。
+改了以后存成同一份文档的新修订：加 `--document DOCUMENT_UUID --expected-version N`，`N` 是现在的版本号。
+
+一份文档最多带 50 个附件、合计 16 MB。大画布按页拆成几张。
+
+文档的入口 `target.html` 是一页从上到下的图，只会看文档的地方打开就能看。`target/` 里是画布本身。
+
+## 挂到任务
+
+把这份修订放进任务的依据；影响界面的任务，它就是目标画稿。具体字段以 `evoloop command schema task.create` 和 `evoloop-workflow` 为准。交付时把做好的截图和对应的块并排比，差在哪写清楚。
+
+任务要求交“画稿”这一样时，交的就是这份文档的这一版：`parts` 里 `kind` 写 `prototype`，`artifactRef` 写文档，`artifactRevision` 写修订，`contentHash` 写那一版的 SHA-256（读回修订时有）。改界面的任务，画稿登记时就挂上了，交付时不用再交一遍。
+
+## 从文档打开原来的画布
+
+```bash
+evoloop original DOCUMENT_UUID --project PROJECT_UUID --revision REVISION_UUID --out 新目录
+node $C open 新目录
+```
+
+在这里改的是一份拷贝；要变成新修订，再存一次。
+
+## 人说的话
+
+话留在画布的 `.canvas/comments.json`，不进文档。人定下的事，照平常的办法写进任务，不要只留在墙上。
