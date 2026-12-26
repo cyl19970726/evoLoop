@@ -1,8 +1,9 @@
 import type { Pool, PoolClient } from "pg";
-import { NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, nextProbeAt } from "@evoloop/contracts/provider-hold";
+import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, nextProbeAt } from "@evoloop/contracts/provider-hold";
 import { NEVER_STARTED_FAILURE_CATEGORY, REFUSED_AT_START_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
 import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
+import { teamSessionSql } from "./own-sessions.js";
 
 // What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates that open by themselves.
 // Releasing a hold and opening a gate are not done here; they go through the same commands a person uses.
@@ -124,4 +125,74 @@ export async function listNeverBeganSenderNotices(db: Queryable, projectId: stri
     ORDER BY p.updated_at LIMIT 20`, [projectId, now, skip])).rows;
   return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),
     noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), at: new Date(row.created_at).toISOString() }));
+}
+
+interface HoldNotice { holdId: string; provider: "codex" | "claude"; messageId: string; operationId: string }
+export interface LongStop extends HoldNotice { category: string; openedAt: string; nextProbeAt: string | null;
+  /** What waits for this provider and goes on by itself with it: Tasks in a Session's queue, and messages. What stands there for a person does not count. */
+  tasks: number; messages: number }
+export interface LongStopOver extends HoldNotice {
+  /** The Leader was told that it stopped. */
+  told: boolean;
+  /** When the first stop not yet told as over began, how long it stood still since (without the time in between), and when it was released. */
+  since: string; stoppedMs: number; releasedAt: string;
+  /** Sessions this release could not free, and which are still blocked. */
+  leftBehind: number }
+
+const stoppedNoticeSql = (h: string) => derivedUuidSql("provider-stopped-message", `${h}.hold_id::text`);
+const overNoticeSql = (h: string) => derivedUuidSql("provider-over-message", `${h}.hold_id::text`);
+/** SQL: a notice with this id was posted. The message is the only record of it, so a restart tells nothing twice. */
+const postedSql = (h: string, id: string) => `EXISTS(SELECT 1 FROM session_message n WHERE n.project_id=${h}.project_id AND n.message_id=${id})`;
+const holdNotice = (row: Record<string, any>): HoldNotice =>
+  ({ holdId: row.hold_id, provider: row.provider, messageId: row.notice_message_id, operationId: row.notice_operation_id });
+
+/** The pauses open for an hour that the Leader was not told of, whoever has the alert: that it got through is not yet somebody who looked at it. */
+export async function listLongStops(db: Queryable, projectId: string, now: string): Promise<LongStop[]> {
+  const waitsHere = `s.runtime_provider=h.provider AND s.state<>'closed' AND ${teamSessionSql("s.project_id", "s.session_id")}`;
+  const rows = (await db.query(`SELECT h.hold_id,h.provider,h.category,h.opened_at,h.next_probe_at,${stoppedNoticeSql("h")} AS notice_message_id,
+      ${derivedUuidSql("provider-stopped-operation", "h.hold_id::text")} AS notice_operation_id,
+      (SELECT count(DISTINCT e.task_id)::int FROM (
+          SELECT l.project_id,l.session_id,l.task_id FROM session_line_entry l WHERE l.project_id=$1 AND l.state IN ('queued','starting')
+          UNION ALL SELECT q.project_id,q.session_id,q.task_id FROM resident_queue_entry q WHERE q.project_id=$1 AND q.state='queued') e
+        JOIN runtime_session s ON s.project_id=e.project_id AND s.session_id=e.session_id WHERE ${waitsHere}) AS tasks,
+      -- The question a queued Task asks its Session is that Task, not one more message.
+      (SELECT count(*)::int FROM session_message m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
+        WHERE m.project_id=$1 AND m.target_kind='owned' AND m.state='queued' AND ${waitsHere}
+          AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=m.project_id AND l.message_id=m.message_id)) AS messages
+    FROM runtime_provider_hold h
+    WHERE h.project_id=$1 AND h.state='held' AND h.opened_at<=$2::timestamptz-interval '${HOLD_TOLD_AFTER_MS} milliseconds'
+      AND NOT ${postedSql("h", stoppedNoticeSql("h"))}
+    ORDER BY h.opened_at,h.hold_id`, [projectId, now])).rows;
+  return rows.map(row => ({ ...holdNotice(row), category: row.category, openedAt: row.opened_at.toISOString(),
+    nextProbeAt: row.next_probe_at?.toISOString() ?? null, tasks: row.tasks, messages: row.messages }));
+}
+
+/** That a stop is over is news for so long to a Leader that was not told of the stop; after it, and at the first start of a version that tells, it is not. */
+const OVER_IS_NEWS_MS = 60 * 60_000;
+/**
+ * The providers that go on again after a stop of an hour, one row each, for the last day: released a while ago, not stopped since, and the
+ * Leader not told so yet. It counts from the first stop the Leader was told of, with every pause since.
+ */
+export async function listLongStopsOver(db: Queryable, projectId: string, now: string): Promise<LongStopOver[]> {
+  const day = `$2::timestamptz-interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds'`;
+  const rows = (await db.query(`SELECT r.hold_id,r.provider,r.released_at,long.since,long.told,${overNoticeSql("r")} AS notice_message_id,
+      ${derivedUuidSql("provider-over-operation", "r.hold_id::text")} AS notice_operation_id,
+      (SELECT sum(extract(epoch FROM k.released_at-k.opened_at)*1000)::float8 FROM runtime_provider_hold k
+        WHERE k.project_id=r.project_id AND k.provider=r.provider AND k.opened_at>=long.since) AS stopped_ms,
+      (SELECT count(*)::int FROM jsonb_array_elements(COALESCE(r.release_summary->'skipped','[]'::jsonb)) x
+        JOIN session_recovery_gate g ON g.project_id=r.project_id AND g.session_id::text=x->>'sessionId' AND g.phase='blocked'
+        WHERE ${teamSessionSql("g.project_id", "g.session_id")}) AS left_behind
+    FROM runtime_provider_hold r
+    JOIN LATERAL (SELECT COALESCE(min(h.opened_at) FILTER (WHERE ${postedSql("h", stoppedNoticeSql("h"))}),min(h.opened_at)) AS since,
+        bool_or(${postedSql("h", stoppedNoticeSql("h"))}) AS told FROM runtime_provider_hold h
+      WHERE h.project_id=r.project_id AND h.provider=r.provider AND h.state='released' AND h.released_at>${day}
+        AND h.released_at-h.opened_at>=interval '${HOLD_TOLD_AFTER_MS} milliseconds'
+        AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold o WHERE o.project_id=h.project_id AND o.provider=h.provider AND o.opened_at>=h.opened_at
+          AND ${postedSql("o", overNoticeSql("o"))})) long ON long.since IS NOT NULL
+    WHERE r.project_id=$1 AND r.state='released' AND r.released_at>${day} AND r.released_at<=$2::timestamptz-interval '${HOLD_OVER_AFTER_MS} milliseconds'
+      AND (long.told OR r.released_at>$2::timestamptz-interval '${OVER_IS_NEWS_MS} milliseconds')
+      AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold later WHERE later.project_id=r.project_id AND later.provider=r.provider AND later.opened_at>r.opened_at)
+    ORDER BY r.released_at,r.hold_id`, [projectId, now])).rows;
+  return rows.map(row => ({ ...holdNotice(row), told: row.told, since: row.since.toISOString(), stoppedMs: row.stopped_ms,
+    releasedAt: row.released_at.toISOString(), leftBehind: row.left_behind }));
 }

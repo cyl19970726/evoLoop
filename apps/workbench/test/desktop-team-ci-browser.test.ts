@@ -53,6 +53,22 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("12:30") } }));
     await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });
     assert.match((await said.innerText()).replace(/\s+/g, " "), /测试库起不来。 看它怎么处理$/);
+    // Not known who sees to it, because the Task it stopped in, or what was written on it, is not read: that is not nobody. In no Task, there is nothing to read.
+    const stopped = aDay().resources[`resource:recovery:${uuid(206)}`] as any, inTask = (causeTaskId?: string | null) => push(page, `resource:recovery:${uuid(206)}`, { ...stopped, data: { ...stopped.data, causeTaskId } });
+    await inTask(undefined); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await inTask(null); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    await inTask(uuid(499)); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await inTask(uuid(408)); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    // Only a copy from before it stopped is here, and it could not be read now: whoever took it up since is not in it. While it is read once more nothing changes.
+    const before = { data: { followUp: null }, readAt: at("12:00"), error: { code: "UNREACHABLE", message: "连不上" } }, follow = (more: object) => push(page, `resource:taskFollowUp:${uuid(408)}`, { ...before, ...more });
+    await follow({ freshness: "failed" }); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 1);
+    // An old copy that has what was written since it stopped is still what is known; whether there is something newer than that is not.
+    const since = { followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("14:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } };
+    await follow({ data: since, freshness: "failed" }); await said.getByText("统筹：已让它先清旧的测试库，说好 14:00 再看。").waitFor({ timeout: 3_000 });
+    await follow({ data: since, freshness: "current", error: null }); await said.getByText("说好 14:00 再看，还没有新的。").waitFor({ timeout: 3_000 });
+    await follow({ freshness: "current", error: null }); await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
+    await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));

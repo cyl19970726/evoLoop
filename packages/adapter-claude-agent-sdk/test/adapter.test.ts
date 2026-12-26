@@ -331,7 +331,7 @@ test("an ordinary Session message starts only after a fresh admission and consum
     const started = await h.adapter.startConversationTurn(binding, `${marker(operationId)}\nHello`, operationId);
     assert.equal(started.status, "inProgress");
     const busy = await h.adapter.qualifyConversationThread(binding);
-    assert.equal(busy.available, false, "a running Turn is not admitted");
+    assert.deepEqual([busy.available, busy.busy], [false, true], "a running Turn is not admitted, and it is over by itself");
     await h.adapter.interruptTurn(binding, started.id);
     assert.equal((await settled(h.adapter, binding, started.id)).status, "interrupted");
     const again = randomUUID();
@@ -361,10 +361,10 @@ test("an ordinary Session message needs a full profile and an unarchived Session
 });
 
 test("a spawn failure before the prompt write is not sent, withdrawn and retryable", async () => {
-  // A NUL byte makes the spawn call throw synchronously, before any byte reaches a child.
-  const h = await setup("ok", { executable: "/nonexistent/claude\u0000.mjs" });
+  // A NUL byte in the working directory makes the spawn call throw synchronously, before any byte reaches a child.
+  const h = await setup("ok");
   try {
-    const binding = await h.adapter.create(h.spec);
+    const binding = await h.adapter.create({ ...h.spec, cwd: `${h.cwd}\u0000` });
     const operationId = randomUUID();
     for (let attempt = 0; attempt < 2; attempt++)
       await assert.rejects(h.adapter.startTurn(binding, `${marker(operationId)}\nTask`, operationId), RuntimeNotSentError);
@@ -939,6 +939,103 @@ test("a trial Turn is one process of its own with a Session's tools and rights, 
       assert.equal(running(launch!.pid), false, "its process does not outlive it");
     } finally { await h.cleanup(); }
   }
+});
+
+test("what is handed to Claude is what was written", async () => {
+  const h = await setup("ok", { envPassthrough: ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_HEARD"] }), heard = join(h.root, "heard.log");
+  const adapter = new ClaudeAgentSdkAdapter({ ...h.options, environment: { ...h.options.environment, FAKE_CLAUDE_HEARD: heard } });
+  try {
+    await adapter.open();
+    const binding = await adapter.create(h.spec), run = randomUUID(), words = `${marker(run)}\nDo the task`;
+    await settled(adapter, binding, (await adapter.startTurn(binding, words, run)).id);
+    for (const message of ["A message", "/clear and go on"]) {
+      assert.equal((await adapter.qualifyConversationThread(binding)).available, true);
+      await settled(adapter, binding, (await adapter.startConversationTurn(binding, message, randomUUID())).id);
+    }
+    assert.equal((await adapter.trialTurn({ model: null, cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} })).outcome, "answered");
+    assert.equal((await adapter.probeModel({ model: null, cwd: h.cwd })).outcome, "passed");
+    const said = (await readFile(heard, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line) as { message: { content: string | Array<{ text: string }> }; client_composed?: boolean });
+    const text = (content: string | Array<{ text: string }>) => typeof content === "string" ? content : content.map(block => block.text).join("");
+    assert.deepEqual(said.map(message => text(message.message.content)), [words, "A message", "/clear and go on", "A question", "Reply with OK and nothing else."], "one message each, word for word");
+    assert.ok(said.every(message => message.client_composed === true));
+  } finally { await adapter.close(); await h.cleanup(); }
+});
+
+test("a Claude Code that is too old, or does not say how old it is, starts nothing", async () => {
+  for (const [version, reason] of [["2.1.318", /2\.1\.318 is too old.*2\.1\.319/], ["1.9.999", /too old/], ["unknown", /did not report its version/], ["2.1.319", null], ["2.2.0", null], ["3.0.1", null]] as const) {
+    const h = await setup(), environment = { ...h.options.environment, FAKE_CLAUDE_VERSION: version };
+    const adapter = new ClaudeAgentSdkAdapter({ ...h.options, environment, envPassthrough: [...h.options.envPassthrough!, "FAKE_CLAUDE_VERSION"] });
+    try {
+      await adapter.open();
+      // A Session made while the CLI was still a newer one.
+      const binding = await h.adapter.create(h.spec), operationId = randomUUID();
+      await adapter.registerBinding(binding);
+      if (!reason) {
+        assert.equal(await adapter.unfitEngine(), null, version);
+        assert.equal((await settled(adapter, binding, (await adapter.startTurn(binding, "Do the task", operationId)).id)).status, "completed", version);
+        continue;
+      }
+      assert.deepEqual(await adapter.unfitEngine(), { name: "Claude Code", version: version === "unknown" ? null : version, needs: "2.1.319" }, "asked before anything is written down about a start");
+      await assert.rejects(adapter.startTurn(binding, "Do the task", operationId), (error: Error) => error instanceof RuntimeNotSentError && reason.test(error.message));
+      const admission = await adapter.qualifyConversationThread(binding);
+      assert.equal(admission.available, false); assert.match(admission.reason, reason);
+      const [probe, trial] = [await adapter.probeModel({ model: null, cwd: h.cwd }), await adapter.trialTurn({ model: null, cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} })];
+      assert.ok(probe.outcome === "error" && reason.test(probe.detail)); assert.ok(trial.outcome === "error" && reason.test(trial.detail));
+      assert.deepEqual(await h.launches(), [], "no process was started");
+      assert.deepEqual((await adapter.listTurns(binding)).data, [], "and nothing is left behind, so the same operation may be tried again");
+    } finally { await adapter.close(); await h.cleanup(); }
+  }
+});
+
+test("closed while the version was being read, neither a trial nor a probe starts a process afterwards", async () => {
+  for (const kind of ["trial", "probe"] as const) {
+    const h = await setup();
+    try {
+      await h.adapter.engineVersion();
+      const waiting = kind === "trial" ? h.adapter.trialTurn({ model: null, cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} }) : h.adapter.probeModel({ model: null, cwd: h.cwd });
+      await h.adapter.close();
+      const { outcome } = await waiting;
+      assert.deepEqual([outcome, await h.launches().catch(() => [])], ["error", []], kind);
+    } finally { await h.adapter.close(); await h.cleanup(); }
+  }
+});
+
+test("a Claude Code that neither says its version nor goes when told is given up on in time, and nothing of it is left running", { timeout: 10_000 }, async t => {
+  const h = await setup(), file = join(h.cwd, "claude.mjs"), started = join(h.cwd, "started");
+  await writeFile(file, `import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => {}); writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => {}, 20_000);\n`);
+  const adapter = new ClaudeAgentSdkAdapter({ ...h.options, executable: file });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const until = async (seen: () => Promise<boolean>) => { while (!await seen()) await new Promise(done => setImmediate(done)); };
+  try {
+    const asked = adapter.unfitEngine();
+    await until(async () => !!await readFile(started, "utf8").catch(() => ""));
+    const pid = Number(await readFile(started, "utf8"));
+    t.mock.timers.tick(15_000);
+    assert.deepEqual(await asked, { name: "Claude Code", version: null, needs: "2.1.319" });
+    await until(async () => !running(pid));
+  } finally { t.mock.timers.reset(); await adapter.close(); await h.cleanup(); }
+});
+
+test("a version nothing may be started on is asked for again only after a while, or as soon as the file is another one", async t => {
+  const h = await setup(), file = join(h.cwd, "claude.mjs"), asked = join(h.cwd, "asked");
+  const says = (version: string) => writeFile(file, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(asked)}, "."); console.log(${JSON.stringify(version)});\n`);
+  const adapter = new ClaudeAgentSdkAdapter({ ...h.options, executable: file });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    await says("no idea");
+    for (let turn = 0; turn < 3; turn++) assert.equal((await adapter.unfitEngine())?.version, null);
+    assert.equal(await readFile(asked, "utf8"), ".");
+    t.mock.timers.tick(61_000); assert.equal((await adapter.unfitEngine())?.version, null);
+    assert.equal(await readFile(asked, "utf8"), "..");
+    // A file that only hands on to another one stays the same while that one is replaced.
+    const behind = join(h.cwd, "behind"); await writeFile(behind, "2.1.318");
+    await writeFile(file, `import { appendFileSync, readFileSync } from "node:fs"; appendFileSync(${JSON.stringify(asked)}, "+"); console.log(readFileSync(${JSON.stringify(behind)}, "utf8"));\n`);
+    for (let turn = 0; turn < 3; turn++) assert.equal((await adapter.unfitEngine())?.version, "2.1.318");
+    await writeFile(behind, "2.1.319"); t.mock.timers.tick(61_000);
+    for (let turn = 0; turn < 3; turn++) { assert.equal(await adapter.unfitEngine(), null); t.mock.timers.tick(61_000); }
+    assert.equal(await readFile(asked, "utf8"), "..++", "one that will do is not asked again");
+    await says("9.8.7 (Claude Code)"); assert.equal(await adapter.unfitEngine(), null);
+  } finally { await adapter.close(); await h.cleanup(); }
 });
 
 test("a trial under way ends with the service: its process is gone before the stop returns", async () => {

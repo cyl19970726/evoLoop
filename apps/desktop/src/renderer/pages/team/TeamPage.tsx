@@ -14,6 +14,7 @@ import { memberNow, waitingForYou } from "../../shell/state";
 import { Age, NothingYet } from "../ReadState";
 import { since, waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
 import { knownName } from "../task/side";
+import { useTrust } from "../trust";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Bars, Hours, useTrack } from "./Track";
@@ -42,13 +43,14 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 /** One line for each that stands still, before everything else. */
 function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
   const { actorId } = useSpace(), { member } = stop, why = (stop.why ?? stop.cause)?.replace(/[。.]$/u, ""), lead = members.find(each => each.lead);
-  // Who sees to it, how, and when it is looked at again: only what was written down since it stopped.
-  const seen = seenTo(useResourceIf("taskFollowUp", stop.taskId).data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
-  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now ? "" : "，还没有新的"}` : "";
+  // Who sees to it, how, and when it is looked at again: only what was written down since it stopped. Not read, or only as it was before, is not the same as nobody.
+  const written = useResourceIf("taskFollowUp", stop.taskId ?? null), fresh = useTrust(written) === "fresh", unread = stop.taskId === undefined || stop.taskId !== null && !(written.data && fresh);
+  const seen = seenTo(written.data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
+  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now || !fresh ? "" : "，还没有新的"}` : "";
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
-      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen && `${by ? `${by}：` : ""}${seen.what}${again}。`}</span></p>
+      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen ? `${by ? `${by}：` : ""}${seen.what}${again}。` : unread && "谁在管还没读到。"}</span></p>
       <button type="button" onClick={() => onOpenAgent((lead ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
         看它怎么处理
       </button>

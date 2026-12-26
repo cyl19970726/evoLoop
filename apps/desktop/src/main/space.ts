@@ -29,7 +29,7 @@ import { affectedBy, sources } from "./resources";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
-import { withSessionState } from "./team";
+import { teamRule, withSessionState } from "./team";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -108,6 +108,9 @@ const zoneEveryMs = 300_000;
 const mapRef: ResourceRef = { name: "goalMap" };
 /** Nobody looks at a project in the background: a few seconds later is soon enough. */
 const backgroundSpacingMs = 5000;
+
+/** Something of it is missing, though it was read: left out then, or kept by a client from before that was read at all. Nothing else would say to read it again. */
+const lacks = ({ name }: ResourceRef, body: unknown): boolean => sources[name].partial?.(body as never) === true;
 
 /**
  * One project as one identity: its connection, its local copy, and what the pages are looking at. Every signed-in project has one. In the
@@ -287,7 +290,7 @@ export class Space {
     for (const item of this.open.values()) {
       this.emit(item);
       item.retry.reset();
-      if (this.mayRead() && (!item.held || item.held.stale)) this.schedule(item, 0);
+      if (this.mayRead() && (!item.held || item.held.stale || lacks(item.ref, item.held.data))) this.schedule(item, 0);
     }
   }
   /** Reading before the stream is ready could miss a change made in between, so reads wait for it. A service without a stream can still be read. */
@@ -328,7 +331,9 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
+    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
+    const old = item.ref.name === "team" && row?.version !== teamRule;
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -398,10 +403,11 @@ export class Space {
     }
     item.reading = false; item.error = failure;
     if (!live()) return;
-    const partial = !failure && source.partial?.(item.held!.data as never) === true;
-    if (partial) this.schedule(item, item.retry.next(), true);
-    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
-    else if (!final) this.schedule(item, item.retry.next(), true);
+    const partial = !failure && lacks(ref, item.held!.data);
+    if (partial || failure && !final) this.schedule(item, item.retry.next(), true);
+    else if (!failure) item.retry.reset();
+    // Something came while it was read: sooner than the next try, which may be a minute away.
+    if (!failure && item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100);
     this.emit(item);
   }
 

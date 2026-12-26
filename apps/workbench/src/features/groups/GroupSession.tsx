@@ -1,7 +1,8 @@
 // A group's own session keeps the agent page (canvas board GroupAgent): under the header it says which group it serves (channel, 服务对象,
 // 本群负责人), and when a customer message waited past the limit the owner decides there: 我来回（接管这个群）, 让它再试一次, 先停这个群. Taking a
-// group over or stopping it is recorded on the roster and told to the session in the same step, so the assistant stops answering at once.
-// The right column adds the group's health today, where its messages come from and what it may do.
+// group over or stopping it is recorded on the roster and then told to the session; the assistant stops only once it has that message, so the
+// card says what became of it (groupNotice.ts) and offers to send it again. The right column adds the group's health today, where its messages
+// come from and what it may do.
 import * as React from "react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
 import { Button, Meter, cn } from "@evoloop/ui";
@@ -9,45 +10,60 @@ import { useCommand, type MutationContext } from "../../shared/command";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { AudienceChip, ChannelMark, GroupState, ownerText } from "./GroupParts";
 import { clock, dayKey, flagSentence, minutesText, monthDay, readGroup, type GroupReading } from "./groupModel";
-import { useRoster } from "./groupReads";
+import { canSendAgain, noticeId, noticeStatus, noticeWords, told } from "./groupNotice";
+import { useNotice, useRoster } from "./groupReads";
 import { rosterHref } from "./TeamGroups";
 
-function useGroupOf(projectId: string, sessionId: string | null): { reading: GroupReading | null; reread(): void } {
+function useGroupOf(projectId: string, sessionId: string | null): { reading: GroupReading | null; unread: boolean; reread(): void } {
   const roster = useRoster(projectId, !!sessionId);
   const group = roster.data?.items.find(item => item.sessionId === sessionId) ?? null;
-  return { reading: group ? readGroup(group, Date.now()) : null, reread: () => void roster.refetch() };
+  return { reading: group ? readGroup(group, Date.now()) : null, unread: roster.isError && roster.data === undefined, reread: () => void roster.refetch() };
 }
-
-const told = {
-  take: "本群负责人接管了这个群：交还之前不要在群里发消息。可以继续读群消息、建 Task，有要转告负责人的写在这里。",
-  pause: "本群负责人先停了这个群：交还之前不要在群里发消息。可以继续读群消息、建 Task。",
-  back: "本群负责人把这个群交还给你了：按群助手的做法照常读和回。",
-  retry: (waited: string) => `群里有客户消息 ${waited}没回。请再读一次本群没回的消息：能回就回；回不了的按群助手的做法建 Task，或请本群负责人决定。`,
-};
 
 /** Under the agent page's header: which group this session serves, and what waits on its owner. Nothing for a session that serves no group. */
 export function GroupSessionBanner({ context, sessionId }: { context: MutationContext; sessionId: string | null }) {
-  const { reading, reread } = useGroupOf(context.projectId, sessionId);
+  const { reading, unread, reread } = useGroupOf(context.projectId, sessionId);
+  const notice = useNotice(context.projectId, reading?.group ?? null);
   const update = useCommand(context, reading ? String(reading.group.version) : undefined, { onStale: reread });
   const post = useCommand(context);
   const [done, setDone] = React.useState<string | null>(null);
   // The group read again after a change (ours or someone else's): what is on screen is the new version, so the next action starts from it.
   const version = reading?.group.version;
   React.useEffect(() => { update.rebase(); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (sessionId && unread) return <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-warning" role="alert" data-group-unread="">
+    群名册没读到，看不出这个智能体有没有在服务某个群。<Button variant="link" size="inline" onClick={reread}>重读</Button></p>;
   if (!reading || !sessionId) return null;
   const { group, word } = reading;
   const now = Date.now();
   const canDecide = hasDecisionAuthority(context.principal, context.projectId, "management");
   const busy = update.busy || post.busy || update.unconfirmed || post.unconfirmed || context.blocked;
-  const tell = (content: string, after: string) => void post.submit(() => ({ type: "session.message.post", messageId: crypto.randomUUID(), target: { kind: "owned", sessionId }, content }),
-    () => { setDone(after); reread(); });
+  const tell = (content: string, after: string, messageId: string = crypto.randomUUID()) => void post.submit(() => ({ type: "session.message.post", messageId, target: { kind: "owned", sessionId }, content }),
+    () => { setDone(after); reread(); void notice.refetch(); });
+  // The notice of the change takes the id of the group's new version, so the page can read it back.
   const set = (state: "human" | "paused" | "active" | "trial", note: string, message: string, after: string) => {
     setDone(null);
-    void update.submit(version => ({ type: "message.group.update", groupId: group.id, expectedVersion: Number(version), state, note }), () => tell(message, after));
+    void update.submit(version => ({ type: "message.group.update", groupId: group.id, expectedVersion: Number(version), state, note }),
+      result => tell(message, after, noticeId(group.id, result.version ?? group.version + 1, 0)));
   };
   const handBack = group.trialUntil && group.trialUntil >= dayKey(now) ? "trial" : "active";
   const sentence = flagSentence(reading, now, context.principal.actorId);
   const problem = (update.outcome && !update.outcome.applied ? update.outcome.message : "") || (post.outcome && !post.outcome.applied ? post.outcome.message : "");
+  const held = word === "take" || word === "pause";
+  const sent = notice.data;
+  const kind = sent?.kind ?? "hold";
+  const status = sent ? noticeStatus(sent.record) : null;
+  // Never read: whether a notice is owed is not known, on a held group or a handed back one.
+  const notRead = notice.isError && sent === undefined;
+  // What the assistant has had. Once a hand-back has reached it there is nothing left to say; a takeover or a pause says it as long as it lasts.
+  const noticeLine = (held || notRead || (kind === "back" && status !== "delivered")) && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small" role="status"
+    data-group-notice={post.busy ? "sending" : status ?? (notRead ? "unread" : "reading")}>
+    <span className={cn(status === "delivered" || status === "waiting" || (status === null && !notRead) ? "text-text-secondary" : "text-warning")}>
+      {post.busy ? "正在发通知…" : status ? noticeWords[kind][status] : notRead ? held ? "通知送没送到，这次没读到。" : "发给群助手的通知这次没读到。" : "正在查通知送到没有…"}
+      {status === "waiting" && sent?.record?.message.blockedReason ? `卡在：${sent.record.message.blockedReason}` : ""}</span>
+    {!post.busy && notRead && <Button variant="link" size="inline" onClick={() => void notice.refetch()}>重读</Button>}
+    {!post.busy && sent && status && canSendAgain(status) && canDecide && <Button size="compact" disabled={busy}
+      onClick={() => { setDone(null); tell(kind === "back" ? told.back : group.state === "paused" ? told.pause : told.take, "", noticeId(group.id, group.version, sent.next)); }}>再送一次</Button>}
+  </p>;
 
   return <div className="flex min-w-0 flex-col gap-2" data-group-session={group.label}>
     <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-secondary">
@@ -61,17 +77,19 @@ export function GroupSessionBanner({ context, sessionId }: { context: MutationCo
       <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-2"><GroupState word="you" /><span className="text-small font-semibold text-foreground">{sentence.lead}</span></p>
       <p className="m-0 text-small text-text-secondary">这条提醒只到本群负责人，不经统筹；群里有人回了，它就自己消失。</p>
       {canDecide ? <div className="flex flex-wrap gap-2">
-        <Button size="compact" variant="primary" disabled={busy} onClick={() => set("human", "我来回：接管这个群", told.take, "已接管：群助手不再在群里发消息，回完点交还。")}>我来回：接管这个群</Button>
+        <Button size="compact" variant="primary" disabled={busy} onClick={() => set("human", "我来回：接管这个群", told.take, "已接管，回完点交还。")}>我来回：接管这个群</Button>
         <Button size="compact" disabled={busy} onClick={() => { setDone(null); tell(told.retry(minutesText(reading.waitedMs ?? 0)), "已经再叫了它一次。"); }}>让它再试一次</Button>
-        <Button size="compact" disabled={busy} onClick={() => set("paused", "先停这个群", told.pause, "已先停：群助手不再在群里发消息，交还后恢复。")}>先停这个群</Button>
+        <Button size="compact" disabled={busy} onClick={() => set("paused", "先停这个群", told.pause, "已先停，交还后恢复。")}>先停这个群</Button>
       </div> : <p className="m-0 text-caption text-muted-foreground">本群负责人或分工来决定。</p>}
     </div>}
-    {(word === "take" || word === "pause") && <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-sunken px-4 py-3" data-group-held={word}>
-      <span className="min-w-0 flex-1 text-small text-text-secondary">
-        <span className="text-foreground">{word === "take" ? `${group.changedBy === context.principal.actorId ? "你" : group.changedBy} ${clock(group.updatedAt, now)} 接过去了，还没交还。` : `${clock(group.updatedAt, now)} 先停了${group.stateNote ? `：${group.stateNote}` : ""}。`}</span>
-        交还之前群助手不在群里发消息。</span>
-      {canDecide && <Button size="compact" disabled={busy} onClick={() => set(handBack, "交还给群助手", told.back, "已交还：群助手照常回。")}>交还给群助手</Button>}
+    {held && <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-sunken px-4 py-3" data-group-held={word}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="text-small text-foreground">{word === "take" ? `${group.changedBy === context.principal.actorId ? "你" : group.changedBy} ${clock(group.updatedAt, now)} 接过去了，还没交还。` : `${clock(group.updatedAt, now)} 先停了${group.stateNote ? `：${group.stateNote}` : ""}。`}</span>
+        {noticeLine}
+      </div>
+      {canDecide && <Button size="compact" disabled={busy} onClick={() => set(handBack, "交还给群助手", told.back, "已交还。")}>交还给群助手</Button>}
     </div>}
+    {!held && noticeLine}
     {word === "stop" && <p className="m-0 rounded-lg border border-destructive/40 bg-danger-soft px-4 py-3 text-small text-text-secondary" data-group-stopped="">
       <span className="font-medium text-destructive">停住了：</span>{reading.stopped}。{sentence.rest}</p>}
     {problem && <p className="m-0 text-caption text-destructive" role="alert">{problem}</p>}
