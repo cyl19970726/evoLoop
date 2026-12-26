@@ -37,6 +37,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
   // What the next ordinary message does: answer after a delay, refuse with a code, or never answer.
   let next: { kind: "ok" | "refuse" | "drop"; delay?: number } = { kind: "ok" };
   let running = false, queuedText: string | null = null, failedRound = false;
+  // Earlier history that arrives when the test lets it: the first read says there is more, and the read of it waits.
+  let earlier: Promise<void> | null = null;
   const runningTurn = { id: "turn-2", state: "running", startedAt: stamp, completedAt: null, origin: { kind: "message", id: id(8), taskId: null, taskRevisionId: null, initiatingActorId: "reader" } };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -67,7 +69,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       else if (url.pathname === `${root}/session-work`) value = { items: [agent(running)], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: agent(running), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname) && url.searchParams.get("cursor") === "earlier") {
+        await earlier;
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
+          entries: Array.from({ length: 12 }, (_, index) => timelineMessage(`older-${index}`, `再往前的一条 ${index}`, { turnId: `older-t${index}` })) });
+      }
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
+        nextCursor: earlier ? "earlier" : null,
         entries: [timelineMessage("first", "请检查登录页。", { turnId: "turn-1" }), timelineAssistant("reply-1", "登录页已检查，没有问题。", { turnId: "turn-1" }),
           ...(failedRound ? Array.from({ length: 14 }, (_, index) => [timelineMessage(`old-${index}`, `更早的一条 ${index}`, { turnId: `old-t${index}` }), timelineAssistant(`old-r${index}`, `更早的回复 ${index}`, { turnId: `old-t${index}` })]).flat() : []),
           ...(failedRound ? [timelineMessage("m3", "跑一下测试。", { turnId: "turn-3", occurredAt: stamp }),
@@ -110,6 +118,16 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
     };
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `chat-${name}-${viewport.width}.png`) }); };
+    // At rest: the list has stood and measured the same for six frames, so nothing is folding and no move is still to be drawn.
+    const atRest = async () => {
+      await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
+      await page.waitForFunction(() => {
+        const node = document.querySelector(".workspace-timeline-scroll")!, held = window as unknown as { still: { now: string; times: number } | null };
+        const now = [node.scrollTop, node.clientHeight, node.getBoundingClientRect().top].join(" ");
+        held.still = { now, times: held.still?.now === now ? held.still.times + 1 : 0 };
+        return held.still.times >= 6;
+      }, undefined, { polling: "raf" });
+    };
     await open();
     const box = page.getByRole("combobox", { name: "消息" });
     await box.waitFor();
@@ -239,16 +257,6 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     {
       const list = page.locator(".workspace-timeline-scroll");
       const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      // At rest: the list has stood and measured the same for six frames, so nothing is folding and no move is still to be drawn.
-      const atRest = async () => {
-        await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
-        await page.waitForFunction(() => {
-          const node = document.querySelector(".workspace-timeline-scroll")!, held = window as unknown as { still: { now: string; times: number } | null };
-          const now = [node.scrollTop, node.clientHeight, node.getBoundingClientRect().top].join(" ");
-          held.still = { now, times: held.still?.now === now ? held.still.times + 1 : 0 };
-          return held.still.times >= 6;
-        }, undefined, { polling: "raf" });
-      };
       // Where one line of the conversation stands on the screen is what the reader sees move.
       const line = list.locator("[data-workspace-entry]:visible").last(), at = async () => (await line.boundingBox())!.y;
       const fromTheTop = async () => { await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest(); };
@@ -339,6 +347,39 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await waiting.getByRole("link", { name: "去核对上一条" }).waitFor();
     await shot("waiting");
 
+    // Earlier history that arrives while the card opens: what is scrolled next moves the text by that much, not by all that was added above it.
+    {
+      let arrive!: () => void;
+      next = { kind: "ok" }; earlier = new Promise<void>(done => { arrive = done; });
+      await open();
+      const list = page.locator(".workspace-timeline-scroll"), frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await list.hover();
+      // Read down until the card has folded, then go back up to within reach of the top, where the earlier part is asked for, and on to the top
+      // itself, where the card opens.
+      await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+      await page.mouse.wheel(0, 300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
+      const animations = await context.newCDPSession(page);
+      await animations.send("Animation.enable");
+      const asked = page.waitForRequest(request => request.url().includes("cursor=earlier"));
+      await page.mouse.wheel(0, 30 - await list.evaluate((node: HTMLElement) => node.scrollTop));
+      await asked;
+      await atRest();
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+      await page.mouse.wheel(0, -99999);
+      await page.locator("[data-now-fold=open]").first().waitFor();
+      const line = page.locator("[data-workspace-entry=first]"), at = async () => (await line.boundingBox())!.y;
+      arrive();
+      await page.locator("[data-workspace-entry=older-0]").waitFor({ state: "attached" });
+      await frames();
+      const before = await at();
+      await page.mouse.wheel(0, -10); await frames();
+      assert.ok(await page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0), `${viewport.width}: the history landed while the card opens`);
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+      await atRest();
+      const moved = await at() - before;
+      assert.ok(Math.abs(moved - 10) <= 2, `${viewport.width}: after history landed, 10 scrolled moved the text by ${moved}`);
+      earlier = null;
+    }
     assert.deepEqual(errors, [], `${viewport.width}: no page errors`);
     await context.close();
   }
