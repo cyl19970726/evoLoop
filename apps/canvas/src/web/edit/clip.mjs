@@ -37,7 +37,7 @@ export function copy(event, cut) {
   event.preventDefault(); kept = said; onlyHere = false;
   event.clipboardData.setData("text/plain", plain(said));
   event.clipboardData.setData("text/html", `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->`);
-  if (cut) removeChosen();
+  if (cut) removeChosen("剪下");
 }
 /** From a menu, where there is no event to write into. */
 export async function copyNow(cut = false) {
@@ -46,7 +46,7 @@ export async function copyNow(cut = false) {
   kept = said;
   onlyHere = !await toClipboard({ "text/plain": plain(said), "text/html": `<meta charset="utf-8"><!--${MARK}${btoa(unescape(encodeURIComponent(said)))}-->` });
   if (onlyHere) toast("这里只能贴回这张画布，带不出去");
-  if (cut) removeChosen();
+  if (cut) removeChosen("剪下");
 }
 /** What was copied takes the place of the one thing chosen. */
 const keptPieces = () => { const data = kept ? JSON.parse(kept) : null; return data?.kind === "els" ? /** @type {string[]} */ (data.html) : null; };

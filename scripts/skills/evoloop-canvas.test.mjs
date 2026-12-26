@@ -23,7 +23,7 @@ test("the canvas stands on its own: it names no part of evoLoop, takes no packag
   for (const file of files) {
     const text = await readFile(file, "utf8"), name = file.slice(canvas.length + 1);
     // Where to fetch it from is the one thing the README has to say with that name in it.
-    assert.doesNotMatch(name === "README.md" ? text.replace(/^(git clone .*|cd evoLoop\/apps\/canvas)$/gm, "") : text, /evoloop|SEAT_BROWSER|\.agents\/skills\/evo/i, name);
+    assert.doesNotMatch(name === "README.md" ? text.replace(/^(git clone .*|cd evoLoop && .*)$/gm, "") : text, /evoloop|SEAT_BROWSER|\.agents\/skills\/evo/i, name);
     if (!name.endsWith(".mjs")) continue;
     for (const [, from] of text.matchAll(/(?:^import .*?from |import\()"([^"]+)"/gm)) assert.ok(from.startsWith("node:") || from.startsWith(".") && resolve(dirname(file), from).startsWith(canvas + "/"), `${name} takes ${from}`);
   }

@@ -236,12 +236,24 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
  * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
  * opens this gate by itself, for want of room; `settled`: it does so because the outcome of what closed it is clear by now; `unreleasable`: what else a release is refused for, a failed Task claim awaiting a retry decision
  * or unconfirmed model settings; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
- * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts.
+ * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts. `readOnly`: see whileReadOnly.
  */
-export function recoveryHold(value: { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
+export function recoveryHold(value: RecoveryGate & { readOnly?: boolean }): RecoveryHold | null {
+  const held = holdOf(value);
+  return held && { ...held, reason: whileReadOnly(held.reason, value.readOnly) };
+}
+/**
+ * What recoveryHold says of a gate the service opens by itself, also where it was saved as a waiting reason, as it is where the service can only be read
+ * until another version is installed (its database is newer): nothing opens by itself there. Without the word Session, for the desktop app shows such a
+ * sentence as written (apps/desktop, pages/agent/words.ts).
+ */
+export const whileReadOnly = <T extends string | null | undefined>(words: T, readOnly: boolean | undefined): T => !readOnly || !words ? words
+  : words.replace(/会话暂停着，会自动恢复。|(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, said => `${said.startsWith("会话暂停") ? "先停着。" : ""}这个服务现在只能看，要等装上新版才会恢复。`) as T;
+interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
-  childLossReleasing?: boolean }): RecoveryHold | null {
+  childLossReleasing?: boolean }
+function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (!value.phase || value.phase === "open") return null;
   const after = "恢复后，话会按先后顺序自动送过去。";
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
