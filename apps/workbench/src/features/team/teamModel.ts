@@ -133,18 +133,30 @@ export function taskTail(task: HeldTask, word: TaskWord, more: { unheld?: boolea
     : span ? `已等 ${span}` : "";
   const later = more.laterAt ? `约好 ${clockText(more.laterAt, more.now ?? Date.now())} 再看` : "";
   const place = task.place === undefined ? "" : task.place === null ? "在排队" : `排第 ${task.place}`;
-  return [place, said, later].filter(Boolean).join("，");
+  return [place, task.held ? "暂停中" : "", said, later].filter(Boolean).join("，");
 }
 
 /** A task as one agent holds it. `place` is set when it waits in that agent's line: its rank there, or null when the line gives none. */
-export type HeldTask = LeaderWorkTask & { place?: number | null };
+export type HeldTask = LeaderWorkTask & { place?: number | null; held?: boolean };
 
 /** What one agent holds: running, assigned, and what waits in its line (arrangementModel keeps those apart). */
 export function heldTasks(row: Pick<ArrangementRow, "running" | "assigned" | "queued">, read: ReadonlyMap<string, LeaderWorkTask>): HeldTask[] {
   return [...row.running, ...row.assigned, ...row.queued.flatMap(entry => {
     const task = read.get(entry.taskId);
-    return task ? [{ ...task, place: entry.position }] : [];
+    return task ? [{ ...task, place: entry.position, ...(entry.held ? { held: true } : {}) }] : [];
   })];
+}
+
+/** Why having no task listed does not mean having none, or null when it does: the tasks were not read whole, or this agent's line was not read. */
+export function unreadHolding(read: { tasksComplete: boolean; queuesRead: boolean }, row: Pick<ArrangementRow, "queued"> | undefined,
+  known: ReadonlyMap<string, LeaderWorkTask>): string | null {
+  if (!read.tasksComplete) return "任务没读全，说不准手上有什么。";
+  return !read.queuesRead || row?.queued.some(entry => !known.has(entry.taskId)) ? "排队的任务没读到，说不准手上有什么。" : null;
+}
+
+/** How many have something in hand, or null when what was read cannot say: then no number is written. */
+export function holdingCount(people: readonly Pick<Person, "tasks" | "unread">[], tasksRead: boolean): number | null {
+  return tasksRead && people.every(person => person.tasks.length || !person.unread) ? people.filter(person => person.tasks.length).length : null;
 }
 
 const openTask = (task: LeaderWorkTask) => task.taskState === "todo" || task.taskState === "in_progress";
@@ -161,7 +173,7 @@ export interface Person {
   /** The latest sign it moved: a run's progress, or the end of the last ledger day it used anything (the ledger keeps days, not times). */
   moved: { at: number; day: string | null } | null;
   tasks: HeldTask[];
-  lineUnread?: boolean;
+  unread?: string | null;
   usedToday: number | null;
   flagged: boolean;
 }
@@ -188,8 +200,8 @@ export interface PeopleInput {
   kindOf(session: ObservedSession): StatusKind;
   /** The agent's open tasks (arrangementModel's rows: running, assigned and queued). */
   tasksOf(session: ObservedSession): HeldTask[];
-  /** The agent's line was not read (or names a task that was not), so having no task listed does not mean having none. */
-  lineUnread?(session: ObservedSession): boolean;
+  /** Why having no task listed does not mean having none (unreadHolding), or null. */
+  unreadOf?(session: ObservedSession): string | null;
   /** Open tasks nobody holds. */
   unassigned: readonly LeaderWorkTask[];
   roles: readonly RoleRecord[] | null;
@@ -242,7 +254,7 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
     const tasks = input.tasksOf(session);
     const usedToday = ownedId ? input.usedToday.get(ownedId) ?? null : null;
     const flagged = state === "stopped" || idleMs !== null && idleMs > idleFlagMs || tasks.some(task => task.phase === "rework" && (waitedMs(task) ?? 0) > day);
-    group.people.push({ key: session.key, session, name: input.nameOf(session), state, idleMs, moved, tasks, usedToday, flagged, lineUnread: input.lineUnread?.(session) ?? false });
+    group.people.push({ key: session.key, session, name: input.nameOf(session), state, idleMs, moved, tasks, usedToday, flagged, unread: input.unreadOf?.(session) ?? null });
   }
   for (const task of input.unassigned) {
     const owner = task.owner ?? null;
@@ -358,7 +370,7 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
     kind: "stopped", word: "停住了", wordTone: "blocked", people: stopped, duties: [],
     who: stopped.length === 1 ? stopped[0]!.name : `${stopped.length} 个智能体`,
     lead: stopped.length === 1 ? "现在不能开工，" : `${stopped.map(person => person.name).join("、")}现在不能开工，`,
-    rest: `手上 ${stopped.reduce((sum, person) => sum + person.tasks.length, 0)} 项任务跟着停。接下来是你的事：看它为什么停住。`,
+    rest: `${stopped.some(person => person.unread) ? "手上的任务没读全。" : `手上 ${stopped.reduce((sum, person) => sum + person.tasks.length, 0)} 项任务跟着停。`}接下来是你的事：看它为什么停住。`,
     link: { label: stopped.length === 1 ? "看它" : `看这 ${stopped.length} 个`, to: stopped.length === 1 ? { kind: "agent", key: stopped[0]!.key } : { kind: "people" } },
   });
   const idle = people.filter(person => person.idleMs !== null && person.idleMs > idleFlagMs).sort((a, b) => (b.idleMs ?? 0) - (a.idleMs ?? 0));
@@ -371,8 +383,8 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
     rows.push({
       kind: "idle", word: `闲了 ${spanText(first.idleMs!)}`, wordTone: "waiting", people: idle, duties: [],
       who: idle.length === 1 ? first.name : `${first.name}等 ${idle.length} 个`,
-      lead: !held ? first.lineUnread ? "" : "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
-      rest: !held ? first.lineUnread ? "排队的任务没读到，说不准手上有什么。" : "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
+      lead: !held ? first.unread ? "" : "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
+      rest: !held ? first.unread ?? "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
         : onlyLater ? `约好 ${clockText(onlyLater, now)} 再看。接下来是统筹的事：现在派它去做，或者照约定等。` : "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。",
       link: held === 1 ? { label: "看这项任务", to: { kind: "task", taskId: first.tasks[0]!.taskId } } : { label: "看它", to: { kind: "agent", key: first.key } },
     });

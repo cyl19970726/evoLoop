@@ -24,7 +24,7 @@ import { buildArrangement, identityLook, isLeaderSession, sessionHref, usageToda
 import { inboxKeys, readDecisions } from "../workflow";
 import { TeamGroupBlock, TeamGroupFlags, groupDutyLine, useTeamGroups, type GroupReading, type TeamGroups } from "../groups";
 import {
-  amountText, clockText, movedText, usedUntil,  dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, heldTasks, type HeldTask, openAllUpTo, peopleLine, personStateTone,
+  amountText, clockText, movedText, usedUntil,  dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, heldTasks, holdingCount, unreadHolding, type HeldTask, openAllUpTo, peopleLine, personStateTone,
   personStateWord, shortQuestion, spanText,  suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, 
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
@@ -76,11 +76,12 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   });
   const rowOf = new Map(board.rows.map(row => [row.session.key, row]));
   const taskById = new Map((tasks.data?.items ?? []).map(task => [task.taskId, task]));
+  const read = { tasksComplete: !!tasks.data?.complete, queuesRead: !!queues.data };
   const today = usageTodayBySession(usage.data);
   const groups = groupPeople({
     sessions: agents, kindOf: session => status.statusOf(session).kind, now, roles: duties.roles, usedToday: today, isLeader: isLeaderSession,
     tasksOf: session => { const row = rowOf.get(session.key); return row ? heldTasks(row, taskById) : []; },
-    lineUnread: session => !queues.data || !!rowOf.get(session.key)?.queued.some(entry => !taskById.has(entry.taskId)),
+    unreadOf: session => unreadHolding(read, rowOf.get(session.key), taskById),
     unassigned: board.unassigned, nameOf: session => agentDisplayName(session), usedUntil: usage.data ? usedUntil(usage.data) : undefined,
   });
   // The next look agreed for the tasks the exceptions speak of (nobody holds them, or their one holder has been free for a day): said where they are named.
@@ -97,7 +98,8 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const doing = people.filter(person => person.state === "doing").length;
   const idle = people.filter(person => person.state === "idle").length;
   const stopped = people.filter(person => person.state === "stopped").length;
-  const holding = people.filter(person => person.tasks.length).length;
+  // No number when what was read cannot say who has nothing.
+  const holding = holdingCount(people, !!tasks.data);
   const roleTitles = new Map((duties.roles ?? []).map(role => [role.id, readerName(role.proposal.title)]));
   // One definition with the agent page (shared/spendPresentation): read, re-reading included, plus written; a day from 08:00 Beijing.
   const spend = usage.data ? teamSpend(usage.data, id => roleTitles.get(id) ?? groups.find(group => group.id === id)?.name ?? null,
@@ -111,7 +113,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const attentionRead = Array.isArray(sessionAttention);
   const attentionNote = decisions.isError && attentionRead ? "会话提醒这次重读没成功，下面沿用上次读到的提醒。"
     : decisions.isError || (decisions.data && !attentionRead) ? "会话提醒这次没有读到。" : null;
-  const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, laterAt, usageRead: !!usage.data,
+  const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, tasksWhole: read.tasksComplete, laterAt, usageRead: !!usage.data,
     leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)),
     readerId: principal.actorId, groups: teamGroups,
     sessionAttention: new Map(attentionRead ? sessionAttention.map(item => [`owned:${item.sessionId}`, item]) : []),
@@ -127,8 +129,8 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
 
   const sentence = [
     !people.length ? "项目里还没有智能体。" : doing || stopped
-      ? `${people.length} 个智能体里 ${[doing && `${doing} 个正在做`, idle && `${idle} 个闲着`, stopped && `${stopped} 个停住了`].filter(Boolean).join("，")}${tasks.data ? `，${holding} 个手上有活` : ""}。`
-      : `${people.length} 个智能体现在${idle === people.length ? "都闲着" : `${idle} 个闲着`}${tasks.data ? `，${holding} 个手上有活` : ""}。`,
+      ? `${people.length} 个智能体里 ${[doing && `${doing} 个正在做`, idle && `${idle} 个闲着`, stopped && `${stopped} 个停住了`].filter(Boolean).join("，")}${holding !== null ? `，${holding} 个手上有活` : ""}。`
+      : `${people.length} 个智能体现在${idle === people.length ? "都闲着" : `${idle} 个闲着`}${holding !== null ? `，${holding} 个手上有活` : ""}。`,
     // What waits is named in the sentence itself, as the drawing does: the first clause of each question, two at most.
     decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : groupAsk || groupsUnread ? "" : "团队现在没有事等你定。" : "",
     groupAsk,
@@ -145,7 +147,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
       <Tile hot={asked.length + groupsAsking.length > 0} label="团队的事等你" figure={decisions.data ? countText(asked.length + groupsAsking.length) : "—"} unit="件" to={groupsAsking.length ? "#team-flagged" : href(projectId, "overview")}
         sub={!decisions.data ? "等你的事这次没有读到" : [asked.length + groupsAsking.length
           ? [...asked.slice(0, 2).map(item => shortQuestion(item.title)), ...groupsAsking.slice(0, 2).map(label => `${label} 没回`)].slice(0, 2).join(" · ") : groupsUnread ? "" : "没有要你定的", groupsUnread].filter(Boolean).join(" · ")} />
-      <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${tasks.data ? ` · ${holding} 个手上有活` : ""}`}
+      <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${holding !== null ? ` · ${holding} 个手上有活` : ""}`}
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
       <Tile label="出了状况" figure={tasks.data ? countText(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
         sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || "没有出状况的"} />
@@ -206,7 +208,7 @@ function MyHandoffs({ projectId, readerId, rows, failed }: {
 }
 
 
-interface RowContext { projectId: string; duties: Duties; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean;
+interface RowContext { projectId: string; duties: Duties; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean; tasksWhole: boolean;
   /** The next look agreed for a task on a later day, by task id (only the tasks the exceptions name are asked). */
   laterAt: ReadonlyMap<string, string>; usageRead: boolean; leaderKey: string | null; leaderNote: ReviewNote | null;
   /** The open tasks nobody holds. */
@@ -410,7 +412,7 @@ function DutyRow({ ctx, group, expanded, toggle, top, tasksRead, line }: { ctx: 
     <span className="flex min-w-[180px] flex-1 items-center gap-2 text-label text-text-secondary">
       <span className="flex gap-1" aria-hidden="true">{group.people.slice(0, 12).map(person => <StatusDot key={person.key} size={8} tone={personStateTone[person.state]} />)}</span>
       {line ?? peopleLine(group.people)}</span>
-    <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-label tabular-nums compact:w-24")}>{tasksRead ? `手上 ${held} 项` : "任务没读到"}</a>
+    <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-label tabular-nums compact:w-24")}>{!tasksRead ? "任务没读到" : !ctx.tasksWhole || group.people.some(person => person.unread) ? "任务没读全" : `手上 ${held} 项`}</a>
     <span className="compact:w-40"><UsageCell used={group.usedToday} top={top} read={ctx.usageRead} /></span>
     {trial && <span className={cn("flex items-center gap-1.5 text-caption compact:w-44 compact:justify-end", trial.late ? "text-text-secondary" : "text-muted-foreground")}>
       {trial.late && <StatusDot tone="waiting" size={6} />}{trial.text}</span>}
@@ -473,8 +475,8 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
     </div>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
-        : <span className="text-small text-text-secondary">{!ctx.tasksRead ? "任务没读到，说不准手上有什么。" : person.lineUnread ? "排队的任务没读到，说不准手上有什么。" : "手上没有任务。"}
-          {ctx.tasksRead && !person.lineUnread && note && <>最近一份回应{clockText(note.at, ctx.now)} 写完。<a className={cn(pageLink, "whitespace-nowrap")} href={href(ctx.projectId, "document", note.document.id)} data-team-leader-note="">读这份回应</a></>}</span>}
+        : <span className="text-small text-text-secondary">{!ctx.tasksRead ? "任务没读到，说不准手上有什么。" : person.unread ?? "手上没有任务。"}
+          {ctx.tasksRead && !person.unread && note && <>最近一份回应{clockText(note.at, ctx.now)} 写完。<a className={cn(pageLink, "whitespace-nowrap")} href={href(ctx.projectId, "document", note.document.id)} data-team-leader-note="">读这份回应</a></>}</span>}
       {person.tasks.length > 3 && <a href={sessionHref(ctx.projectId, person.key)} className={cn(pageLink, "text-caption")}>另有 {person.tasks.length - 3} 项</a>}
     </div>
     <span className="pt-0.5 text-caption text-muted-foreground tabular-nums">上次动 <span className="text-text-secondary">{movedText(person.moved, ctx.now)}</span></span>

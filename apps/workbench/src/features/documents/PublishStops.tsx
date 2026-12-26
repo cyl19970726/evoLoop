@@ -19,9 +19,11 @@ export function PublishStops({ projectId, from, read, failed, published }: {
     : !whole ? !read && !failed ? "还在读引用它的任务，发布可能让进行中的任务停下等复核" : "引用它的任务没读全：发布可能让进行中的任务停下等复核"
       : stopped.length ? `发布以后，这 ${stopped.length} 件进行中的任务会停下等复核` : "";
   if (!said) return null;
+  // After publishing only the service knows which tasks it stopped: the page's list is offered as those only when it adds up to that number.
+  const listed = published === null || whole && stopped.length === published ? stopped : [];
   return <div className="flex flex-col gap-1 text-small text-foreground" data-publish-stops="">
-    <p className="m-0">{said}{stopped.length ? "：" : "。"}</p>
-    {stopped.length > 0 && <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{stopped.map(task => <li key={task.id}>
+    <p className="m-0">{said}{listed.length ? "：" : "。"}</p>
+    {listed.length > 0 && <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{listed.map(task => <li key={task.id}>
       <a href={from ? taskLinkFrom(projectId, task.id, from) : href(projectId, "task", task.id)} className="text-primary [overflow-wrap:anywhere] hover:underline">{task.title}</a>
     </li>)}</ul>}
   </div>;
