@@ -296,7 +296,8 @@ const CAN_READ = join(repoRoot, "scripts/release/can-read.mjs");
 const WHAT = { configuration: "the private configuration", identities: "the identity file", teams: "the team files" };
 /**
  * Whether the release `older` can read what `newer` runs on, by its own code (can-read.mjs). Never throws: what could not be looked at is said, and is
- * neither read nor unread. `unread` is null when there is nothing it cannot read, or else the words for it: names of sections, never what stands in them.
+ * neither read nor unread. `unread` and `unknown` are the words for what it cannot read and what was not looked at, null when there is none of it: the
+ * outermost names of sections, never what stands in them.
  */
 async function canRead({ config, older, newer, env, processEnv, runner, log }) {
   const { integrations } = config.backup, { identityFile } = config; let reads;
@@ -305,13 +306,14 @@ async function canRead({ config, older, newer, env, processEnv, runner, log }) {
       { cwd: repoRoot, env: { ...env, EVOLOOP_DATABASE_URL: processEnv.EVOLOOP_DATABASE_URL ?? "" }, capture: true });
     reads = JSON.parse(String(out).trim().split("\n").at(-1));
   } catch (error) { reads = Object.keys(WHAT).map(what => ({ what, said: "not looked at", why: error.message })); }
-  for (const { what, said, why, both } of reads) {
-    if (said === "not looked at") log(`WARN can-read: ${WHAT[what]}: not looked at (${why}); whether the version before can read it is not known`);
-    else if (both) log(`can-read: ${WHAT[what]}: neither version can read ${both.join(", ")}`);
-  }
+  const good = reads.filter(({ said }) => said === "read"), blank = reads.filter(({ said }) => said === "not looked at");
+  if (good.length) log(`can-read: read by the version before: ${good.map(({ what }) => WHAT[what]).join(", ")}`);
+  for (const { what, both } of good) if (both) log(`can-read: ${WHAT[what]}: neither version can read ${both.join(", ")}`);
+  const unknown = blank.length ? `NOT LOOKED AT: ${blank.map(({ what, why }) => `${WHAT[what]} (${why})`).join(", ")}. Whether the version before can read that is not known.` : null;
+  if (unknown) log(`WARN can-read: ${unknown}`);
   const words = reads.filter(({ said }) => said === "unread").map(({ what, sections, why, starts }) =>
     `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : what === "teams" ? "start, and fail wherever it reads the team" : "start and go without"}`);
-  return { reads, unread: words.length ? words.join(". ") : null };
+  return { reads, unread: words.length ? words.join(". ") : null, unknown };
 }
 
 // One owner at a time for release state, the current link, and the rollback directory.
@@ -627,6 +629,7 @@ async function rollbackRelease({ config, id, execute = false, allowUnread = fals
       Object.assign(attempt, { failedAt: step, error: error.message });
       if (RUNS_OLD.has(step)) attempt.service = await askService(config, fetchHealth);
       attempt.endedAt = new Date().toISOString();
+      if (asked.unknown) log(`WARN rollback can-read: ${asked.unknown}`);
       log(`FAILED rollback ${step}: ${error.message}. ${attempt.steps.includes("switch") ? `The code is switched back to ${state.previous}.` : "The code is not switched: the current link still points at this release."}${attempt.service ? ` ${saidOf(attempt.service)}` : attempt.steps.includes("stop") ? " The service is stopped, and nothing was started." : ""}`);
       if (attempt.drain) log(saidOfDrain(attempt.drain));
       await save();
@@ -641,6 +644,7 @@ async function rollbackRelease({ config, id, execute = false, allowUnread = fals
   }
   if (execute) {
     attempt.endedAt = new Date().toISOString();
+    if (asked.unknown) log(`WARN rollback can-read: done, and still ${asked.unknown}`);
     if (attempt.drain) log(saidOfDrain(attempt.drain));
     await save();
   }

@@ -5,7 +5,8 @@
 // The last line it prints is JSON, one entry for each of the three:
 //   said      "read", "unread" or "not looked at", which is not "read"
 //   starts    with "unread": whether the older version would start all the same, without those sections
-//   sections  which ones. Never what stands in them, nor the words of an error: they can quote it.
+//   sections  which ones, by their outermost name alone: a name further in can be that of a group or a person. Never what stands in them, nor the words
+//             of an error, which can quote it.
 //   both      what the newer version cannot read either, so that going back changes nothing about it
 // It reads only, and writes no copy of anything.
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -17,7 +18,9 @@ import { parseArgs } from "node:util";
 const part = (source, path) => import(pathToFileURL(join(source, path)));
 const isObject = value => typeof value === "object" && value !== null && !Array.isArray(value);
 const notLookedAt = why => ({ said: "not looked at", why });
-const read = (both = []) => ({ said: "read", ...(both.length ? { both } : {}) });
+/** What is said of `runtime.grants` is `runtime`. The two versions are compared by the whole name. */
+const outer = names => [...new Set(names.map(name => name.split(".")[0]))];
+const read = (both = []) => ({ said: "read", ...(both.length ? { both: outer(both) } : {}) });
 const NOT_JSON = "it is not valid JSON";
 
 // `loadIntegrations` takes the name of a file. What is tried here stands under names that are no files, so that no part of the configuration is written anywhere.
@@ -60,10 +63,11 @@ async function configuration(older, newer, path) {
   // The newer one may be too broken to be asked, which is when one wants to go back.
   const without = await takes(value), now = await configurationReader(newer).then(reader => reader(value)).catch(() => null) ?? [];
   const beyond = sections => sections.filter(section => !now.includes(section));
-  if (without) return beyond(without).length ? { said: "unread", starts: true, sections: beyond(without) } : read(without);
+  if (without) return beyond(without).length ? { said: "unread", starts: true, sections: outer(beyond(without)) } : read(without);
   if (!isObject(value)) return { said: "unread", starts: false, sections: [] };
   const { left, kept } = await refusedFor(takes, value);
-  return { said: "unread", starts: false, sections: [...left, ...beyond(await takes(kept) ?? [])] };
+  // The keys of the file are its outermost names as they stand, also one with a point in it.
+  return { said: "unread", starts: false, sections: [...new Set([...left, ...outer(beyond(await takes(kept) ?? []))])] };
 }
 
 async function identities(older, path) {
@@ -73,11 +77,9 @@ async function identities(older, path) {
   const reads = auth.readIdentities ?? (() => auth.authConfigSchema.parse(auth.parseAuthConfig(value)));
   if (!auth.readIdentities && !(auth.authConfigSchema && auth.parseAuthConfig)) return notLookedAt("readIdentities is not there");
   try { reads(text); return read(); } catch {
-    // The error it throws has only words, and they quote. The schema says where. By number: the names in the file are those of people.
+    // The error it throws has only words, and they quote. The schema says where: the outermost here is the entry, by its number.
     const issues = auth.authConfigSchema?.safeParse?.(value).error?.issues ?? [];
-    const where = issues.filter(({ path }) => Number.isInteger(path[0])).flatMap(({ path: [at, field], code, keys }) =>
-      (code === "unrecognized_keys" && field === undefined ? keys : [field]).map(name => `entry ${at + 1}${typeof name === "string" ? ` ${name}` : ""}`));
-    return { said: "unread", starts: false, sections: [...new Set(where)] };
+    return { said: "unread", starts: false, sections: [...new Set(issues.map(({ path }) => path[0]).filter(Number.isInteger))].map(at => `entry ${at + 1}`) };
   }
 }
 
