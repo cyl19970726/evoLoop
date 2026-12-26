@@ -39,12 +39,12 @@ after(async()=>{
   try{await c.query(`DROP SCHEMA "${schema}" CASCADE`);}finally{await c.end();}
 });
 
-async function session():Promise<string>{
+async function session(provider:'codex'|'claude'='codex'):Promise<string>{
   const id=randomUUID();
   await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,model,
-    state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
-    VALUES($1,$2,$3,$4,'project','danger-full-access','never','gpt-6-sol','ready',1,$5,$6,$7,'receiver',$8,$8)`,
-    [projectId,id,roleId,cwd,`thread-${id}`,'native-'+id,randomUUID(),clock.now()]);
+    state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
+    VALUES($1,$2,$3,$4,'project','danger-full-access','never','gpt-6-sol','ready',1,$5,$6,$7,'receiver',$8,$8,$9)`,
+    [projectId,id,roleId,cwd,`thread-${id}`,'native-'+id,randomUUID(),clock.now(),provider]);
   return id;
 }
 async function send(sessionId:string,content='Please do it'):Promise<SessionMessageRecord>{
@@ -242,4 +242,165 @@ test('a gate closed before this existed stays with the person it was left to',as
     assert.equal((await gate(s))?.phase,'blocked');
   }finally{await pool.query('UPDATE provider_recovery_start SET started_at=$1',[installed]);}
   await tick();assert.equal((await gate(s))?.phase,'open','one closed since then opens');
+});
+
+// Whoever arranges the work hears that a provider has stopped for an hour, and that it goes on again.
+const MINUTE=60_000,at=(minutes:number)=>{time=start+minutes*MINUTE;},clockOf=(minutes:number)=>new Date(start+minutes*MINUTE).toISOString();
+type Leader={sessionId:string;provider:'codex'|'claude'}|null;
+/** The step alone: no try is ever due or answered, and what is told becomes a real message under the ids given, as the coordinator posts it. */
+function telling(leader:()=>Leader,post?:()=>{ok:false;reason:string;definitelyRejected?:boolean}|null){
+  const told:string[]=[],notes:string[]=[];let posts=0;
+  const pump=new ProviderRecoveryPump({pool,projects:async()=>[projectId],canStart:async()=>true,now:()=>new Date(time),nextId:randomUUID,
+    probe:async()=>null,execute:async()=>assert.fail('nothing is released or resumed here'),leader:async()=>leader(),
+    tellSender:async(_project,sessionId,content,id,operationId)=>{
+      posts++;const refusedNow=post?.();if(refusedNow)return refusedNow;
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage({projectId,id,operationId,target:{kind:'owned',sessionId},senderActorId:'notices',content,
+        context:null,replyToMessageId:null,state:'queued',version:1,blockedReason:null,readReceipt:null,createdAt:clock.now(),updatedAt:clock.now()}));
+      told.push(content);return {ok:true};
+    },onNote:line=>notes.push(line),onError:error=>{throw error;}});
+  return {told,notes,posts:()=>posts,tick:()=>pump.tick()};
+}
+/** Stops the provider now, with no try planned for hours. */
+async function stops(sessionId:string,error:Parameters<typeof failTurn>[1]={...SPENT,quotaResetAt:new Date(time+48*3600_000).toISOString()}){
+  await failTurn(await send(sessionId),error);
+  const hold=(await holds())[0]!;assert.equal(hold.state,'held');return hold;
+}
+async function letGo(){
+  const hold=(await holds())[0]!;
+  const lead={actorId:'lead',projectIds:[projectId],permissions:['session'] as 'session'[],decisions:true};
+  const done=await workflow.execute(lead,{type:'runtime.providerHold.release',projectId,operationId:randomUUID(),provider:hold.provider,holdId:hold.id,
+    expectedVersion:hold.version,evidenceRef:'ops://topped-up',reason:'Balance restored'});
+  assert.equal(done.status,'applied',JSON.stringify(done));
+}
+const alertOf=(holdId:string,deliveredAt:string|null)=>pool.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,open_delivered_at)
+  VALUES($1,$2,'provider_hold','codex','open',$3,$4)`,[projectId,`hold:${holdId}`,clock.now(),deliveredAt]);
+/** A Task that waits in the line of a Session. */
+async function lined(sessionId:string,state:'queued'|'suspended'):Promise<void>{
+  const taskId=randomUUID(),revisionId=randomUUID(),basisId=randomUUID(),documentId=randomUUID(),docRevisionId=randomUUID(),now=clock.now();
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    await c.query("INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,kind,status) VALUES($1,$2,'Fixed Task',1,$3,'task','draft')",[projectId,documentId,docRevisionId]);
+    await c.query("INSERT INTO document_revision(project_id,document_id,revision_id,body,format,content_hash,author,created_at,reason) VALUES($1,$2,$3,'Fixed task','markdown',$4,'lead',$5,'fixture')",[projectId,documentId,docRevisionId,'a'.repeat(64),now]);
+    await c.query(`INSERT INTO task(project_id,task_id,version,current_revision_id,title,acceptance,owner,state,content_document_id,content_revision_id)
+      VALUES($1,$2,1,$3,'Fixed Task','Result',$4,'todo',$5,$6)`,[projectId,taskId,revisionId,roleId,documentId,docRevisionId]);
+    await c.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,state,basis_set_id,actor_id,reason,created_at,content_document_id,content_revision_id)
+      VALUES($1,$2,$3,1,'Fixed Task','Result',$7,'todo',$4,'lead','fixture',$8,$5,$6)`,[projectId,taskId,revisionId,basisId,documentId,docRevisionId,roleId,now]);
+    await c.query('INSERT INTO basis_set(project_id,task_id,task_revision_id,basis_set_id,sealed) VALUES($1,$2,$3,$4,false)',[projectId,taskId,revisionId,basisId]);
+    await c.query('INSERT INTO basis_member(project_id,task_id,task_revision_id,basis_set_id,document_id,document_revision_id) VALUES($1,$2,$3,$4,$5,$6)',[projectId,taskId,revisionId,basisId,documentId,docRevisionId]);
+    await c.query('UPDATE basis_set SET sealed=true WHERE basis_set_id=$1',[basisId]);
+    await c.query(`INSERT INTO session_line(project_id,session_id,controller_actor_id,version,created_at,updated_at) VALUES($1,$2,'lead',1,$3,$3) ON CONFLICT DO NOTHING`,[projectId,sessionId,now]);
+    await c.query(`INSERT INTO session_line_entry(project_id,session_id,task_id,entry_id,position,state,suspend_reason,source,source_actor_id,version,appended_at,updated_at)
+      VALUES($1,$2,$3,$4,1,$5,$6,'leader','lead',1,$7,$7)`,[projectId,sessionId,taskId,randomUUID(),state,state==='suspended'?'WAITS_FOR_A_PERSON':null,now]);
+    await c.query('COMMIT');
+  }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
+}
+
+test('a provider that has stopped for an hour is told to the Leader once, whatever comes after, and so is that it goes on again',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},[a,b]=[await session(),await session()];
+  const hold=await stops(a);
+  await send(b);await send(b);await send(lead.sessionId);
+  await lined(b,'queued');await lined(a,'suspended');
+  const {told,tick}=telling(()=>lead);
+  at(59);await tick();assert.deepEqual(told,[],'most pauses are over by then');
+  at(61);await tick();assert.equal(told.length,1);
+  assert.match(told[0]!,/Codex 的额度用完了/);assert.ok(told[0]!.includes(clockOf(0)),'since when');assert.ok(told[0]!.includes(hold.nextProbeAt!),'when it is tried again');
+  assert.match(told[0]!,/1 件活、2 句话/,'what waits for this provider and for nothing else');
+  assert.doesNotMatch(told[0]!,/capacity|exhausted|limit/i,'not the words of the provider');
+  for(let i=0;i<10;i++){time+=MINUTE;await tick();}
+  assert.equal(told.length,1);
+  const restarted=telling(()=>lead);await restarted.tick();assert.deepEqual(restarted.told,[],'the message is its own record');
+  at(125);await letGo();
+  at(127);await tick();assert.equal(told.length,1,'work may stop it again at once');
+  at(130);await tick();assert.equal(told.length,2);
+  assert.match(told[1]!,/Codex/);assert.match(told[1]!,/2 小时 5 分钟/);assert.match(told[1]!,/排着的接着走/);assert.match(told[1]!,/不会自己重做/);assert.doesNotMatch(told[1]!,/个会话/);
+  for(let i=0;i<10;i++){time+=MINUTE;await tick();}
+  await restarted.tick();assert.equal(told.length+restarted.told.length,2);
+});
+
+test('a pause that is over within the hour is told neither way',async()=>{
+  const elsewhere={sessionId:await session('claude'),provider:'claude' as const},s=await session(),there={sessionId:s,provider:'codex' as const};
+  await stops(s);
+  const pumps=[telling(()=>elsewhere),telling(()=>there)],tick=async()=>{for(const pump of pumps)await pump.tick();};
+  at(40);await tick();await letGo();at(46);await tick();at(70);await tick();at(200);await tick();
+  assert.deepEqual(pumps.map(pump=>pump.told),[[],[]]);
+});
+
+test('a Leader on the provider that stopped hears once, when it can read again, how long that was',async()=>{
+  const s=await session(),lead={sessionId:s,provider:'codex' as const};
+  await stops(s);
+  const {told,tick}=telling(()=>lead);
+  for(const minutes of [61,120,180]){at(minutes);await tick();}
+  assert.deepEqual(told,[],'it would only wait behind the pause it tells of');
+  await letGo();at(184);await tick();assert.deepEqual(told,[]);
+  at(186);await tick();assert.equal(told.length,1);assert.match(told[0]!,/3 小时 0 分钟/);
+  await tick();assert.equal(told.length,1);
+  // Over for hours when this first looks, as when the version that tells is installed: no news.
+  at(300);await stops(s);at(400);await letGo();at(461);await tick();assert.equal(told.length,1);
+});
+
+test('what the on-call was told is not told again; an alert that never got out changes nothing',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},s=await session();
+  const first=await stops(s);await alertOf(first.id,clock.now());
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();await letGo();at(70);await tick();assert.deepEqual(told,[]);
+  at(300);const second=await stops(s);await alertOf(second.id,null);
+  at(361);await tick();assert.equal(told.length,1);
+  await letGo();at(370);await tick();assert.equal(told.length,2);
+  assert.match(told[1]!,/1 小时 1 分钟/,'only the stop that was told of');
+});
+
+test('who was told that it stopped is told that it is over, though the alert got out in between; and which Sessions stayed behind',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},s=await session(),behind=await session();
+  // An earlier stop nobody was told of is not counted in.
+  await stops(s);at(90);await letGo();
+  at(200);const hold=await stops(s);
+  const {told,tick}=telling(()=>lead);
+  at(261);await tick();assert.equal(told.length,1);
+  await alertOf(hold.id,clock.now());await letGo();
+  await failTurn(await send(behind),turnFailure({message:'403 Forbidden: region not supported'},new Date(time)));
+  await pool.query("UPDATE runtime_provider_hold SET release_summary=$3 WHERE project_id=$1 AND hold_id=$2",[projectId,hold.id,
+    JSON.stringify({resumed:[],skipped:[{sessionId:behind,code:'VERSION_CONFLICT'},{sessionId:s,code:'VERSION_CONFLICT'}]})]);
+  at(270);await tick();assert.equal(told.length,2);
+  assert.match(told[1]!,/1 小时 1 分钟/);assert.ok(told[1]!.includes(clockOf(200)),'since the stop it was told of');
+  assert.match(told[1]!,/有 1 个会话没有跟着接回/,'the other one is going again');
+});
+
+test('released and stopped again two minutes later: not told that it goes on, until it does',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},s=await session();
+  await stops(s);
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);
+  at(90);await letGo();at(92);await stops(s);
+  for(const minutes of [94,96,100,120]){at(minutes);await tick();}
+  assert.equal(told.length,1,'it did not go on');
+  await letGo();at(126);await tick();
+  assert.equal(told.length,2,'the second pause was short and never told by itself, but who heard that it stopped hears that it goes on');
+  assert.match(told[1]!,/1 小时 58 分钟/,'the time it stood still, without the two minutes between');
+});
+
+test('where nothing will try it again, the Leader is told that it needs a person',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const};
+  const hold=await stops(await session(),turnFailure({message:'401 Unauthorized'},new Date(time)));
+  assert.equal(hold.nextProbeAt,null);
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);
+  assert.match(told[0]!,/登录失效/);assert.match(told[0]!,/系统不会再自己试，要有人重新登录，再放行/);assert.doesNotMatch(told[0]!,/401|Unauthorized/);
+});
+
+test('no Leader is one line in the log, one that comes later is told, and a refused notice is not sent again',async()=>{
+  await stops(await session());
+  let lead:Leader=null;
+  const absent=telling(()=>lead);
+  at(61);await absent.tick();await absent.tick();at(80);await absent.tick();
+  assert.equal(absent.posts(),0);assert.equal(absent.notes.length,1,absent.notes.join('\n'));
+  lead={sessionId:await session('claude'),provider:'claude'};
+  const turnedDown=telling(()=>lead,()=>({ok:false,reason:'MESSAGE_POST_REJECTED:FORBIDDEN',definitelyRejected:true}));
+  await turnedDown.tick();at(120);await turnedDown.tick();
+  assert.equal(turnedDown.posts(),1);assert.equal(turnedDown.notes.length,1);
+  let fails=true;
+  const flaky=telling(()=>lead,()=>fails?{ok:false,reason:'POST_FAILED'}:null);
+  await flaky.tick();await flaky.tick();assert.equal(flaky.posts(),1,'not every round');
+  fails=false;at(131);await flaky.tick();assert.equal(flaky.told.length,1);
+  await absent.tick();assert.deepEqual(absent.told,[],'told already');
 });

@@ -99,7 +99,7 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
   /** Writes a new native conversation so that it is still there after a restart, before any Turn. */
   persistThread?(binding:RuntimeBinding):Promise<void>;
-  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
+  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null;busy?:boolean}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
   inspectExecutionProfileActivation?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null>;
   /** Repeat an activation whose outcome stayed unknown; null while a Turn is running. Never starts a Turn. */

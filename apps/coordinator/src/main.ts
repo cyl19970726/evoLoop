@@ -1,4 +1,4 @@
-import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
+import { leaderAttentionRecipient, requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
@@ -58,7 +58,7 @@ import { SchedulingPump } from "./scheduling/pump.js";
 import { readDocumentOriginal } from "./documents/read-original.js";
 import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
 import { ProviderRoutedRuntime } from "./runtime/routed.js";
-import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import { sessionProvider, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { CompactionMaintenance } from "./runtime/compaction.js";
 import { supportsFixedHandoff, supportsMaterialCli } from "./runtime/material-cli-capability.js";
 import { PreflightError } from "./runtime/preflight-report.js";
@@ -152,7 +152,7 @@ import { endProcesses, listProcesses } from "./terminal/processes.js";
 import { realPortDeps } from "./terminal/tunnel.js";
 import type { TerminalRouteDeps } from "./terminal/routes.js";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
-import { roleActorCheck } from "./resident-queue/role-actor.js";
+import { boundReadySession, roleActorCheck, roleMayRun } from "./resident-queue/role-actor.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
 import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
@@ -325,11 +325,7 @@ const uow = new PostgresUnitOfWork(pool, {
     const queue=await currentQueueConfiguration();
     const business=queue?.enabled && queue.roleActors.find(x=>x.projectId===projectId&&x.roleId===roleId);
     if(!business || !await currentProjectWriter(projectId,business.actorId))return false;
-    const r=await client.query(`SELECT 1 FROM role_session_binding b JOIN role_definition role ON role.project_id=b.project_id AND role.role_id=b.role_id
-      JOIN runtime_session s ON s.project_id=b.project_id AND s.session_id=b.session_id
-      WHERE b.project_id=$1 AND b.role_id=$2 AND b.session_id=$3 AND role.state IN ('trial','active')
-        AND s.role_id=$2::text AND s.state='ready' LIMIT 1`,[projectId,roleId,sessionId]);
-    return !!r.rows[0];
+    return boundReadySession(client,projectId,roleId,sessionId);
   },
   grant: async (client,projectId,roleId,sessionId,taskId) => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -491,9 +487,7 @@ const browserRead = runtimeConfig?.enabled && runtimeConfig.browserRead ? new Br
       const run=await service.getRuntimeRun(reader,scope.projectId,scope.runId);
       const currentTask=await service.getTask(reader,scope.projectId,scope.taskId);
       if (!matchesBrowserRun(scope,binding,call,session,run,currentTask.task,currentTask.revision)) return null;
-      const registeredRole=await pool.query(`SELECT state FROM role_definition WHERE project_id=$1 AND role_id::text=$2`,
-        [scope.projectId,scope.roleId]);
-      if (registeredRole.rows.length && !["trial","active"].includes(registeredRole.rows[0].state)) return null;
+      if (!await roleMayRun(pool,scope.projectId,scope.roleId)) return null;
       const isDynamic=await isBoundDynamicSession(pool,scope.projectId,scope.sessionId);
       if (scope.authorizationKind==="dynamic") {
         if (!isDynamic) return null;
@@ -1365,7 +1359,7 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 // With an alert outlet the operations on-call gets a lost child first (ops-alerts/pump.ts, child_loss_block); the requirements Session or Leader
-// hears of it only if the alert has not got through by then. Without an outlet nothing waits.
+// hears of it if the alert has not got through by then, or if it is not over half an hour after it did. Without an outlet nothing waits.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never, { onCallFirstMs: async () => {
     const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE).catch(() => null))?.alerts;
     return alerts?.enabled ? Math.max(60_000, 2 * alerts.pollIntervalMs) : 0;
@@ -1409,6 +1403,13 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
     const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
     return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
+  leader: async projectId => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
+    return uow.read(projectId, async reader => {
+      const recipient = await leaderAttentionRecipient(reader, config, identities, projectId), session = recipient && await reader.getRuntimeSession(recipient.sessionId);
+      return session ? { sessionId: session.id, provider: sessionProvider(session) } : null;
+    });
   },
   onNote: line => console.log(line),
   onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;

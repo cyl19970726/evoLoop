@@ -331,7 +331,7 @@ test("an ordinary Session message starts only after a fresh admission and consum
     const started = await h.adapter.startConversationTurn(binding, `${marker(operationId)}\nHello`, operationId);
     assert.equal(started.status, "inProgress");
     const busy = await h.adapter.qualifyConversationThread(binding);
-    assert.equal(busy.available, false, "a running Turn is not admitted");
+    assert.deepEqual([busy.available, busy.busy], [false, true], "a running Turn is not admitted, and it is over by itself");
     await h.adapter.interruptTurn(binding, started.id);
     assert.equal((await settled(h.adapter, binding, started.id)).status, "interrupted");
     const again = randomUUID();

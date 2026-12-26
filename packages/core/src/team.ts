@@ -5,6 +5,7 @@ import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
+import { takesNewWork } from "./roles/index.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -13,7 +14,7 @@ const active = (h: Handoff | null | undefined) => h?.state === "assigned" || h?.
 export async function checkNamedDispatch(tx: Transaction, principal: Principal, projectId: string,
   taskId: string, to: Member, deps: WorkflowDependencies) {
   const role = await tx.getRole(to.roleId);
-  if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
+  if (!await takesNewWork(role, tx)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
   if (to.sessionId) {
     const session = await tx.getRuntimeSession(to.sessionId);
     if (session?.state !== "ready" || session.roleId !== to.roleId ||

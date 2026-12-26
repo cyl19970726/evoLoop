@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
-import { isPassingWait } from "@evoloop/contracts/session-messages";
+import { isPassingWait, waitCodeOf } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { ConfigurationSectionClosed } from "../configuration-sections.js";
@@ -24,7 +24,10 @@ const reassignReason = (entryId: string) => `Session line: assigned on the start
 const failedMessage = new Set(["failed", "cancelled", "unknown", "manual_pending"]);
 /** How long the Session may take to answer once the confirmation request has reached it (counted from delivery). */
 export const DEFAULT_CONFIRMATION_TIMEOUT_MS = 60 * 60 * 1000;
-/** How long the request may wait undelivered behind the Session's other input (counted from entering the confirm step) before the entry is suspended. */
+/**
+ * How long the request may wait undelivered behind the Session's other input before the entry is suspended: counted from entering the confirm
+ * step, without the time its provider was paused or the instance wound down.
+ */
 export const DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 
 /** A stable UUID for one purpose, so a replayed step carries the same operation id. */
@@ -306,11 +309,19 @@ export class SessionLinePump {
       const confirmation = assignment ? await wf.getAssignmentConfirmation(lead, projectId, entry.taskId, assignment.version) : null;
       if (!assignment || !confirmation) {
         const now = this.deps.now?.() ?? Date.now();
-        const sinceEntry = now - Date.parse(entry.updatedAt);
         if (message.state === "queued") {
           // Not delivered yet: the Session cannot answer a request it has not been given, so the answer period is not running.
-          if (sinceEntry > (this.deps.confirmationDeliveryTimeoutMs ?? DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS))
+          const limit = this.deps.confirmationDeliveryTimeoutMs ?? DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS;
+          const waited = now - Date.parse(entry.updatedAt);
+          if (waited <= limit) return;
+          // While the provider was paused (a spent quota lasts hours or days) or the instance wound down, nothing could reach the Session: that
+          // time does not count.
+          if (waited - await wf.sessionPausedMs(lead, projectId, entry.sessionId, entry.updatedAt, new Date(now).toISOString()) <= limit) return;
+          // What does not count is not what used up the time, though the message may still say so.
+          const code = waitCodeOf(message.blockedReason);
+          if (!message.blockedReason || ["SESSION_BUSY", "SESSION_INPUT_BUSY", "PROVIDER_HELD", "DRAINING"].includes(code ?? ""))
             await this.suspend(projectId, entry, lead, "CONFIRMATION_NOT_DELIVERED", "the confirmation request stayed undelivered behind the Session's other input");
+          else await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request waited too long: ${message.blockedReason}`);
         } else {
           // Delivered: the answer period starts when the request left the queue (the message's last update), never before the confirm step began.
           const waited = now - Math.max(Date.parse(entry.updatedAt), Date.parse(message.updatedAt));
