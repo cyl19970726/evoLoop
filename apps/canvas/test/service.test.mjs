@@ -1,15 +1,18 @@
 // The canvas on disk and served on this machine: nobody's change is lost, nothing reaches outside the folder, and no other website is answered.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs, { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { setInner } from "../src/board/change.mjs";
 import * as format from "../src/board/format.mjs";
-import { Folder, hash } from "../src/service/folder.mjs";
+import { Folder, hash, tellThread } from "../src/service/folder.mjs";
 import { putBack } from "../src/service/hand.mjs";
 import { serve } from "../src/service/server.mjs";
 import { board, fresh, idOf } from "./kit.mjs";
@@ -140,6 +143,15 @@ test("the agent is quicker than what is noted beside the person's writing: a boa
   const { x, y } = (await folder.version(1)).index.boards["a.dc.html"]; assert.deepEqual([x, y], [40, 80]);
 });
 
+test("a ring drawn round something is kept with what lay in it, and told; what is no ring is not", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "A.dc.html"), board()); await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "一张", pages: [], order: ["A.dc.html"], boards: { "A.dc.html": { x: 0, y: 0, w: 600, h: 300, title: "甲" } }, notes: { n1: { kind: "text", x: 700, y: 0, text: "记一笔" } } }));
+  const folder = await Folder.open(dir), told = async thread => tellThread(thread, (await folder.read()).index), many = Array.from({ length: 20 }, (_, i) => ({ el: `0.${i}`, tag: "p", quote: `第 ${i} 段`, x: 1, y: i, junk: "x" }));
+  const all = await folder.say({ file: "A.dc.html", text: "太挤", ring: { x: 10.4, y: 20, w: 100.2, h: 50 }, things: [...many, { el: "0.99", x: "1", y: 0 }, null] }, "智能体"); assert.deepEqual([all.ring, all.things.length, all.many, all.things[0]], [{ x: 10, y: 20, w: 101, h: 50 }, 12, 20, { el: "0.0", tag: "p", quote: "第 0 段", x: 1, y: 0 }]); assert.match(await told(all), /里面有 20 样[\s\S]*还有 8 样/);
+  assert.match(await told(await folder.say({ file: "A.dc.html", text: "整块换个样子", ring: { x: -8, y: -8, w: 616, h: 316 }, things: [] }, "智能体")), /圈着：整块。/); assert.match(await told(await folder.say({ text: "这儿加一块", ring: { x: 0, y: 900, w: 300, h: 200 } }, "智能体")), /^#3 墙上的一片\n {2}圈着：墙上从 \(0, 900\) 起、300 × 200 的一片，是空的墙/);
+  assert.match(await told(await folder.say({ text: "放一起", ring: { x: 0, y: 0, w: 900, h: 300 }, things: [{ file: "A.dc.html", x: 0, y: 0 }, { note: "n1", quote: "记一笔", x: 700, y: 0 }] }, "智能体")), /第 1 块“甲”（A\.dc\.html）\n {4}便条 n1：记一笔/);
+  for (const ring of [{ x: 0, y: 0, w: 0, h: 5 }, { x: "a", y: 0, w: 5, h: 5 }, "ring", null]) { const thread = await folder.say({ file: "A.dc.html", text: "话", ring, things: many }, "智能体"); assert.deepEqual([thread.ring, thread.things], [undefined, undefined]); }
+});
+
 test("two write the same words at the same time: one stands, and what gave way is kept for as long as one wants it", async () => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); const from = board("<p>一句</p>"), at = join(dir, "A.dc.html"); await writeFile(at, from); const folder = await Folder.open(dir), save = text => folder.save({ files: [{ path: "A.dc.html", text, base: hash(from), from }] });
   assert.equal((await save(board("<p>甲写的</p>"))).ok, true); assert.deepEqual((await save(board("<p>乙写的</p>"))).clash, ["A.dc.html"]); assert.match(await readFile(at, "utf8"), /甲写的/);
@@ -198,12 +210,12 @@ test("while another program holds the canvas, what is said reaches the page all 
 
 test("a system that is late to tell of a changed file, or never does: what changed is told all the same, and nothing when all is still", async t => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
-  const folder = await Folder.open(dir), told = /** @type {string[]} */ ([]);
+  const told = /** @type {string[]} */ ([]);
   /** What is told when it is told, and that nothing follows it. */
   const next = async () => { for (const late = Date.now() + 15_000; !told.length && Date.now() < late;) await pause(50); await pause(1300); return told.splice(0); };
   for (const how of ["says nothing", "has none left"]) {
-    t.mock.method(fs, "watch", () => { if (how === "has none left") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); return Object.assign(new EventEmitter(), { close() {} }); }); syncBuiltinESMExports();
-    const stop = folder.watch(what => told.push(Object.keys(what).filter(key => what[key]).join("+")));
+    t.mock.method(fs, "watch", () => { if (how === "has none left") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); return Object.assign(new EventEmitter(), {}); }); syncBuiltinESMExports();
+    const folder = await Folder.open(dir), stop = folder.watch(what => told.push(Object.keys(what).filter(key => what[key]).join("+")));
     try {
       await pause(1300); assert.deepEqual(told.splice(0), [], how);
       await writeFile(join(dir, "a.tmp"), board(`<p>${how}</p>`)); await rename(join(dir, "a.tmp"), join(dir, "a.dc.html")); const files = await next(); assert.deepEqual([...new Set(files)], ["files"], how);
@@ -211,4 +223,26 @@ test("a system that is late to tell of a changed file, or never does: what chang
       await folder.say({ text: "改短一点" }, "智能体"); assert.deepEqual(await next(), ["side"], how);
     } finally { stop(); t.mock.restoreAll(); syncBuiltinESMExports(); }
   }
+});
+
+test("who stops looking at the folder holds nobody up, and who still looks goes on being told", async () => {
+  const took = /** @type {number[]} */ ([]);
+  for (let i = 0; i < 3; i++) {
+    const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
+    const folder = await Folder.open(dir), told = /** @type {string[]} */ ([]), one = folder.watch(() => told.push("one")), other = folder.watch(what => told.push(`other${what.files}`));
+    await pause(200); const from = performance.now(); one(); took.push(performance.now() - from);
+    // The system may still have been telling of how the folder was made.
+    told.length = 0; await writeFile(join(dir, "a.dc.html"), board("<p>改了</p>")); await till(() => told.length > 0, "the change"); assert.deepEqual([...new Set(told)], ["othertrue"]); other();
+  }
+  // The quickest of three: what else runs on this machine may hold up one of them.
+  assert.ok(Math.min(...took) < 20, took.join(" "));
+});
+
+test("a program that looked at the folder ends by itself, also when a folder was made in it meanwhile", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
+  const words = `import { mkdir, writeFile } from "node:fs/promises"; import { join } from "node:path"; import { Folder } from ${JSON.stringify(new URL("../src/service/folder.mjs", import.meta.url).href)};
+    const [dir] = process.argv.slice(-1), folder = await Folder.open(dir), stop = folder.watch(() => undefined); await new Promise(done => setTimeout(done, 200));
+    await mkdir(join(dir, "later", "still"), { recursive: true }); await writeFile(join(dir, "later", "still", "a.dc.html"), ""); await new Promise(done => setTimeout(done, 700)); stop(); console.log("done");`;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", words, "--", dir], { cwd: fileURLToPath(new URL("..", import.meta.url)), timeout: 30_000 });
+  assert.equal(stdout, "done\n");
 });

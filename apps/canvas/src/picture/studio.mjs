@@ -6,12 +6,17 @@ import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
 import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
-import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath } from "../board/format.mjs";
+import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, foundIn, ringNow, safePath } from "../board/format.mjs";
 import { needsRun, resolve, stillPage, stillParts } from "../board/page.mjs";
 import { zip } from "./zip.mjs";
 import { goesAlong } from "../service/share.mjs";
 
 const clean = (/** @type {string} */ name) => name.replace(/[\\/:*?"<>|\n\r]+/g, " ").trim().replace(/^((?:.){80}).*$/su, "$1").toWellFormed() || "画布";
+
+/** @typedef {import("../board/format.mjs").Box} Box */
+/** @typedef {import("../board/format.mjs").Ringed} Ringed */
+/** So much of the board is seen round a ring. */
+const ROOM = 60;
 
 export class Studio {
   /** @param {import("../service/folder.mjs").Folder} folder @param {() => string} origin where the canvas is served @param {string} pass the way to what boards read */
@@ -34,22 +39,32 @@ export class Studio {
       return work(page);
     }));
   }
-  /** @param {string} file @param {number} [scale] @param {{ el?: string, type?: "png" | "jpeg" | "webp", clear?: boolean }} [options] @returns {Promise<{ body: Buffer, trouble: string[] }>} */
-  async shot(file, scale = 1, { el, type = "png", clear } = {}) {
+  /** @param {string} file @param {number} [scale] @param {{ el?: string, about?: Pick<import("../service/folder.mjs").Thread, "el" | "tag" | "quote" | "ring" | "things">, type?: "png" | "jpeg" | "webp", clear?: boolean }} [options] `about` is something that was said: the place it is of @returns {Promise<{ body: Buffer, trouble: string[], lost?: boolean }>} */
+  async shot(file, scale = 1, { el, about, type = "png", clear } = {}) {
     const { index } = await this.folder.read(), size = index.boards[file];
     if (!size) throw new CanvasError(`没有 ${file} 这一块`, "GONE");
     return this.board(file, { w: size.w, h: size.h, scale }, async page => {
       let clip = { x: 0, y: 0, width: size.w, height: size.h };
       if (el) clip = await page.run(`(() => { const el = document.querySelector('[data-cv=${JSON.stringify(el)}]'); if (!el) return null; const box = el.getBoundingClientRect(); return { x: box.x, y: box.y, width: Math.max(1, box.width), height: Math.max(1, box.height) }; })()`);
       if (!clip) throw new CanvasError(`${file} 里没有 ${el} 这一件`, "GONE");
-      return { body: await page.shot({ clip, type, clear, ...type === "png" ? {} : { quality: 90 } }), trouble: page.trouble };
+      let lost = false;
+      if (about?.ring || about?.el !== undefined) {
+        // The ring as the person drew it, or one round what they pointed at, with some of the board round it.
+        const things = about.things?.filter(thing => !thing.note) ?? (about.el !== undefined ? [about] : []), stood = /** @type {Array<Box | null>} */ (await page.run(`(() => { const found = ${foundIn}; return ${JSON.stringify(things)}.map(thing => { const box = found(document, thing, true)?.getBoundingClientRect(); return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null; }); })()`));
+        const one = stood[0], now = about.ring ? ringNow(about.ring, about.things && /** @type {Ringed[]} */ (things), (thing, sure) => sure ? stood[things.indexOf(thing)] : null) : one && { x: one.x - 6, y: one.y - 6, w: one.w + 12, h: one.h + 12 };
+        lost = !now;
+        const { x, y, w, h } = now ?? about.ring ?? { x: 0, y: 0, w: size.w, h: size.h }, left = Math.max(0, x - ROOM), top = Math.max(0, y - ROOM);
+        await page.run(`(() => { const ring = document.createElement("div"); ring.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #e4572e;border-radius:10px;left:${x}px;top:${y}px;width:${w}px;height:${h}px"; document.documentElement.append(ring); })()`);
+        clip = { x: left, y: top, width: Math.max(1, Math.min(size.w, x + w + ROOM) - left), height: Math.max(1, Math.min(size.h, y + h + ROOM) - top) };
+      }
+      return { body: await page.shot({ clip, type, clear, ...type === "png" ? {} : { quality: 90 } }), trouble: page.trouble, lost };
     });
   }
 
-  /** The wall as the person sees it, one page of it whole, or a piece of it. @param {string} [page] @param {{ x: number, y: number, w: number, h: number }} [piece] */
-  overview(page, piece) {
+  /** The wall as the person sees it, one page of it whole, or a piece of it. @param {string} [page] @param {Box} [piece] @param {boolean} [ring] the piece is a ring somebody drew: it is seen */
+  overview(page, piece, ring = false) {
     return this.with(chrome => chrome.page({ width: 1680, height: 1050, scale: 1.5 }, async one => {
-      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}${piece ? `&area=${[piece.x, piece.y, piece.w, piece.h].join(",")}` : ""}`);
+      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}${piece ? `&area=${[piece.x, piece.y, piece.w, piece.h].join(",")}${ring ? "&ring" : ""}` : ""}`);
       // No more of the empty wall round it than makes a picture.
       const area = /** @type {{ x: number, y: number, w: number, h: number }} */ (await one.run("window.canvasReady")), pad = 40, x = Math.max(0, Math.floor(area.x - pad)), y = Math.max(0, Math.floor(area.y - pad - 20));
       return one.shot({ clip: { x, y, width: Math.min(1680 - x, Math.ceil(area.w + pad * 2)), height: Math.min(1050 - y, Math.ceil(area.h + pad * 2 + 20)) }, type: "png" });

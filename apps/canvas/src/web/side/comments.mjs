@@ -6,7 +6,8 @@ import { boxOf, callIt, elOf, isGround, markOf, owner, wordsOf } from "../wall/f
 import { textOf } from "../edit/edit.mjs";
 import { refind } from "../../board/merge.mjs";
 import { areaOf, kindOf } from "../wall/notes.mjs";
-import { chosen, found, pinBox, placeOf, setPin } from "../wall/overlay.mjs";
+import { chosen, found, pinBox, placeOf, ringAt, ringOf, setPin, setRing } from "../wall/overlay.mjs";
+import { areaIn, noted, nthOf } from "../wall/ring.mjs";
 import { net } from "../base/net.mjs";
 import { clamp, h, icon, iconButton, menu, toast } from "../base/ui.mjs";
 
@@ -21,7 +22,7 @@ export function startComments(/** @type {HTMLElement} */ stageEl) {
   on("camera", stand); on("pressed", () => shut()); on("page", () => shut());
   on("said", () => { if (open?.id) { const thread = S.threads.find(item => item.id === open?.id); if (thread) showThread(thread.id, false, open.over); else shut(); } });
 }
-export function shut() { if (!open) return; const area = /** @type {HTMLTextAreaElement | null} */ (open.box.querySelector("textarea")); if (area?.dataset.key) area.value.trim() ? drafts.set(area.dataset.key, area.value) : drafts.delete(area.dataset.key); const { at } = open; open.box.remove(); open = null; if (area?.dataset.key && at) remember(area.dataset.key, at); setPin(0); }
+export function shut() { if (!open) return; const area = /** @type {HTMLTextAreaElement | null} */ (open.box.querySelector("textarea")); if (area?.dataset.key) area.value.trim() ? drafts.set(area.dataset.key, area.value) : drafts.delete(area.dataset.key); const { at } = open; open.box.remove(); open = null; if (area?.dataset.key && at) remember(area.dataset.key, at); setPin(0); setRing(null); }
 const SHELF = "canvas-begun";
 /** Words that were begun outlive the page itself: it may be shut, or the whole browser. */
 function shelve() {
@@ -49,8 +50,8 @@ export function openDraft(key) {
   const at = S.drafts.get(key), own = at?.note ?? at?.section, area = own ? S.index.notes[own] && areaOf(own) : at?.file ? S.index.boards[at.file] : { x: 0, y: 0 };
   if (!at || !area) return;
   if (at.file && S.index.boards[at.file].page && S.index.boards[at.file].page !== (S.page ?? S.index.pages[0]?.id)) { S.page = S.index.boards[at.file].page; emit("page"); }
-  const { mark, ...rest } = at, text = drafts.get(key) ?? "", place = { ...rest, el: mark ? elOf(at.file, mark) : null, x: area.x + at.x, y: area.y + at.y }, spot = toStage(place.x, place.y), room = stageBox();
-  if (spot.x < 0 || spot.y < 0 || spot.x > room.width - 320 || spot.y > room.height) fit(at.file ? S.index.boards[at.file] : { x: place.x - 400, y: place.y - 250, w: 800, h: 500 }, { most: 1 });
+  const { mark, ...rest } = at, text = drafts.get(key) ?? "", place = { ...rest, el: mark ? elOf(at.file, mark) : null, x: area.x + at.x, y: area.y + at.y }, spot = toStage(place.x + (at.ring?.w ?? 0), place.y), room = stageBox();
+  if (spot.x < 0 || spot.y < 0 || spot.x > room.width - 320 || spot.y > room.height) fit(at.file ? S.index.boards[at.file] : at.ring ? { x: place.x, y: place.y, ...at.ring } : { x: place.x - 400, y: place.y - 250, w: 800, h: 500 }, { most: 1 });
   S.drafts.delete(key); drafts.delete(key); sayAt(place);
   // What it was about may have been drawn anew since: the words come along all the same.
   const field = open?.box.querySelector("textarea"); if (field && !field.value) { field.value = text; grow(field); }
@@ -67,8 +68,9 @@ function stand() {
   if (open.over && (below || w < room.width)) return below ? put(12, h + 8) : put(room.width - 296, 56);
   const most = { x: Math.max(12, w - size.width - 12), y: Math.max(60, h - size.height - 16) }, x = at.x + 30 > most.x ? at.x - size.width - 14 : at.x + 30, y = clamp(at.y - 30, 60, most.y);
   // Where there is no room beside what it is about, it goes under it, or over it: the words one speaks of stay to be read.
-  const about = open.about?.(), hides = about && about.h < h * 0.5 && overlap({ x: clamp(x, 12, most.x), y, w: size.width, h: size.height }, about);
-  if (hides) { const under = about.y + about.h + 10, over = about.y - size.height - 10; if (under <= most.y) return put(clamp(about.x, 12, most.x), under); if (over >= 60) return put(clamp(about.x, 12, most.x), over); }
+  const about = open.about?.(), hides = about && overlap({ x: clamp(x, 12, most.x), y, w: size.width, h: size.height }, about);
+  if (hides && about.h < h * 0.5) { const under = about.y + about.h + 10, over = about.y - size.height - 10; if (under <= most.y) return put(clamp(about.x, 12, most.x), under); if (over >= 60) return put(clamp(about.x, 12, most.x), over); }
+  if (hides && about.x - size.width - 14 >= 12) return put(about.x - size.width - 14, y);
   put(clamp(x, 12, most.x), y);
 }
 function put(/** @type {HTMLElement} */ box, /** @type {() => { x: number, y: number } | null} */ spot, id = 0, /** @type {Place | null} */ at = null, /** @type {(() => Area | null) | undefined} */ about = undefined) {
@@ -86,10 +88,12 @@ function writer(/** @type {string} */ key, /** @type {string} */ label, /** @typ
   return { field, button };
 }
 
-/** @typedef {{ file?: string, el?: HTMLElement | null, note?: string, section?: string, x: number, y: number, words?: string }} Place */
+/** @typedef {{ file?: string, el?: HTMLElement | null, note?: string, section?: string, x: number, y: number, words?: string, ring?: { w: number, h: number }, things?: import("../wall/ring.mjs").Thing[] }} Place */
 /** @param {Place} at */
 export function sayAt(at) {
-  const note = at.note ?? at.section, board = at.file ? S.index.boards[at.file] : null, el = at.el ?? null;
+  // A ring is drawn from its corner. Round one thing, it is that thing one speaks of.
+  const ring = at.ring ? { x: at.x, y: at.y, ...at.ring } : null, things = (ring && at.things || []).filter(thing => areaIn(at.file, thing)), [only] = things.length === 1 ? things : [];
+  const note = at.note ?? at.section ?? only?.note, board = at.file ? S.index.boards[at.file] : null, el = at.el ?? (only?.el ? elOf(at.file ?? "", only.el) : null);
   let about = "整面墙", spot = { x: at.x, y: at.y }, quote = "";
   const thread = /** @type {any} */ ({ page: S.page ?? S.index.pages[0]?.id });
   if (note) { const area = areaOf(note), item = S.index.notes[note]; Object.assign(thread, { note, quote: String(item.text ?? item.name ?? "").slice(0, 400) }); about = item.text ?? item.name ?? "墙上的一样东西"; spot = { x: area.x + area.w, y: area.y }; }
@@ -99,32 +103,42 @@ export function sayAt(at) {
     if (el && !isGround(at.file, el)) {
       const area = boxOf(at.file, el);
       quote = wordsOf(el).slice(0, 400);
-      Object.assign(thread, { el: markOf(el), tag: el.localName, quote, ...at.words ? { words: at.words } : {}, spot: { x: clamp((at.x - area.x) / (area.w || 1), 0, 1), y: clamp((at.y - area.y) / (area.h || 1), 0, 1) } });
-      about = at.words ? `“${at.words}”` : callIt(el); select({ board: at.file, els: [markOf(el)] });
+      Object.assign(thread, { el: markOf(el), tag: el.localName, quote, ...nthOf(el, quote), ...at.words ? { words: at.words } : {}, spot: { x: clamp((at.x - area.x) / (area.w || 1), 0, 1), y: clamp((at.y - area.y) / (area.h || 1), 0, 1) } });
+      about = at.words ? `“${at.words}”` : callIt(el); if (!ring) select({ board: at.file, els: [markOf(el)] });
     } else thread.spot = { x: clamp((at.x - board.x) / board.w, 0, 1), y: clamp((at.y - board.y) / board.h, 0, 1) };
   } else thread.spot = spot;
+  if (ring) {
+    const from = board ?? { x: 0, y: 0 };
+    Object.assign(thread, { ring: { ...ring, x: Math.round(ring.x - from.x), y: Math.round(ring.y - from.y) }, things: noted(at.file, things), spot: undefined });
+    spot = { x: ring.x + ring.w, y: ring.y }; if (things.length > 1) about = `${board ? `${about}　` : ""}圈着 ${things.length} 样`; else if (!things.length && !board) about = "墙上的一片";
+  }
   if (thread.file) delete thread.page;
-  const key = JSON.stringify([thread.file, thread.el, thread.note, thread.file ? 0 : Math.round(spot.x)]);
+  const key = JSON.stringify([thread.file, thread.el, thread.note, thread.file ? 0 : Math.round(spot.x), ...ring ? [thread.ring.x, thread.ring.y, ring.w, ring.h] : []]);
   const own = thread.el ? owner(thread.file, thread.el) : null, html = own ? textOf(own.file) : "";
+  const texts = new Map((thread.things ?? []).flatMap((/** @type {any} */ thing) => { const from = thing.el && owner(thread.file, thing.el).file; return from ? [[from, textOf(from)]] : []; }));
   // For when the element is gone by then: the same point, counted on the board.
   const onBoard = board ? { x: clamp((at.x - board.x) / board.w, 0, 1), y: clamp((at.y - board.y) / board.h, 0, 1) } : thread.spot;
   const { field, button } = writer(key, "想说什么", async text => {
     // What was put in above it while this was written has moved it.
+    const moved = (/** @type {any} */ thing) => { if (!thing.el) return thing; const { file, id } = owner(thread.file, thing.el), then = texts.get(file), text = S.files.get(file)?.text, to = then === undefined || text === undefined ? null : refind(then, text, id); return { ...thing, el: to === null ? undefined : thing.el.slice(0, -id.length) + to }; };
     const now = own ? S.files.get(own.file)?.text : undefined, to = own && now !== undefined ? refind(html, now, own.id) : null;
-    const made = await net.say({ ...thread, ...own ? to === null ? { el: undefined, spot: onBoard } : { el: thread.el.slice(0, -own.id.length) + to } : {}, text }); if (made?.id) { drafts.delete(key); S.drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); }
+    const made = await net.say({ ...thread, ...own ? to === null ? { el: undefined, spot: onBoard } : { el: thread.el.slice(0, -own.id.length) + to } : {}, ...ring ? { things: thread.things.map(moved) } : {}, text }); if (made?.id) { drafts.delete(key); S.drafts.delete(key); open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); }
   });
-  put(h("div.say", { role: "dialog", "aria-label": "说一句" }, h("div.at", null, about), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), () => toStage(spot.x, spot.y), 0, at, () => onStage(el && board && at.file && !isGround(at.file, el) ? boxOf(at.file, el) : note && S.index.notes[note] ? areaOf(note) : null));
+  put(h("div.say", { role: "dialog", "aria-label": "说一句" }, h("div.at", null, about), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), () => toStage(spot.x, spot.y), 0, at, () => onStage(ring ?? (el && board && at.file && !isGround(at.file, el) ? boxOf(at.file, el) : note && S.index.notes[note] ? areaOf(note) : null)));
+  if (ring) setRing(() => ({ area: ring, things: things.flatMap(thing => areaIn(at.file, thing) ?? []) }));
 }
 /** @typedef {{ x: number, y: number, w: number, h: number }} Area */
 const onStage = (/** @type {Area | null} */ area) => { if (!area) return null; const at = toStage(area.x, area.y); return { ...at, w: area.w * S.cam.z, h: area.h * S.cam.z }; };
 /** What is round a point of the bare wall: the area it lies in, else all of it. @param {{ x: number, y: number }} at */
 const roundIt = at => { const [area] = shownNotes().filter(id => kindOf(S.index.notes[id]) === "section").map(id => areaOf(id)).filter(one => at.x >= one.x && at.y >= one.y && at.x <= one.x + one.w && at.y <= one.y + one.h).sort((a, b) => a.w * a.h - b.w * b.h); return bounds([area ?? everything(), { ...at, w: 1, h: 1 }].filter(one => !!one)); };
-const shutWith = () => { open?.box.remove(); return null; };
+const shutWith = () => { open?.box.remove(); setRing(null); return null; };
 /** About what is chosen, or about the whole board. */
 export function sayChosen(words = "") {
-  const [one] = chosen();
+  const all = chosen(), [one] = all;
   if (!one) return false;
-  if (one.kind === "note") sayAt({ note: one.id, x: one.area.x, y: one.area.y });
+  // Several are one ring round them all.
+  if (all.length > 1) { const box = /** @type {Area} */ (bounds(all.map(item => item.area))), pad = 8; sayAt({ file: one.kind === "el" ? S.sel.board ?? undefined : undefined, things: all.map(item => item.kind === "el" ? { el: item.id } : item.kind === "note" ? { note: item.id } : { file: item.id }), x: box.x - pad, y: box.y - pad, ring: { w: box.w + pad * 2, h: box.h + pad * 2 } }); }
+  else if (one.kind === "note") sayAt({ note: one.id, x: one.area.x, y: one.area.y });
   else if (one.kind === "board") sayAt({ file: one.id, x: one.area.x + one.area.w, y: one.area.y });
   else sayAt({ file: S.sel.board ?? undefined, el: elOf(S.sel.board ?? "", one.id), x: one.area.x + one.area.w, y: one.area.y, words });
   return true;
@@ -136,18 +150,18 @@ export function showThread(id, go = false, over = go) {
   if (!thread) return;
   if (thread.page && S.index.pages.some(page => page.id === thread.page) && (S.page ?? S.index.pages[0]?.id) !== thread.page && !thread.file) { S.page = thread.page; emit("page"); }
   if (thread.file && S.index.boards[thread.file]?.page && S.index.boards[thread.file].page !== (S.page ?? S.index.pages[0]?.id)) { S.page = S.index.boards[thread.file].page; emit("page"); }
-  if (go) { const at = placeOf(thread), board = thread.file ? S.index.boards[thread.file] : null; if (board) fit(board, { most: 1 }); else if (thread.note && S.index.notes[thread.note]) fit(areaOf(thread.note)); else if (at) fit(roundIt(at)); }
+  if (go) { const at = placeOf(thread), board = thread.file ? S.index.boards[thread.file] : null; if (board) fit(board, { most: 1 }); else if (ringAt(thread)) fit(ringAt(thread)); else if (thread.note && S.index.notes[thread.note]) fit(areaOf(thread.note)); else if (at) fit(roundIt(at)); }
   const { field, button } = writer(`thread:${id}`, "再说一句", async text => { await net.reply(id, text); });
   const done = thread.state === "done";
   const box = h("div.say", { role: "dialog", "aria-label": `第 ${id} 条` },
-    h("div", { style: { display: "flex", alignItems: "center", gap: "4px", marginBottom: "6px" } }, h("div.at", { style: { flex: "1", margin: "0" } }, `第 ${id} 条　${thread.words || thread.quote ? `“${(thread.words || thread.quote || "").slice(0, 40)}”` : thread.file ? nameOf(S.index, thread.file) : "整面墙"}`),
+    h("div", { style: { display: "flex", alignItems: "center", gap: "4px", marginBottom: "6px" } }, h("div.at", { style: { flex: "1", margin: "0" } }, `第 ${id} 条　${thread.words || thread.quote ? `“${(thread.words || thread.quote || "").slice(0, 40)}”` : thread.things?.length ? `圈着 ${thread.many ?? thread.things.length} 样` : thread.file ? nameOf(S.index, thread.file) : thread.ring ? "墙上的一片" : "整面墙"}`),
       iconButton(done ? "reset" : "check", done ? "再打开" : "这一条好了", () => { void net.settle(id, done ? "open" : "done"); if (!done) shut(); }, { size: 16 }),
       iconButton("more", "更多", event => menu(event.currentTarget, [{ label: "拿掉这一条", icon: "trash", danger: true, run: () => { void net.unsay(id); shut(); } }], { right: true }), { size: 16 })),
     h("div.thread", null, said(thread.by, thread.at, thread.text), (thread.replies ?? []).map(reply => said(reply.by, reply.at, reply.text)), standing(thread)),
     field, h("div.acts", null, h("span", { style: { flex: "1" } }), button));
-  put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread); return onStage(el && thread.file ? boxOf(thread.file, el) : null); });
+  put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread), ring = ringAt(thread); return onStage(ring ? ring : el && thread.file ? boxOf(thread.file, el) : null); });
   if (over && open) { open.over = true; stand(); }
-  setPin(id);
+  setPin(id); if (thread.ring) setRing(() => ringOf(thread));
   const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight;
 }
 const said = (/** @type {string} */ by, /** @type {string} */ at, /** @type {string} */ text) => h("div.said", null, h("span.who", null, `${by}　${clock(at)}`), h("p", null, text));
@@ -159,6 +173,6 @@ const standing = (/** @type {import("../../service/folder.mjs").Thread} */ threa
 /** All that was said, the open ones first. */
 export function threadList() {
   const all = [...S.threads].sort((a, b) => Number(a.state === "done") - Number(b.state === "done") || b.id - a.id);
-  if (!all.length && !S.drafts.size) return [h("p.empty", null, "还没有人说过什么。按 C，再点一处，就能说。")];
+  if (!all.length && !S.drafts.size) return [h("p.empty", null, "还没有人说过什么。按 C，点一处或圈一片，就能说。")];
   return [...[...S.drafts].map(([key, { file }]) => h("button.list-row", { type: "button", onclick: () => openDraft(key) }, h("b", null, `还没说出去　${file ? nameOf(S.index, file) : "墙上"}`), h("span", null, drafts.get(key) ?? ""))), ...all.map(thread => { const last = thread.replies?.at(-1); return h("button.list-row", { type: "button", class: thread.state === "done" ? "done" : "", onclick: () => showThread(thread.id, true) }, h("b", null, `第 ${thread.id} 条　${thread.file ? nameOf(S.index, thread.file) : "墙上"}${thread.state === "done" ? "　好了" : ""}`), h("span", null, thread.text), last ? h("span.answer", null, `${last.by}：${last.text}`) : null, standing(thread)); })];
 }
