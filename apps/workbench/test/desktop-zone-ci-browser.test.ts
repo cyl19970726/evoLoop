@@ -23,6 +23,9 @@ test("today goes by the project's midnight, not this computer's, and over the ne
   await shipped.getByText("登录页移动端修复").waitFor({ timeout: 5_000 });
   assert.match(await main.innerText(), /12月25日/);
   assert.match(await shipped.innerText(), /23:58/);
+  // A press that was turned down is told of with the project's time too.
+  await push(page, "operations", [{ operationId: "x", type: "session.message.cancel", createdAt: "2026-12-25T15:50:00Z", state: "refused", error: { code: "VERSION_CONFLICT", message: "changed" } }]);
+  await page.getByRole("alert").filter({ hasText: "23:50 的撤回消息没有成功" }).waitFor({ timeout: 5_000 });
   const asked = (await sent("resource.refresh")).length;
   await page.clock.fastForward("02:00");
   // 00:01 on the 26th: the head turns, what went live yesterday leaves, and the day's closings are asked again.

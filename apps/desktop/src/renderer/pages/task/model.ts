@@ -237,7 +237,7 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 }
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null, zone: Zone = null): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];

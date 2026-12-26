@@ -101,7 +101,17 @@ export const sources: Record<ResourceName, Source> = {
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   me: { read: readMe },
   seat: { read: readSeat },
-  zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
+  zone: {
+    read: async (api, projectId, _id, kept) => {
+      try { return { timeZone: await readZone(api, projectId) }; }
+      catch (error) {
+        // Answered with an error and nothing ever kept: the computer's, as with none written, and asked again. Anything kept stands.
+        if (kept !== undefined || !(error instanceof ServiceError) || [401, 403, 404].includes(error.status)) throw error;
+        return { timeZone: null, unread: true };
+      }
+    },
+    partial: (body: ResourceTypes["zone"]) => body.unread === true,
+  },
   ownOptions: { read: from(() => "/own-sessions/options") },
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },

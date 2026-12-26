@@ -34,13 +34,12 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
   }
 }
 
-/** The zone written for the project; null when none is, or the service will not say: one from before it had zones, or the Hub, leaves it out. Not read at all, this throws: nothing is put in its place. */
+/**
+ * The zone written for the project; null where the service answers without one: none written, a name not known here, a service from before it
+ * had zones, or the Hub. Answered with an error, or not at all, this throws: nothing is put in the place of what was not read.
+ */
 export async function readZone(api: Api, projectId: string): Promise<string | null> {
-  try { return writtenZone((await api.read<{ timeZone?: unknown }>(projectPath(projectId))).timeZone); }
-  catch (error) {
-    if (error instanceof ServiceError && error.status !== 401) return null;
-    throw error;
-  }
+  return writtenZone((await api.read<{ timeZone?: unknown }>(projectPath(projectId))).timeZone);
 }
 
 const states = new Set(["todo", "in_progress", "done", "cancelled"]);

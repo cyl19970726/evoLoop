@@ -51,7 +51,7 @@ test("what still lacks a side before it can start", () => {
 });
 
 test("the five steps say only what is stored, and drop the ones this work does not go through", () => {
-  const short = (detail: never) => stepsOf(detail, "me", name).map(step => `${step.name}/${step.state}/${step.note}`);
+  const short = (detail: never) => stepsOf(detail, "me", name, null, null, null, "Asia/Shanghai").map(step => `${step.name}/${step.state}/${step.note}`);
   assert.deepEqual(short(facts({ state: "todo", deliveries: [], proposal: { consumer: "me", acceptanceItems: [{ how: "试" }] } })),
     ["写清/now/还差 1 样", "做/ahead/开发", "试/ahead/你"]);
   assert.deepEqual(short(facts()), ["写清/done/", "做/done/", "试/now/等你看"]);
@@ -65,7 +65,7 @@ test("the five steps say only what is stored, and drop the ones this work does n
 test("only the goal map says it was used: a good record on the Task, with no map read, is not taken for it", () => {
   const detail = facts({ completion: { boundary: "used", handedOver: { handedOverAt: at(5) },
     liveUse: { plan: { by: "me", where: "订单页" }, records: [{ id: "u1", deliveryId: "d1", result: "good", usedAt: at(6) }] } } });
-  const step = (standing: object | null) => stepsOf(detail, "me", name, null, standing as never).at(-1)!;
+  const step = (standing: object | null) => stepsOf(detail, "me", name, null, standing as never, null, "Asia/Shanghai").at(-1)!;
   assert.deepEqual([step(null).state, step(null).note], ["ahead", "还没读到"]);
   assert.equal(step({ id: "t", place: "used" }).state, "done");
 });
@@ -78,7 +78,7 @@ test("real use whose day has not come says when and where, not that it waits for
   assert.equal(note(false, null), "到订单页用一次");
   assert.equal(note(true), "到订单页用一次");
   // Not the person's turn yet: no colour of 等你, and nothing has been waiting.
-  const step = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never).at(-1)!;
+  const step = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never, null, "Asia/Shanghai").at(-1)!;
   assert.deepEqual([step(false).tone, step(false).since, step(true).tone, step(true).since], ["working", null, "yours", at(5)]);
 });
 
@@ -108,7 +108,7 @@ test("one hand-in makes one record: all seen accepts, something wrong sends back
 
 test("sent back is what the last word on this delivery says: a later pass ends it, and \"not used\" that asks for a change counts", () => {
   const look = (result: string, createdAt: string, more: object = {}) => ({ deliveryId: "d1", observer: "checker", createdAt, result, ...more });
-  const step = (observations: object[], flowName?: string) => stepsOf(facts({ proposal: { consumer: "me", acceptanceMode: "human_required", ...flowName && { flowName } }, observations }), "me", name)[1]!.note;
+  const step = (observations: object[], flowName?: string) => stepsOf(facts({ proposal: { consumer: "me", acceptanceMode: "human_required", ...flowName && { flowName } }, observations }), "me", name, null, null, null, "Asia/Shanghai")[1]!.note;
   assert.equal(step([look("failed", at(4))]), "开发返工");
   assert.equal(step([look("failed", at(4)), look("used", at(5))]), "", "a later pass ends it");
   assert.equal(phaseOf(facts({ observations: [look("failed", at(4)), look("used", at(5))] }), "me"), "review");
@@ -116,15 +116,15 @@ test("sent back is what the last word on this delivery says: a later pass ends i
   assert.equal(step([look("notUsed", at(4))], "check"), "开发返工");
   assert.equal(step([look("notUsed", at(4), { conditionReview: { results: [{ number: 1, result: "notChecked" }] } })]), "");
   // What has to happen first is said, and nothing is asked of the person yet.
-  assert.deepEqual(stepsOf(facts(), "me", name, "发布")[2], { name: "试", state: "now", note: "等发布", tone: "idle", since: at(3) });
+  assert.deepEqual(stepsOf(facts(), "me", name, "发布", null, null, "Asia/Shanghai")[2], { name: "试", state: "now", note: "等发布", tone: "idle", since: at(3) });
 });
 
 test("when writing ended is when the work first got under way, not when the words were last written; unknown is left out", () => {
   const revisions = [{ state: "todo", createdAt: at(1) }, { state: "in_progress", createdAt: at(2) }, { state: "in_progress", createdAt: at(5) }];
   const detail = facts({ revision: { id: "r1", createdAt: at(5), acceptance: "1. 甲\n2. 乙\n3. 丙" } });
-  assert.equal(stepsOf(detail, "me", name, null, null, revisions)[0]!.since, at(2));
-  assert.equal(stepsOf(detail, "me", name)[0]!.since, null, "not read yet");
-  assert.equal(stepsOf(detail, "me", name, null, null, [{ state: "todo", createdAt: at(1) }])[0]!.since, null);
+  assert.equal(stepsOf(detail, "me", name, null, null, revisions, "Asia/Shanghai")[0]!.since, at(2));
+  assert.equal(stepsOf(detail, "me", name, null, null, null, "Asia/Shanghai")[0]!.since, null, "not read yet");
+  assert.equal(stepsOf(detail, "me", name, null, null, [{ state: "todo", createdAt: at(1) }], "Asia/Shanghai")[0]!.since, null);
 });
 
 test("with nothing written: that it served is recorded as pressed; what did not has to be said", () => {
