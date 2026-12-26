@@ -17,6 +17,7 @@ import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { problemNow, pullRequestProblem } from "./pull-request-words.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -211,11 +212,12 @@ export class OwnSessionService {
     let changes: OwnSession["changes"] = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+    const problem = changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem;
     const starting = record.state === "preparing" && facts.activity !== "working";
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
-      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem: record.problem,
+      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, changes, pullRequest: record.pullRequest,
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
@@ -719,10 +721,7 @@ export class OwnSessionService {
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    // Where one is open it was to be brought up to date: it is there, so it is not said to be missing; nor to be out of date once the push went
-    // through, whatever became of it. The client knows each way of saying it by how it begins.
-    else await this.move(record, { pullRequestMessageId: null, problem: record.pullRequest?.state !== "open" ? `没建成 PR：${facts.missing}`
-      : facts.pushed ? `推上去了，但${facts.pushed === "none" ? "没找到开着的 PR，可能已经关了或者合了。" : facts.missing}` : `PR 没更新成：${facts.missing}`,
+    else await this.move(record, { pullRequestMessageId: null, problem: pullRequestProblem(facts, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 
