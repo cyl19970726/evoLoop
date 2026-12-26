@@ -36,15 +36,26 @@ const dayBefore = new Date(Date.now() - 2 * 86_400_000).toISOString();
 type Part = "same" | "round" | "day";
 const earlierThan = (part: Part) => lines(60, 6).map(entry => part === "same" ? entry : { ...entry, turnId: "turn-0", ...(part === "day" ? { occurredAt: dayBefore, observedAt: dayBefore } : {}) });
 const turn = (id: string, at: string) => ({ id, state: "completed", startedAt: at, completedAt: at, origin: null });
+/** A look at a picture, in the round of the words around it: looks next to each other are drawn as one row, named after the first. */
+const looked = (name: string) => ({ id: name, kind: "notice", label: "Image view", body: "", state: "completed", turnId: "turn-1", nativeItemId: name, nativeKind: "imageView",
+  author: { kind: "native", id: null, label: "原生" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false }) as never;
+/** A Leader's notice with nothing after it: three or more in a row are drawn as one group, named after the first. */
+const notice = (n: number) => ({ id: `message:g${n}`, kind: "message", role: "input", phase: "unknown", body: `Session 队伍轮到任务「任务 ${n}」（${n}），请先做执行确认`, clientId: `g${n}`,
+  state: "completed", turnId: `turn-g${n}`, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: "leader-1", label: "leader-1" },
+  origin: { kind: "message", id: `g${n}`, taskId: null, taskRevisionId: null, initiatingActorId: "leader-1" }, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false }) as never;
 /** `end`: the figure a little above the latest words. `top`: at the start of what was read, with an earlier part to read. */
 const scenes = {
   end: { entries: [...lines(1, 24), figure, timelineTool("t1", "Command", "npm run test:unit", "completed", { exitCode: 0 }), timelineTool("t2", "Command", "npm run build", "completed", { exitCode: 0 }), ...lines(25, 2)], nextCursor: null as string | null },
   top: { entries: [said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
+  /** What was read starts with a look at a picture, and the earlier part ends with one. */
+  pictures: { entries: [looked("v2"), said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
+  /** The same of a group that opens: the earlier part ends with more of it. */
+  notices: { entries: [...[6, 7, 8, 9, 10].map(notice), said(100), figure, ...lines(101, 24)], nextCursor: "older" as string | null },
 };
 
 test("a scroll that starts on a page it drew is the reader's scroll", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let scene: keyof typeof scenes = "end", older = 0, part: Part = "same", held: Promise<void> | null = null;
+  let scene: keyof typeof scenes = "end", older = 0, part: Part = "same", held: Promise<void> | null = null, broken = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname === "/pagehost/figure.html") { res.writeHead(200, pageHeaders("*")); res.end(withTheme(figureHtml)); return; }
@@ -60,9 +71,11 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) {
         const earlier = url.searchParams.has("cursor") || url.searchParams.has("messagesCursor");
         if (earlier) { older++; await held; }
-        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? earlierThan(part) : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
+        if (earlier && broken) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ message: "读不到" })); return; }
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: earlier ? [...earlierThan(part), ...(scene === "pictures" ? [looked("v1")] : []), ...(scene === "notices" ? [1, 2, 3].map(notice) : [])] : scenes[scene].entries, nextCursor: earlier ? null : scenes[scene].nextCursor,
           turns: [...(part === "same" ? [] : [turn("turn-0", part === "day" ? dayBefore : stamp)]), turn("turn-1", stamp)] });
       }
+      else if (url.pathname.endsWith("/timeline/updates") && broken) { status = 500; value = { message: "读不到" }; }
       else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null };
       else if (url.pathname.endsWith("/recovery")) { status = 404; value = { message: "无恢复记录" }; }
       else if (url.pathname === `${root}/runtime/runs` || url.pathname === `${root}/runtime/sessions` || url.pathname === `${root}/resident-queues` || url.pathname === `${root}/impacts`) value = [];
@@ -161,7 +174,8 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
       part = before; held = new Promise(done => { give = done; });
       const at = await open("top", { width: 1440, height: 900 }, false, seen);
       const inside = at.page.frameLocator(`[data-page-card='${pageId}'] iframe`);
-      await inside.getByRole("button", { name: "点我" }).click();
+      // Sent to the button itself: a press by the pointer may miss while the list is still finding its opening place.
+      await inside.getByRole("button", { name: "点我" }).dispatchEvent("click");
       await inside.getByRole("button", { name: "点过了" }).waitFor();
       const log = at.page.getByRole("log"), first = at.page.locator("[data-workspace-entry=r100]");
       const kept = { figure: (await at.frame.elementHandle())!, row: (await first.elementHandle())! };
@@ -188,6 +202,70 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
       await at.context.close();
     });
   }
+
+  /** The read of the earlier part, started by arriving at the top and held until it is given. */
+  const reading = async (which: "top" | "pictures" | "notices", before: Part, fails = false) => {
+    let give!: () => void;
+    part = before; broken = fails;
+    held = new Promise(done => { give = done; });
+    const at = await open(which, { width: 1440, height: 900 });
+    const log = at.page.getByRole("log");
+    // A move of the list by the reader's own hand.
+    const to = (top: number) => log.evaluate((node: Element, where: number) => { node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 })); node.scrollTop = where; }, top);
+    // A service that cannot be reached: the line saying so is up before the read, and nothing changes size when the read fails.
+    if (fails) await at.page.getByRole("button", { name: "现在重试" }).waitFor();
+    if (which === "notices") {
+      await at.page.getByText("统筹的 5 条协调消息").dispatchEvent("click");
+      await at.page.locator("[data-coordination-line]").nth(4).waitFor();
+    }
+    await log.evaluate((node: Element) => { node.scrollTop = 260; });
+    await at.page.waitForTimeout(400);
+    await to(0);
+    for (let tries = 0; older === 0 && tries < 40; tries++) await at.page.waitForTimeout(100);
+    assert.equal(older, 1);
+    // Where on the screen, which is where the eye is: a line that appears above the list moves the list down, and the words are to stay.
+    const place = (entry: string) => at.page.locator(`[data-workspace-entry=${entry}]`).evaluate((row: Element) => Math.round(row.getBoundingClientRect().top));
+    const settled = () => at.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const end = async () => { assert.deepEqual(at.errors, []); held = null; broken = false; part = "same"; await at.context.close(); };
+    return { ...at, give, to, place, settled, end };
+  };
+
+  for (const fails of [false, true]) {
+    await t.test(`an earlier part that ${fails ? "fails to come" : "comes"} after the reader has scrolled on leaves them where they are`, async () => {
+      const at = await reading("top", "round", fails);
+      await at.to(700);
+      await at.page.waitForTimeout(500);
+      const was = await at.place("r108");
+      at.give();
+      if (fails) await at.page.locator("[role=log] > button:enabled").waitFor();
+      else await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
+      await at.settled();
+      assert.ok(Math.abs(await at.place("r108") - was) <= 2, `it stays where it was: ${was} -> ${await at.place("r108")}`);
+      await at.end();
+    });
+  }
+
+  await t.test("an earlier part that joins the row at the top of what was read leaves the words under it where they are", async () => {
+    const at = await reading("pictures", "same");
+    const was = await at.place("r100");
+    at.give();
+    await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
+    await at.settled();
+    assert.equal(await at.page.locator("[data-image-views]").count(), 1, "the two looks are one row now");
+    assert.ok(Math.abs(await at.place("r100") - was) <= 2, `it stays where it was: ${was} -> ${await at.place("r100")}`);
+    await at.end();
+  });
+
+  await t.test("and where the row at the top was an opened group, drawn anew without its lines: the words under it stay", async () => {
+    const at = await reading("notices", "round");
+    const was = await at.place("r100");
+    at.give();
+    await at.page.locator("[data-workspace-entry=r60]").waitFor({ state: "attached" });
+    await at.settled();
+    await at.page.getByText("统筹的 8 条协调消息").waitFor();
+    assert.ok(Math.abs(await at.place("r100") - was) <= 2, `it stays where it was: ${was} -> ${await at.place("r100")}`);
+    await at.end();
+  });
 
   await t.test("a step just opened lets go of the list when the reader scrolls from the figure", async () => {
     const at = await open("end", { width: 1440, height: 900 });

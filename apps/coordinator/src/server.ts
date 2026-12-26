@@ -30,6 +30,7 @@ import type { RuntimeRunner } from "./runtime/runner.js";
 import { runInputPage } from "./runtime/input-read.js";
 import type { NativeInputBridge } from "./runtime/native-input.js";
 import type { EngineTroubles } from "./runtime/engine-troubles.js";
+import type { MoreHealth } from "./health.js";
 import { publicNativeObservationView, type NativeObservationBridge } from "./runtime/native-observation.js";
 import type { UsageService } from "@evoloop/core/usage";
 import type { ContextBudgetConfig, UsageBudgetConfig } from "@evoloop/contracts";
@@ -187,6 +188,7 @@ export async function buildServer(options: {
   engineTroubles?: Pick<EngineTroubles, "of" | "counts">;
   /** Which sections of the private configuration are wrong, for /health. */
   configurationState?: () => Promise<ConfigurationState>;
+  moreHealth?: () => Promise<MoreHealth>;
   usage?: UsageService;
   usageBudget?: () => Promise<UsageBudgetConfig | null>;
   contextBudget?: () => Promise<ContextBudgetConfig | null>;
@@ -432,11 +434,12 @@ export async function buildServer(options: {
   app.get("/health", async (_request, reply) => {
     const writable = options.canWrite?.() !== false;
     // By the status: whoever watches from outside reads that, and not the text.
-    // Open to everyone: how many Sessions, and never which or with what model.
+    // Open to everyone: how many Sessions, and never which or with what model; for the rest see ./health.ts.
     // Of the configuration the names of the sections that are wrong: a part that does not run is seen here, and the service still works.
     return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
       ...(options.configurationState ? { configuration: await options.configurationState() } : {}),
-      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}) });
+      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}),
+      ...(options.moreHealth ? await options.moreHealth() : {}) });
   });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
     const principal = who(request.principal);

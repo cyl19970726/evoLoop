@@ -69,6 +69,7 @@ import { NativeObservationService } from "@evoloop/core/native-observation";
 import { UsageService, usageDay } from "@evoloop/core/usage";
 import { contextPressure } from "@evoloop/core/context-budget";
 import { EngineTroubles } from "./runtime/engine-troubles.js";
+import { Loops, moreHealth, watchGateway } from "./health.js";
 import { NativeObservationBridge } from "./runtime/native-observation.js";
 import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
@@ -957,19 +958,20 @@ async function acceptanceMessageAdmission(projectId: string, messageId: string) 
   return admitAutomaticAcceptance(automaticAcceptance, projectId, messageId,
     reason => messageService.noteBlocked(projectId,messageId,reason));
 }
-let acceptanceTickBusy=false;
 let flowEscalatedAt=0; // Once a minute: Flow check items not started in time become Leader notices; items no route looks at are settled or say why they wait.
-const acceptanceTimer=setInterval(()=>{
-  if(acceptanceTickBusy||!lease.canWrite())return;
-  acceptanceTickBusy=true;
+const acceptanceLoop={busy:null as Promise<void>|null,tick():Promise<void>{
+  if(this.busy)return this.busy;
+  if(!lease.canWrite())return Promise.resolve();
   const escalate = Date.now() - flowEscalatedAt >= 60_000;
   if (escalate) flowEscalatedAt = Date.now();
-  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
+  this.busy=Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
     ...(escalate ? [escalateFlowChecks(pool), declaredAcceptanceRoutes().then(merged => settleUnroutedAcceptance(pool, merged.routes, merged.undecided))] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
-    .finally(()=>{acceptanceTickBusy=false;});
-},2000);
+    .finally(()=>{this.busy=null;});
+  return this.busy;
+}};
+const acceptanceTimer=setInterval(()=>{void acceptanceLoop.tick();},2000);
 acceptanceTimer.unref();
 // The work board (DEC-045 Q2): reads over the event table the database triggers fill, one shared hub for every stream subscriber, and the
 // 30-day retention. Retention runs on the writer only and once a day at most; nothing here reads while nobody is subscribed.
@@ -1226,6 +1228,7 @@ const connectorGateway = integrations.messageConnectors ? new WechatGatewayClien
       ...(observedReplies.length ? ["reply_result","complete_observed_reply"] as const : []),
       ...(observedReplies.some(row=>row.enabled) ? ["create_reply_once"] as const : [])],
   }) : null;
+const gatewayHealth = watchGateway(connectorGateway, clock.now);
 const qualifyConnectorRoute = async (route:VersionedConnectorRoute):Promise<boolean> => {
     if(route.mode!=='standard'||!runner||!connectorGateway||!runner.nativeStartsAvailable())return false;
     const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1678,6 +1681,17 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
+// When each loop last ran (/health). A new loop gets a line here.
+const loops = new Loops(clock.now);
+loops.watch("engine", runner, "pump"); loops.watch("managedLoops", managed?.runner, "pump"); loops.watch("scheduling", scheduling, "tickOnce");
+loops.watch("acceptance", acceptanceLoop, "tick"); loops.watch("sessionMessages", messagePump, "tick"); loops.watch("sessionLine", sessionLinePump, "tick");
+loops.watch("connectorIngress", connectorIngress, "tick"); loops.watch("residentQueue", residentQueue, "tick"); loops.watch("seats", seatPump, "nudge");
+loops.watch("ownSessions", ownSessions, "tick"); loops.watch("ordinarySubmissions", ordinarySealPump, "cycle"); loops.watch("supersededMessages", supersededMessagesPump, "tick");
+loops.watch("leaderResults", leaderResultNoticePump, "tick"); loops.watch("closeReady", closeReadyPump, "tick"); loops.watch("handover", handoverPump, "tick");
+loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAttention", sessionAttentionPump, "tick"); loops.watch("opsAlerts", opsAlertPump, "tick");
+loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
+loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
+loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
 const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
@@ -1804,6 +1818,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
   sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation, ...(runner ? { engineTroubles } : {}),
+  moreHealth: moreHealth({ loops, gateway: gatewayHealth, backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
   ...(runner ? {manualStop: {
