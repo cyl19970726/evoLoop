@@ -68,6 +68,10 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了。" }), version: 4 })]));
     await panel.getByRole("status").filter({ hasText: "还没到试" }).waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    // Handed in again and not tried yet: what shows is of the one before that, and each line says so itself.
+    await push(page, `resource:task:${taskId}`, read({ ...detail, deliveries: [delivery(1), delivery(2), delivery(3)] }));
+    await panel.getByText("前一版：", { exact: false }).first().waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
   });
 
   await t.test("the steps come from the service as they change; one this client does not know is only explained", async t => {
