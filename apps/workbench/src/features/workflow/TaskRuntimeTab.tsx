@@ -369,11 +369,12 @@ export function ReconcileRun({ context, run }: { context: MutationContext; run: 
         setMessage("还没有定位到这次运行，运行记录没有修改。可以沿同一版本、理由和游标继续核对。");
       } else {
         if ("status" in result || result.projectId !== context.projectId || result.id !== run.id
-          || result.sessionId !== run.sessionId || result.nativeTurnId !== run.nativeTurnId || result.version <= run.version)
+          || result.sessionId !== run.sessionId || result.nativeTurnId !== run.nativeTurnId || result.version < run.version)
           throw new Error("核对响应与当前运行不符");
-        setAttempted(true); setMessage("最终状态已核对，请在回执里阅读新记录。"); context.onChanged();
+        // Same version: what was read is what is recorded, and the service has noted the review. Another press would only note another.
+        setAttempted(true); setMessage(result.version === run.version ? "核对过了，和记下的一样。" : "最终状态已核对，请在回执里阅读新记录。"); context.onChanged();
       }
-    } catch (cause) { setMessage(`${errorText(cause)}。请先回读当前状态和运行回执，确认结果后再操作。`); }
+    } catch (cause) { setMessage(`${errorText(cause)}。请先回读当前状态和运行回执，确认结果后再操作。`); context.onChanged(); }
     finally { setBusy(false); }
   }
   return <form onSubmit={submit} aria-label="核对已绑定运行的最终状态" className="flex flex-col gap-3 border-t border-border px-0 py-4">
