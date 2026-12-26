@@ -6,15 +6,13 @@ import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
 import { sinceStop, stateOfStop } from "../../shared/waiting";
-import { circling } from "../../shared/troubles";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
-import { todayCount } from "../pages/today/order";
-import { useWaitingTasks } from "../pages/today/useWaitingTasks";
-import { maybeStuck, ownState, stateNow, waitingForYou } from "./state";
+import { useForYou } from "../pages/today/useForYou";
+import { memberNow, ownState, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -29,14 +27,8 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
 }
 
 function MemberRow({ member, waiting, own, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; /** Sessions the one here stopped. */ own: ReadonlySet<string>; offline: boolean; here: boolean; onOpen: () => void }) {
-  const asks = member.sessionIds.some(id => waiting.has(id));
-  // Two things at once: the dot says whether it is working, the words say whether it waits for you.
-  // What one stopped oneself is not stuck: it rests until something is said.
-  const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
-  const stuck = circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
-  // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
-  const dot = asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
-  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
+  const { asks, stuck, word, dot } = memberNow(member, waiting, own, offline);
+  const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
@@ -99,14 +91,13 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
   const offline = link.state === "offline" || link.state === "stopped";
   const newSession = useCallback(() => onPlace({ kind: "new-session" }), [onPlace]);
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data), { stops, own: ownStops } = useStops();
+  const waiting = sessionsWaitingForYou(decisions.data), { own: ownStops } = useStops();
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
   const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
-  // A stop the person can end waits for them like a question does.
-  const forYou = todayCount(decisions.data, useWaitingTasks(decisions, map), map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
+  const forYou = useForYou();
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
-  const numbers = { today: forYou ?? 0, goals: mapped ?? 0 };
+  const numbers = { today: forYou ?? 0, goals: mapped ?? 0, team: 0 };
   const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });

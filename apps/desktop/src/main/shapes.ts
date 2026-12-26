@@ -31,6 +31,8 @@ const resources: Record<ResourceName, Check> = {
   ownOptions: body => typeof at(body, "allowed") === "boolean" && lists("repositories", "models")(body),
   ownSessions: body => Array.isArray(body) && body.every(sessionFits),
   goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
+  taskFollowUp: body => at(body, "followUp") === null || typeof at(at(body, "followUp"), "actionTaken") === "string",
+  teamDay: body => lists("turns")(body) && object(at(body, "owners")) && object(at(body, "after")),
   // Put together by this client from what it read.
   taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object,
 };

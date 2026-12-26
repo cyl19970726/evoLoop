@@ -32,6 +32,18 @@ test("quota or login paused: there is nothing to release, and the words about a 
   assert.equal(stopLine("开发", "ready", null, false, "放行后就能接着发话。"), "开发停住了。放行后就能接着发话。");
 });
 
+test("the Task a Session stopped in is the one of the Run that closed the gate, or the one the words were about; not read, the stop is there all the same", async t => {
+  const sessionId = uuid(200);
+  for (const [causeKind, record, task] of [["run", { taskId: uuid(7) }, uuid(7)], ["message", { message: { context: { taskId: uuid(8), taskRevisionId: uuid(9) } } }, uuid(8)], ["message", { message: { context: null } }, null], ["execution_profile", null, null], ["run", null, undefined]] as const) {
+    const from = await service(t), app = client(t, tempDir(t));
+    from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind, causeId: uuid(1), causeState: "failed", version: 1 } } }
+      : record && path === (causeKind === "run" ? `/runtime/runs/${uuid(1)}` : `/session-messages/${uuid(1)}`) ? { status: 200, body: record } : null;
+    const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+    await read.until(item => !!item.data?.gate);
+    assert.equal(read.last!.data!.causeTaskId, task, causeKind);
+  }
+});
+
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   let code = "PROVIDER_HELD", busy = 2, canRelease: boolean | undefined;

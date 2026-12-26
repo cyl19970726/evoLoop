@@ -5,7 +5,7 @@
  */
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { z } from "zod";
-import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord } from "@evoloop/contracts";
+import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord, TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
@@ -19,6 +19,7 @@ import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
+import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
   /** The most urgent first: at most 1000. */
@@ -59,6 +60,8 @@ export interface ResourceTypes {
   taskHandoffs: { items: Handoff[] };
   /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
   taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader" | "delivery">;
+  /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
+  taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> | null };
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
@@ -71,12 +74,14 @@ export interface ResourceTypes {
   goalMap: GoalMap;
   openWork: OpenWork;
   closings: DayClosings;
+  /** What each agent was at today, and when. */
+  teamDay: TeamDay;
   role: RoleRecord;
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
   /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
-  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true };
+  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; /** The Task it stopped in. Null: none. Left out: not read. */ causeTaskId?: string | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true };
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
@@ -102,9 +107,9 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

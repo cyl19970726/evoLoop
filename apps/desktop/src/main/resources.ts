@@ -1,14 +1,18 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
+import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";
+import { readTeamDay } from "./team-day";
 import { computerZone } from "../shared/day";
 
 interface Source {
@@ -49,9 +53,18 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
-  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+  const causeTaskId = view.gate?.phase === "blocked" ? await taskOfCause(api, projectId, view.gate) : undefined;
+  return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
 };
+/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure. */
+async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
+  if (!causeId || causeKind !== "run" && causeKind !== "message") return null;
+  try {
+    return causeKind === "run" ? (await api.read<Pick<RuntimeRunRecord, "taskId">>(projectPath(projectId, `/runtime/runs/${causeId}`))).taskId
+      : (await api.read<{ message: Pick<SessionMessageRecord, "context"> }>(projectPath(projectId, `/session-messages/${causeId}`))).message.context?.taskId ?? null;
+  } catch { return undefined; }
+}
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
   for (let tries = 1; ; tries += 1) {
@@ -90,6 +103,7 @@ export const sources: Record<ResourceName, Source> = {
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
   documents: { read: from(() => "/documents?limit=100") },
   taskWork: { read: from(id => `/work-management/tasks/${id}`) },
+  taskFollowUp: { read: from(id => `/tasks/${id}/attention`) },
   document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
   goals: { read: readGoals },
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },
@@ -99,6 +113,7 @@ export const sources: Record<ResourceName, Source> = {
   goalMap: { read: inZone("/goal-map") },
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
+  teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole },
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
@@ -127,13 +142,13 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
   // A stop, a release and an answer are each reported only as something of the Session's.
   const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
-  if (event.kind === "session.state") return session(event.sessionId);
+  if (event.kind === "session.state") return [...session(event.sessionId), ...stale({ name: "teamDay" })];
   const { objectId: id, revision: version } = event;
   switch (event.objectType) {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
     // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
-    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "taskFollowUp", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
@@ -141,7 +156,8 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];
-    case "message": case "direct_input": case "run": return session(event.sessionId);
+    // When a Turn begins and when it ends: nothing else is heard of it.
+    case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];
     default: return [];
   }
 }

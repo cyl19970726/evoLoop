@@ -1,0 +1,161 @@
+// 团队 (canvas board 84) looked at in a real browser: who was at what today, what each is at now, and who stands still. See desktop-pages-harness.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, uuid, sessionId, sessionKey, read, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { aDay, at, member, turnOf } from "./desktop-team-day";
+
+const row = (page: any, name: string) => page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem", { name, exact: true });
+const bars = (page: any, name: string) => row(page, name).locator("[aria-label*=' 到 ']");
+const toTeam = async (page: any) => { await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click(); await page.getByRole("heading", { name: "团队", level: 1 }).waitFor({ timeout: 5_000 }); };
+const box = (of: any) => of.evaluate((element: Element) => { const { left, right, top, bottom, width } = element.getBoundingClientRect(); return { left, right, top, bottom, width }; });
+const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).backgroundColor);
+const token = (page: any, name: string) => page.evaluate((name: string) => { const probe = document.createElement("i"); probe.style.backgroundColor = `var(${name})`; document.body.append(probe); const seen = getComputedStyle(probe).backgroundColor; probe.remove(); return seen; }, name);
+
+test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), now = at("14:42");
+
+  await t.test("twenty agents and hundreds of Turns: each in its own line, in the order of the sidebar, under the hours they were at it", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await toTeam(page);
+    const names = await page.getByRole("navigation", { name: "团队" }).getByRole("button").evaluateAll((all: HTMLElement[]) => all.map(one => one.querySelector(".truncate")!.textContent));
+    assert.equal(names.length, 20);
+    assert.deepEqual(await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label"))), names);
+    const track = await box(row(page, "开发甲").locator("div").first()), done = bars(page, "开发甲").first();
+    assert.equal(await done.getAttribute("aria-label"), "成员计数修复，09:24 到 11:49");
+    // From 9:00, the hour in which the first began, to now.
+    const minute = track.width / (5 * 60 + 42), seen = await box(done);
+    assert.ok(Math.abs(seen.left - track.left - 24 * minute) < 1.5 && Math.abs(seen.width - 145 * minute) < 1.5, JSON.stringify({ track, seen }));
+    assert.equal((await done.innerText()).trim(), "成员计数修复");
+    for (const [name, look] of [["开发甲", "--idle"], ["B 群助手", "--idle"]] as const) assert.equal(await colour(bars(page, name).first()), await token(page, look));
+    assert.equal(await colour(bars(page, "开发甲").last()), await token(page, "--running"));
+    assert.match(await row(page, "开发甲").innerText(), /ChatGPT[\s\S]*设置页加搜索\s*3$/);
+    assert.match(await row(page, "A 群助手").innerText(), /Kimi[\s\S]*在回一句话/);
+    assert.match(await row(page, "复盘").innerText(), /DeepSeek\s*空闲$/, "nothing done today: no bar, no number");
+    assert.equal(await bars(page, "复盘").count(), 0);
+    // A bar of a second is there; none reaches past now.
+    for (const one of await bars(page, "C 群助手").all()) { const { width, right } = await box(one); assert.ok(width >= 3 && right <= track.right + 0.5); }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    // Only what there is: no tabs with one thing behind them, no groups, no plan used up.
+    assert.equal(await page.getByRole("tab").count(), 0);
+    await done.click();
+    assert.ok((await page.evaluate(() => (window as any).subscribed as string[])).includes(`resource:task:${uuid(401)}`), "a bar opens its Task");
+    assert.equal((await sent("resource.refresh")).filter(item => item.ref.name === "teamDay").length, 0, "the day is not read over and over");
+  });
+
+  await t.test("one stands still: said first, since when and why, and the way to who deals with it", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await toTeam(page);
+    const said = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
+    await said.waitFor({ timeout: 5_000 });
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.*测试库起不来。统筹：已让它先清旧的测试库，15:00 再看。 看它怎么处理$/);
+    // Written before it stopped, it is about something else: only what happened is said.
+    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("12:30") } }));
+    await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /测试库起不来。 看它怎么处理$/);
+    assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
+    const still = bars(page, "开发乙").last();
+    assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));
+    assert.match(await row(page, "开发乙").innerText(), /停住了/);
+    assert.equal(await page.getByRole("main").getByRole("button", { name: /接着做|放行/ }).count(), 0, "nothing is decided here");
+    // Since last night: the line above and the bar say the same, though the bar can only begin with the day.
+    const recovery = aDay().resources[`resource:recovery:${uuid(206)}`] as any;
+    await push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, gate: { ...recovery.data.gate, blockedSince: at("22:42", 0) } } });
+    await said.getByText("停了 16 小时").waitFor({ timeout: 3_000 });
+    assert.equal((await still.innerText()).trim(), "停住 16 小时"); assert.equal(await still.getAttribute("aria-label"), "停住 16 小时，12月31日 22:42 到 现在");
+    await said.getByRole("button").click();
+    await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("one waits for the person: since it asked, and what", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await toTeam(page);
+    const waits = bars(page, "B 群助手").last();
+    await waits.waitFor({ timeout: 5_000 });
+    assert.equal(await waits.getAttribute("aria-label"), "等你，13:50 到 现在"); assert.equal(await colour(waits), await token(page, "--warning"));
+    assert.match(await row(page, "B 群助手").innerText(), /等你定：退款几天到账/);
+    // The decision, and the stop that the person can end: as many as beside 今天, and it is on 今天 that they are seen to.
+    assert.match(await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).innerText(), /2$/);
+    await page.getByRole("button", { name: "2 件在今天等你" }).click();
+    await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a Session changed for another, and work from before midnight, are in the line they belong to", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay({ night: true }) });
+    await toTeam(page);
+    assert.equal(await bars(page, "独立体验").first().getAttribute("aria-label"), "导出，12:30 到 13:15");
+    assert.equal(await bars(page, "内容 1").first().getAttribute("aria-label"), "跨零点的活，00:00 到 现在");
+    assert.equal(await page.getByText("没人认得的活").count(), 0);
+  });
+
+  await t.test("read to the half only: said, and what is not known to go on is not drawn up to now", async t => {
+    const scene = aDay(), day = scene.resources["resource:teamDay"] as ReturnType<typeof read> & { data: any };
+    const half = { ...day, data: { ...day.data, whole: false, turns: [turnOf("h", member("开发甲", 5).sessionId!, "9:24", null, 401, "成员计数修复", "10:30"), turnOf("s", member("A 群助手", 2).sessionId!, "10:01", null)] } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, "resource:teamDay": half } });
+    await toTeam(page);
+    await page.getByText("没读全，正在接着读").waitFor({ timeout: 5_000 });
+    assert.equal(await bars(page, "开发甲").getAttribute("title"), "成员计数修复，09:24 到 10:30");
+    const track = await box(row(page, "开发甲").locator("div").first());
+    assert.ok((await box(bars(page, "开发甲"))).right < track.left + track.width * 0.4);
+    // The end of a word that is not read yet is not where the last of a Task was told; what they are at now is not known either; who stands still is.
+    assert.equal(await bars(page, "A 群助手").getAttribute("title"), "回一句话，10:01 到 10:01");
+    assert.match(await row(page, "开发甲").innerText(), /运行中\s*1$/);
+    assert.equal(await bars(page, "开发乙").last().getAttribute("aria-label"), "停住 2 小时，12:36 到 现在");
+    // The rest came: the same page goes on.
+    await push(page, "resource:teamDay", day);
+    await page.getByText("没读全，正在接着读").waitFor({ state: "detached", timeout: 3_000 });
+    // Not read at all: the lines stay, and it is said that the day is missing.
+    await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+    await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").count(), 20);
+    // Tried again: still not here. Then it is.
+    await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "checking", error: null });
+    await page.waitForTimeout(100);
+    assert.equal(await page.getByText("今天各段没读到").count(), 1);
+    await push(page, "resource:teamDay", day);
+    await page.getByText("今天各段没读到").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("the day of yesterday, or of another zone, is not today's: it is said that today's is being read, and it is asked for", async t => {
+    const scene = aDay(), day = scene.resources["resource:teamDay"] as any, asked = (names: string[], all: any[]) => names.map(name => all.filter(item => item.ref.name === name).length > 0);
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { ...scene.resources, "resource:teamDay": { ...day, freshness: "checking", data: { ...day.data, day: "2025-12-31" } } } });
+    await toTeam(page);
+    await page.getByText("正在读今天各段").waitFor({ timeout: 5_000 });
+    assert.equal(await bars(page, "开发甲").count(), 0);
+    assert.deepEqual(asked(["teamDay", "zone"], await sent("resource.refresh")), [true, false]);
+    await push(page, "resource:teamDay", { ...day, data: { ...day.data, zone: "America/Los_Angeles" } });
+    await page.waitForTimeout(200);
+    assert.equal(await page.getByText("正在读今天各段").count(), 1);
+    assert.deepEqual(asked(["teamDay", "zone"], await sent("resource.refresh")), [true, true]);
+    await push(page, "resource:teamDay", day);
+    await page.getByText("正在读今天各段").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("without a connection nothing is said to be going on", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await toTeam(page);
+    await push(page, "link", { state: "offline", since: at("14:40"), heardAt: at("14:40"), error: { code: "UNREACHABLE", message: "连不上" } });
+    await page.waitForFunction(() => document.querySelector("section[aria-label=谁在做什么] li[aria-label=开发甲]")!.textContent!.includes("离线"), undefined, { timeout: 3_000 });
+    assert.equal(await colour(bars(page, "开发甲").last()), await token(page, "--idle"));
+  });
+
+  await t.test("in a window of 900 all four columns are there, and no name is written where it does not fit", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    await page.setViewportSize({ width: 900, height: 800 });
+    await toTeam(page);
+    assert.equal(await page.evaluate(() => { const list = document.querySelector("section[aria-label=谁在做什么]")!; return list.scrollWidth > list.clientWidth || document.documentElement.scrollWidth > innerWidth; }), false);
+    const hours = await page.locator("section[aria-label=谁在做什么] .tabular-nums").filter({ hasText: /^\d\d:\d\d$/ }).evaluateAll((all: Element[]) => all.map(one => { const { left, right } = one.getBoundingClientRect(); return [left, right]; }));
+    assert.ok(hours.length > 1 && hours.every(([left], index) => !index || left! > hours[index - 1]![1]!), JSON.stringify(hours));
+    // A name in a bar shows four letters at least, else none.
+    const cut = await page.locator("section[aria-label=谁在做什么] li [aria-label*=' 到 '] > span").evaluateAll((all: HTMLElement[]) => all.map(one => [one.textContent, one.clientWidth, one.scrollWidth]));
+    assert.ok(cut.every(([text, shown, whole]: [string, number, number]) => whole <= shown || shown >= 14 + 12 * Math.min(4, text.length)), JSON.stringify(cut));
+  });
+
+  await t.test("nobody has read anything yet: the page says so instead of an empty list", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { "resource:team": read({ members: [{ ...member("开发甲", 1), sessionId, chat: { sessionKey } }] }), "resource:teamDay": { data: null, readAt: null, freshness: "checking", error: null } } });
+    await toTeam(page);
+    assert.equal(await row(page, "开发甲").count(), 1);
+    assert.equal(await page.getByText("正在读今天各段").count(), 1);
+    assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
+  });
+});
