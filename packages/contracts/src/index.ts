@@ -95,7 +95,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("project.create"), title }),
   z.strictObject({ ...common, type: z.literal("project.member.name.set"), memberId: z.string().min(1).max(100),
     displayName: z.string().trim().min(1).max(120).nullable(), expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(1000) }),
-  z.strictObject({ ...common, type: z.literal("document.create"), documentId: idSchema, title, body: z.string().min(1).max(65536), kind: documentKindSchema.nullable().optional(), organizationReview: organizationReviewSchema.optional(), origin: documentOriginSchema.optional() }),
+  z.strictObject({ ...common, type: z.literal("document.create"), documentId: idSchema, title, body: z.string().min(1).max(65536), kind: documentKindSchema.nullable().optional(), reportDay: z.iso.date().optional(), organizationReview: organizationReviewSchema.optional(), origin: documentOriginSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.revise"), documentId: idSchema, expectedVersion: version, body: z.string().min(1).max(65536), reason: text, organizationReview: organizationReviewSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.adopt"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.publish"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),
@@ -145,18 +145,20 @@ export interface Document {
   currentRevisionId: string; adoptedRevisionId: string | null; kind: DocumentKind | null; status: DocumentStatus;
   primaryTaskId?: string | null;
   organizationReview?: OrganizationReview;
+  /** Which day this report is the daily report of (YYYY-MM-DD); absent on everything else. */
+  reportDay?: string;
   createdAt?: string;
   updatedAt?: string;
   origin?: { taskId: string; runId: string | null; taskRevisionId: string } | null;
 }
 export type DocumentKind = "task" | "issue" | "spec" | "discussion" | "report" | "organization_review" | "brief";
 /**
- * What a document list can be filtered by: a stored kind, or one of two relations that are not kinds: 交付报告 (a document some
- * Task's Delivery names as its artifact) and 其他报告 (a report that is not one). Newest change first; `updatedAt` is the time of
- * the current revision.
+ * What a document list can be filtered by: a stored kind, or one of three that are not kinds: 日报 (a report that says which day it is
+ * of, delivered or not; the latest day first), 交付报告 (a document some Task's Delivery names as its artifact) and 其他报告 (a report that
+ * is neither). Newest change first; `updatedAt` is the time of the current revision.
  */
-export const documentListKindSchema = z.union([documentKindSchema, z.enum(["delivery_report", "other_report"])]);
-export type DocumentListKind = DocumentKind | "delivery_report" | "other_report";
+export const documentListKindSchema = /* @__PURE__ */ z.union([documentKindSchema, /* @__PURE__ */ z.enum(["daily_report", "delivery_report", "other_report"])]);
+export type DocumentListKind = DocumentKind | "daily_report" | "delivery_report" | "other_report";
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 /** A list's lifecycle filter: one stored status, or every status that is not archived. */
 export type DocumentStatusFilter = DocumentStatus | "active";

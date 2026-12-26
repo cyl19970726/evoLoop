@@ -224,6 +224,8 @@ test("worker issue provenance is bound to its own Run; cognition reads and adopt
   assert.equal(await authorizeWorkerCommand(thinker, command("document.publish", { documentId: issueId, revisionId: issueRevisionId }), sourceFacts), true);
   assert.equal(await authorizeWorkerCommand(thinker, command("document.adopt", { documentId: issueId, revisionId: laterRevisionId }), sourceFacts), false);
   assert.equal(await authorizeWorkerCommand(worker, command("document.adopt", { documentId: issueId, revisionId: issueRevisionId }), sourceFacts), false);
+  for (const who of [thinker, worker])
+    assert.equal(await authorizeWorkerCommand(who, command("document.reportDay.set", { documentId: issueId, expectedVersion: 1, reportDay: "2026-10-30", reason: "补上" }), sourceFacts), false);
   const create = command("task.create", { taskId: u(), owner: "builder", stageId, documentIds: [issueId] });
   const update = command("task.update", { taskId, owner: "builder", documentIds: [issueId] });
   assert.equal(await authorizeWorkerCommand(thinker, create, sourceFacts), true);
