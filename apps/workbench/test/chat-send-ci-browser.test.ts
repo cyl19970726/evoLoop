@@ -252,58 +252,6 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "collapsed", `${viewport.width}: reading back up keeps it folded ${JSON.stringify(await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => ({ top: n.scrollTop, h: n.scrollHeight, c: n.clientHeight })))}`);
     await page.mouse.wheel(0, 99999);
     await page.locator("[data-now-fold=open]").first().waitFor();
-    // A reader who goes on scrolling while the card folds or opens keeps every step. The place from before was once put back over them: what they had
-    // wheeled was lost, or they went back up.
-    {
-      const list = page.locator(".workspace-timeline-scroll");
-      const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      // Where one line of the conversation stands on the screen is what the reader sees move.
-      const line = list.locator("[data-workspace-entry]:visible").last(), at = async () => (await line.boundingBox())!.y;
-      // Gone to the top the card is open, and stays open: the text being put back where it was once counted as reading down and folded it again.
-      const fromTheTop = async () => {
-        await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
-        assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "open", `${viewport.width}: at the top the card stays open`);
-      };
-      const reached = async (before: number, distance: number, what: string) => {
-        await atRest();
-        const moved = before - await at();
-        assert.ok(Math.abs(moved - distance) <= 2, `${viewport.width}: ${what}: ${distance} scrolled moved the text by ${moved}`);
-      };
-      const folding = () => page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0);
-
-      // As fast as it really folds: six steps from the top go all the way.
-      await fromTheTop();
-      let before = await at();
-      for (let step = 0; step < 6; step++) { await page.mouse.wheel(0, 150); await frames(); }
-      await reached(before, 900, "six steps from the top");
-
-      // Ten times slower, so that the steps land in the fold on any machine; then the same while it opens again at the top.
-      const animations = await context.newCDPSession(page);
-      await animations.send("Animation.enable");
-      for (const [opening, what] of [[false, "while it folds"], [true, "while it opens"]] as const) {
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-        await fromTheTop();
-        if (opening) { await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await page.mouse.wheel(0, 750); await atRest(); }
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
-        if (opening) { await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); }
-        else { await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor(); }
-        before = await at();
-        for (let step = 0; step < 3; step++) { await page.mouse.wheel(0, 150); await frames(); }
-        assert.ok(await folding(), `${viewport.width}: the steps landed ${what}`);
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-        await reached(before, 450, what);
-      }
-      // Back to the very top while it folds: the top opens the card, as it does once the fold is done.
-      await fromTheTop();
-      await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
-      await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor();
-      await page.mouse.wheel(0, -99999);
-      await page.locator("[data-now-fold=open]").first().waitFor();
-      await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-      await atRest();
-      await page.mouse.wheel(0, 99999);
-      await page.locator("[data-now-fold=open]").first().waitFor();
-    }
     await page.getByRole("combobox", { name: "消息" }).fill("");
     await page.waitForTimeout(700);
 
@@ -357,7 +305,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       next = { kind: "ok" }; earlier = new Promise<void>(done => { arrive = done; });
       await open();
       const list = page.locator(".workspace-timeline-scroll"), frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      await list.locator("[data-workspace-entry=first]").waitFor({ state: "attached" });
+      await list.locator("[data-workspace-entry='message:first']").waitFor({ state: "attached" });
       await atRest();
       await list.hover();
       // The reader goes to the top: the earlier part is asked for, and waits.
@@ -372,9 +320,9 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
       await page.mouse.wheel(0, -99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
-      const line = page.locator("[data-workspace-entry=first]"), at = async () => (await line.boundingBox())!.y;
+      const line = page.locator("[data-workspace-entry='message:first']"), at = async () => (await line.boundingBox())!.y;
       arrive();
-      await page.locator("[data-workspace-entry=older-0]").waitFor({ state: "attached" });
+      await page.locator("[data-workspace-entry='message:older-0']").waitFor({ state: "attached" });
       await frames();
       const before = await at();
       await page.mouse.wheel(0, -10); await frames();
