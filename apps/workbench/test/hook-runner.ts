@@ -58,3 +58,16 @@ export function words(node: unknown): string {
   const own = ["title", "message", "description"].map(key => typeof node.props[key] === "string" ? node.props[key] as string : "").join("");
   return own + words(node.props.children);
 }
+
+/**
+ * Waits until `read` finds that something has happened, however long the work behind it takes (a digest runs off the event loop, so a fixed
+ * number of turns is not enough on a busy machine). Fails after five seconds.
+ */
+export async function until<T>(read: () => T | null | undefined | false): Promise<T> {
+  for (const end = Date.now() + 5000; ;) {
+    const value = read();
+    if (value) return value;
+    if (Date.now() > end) throw new Error("it never happened");
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}

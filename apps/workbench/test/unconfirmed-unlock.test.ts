@@ -8,7 +8,7 @@ import { useCommand, type MutationContext } from "../src/shared/command/index.ts
 import { ConnectorPage } from "../src/features/connectors/ConnectorPage.tsx";
 import { Reconcile } from "../src/features/runtime/RunList.tsx";
 import { ReconcileRun } from "../src/features/workflow/TaskRuntimeTab.tsx";
-import { elements, hookRunner, words } from "./hook-runner.ts";
+import { elements, hookRunner, until, words } from "./hook-runner.ts";
 
 // The suite runs from the repository root, where JSX compiles to React.createElement; some of the pages drawn here do not import React.
 (globalThis as { React?: unknown }).React = React;
@@ -125,11 +125,9 @@ test("a server error on a route change is unconfirmed, not a refusal, and the op
   const page = async (answer: number) => {
     status = answer; stored.clear();
     const render = hookRunner(() => ConnectorPage({ context: contextWith() }));
-    render(undefined); await settle();
-    const enable = [...elements(render(undefined))].find(element => element.props.children === "启用路由")!;
+    const enable = await until(() => [...elements(render(undefined))].find(element => element.props.children === "启用路由"));
     (enable.props.onClick as () => void)();
-    for (let turn = 0; turn < 5; turn += 1) await settle();
-    return words(render(undefined));
+    return until(() => { const said = words(render(undefined)); return /状态变更(结果未确认|未提交)/.test(said) && said; });
   };
   const unknown = await page(502);
   assert.match(unknown, /状态变更结果未确认/);

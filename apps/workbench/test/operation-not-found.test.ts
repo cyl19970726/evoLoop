@@ -11,14 +11,13 @@ import { ConnectorPage } from "../src/features/connectors/ConnectorPage.tsx";
 import { checkReceipt, type Receipt } from "../src/features/collaboration/collaborationPresentation.ts";
 import { reconcileOutcome } from "../src/features/knowledge/knowledgePresentation.ts";
 import { ApiError } from "../src/shared/api.ts";
-import { elements, hookRunner, words } from "./hook-runner.ts";
+import { elements, hookRunner, until, words } from "./hook-runner.ts";
 
 // The suite runs from the repository root, where JSX compiles to React.createElement; some of the pages drawn here do not import React.
 (globalThis as { React?: unknown }).React = React;
 
 const projectId = "10000001-0000-4000-8000-000000000001";
 const taskId = "10000002-0000-4000-8000-000000000002";
-const settle = async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const button = (tree: unknown, label: string) => [...elements(tree)].find(element => element.props.children === label);
 
@@ -34,8 +33,8 @@ test("a saved receipt: said only when nothing was found and the page cannot send
     const receipt = { actorId: "reader", projectId, taskId, operationId, commandType: "task.cancel" as const, createdAt: "2026-11-10T00:00:00.000Z" };
     const render = hookRunner(() => OperationCheck({ receipt, token: "t", onConfirmed: () => { released += 1; } }));
     (button(render(undefined), "按操作 ID 核对")!.props.onClick as () => void)();
-    await settle();
-    return render(undefined);
+    // The button reads 处理中… until the check is over.
+    return until(() => { const tree = render(undefined); return button(tree, "按操作 ID 核对") && tree; });
   };
   const gone = await check("10000011-0000-4000-8000-000000000011");
   assert.ok(words(gone).includes(operationNotFoundText));
@@ -71,10 +70,9 @@ test("a message route: said when the service has no record, and the route button
   const check = async () => {
     stored.clear(); stored.set(`connector-operation:${projectId}:reader`, "10000013-0000-4000-8000-000000000013");
     const render = hookRunner(() => ConnectorPage({ context }));
-    render(undefined); await settle();
+    await until(() => button(render(undefined), "启用路由"));
     (button(render(undefined), "按原 ID 查回")!.props.onClick as () => void)();
-    await settle();
-    return render(undefined);
+    return until(() => { const tree = render(undefined); return /原操作仍未确认|没查到这次操作的记录/.test(words(tree)) && tree; });
   };
   const gone = await check();
   assert.ok(words(gone).includes(operationNotFoundText));
