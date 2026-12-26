@@ -146,6 +146,8 @@ export async function rehearse({ dump, release, database, allowLoss = [], say = 
         else kind(name, !wrong.length, name === "整页的读法" ? wrong.join("、") : "");
       }
       say(`没看　${NOT_SEEN.join("、")} 这几页：没有引擎和私有配置，读不到旧数据`);
+      // The page is read, with the proposals anybody who decides is shown. What is asked of one person by name is not in it: nobody asks this identity.
+      say("没看　decisions-for-me 里指名问某个人的那几样：演练用的身份没人问。要人决定的问题，看“每个问题”");
       say("没看　新版能不能写：演练里它只能看，写要等装上以后看发布后检查");
     }));
     return { kinds, details };
