@@ -8,7 +8,7 @@
 
 [![文档地图，和全图同一张图同一套号：左边是谁说了算，中间从你往下七层，右边是每层的主页，下面是两个圈和一直活着](assets/product-docs-map.png)](assets/product-docs-map.html)
 
-图里点不进去，进主页点下表。
+图里点不进去，进主页点下表。每一页开头写着它在哪一层、上一页下一页是谁。
 
 [打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
 

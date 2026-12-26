@@ -1,5 +1,7 @@
 # 普通 Task 定时复制：实施前分析
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[路线图历史](roadmap-history.md) ｜ 下一页：[研究与探索](../research/README.md)
+
 本页保留普通 Task 定时与后继复制在实施前的字段与授权分析，便于追溯复制边界为什么这样划。它是 2026-11-06 的核对，2026-11-08 补了停止状态和普通新 Task 的准入。文中“现状”指当时的代码，“拟实施”是当时的方案；后来实现时，每日重复的授权从每个系列一个精确范围，补充为按项目、actor 和 Role 授权的 `scheduling.taskTimingGrants`。
 
 已采纳并实现的规则见[接口合同](../architecture/contracts.md#普通-task-的一次与每日复制)，配置与读取见[运行接线手册](../development/runtime-operations.md#4-普通-task-的每日复制)。各阶段的候选、独立验收和正式结果，以对应的固定报告为准。

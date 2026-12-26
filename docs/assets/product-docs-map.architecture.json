@@ -289,7 +289,7 @@
     {
       "id": "loop",
       "type": "backend",
-      "label": "两个圈，一直转",
+      "label": "两个圈一直转：判哪一层，改那一处",
       "pos": [
         270,
         960
@@ -436,10 +436,45 @@
       "labelDy": 0
     },
     {
-      "id": "back",
+      "id": "back1",
+      "from": "loop",
+      "to": "l1",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          188
+        ]
+      ]
+    },
+    {
+      "id": "back2",
+      "from": "loop",
+      "to": "l2",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          300
+        ]
+      ]
+    },
+    {
+      "id": "back3",
       "from": "loop",
       "to": "l3",
-      "label": "判哪一层，改那一处",
       "variant": "dashed",
       "fromSide": "left",
       "toSide": "left",
@@ -452,9 +487,79 @@
           251,
           412
         ]
-      ],
-      "labelDx": 0,
-      "labelDy": 0
+      ]
+    },
+    {
+      "id": "back4",
+      "from": "loop",
+      "to": "l4",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          524
+        ]
+      ]
+    },
+    {
+      "id": "back5",
+      "from": "loop",
+      "to": "l5",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          636
+        ]
+      ]
+    },
+    {
+      "id": "back6",
+      "from": "loop",
+      "to": "l6",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          748
+        ]
+      ]
+    },
+    {
+      "id": "back7",
+      "from": "loop",
+      "to": "l7",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          860
+        ]
+      ]
     }
   ]
 }

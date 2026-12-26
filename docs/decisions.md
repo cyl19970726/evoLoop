@@ -1,5 +1,7 @@
 # 决定与设计状态
 
+位置：不分层，记[全图](product/core-model.md)各处定过什么 ｜ 上一页：[阶段路线](roadmap.md)
+
 2026-11-09。此页登记当前方向及待验证选择；引用来源是已公开抽象的项目要求和[历史来源说明](references/lineage.md)。原始会话不随公开仓库发布。编号用于其他文档引用，详细方案只在所属正文维护。
 
 当前有效边界速查：[全图：整体是什么关系](product/core-model.md)（DEC-079）· [两张产品卫星图](product/definition.md#四张产品卫星图)（DEC-034）· [两维度与四部分](product/definition.md#两个维度四个组成部分)（DEC-012）· [领域自主与分工](product/daily-requirements.md#一条提议怎样变成可做的任务)（DEC-002/013/034）· [任务、过程文档、Git 与外置 Wiki 的权威](architecture/project-data.md)（DEC-006/018/022/023）· [表格和 Markdown/HTML 全文](frontend/pages/documents.md#从表格打开完整过程文档)（DEC-024）· [阶段与当前状态](roadmap.md)。旧决定、被取代部分和 PROP 的验证状态仍以下表及其来源为准。
