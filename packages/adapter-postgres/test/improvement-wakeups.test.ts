@@ -34,7 +34,9 @@ const hash = (body: string) => createHash("sha256").update(body).digest("hex");
 const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true,
   decisionSubject: `local-${actorId}`, ...more });
 const lead = who("leader-actor"), retro = who("retro-actor"), night = who("night-actor"), early = who("early-actor"), user = who("person", { identityKind: "human" });
-const herald = who("herald", { permissions: ["task", "session"], decisions: false }), people = [lead, retro, night, user, herald];
+const herald = who("herald", { permissions: ["task", "session"], decisions: false }), crier = who("crier", { permissions: ["task", "session"], decisions: false });
+/** Those the service may write as, now and before; and who is in the identity file. */
+const senders = ["herald", "crier"], people = [lead, retro, night, user, herald, crier];
 const deps: WorkflowDependencies = { uow, clock: { now }, ids: { next: randomUUID }, hasher: { hash }, decisionRequestRecipients: people,
   sessionLineBusinessActor: async (_project, sessionId) => sessionId === seats.night ? "night-actor" : null,
   taskMethods: { describe: async name => name === METHOD ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : null, resultReviewer: () => null },
@@ -78,7 +80,7 @@ after(async () => {
 
 /** One that failed half way does not hold the place for the tests after it. */
 afterEach(async () => {
-  settings = async () => on; away.clear(); refusing.clear(); lost = false;
+  settings = async () => on; away.clear(); refusing.clear(); gone.clear(); logged.length = 0; lost = false;
   const left = (await pool.query("SELECT task_id FROM task WHERE project_id=$1 AND state IN ('todo','in_progress')", [projectId])).rows;
   for (const { task_id: taskId } of left) await cancel(taskId);
   if (left.length) { await round(); await news(); }
@@ -160,9 +162,9 @@ const conclude = async (taskId: string, result: "good" | "bad") =>
   apply({ type: "task.liveUse.record", taskId, deliveryId: await deliveryOf(taskId), usedAt: now(), where: "交接记录", seen: "这一周重复问了 2 次", result }, retro);
 
 /** Seats nothing reaches, and Sessions that refuse what they are sent. */
-const away = new Set<string>(), refusing = new Set<string>();
+const away = new Set<string>(), refusing = new Set<string>(), gone = new Set<string>(), logged: string[] = [];
 let lost = false;
-const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => [projectId], watch: id => workflow.improvementWatch(id),
+const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => (await settings())?.sender ? [projectId] : [], watch: id => workflow.improvementWatch(id),
   session: async (id, actorId) => { const found = await managedSessionOf({ pool, requirementsRecipient: async () => null }, id, actorId); return found && !away.has(found) ? found : null; },
   leaderSession: async () => ({ id: seats.lead, ready: !away.has(seats.lead) }),
   post: async (id, sender, sessionId, content, messageId, operationId) => {
@@ -170,7 +172,9 @@ const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => [proj
     const result = await postAttentionMessage(workflow, people.find(p => p.actorId === sender) ?? null, id, sessionId, content, messageId, operationId);
     if (lost) throw new Error("the connection went away after it was stored");
     return result; },
-  command: (id, sender, command, operationId) => workflow.execute(people.find(p => p.actorId === sender)!, { ...command, projectId: id, operationId } as Command),
+  ask: (id, sender, command, operationId) => workflow.execute(people.find(p => p.actorId === sender)!, { ...command, projectId: id, operationId } as Command),
+  takeBack: async (id, raisedBy, command, operationId) => gone.has(raisedBy) ? null : workflow.execute(people.find(p => p.actorId === raisedBy)!, { ...command, projectId: id, operationId } as Command),
+  log: line => { logged.push(line); },
   now, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
 /** One round of a service that has just started: nothing it knows comes from an earlier one. */
 const round = async () => { await new ImprovementPump(pumpDeps()).tick(); };
@@ -178,18 +182,18 @@ const reminders = async () => new LiveUseReminder({ waiting: id => workflow.live
   post: (id, sessionId, content, messageId, operationId) => postAttentionMessage(workflow, herald, id, sessionId, content, messageId, operationId) }).remind(projectId);
 let seen = new Set<string>();
 /** What came since the last look: who got it, and its text. */
-async function news(): Promise<{ to: string; text: string; id: string; options?: string[] }[]> {
-  const messages = (await pool.query("SELECT message_id AS id,session_id,content FROM session_message WHERE project_id=$1 AND sender_actor_id='herald' ORDER BY created_at,message_id", [projectId])).rows
-    .map(row => ({ id: row.id as string, to: Object.entries(seats).find(([, id]) => id === row.session_id)![0], text: row.content as string }));
-  const asked = (await pool.query("SELECT request_id AS id,subject,question,options FROM decision_request WHERE project_id=$1 AND requested_by='herald' ORDER BY created_at,request_id", [projectId])).rows
-    .map(row => ({ id: row.id as string, to: "user", text: `${row.subject}\n${row.question}`, options: row.options as string[] }));
+async function news(): Promise<{ to: string; text: string; id: string; by: string; options?: string[] }[]> {
+  const messages = (await pool.query("SELECT message_id AS id,session_id,content,sender_actor_id AS by FROM session_message WHERE project_id=$1 AND sender_actor_id=ANY($2) ORDER BY created_at,message_id", [projectId, senders])).rows
+    .map(row => ({ id: row.id as string, by: row.by as string, to: Object.entries(seats).find(([, id]) => id === row.session_id)![0], text: row.content as string }));
+  const asked = (await pool.query("SELECT request_id AS id,subject,question,options,requested_by AS by FROM decision_request WHERE project_id=$1 AND requested_by=ANY($2) ORDER BY created_at,request_id", [projectId, senders])).rows
+    .map(row => ({ id: row.id as string, by: row.by as string, to: "user", text: `${row.subject}\n${row.question}`, options: row.options as string[] }));
   const fresh = [...messages, ...asked].filter(item => !seen.has(item.id));
   seen = new Set([...seen, ...fresh.map(item => item.id)]);
   for (const item of fresh) assert.doesNotMatch(item.text, /单子|undefined|null|过了 ?\d+ ?天/);
   return fresh;
 }
 /** Two rounds, each of a service that has just started: what the first one did, the second does not do again. */
-async function told(): Promise<{ to: string; text: string; id: string; options?: string[] }[]> { await reminders(); await round(); await round(); await reminders(); return news(); }
+async function told(): ReturnType<typeof news> { await reminders(); await round(); await round(); await reminders(); return news(); }
 const names = (items: { to: string }[]) => items.map(item => item.to);
 const request = async (id: string) => (await pool.query("SELECT * FROM decision_request WHERE project_id=$1 AND request_id=$2", [projectId, id])).rows[0];
 const answer = async (id: string, value: string) => apply({ type: "decision.request.answer", requestId: id, expectedVersion: (await request(id)).version, answer: value }, user);
@@ -418,6 +422,40 @@ test("found bad and still there after a day: whoever has it takes it out, then t
   pass(3 * DAY); assert.deepEqual(await told(), []);
 });
 
+const reopen = async (taskId: string, reason: string, by = lead) => apply({ type: "task.reopen", taskId, expectedVersion: (await task(taskId)).version, reason }, by);
+/** Given out, in place, looked at, and found bad. */
+const triedAndBad = async (taskId: string) => { await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(HOUR); await conclude(taskId, "bad"); pass(HOUR); };
+
+test("found bad and reopened: what the user said before is over; they are asked again, with what came of it, each time", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told();
+  assert.doesNotMatch(first!.text, /上次|换回去/); await answer(first!.id, "可以改");
+  const installed = new Date(clock + 8 * HOUR).toISOString().slice(0, 10); await triedAndBad(taskId);
+  // Taking it out again asks nobody: it is still with whoever has it.
+  pass(DAY); const [undo, ...others] = await told();
+  assert.equal(undo!.to, "night"); assert.match(undo!.text, /换回原样/); assert.deepEqual(others, []);
+  await reopen(taskId, "再试一次。\n换回去没有：换回去了，交接页还是原来那样");
+  assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /上次试过判了不好，那以前答的“可以改”不算了。系统几分钟内会去问使用者/);
+  const [again, ...more] = await told();
+  assert.equal(again!.to, "user"); assert.notEqual(again!.id, first!.id); assert.deepEqual(more, []); assert.deepEqual(again!.options, ["可以改", "先不改"]);
+  for (const words of [`上次 ${installed} 装上，retro判了不好：这一周重复问了 2 次`, "换回去没有：换回去了，交接页还是原来那样", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
+  const { facts } = (await request(again!.id)).reader_brief;
+  assert.match(facts[0], /^上次 .*retro判了不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^改成：/);
+  assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /不算了。已经在使用者的“等你处理”里问了/);
+  await answer(again!.id, "可以改"); assert.deepEqual(await told(), [], "and once they said so it is theirs no more");
+
+  await triedAndBad(taskId); await reopen(taskId, "没试好，先放回来", user);
+  const [third] = await told();
+  assert.equal(third!.to, "user"); assert.ok(![first!.id, again!.id].includes(third!.id));
+  assert.match(third!.text, /换回去没有：没单独写。你退回时写的是“没试好，先放回来”/);
+  await answer(third!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
+});
+
+test("found bad and reopened, and the Leader's to agree to: nobody is asked", async () => {
+  const taskId = await create(); await triedAndBad(taskId); await reopen(taskId, "再试一次");
+  assert.deepEqual((await told()).filter(item => item.to === "user"), []);
+  await apply(await start(taskId));
+});
+
 test("one that waits behind another is not late; when the place is free the Leader is told once that it is its turn", async () => {
   const taskId = await create();
   await apply(await start(taskId)); await handIn(taskId); await check(taskId);
@@ -515,6 +553,78 @@ test("another one goes first for a while: what was asked is taken back, and aske
   const [again, ...more] = await told();
   assert.equal(again!.to, "user"); assert.notEqual(again!.id, asked!.id); assert.equal((await request(again!.id)).task_id, taskId); assert.deepEqual(more, []);
   pass(5 * DAY); await cancel(other); assert.deepEqual(await told(), [], "and not a third time");
+});
+
+/** What was done as somebody since then. */
+const doneAs = async (actorId: string, since: string) => (await pool.query("SELECT command_type FROM operation_journal WHERE project_id=$1 AND actor_id=$2 AND created_at>=$3 ORDER BY command_type", [projectId, actorId, since])).rows.map(row => row.command_type as string);
+/** One the user has to agree to, and one that stood still until it came to them: both asked. */
+const twoAsked = async () => {
+  const rule = await create(text({ kind: "规矩" })), late = await create();
+  const asked = [...await told()]; toMorning(2); await told(); pass(DAY); asked.push(...await told()); pass(HOUR);
+  assert.deepEqual(names(asked), ["user", "user"]); assert.deepEqual(asked.map(item => item.by), ["herald", "herald"]); logged.length = 0;
+  return { rule, late, asked: asked.map(item => item.id), since: now() };
+};
+const states = (ids: string[]) => Promise.all(ids.map(async id => (await request(id)).state));
+
+test("however often it was taken back, what is to be asked is asked", async () => {
+  const { rule, late } = await twoAsked(), first = await create(), here = (await task(rule)).content;
+  const open = async () => (await pool.query("SELECT task_id FROM decision_request WHERE project_id=$1 AND state='open'", [projectId])).rows.map(row => row.task_id as string).sort();
+  // Each time around, both are taken back and asked again: another text and the first one again, another Task before it and gone again.
+  for (let time = 0; time < 22; time++) {
+    await update(rule, text({ kind: "规矩", change: `别的一套，第 ${time} 种。` })); await append(first); await round();
+    assert.deepEqual(await open(), [rule]);
+    await update(rule, here); await takeOut(first); await round();
+    assert.deepEqual(await open(), [rule, late].sort(), `time ${time}`);
+  }
+  await news();
+});
+
+test("written as somebody else from now on: the one before takes back what was asked as them, and does nothing else", async () => {
+  const { asked, since } = await twoAsked(), own = randomUUID();
+  // The same answers, asked by the same one, but not by the service.
+  await apply({ type: "decision.request.create", requestId: own, requestedFrom: "person", subject: "换个图标", question: "行不行", options: ["可以改", "先不改"] }, herald);
+  settings = async () => ({ ...on, sender: "crier" });
+  const fresh = (await told()).filter(item => item.id !== own);
+  assert.deepEqual(await states(asked), ["withdrawn", "withdrawn"]); assert.equal((await request(own)).state, "open");
+  assert.deepEqual(names(fresh), ["user", "user"]); assert.ok(fresh.every(item => item.by === "crier"));
+  pass(5 * DAY); assert.ok((await told()).every(item => item.by === "crier"));
+  assert.deepEqual(await doneAs("herald", since), ["decision.request.create", "decision.request.withdraw", "decision.request.withdraw"], "the first is their own");
+  assert.deepEqual(logged, [`Improvement tasks: took back 2 open request(s) raised as herald in project ${projectId}`]);
+  await apply({ type: "decision.request.withdraw", requestId: own, expectedVersion: 1, reason: "不问了" }, herald);
+});
+
+test("nobody named to write as any more, or all of it turned off: what was asked is taken back, and that is all", async () => {
+  for (const next of [{ ...on, sender: null }, null]) {
+    const { asked, since, rule, late } = await twoAsked();
+    settings = async () => next; assert.deepEqual(await told(), []);
+    assert.deepEqual(await states(asked), ["withdrawn", "withdrawn"]);
+    assert.deepEqual(await doneAs("herald", since), ["decision.request.withdraw", "decision.request.withdraw"]);
+    settings = async () => on; await cancel(rule); await cancel(late); await told();
+  }
+});
+
+test("what the project is set to cannot be read: nothing is taken back for that", async () => {
+  const { asked } = await twoAsked(), said: unknown[] = [];
+  await new ImprovementPump({ ...pumpDeps(), projects: async () => [projectId], watch: async () => { throw new Error("no answer"); }, onError: error => { said.push(error); } }).tick();
+  assert.equal(said.length, 1); assert.deepEqual(await states(asked), ["open", "open"]);
+});
+
+test("whoever it was asked as is not there any more: it stays, is said so, and the others go on", async () => {
+  const { asked, since } = await twoAsked(), pump = new ImprovementPump(pumpDeps());
+  await pump.tick(); assert.deepEqual(pump.problems(), []);
+  settings = async () => ({ ...on, sender: "crier" }); gone.add("herald");
+  const after = new ImprovementPump(pumpDeps()); await after.tick();
+  assert.deepEqual(await states(asked), ["open", "open"]); assert.deepEqual(await doneAs("herald", since), []); assert.deepEqual(logged, []);
+  const [problem, ...more] = after.problems();
+  assert.equal(problem!.section, "improvementTasks"); assert.equal(problem!.state, "partly"); assert.match(problem!.detail, /^2 open request/); assert.doesNotMatch(problem!.detail, /herald/); assert.deepEqual(more, []);
+  for (const requestId of asked) await apply({ type: "decision.request.withdraw", requestId, expectedVersion: 1, reason: "那个身份没了" });
+  await after.tick(); assert.deepEqual(after.problems(), []); assert.deepEqual((await news()).map(item => item.by), ["crier", "crier"]);
+});
+
+test("the Task is of another method now: what was asked about it is taken back", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [asked] = await told(), it = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "不走这一套", method: null });
+  assert.deepEqual(await told(), []); assert.equal((await request(asked!.id)).state, "withdrawn");
 });
 
 test("from one to another and back: whoever has it now has it anew", async () => {

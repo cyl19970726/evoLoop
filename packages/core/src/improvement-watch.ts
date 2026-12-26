@@ -2,7 +2,7 @@
  * What the service does by itself for the 改进任务 of a project that names somebody to write as: what to ask the user, whose turn it is, and which stand
  * still (docs/architecture/contracts.md). Read afresh at every round; who hears it, and whether they heard it already, is found by the caller.
  */
-import type { ImprovementSettings, LiveUsePlan, OpenImprovement, Task } from "@evoloop/contracts";
+import type { ImprovementSettings, LiveUsePlan, LiveUseRecord, OpenImprovement, Task } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
 import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, userSaid } from "./improvement-gate.js";
@@ -23,9 +23,12 @@ export interface ImprovementChase {
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
+/** What came of it the last time, as the user is told: names, and in the words of whoever wrote them. */
+export interface LastTry { handedIn: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null }
 export interface ImprovementWatch {
   sender: string; owner: string; everyMs: number;
-  ask: { taskId: string; title: string; requestId: string; why: string; content: string; acceptance: string }[];
+  /** `last`: it was given out before and found bad. */
+  ask: { taskId: string; title: string; requestId: string; why: string; content: string; acceptance: string; last: LastTry | null }[];
   /** Requests for a yes that still ask what is to be asked. */
   standing: string[];
   chase: ImprovementChase[];
@@ -53,6 +56,14 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       : handed ? named(handed.recipientActorId) : inRole.length === 1 ? named(inRole[0]!.actorId) : null,
       given: (assigned ?? handed)?.taskRevisionId === task.currentRevisionId,
       at: [assignment?.updatedAt, handoff?.at], mark: `${assignment?.version ?? 0}.${handoff?.version ?? 0}` };
+  };
+
+  const nameOf = (id: string) => id === settings.owner ? "你" : leaders.includes(id) ? "统筹" : named(id).name;
+  /** Nothing records whether it was put back as it was. What was written when it was reopened, the first revision after the one it was found bad on, is all there is. */
+  const lastTry = async (bad: LiveUseRecord): Promise<LastTry> => {
+    const revisions = [...await reader.listTaskRevisions(bad.taskId)].sort((a, b) => a.version - b.version), then = revisions.findIndex(revision => revision.id === bad.taskRevisionId);
+    const back = revisions.slice(then + 1).find(revision => revision.state === "todo");
+    return { handedIn: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back ? { by: nameOf(back.actorId), reason: back.reason } : null };
   };
 
   for (const item of open) {
@@ -87,7 +98,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const lacks = (await improvementLacks(reader, task, change, settings)).length > 0, entry = await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
     const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && entry?.sourceActorId !== settings.owner;
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
-    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance });
+    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad) });
     if (answer?.said === "open") watch.standing.push(answer.requestId!);
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;

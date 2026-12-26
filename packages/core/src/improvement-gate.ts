@@ -2,7 +2,7 @@
  * The one door every 改进任务 goes through before anybody starts on it (docs/architecture/contracts.md): nothing missing, given out by whoever has
  * to agree to it, and no other one still on trial. Registering is never held back. The rules themselves are in ./improvement-tasks.ts.
  */
-import type { ImprovementSettings, Task } from "@evoloop/contracts";
+import type { ImprovementSettings, LiveUseRecord, Task } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
 import { agreedTo, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
@@ -49,25 +49,26 @@ export const asksInNameOf = (settings: ImprovementSettings, leaders: readonly st
 /**
  * What the user said to exactly this text. Only a request the service raised itself, to the user, about this Task counts: an id can be worked out,
  * so somebody else may hold it. Nobody but the one it asks can answer a request; what they read first can be rewritten by others, and then it is asked
- * again. `ask`: nothing was said, and under which id it is asked.
+ * again. `ask`: nothing was said, and under which id it is asked. `bad`: the last time it was found bad; what they said before that is over.
  */
 export async function userSaid(tx: Reader, task: Task, settings: ImprovementSettings, leaders: readonly string[], hash: Hash):
-  Promise<{ said: "ask" | "open" | "agreed" | "refused" | "unasked"; requestId: string | null; at: string | null }> {
-  const sender = asksInNameOf(settings, leaders), store = tx.decisionRequests, none = { said: "unasked" as const, requestId: null, at: null };
+  Promise<{ said: "ask" | "open" | "agreed" | "refused" | "unasked"; requestId: string | null; at: string | null; bad: LiveUseRecord | null }> {
+  const sender = asksInNameOf(settings, leaders), store = tx.decisionRequests;
+  const bad = (await liveUseStore(tx).listLiveUses(task.id)).filter(use => use.result === "bad").at(-1) ?? null, none = { said: "unasked" as const, requestId: null, at: null, bad };
   if (!sender || !store) return none;
   // Raised is version 1 and the answer the next one: in between nobody touched it.
   const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id &&
     (request.state === "withdrawn" || request.version === (request.state === "answered" ? 2 : 1));
-  for (let turn = 0; turn < 20; turn++) {
-    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedTo(task)), turn), request = await store.getDecisionRequest(requestId);
-    if (!request) return { said: "ask", requestId, at: null };
+  // It ends: every turn has an id of its own, and there are only so many requests.
+  for (let turn = 0; ; turn++) {
+    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedTo(task)), ...bad ? [bad.id] : [], turn), request = await store.getDecisionRequest(requestId);
+    if (!request) return { said: "ask", requestId, at: null, bad };
     // The text went away and came back, or the id was taken: the next one.
     if (!ours(request) || request.state === "withdrawn" && request.withdrawnReason === MOVED_ON) continue;
-    if (request.state === "open" || request.state === "pending_recipient") return { said: "open", requestId, at: request.createdAt };
+    if (request.state === "open" || request.state === "pending_recipient") return { said: "open", requestId, at: request.createdAt, bad };
     if (request.state !== "answered") return none;
-    return { said: request.answer === AGREE ? "agreed" : "refused", requestId, at: request.answeredAt };
+    return { said: request.answer === AGREE ? "agreed" : "refused", requestId, at: request.answeredAt, bad };
   }
-  return none;
 }
 
 /**
@@ -102,12 +103,12 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   if (giver.actorId !== settings.owner) {
     if (!leaders.includes(giver.actorId) && by === "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。");
     if (by === "user") {
-      const { said } = await userSaid(tx, task, settings, leaders, tx.improvement.hash);
+      const { said, bad } = await userSaid(tx, task, settings, leaders, tx.improvement.hash), again = bad && (said === "ask" || said === "open") ? `上次试过判了不好，那以前答的“${AGREE}”不算了。` : "";
       const next = { ask: `系统几分钟内会去问使用者，答了“${AGREE}”再派。`, open: `已经在使用者的“等你处理”里问了，答了“${AGREE}”再派。`,
         refused: `使用者答了“${NOT_NOW}”。要再提，先照答复改正文，系统会重新问。`, agreed: `使用者答了“${AGREE}”，请统筹来派。`,
         unasked: "请使用者本人把它排进队伍，或者点“开始任务”；只分派给会话不算。" }[said];
       if (said !== "agreed" || !leaders.includes(giver.actorId))
-        throw new DomainError("IMPROVEMENT_NOT_AGREED", `这件改进任务要使用者点头：${why}。${settings.owner ? next : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
+        throw new DomainError("IMPROVEMENT_NOT_AGREED", `这件改进任务要使用者点头：${why}。${settings.owner ? again + next : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
     }
   }
   // One whose turn has come waits only for those that started: two that both waited would hold each other up.

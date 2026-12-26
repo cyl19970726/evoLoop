@@ -61,14 +61,23 @@ export function userFirst(chase: ImprovementChase, leader: Leader): Question {
   return ask(chase.stage === "undo" ? "改进任务该撤了" : "改进任务没动", chase, [`${stands(chase)}它在你手上。`, chase.stage === "undo" ? "把装的地方换回原样，再告诉统筹。" : "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", `做不了，就在这里选一个。${passedOn(leader)}`]);
 }
 
+/**
+ * What came of it the last time, before they are asked once more. Whether it was put back is not recorded: whoever reopens it writes that on a line of its
+ * own (the page of the method says so), and where they did not, what they wrote is shown and nothing is made of it.
+ */
+export function lastTime(last: NonNullable<ImprovementWatch["ask"][number]["last"]>): string[] {
+  const { handedIn, foundBy, seen, reopened } = last, back = reopened?.reason.match(/^\s*(?:[-*+]\s+)?换回去没有\s*[:：]\s*(\S.*)$/m)?.[1];
+  return [`上次${handedIn ? ` ${beijing(handedIn).slice(0, 10)} 装上，` : ""}${foundBy}判了不好：${cut(seen.replace(/\s+/gu, " ").trim(), 200)}`,
+    `换回去没有：${back ? cut(back.trim(), 200) : reopened ? `没单独写。${reopened.by}退回时写的是“${cut(reopened.reason.replace(/\s+/gu, " ").trim(), 200)}”` : "没有写"}`];
+}
 /** What is asked before anybody starts. The whole text goes with it, the acceptance table too: that is what they say yes to. */
 export function agreeQuestion(item: ImprovementWatch["ask"][number], leader: Leader): Question {
   // Written as a paragraph, the acceptance is not in the text: it goes under it, for they say yes to that as well.
   const whole = stripAcceptanceBlock(item.content) === item.content.trimEnd() ? `${item.content.trimEnd()}\n\n${BLOCK_HEADING}\n\n${item.acceptance.trim()}` : item.content;
-  const text = whole.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), room = 3000, asks = "改进任务要你点头";
+  const text = whole.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), last = item.last ? lastTime(item.last) : [], room = 3000 - last.join("").length, asks = "改进任务要你点头";
   const why = `为什么要问你：${cut(item.why, 300)}。`, changes = [...text.matchAll(/^\s*(?:[-*+]\s+)?改成\s*[:：]\s*(\S.*)$/gm)];
-  return { subject: cut(`${asks}：${item.title}`, 240), readerBrief: briefAbout(asks, item.title, [changes.length === 1 ? `改成：${changes[0]![1]}` : "", why, `答“${AGREE}”，统筹才能派出去；答“${NOT_NOW}”，就先不动`]),
-    question: lines(why, `答“${AGREE}”，统筹才能派出去；一次只试一处，到日子有人回来看，不好就撤。答“${NOT_NOW}”，就先不动。`, !leader?.ready && passedOn(leader),
+  return { subject: cut(`${asks}：${item.title}`, 240), readerBrief: briefAbout(asks, item.title, [...last, changes.length === 1 ? `改成：${changes[0]![1]}` : "", why, `答“${AGREE}”，统筹才能派出去；答“${NOT_NOW}”，就先不动`]),
+    question: lines(why, item.last && `这一处试过，没试好，所以要重新问你。以前答过“${AGREE}”的，也不算了。`, ...last, `答“${AGREE}”，统筹才能派出去；一次只试一处，到日子有人回来看，不好就撤。答“${NOT_NOW}”，就先不动。`, !leader?.ready && passedOn(leader),
       text.length > room ? "下面是这件任务的正文，没放完，剩下的在这件任务的页面上。" : "下面是这件任务的正文。") + `\n\n${cut(text, room)}` };
 }
 export const turnText = (projectId: string, turn: { taskId: string; title: string }): string =>
