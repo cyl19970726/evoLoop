@@ -31,10 +31,11 @@ test("CI runs every group of the unit and of the integration tests, and each nam
 });
 
 test("`app` waits for every group itself, not behind the names in between, and one that is red, ended or left out makes it red", () => {
-  const app = job("app"), needs = /^    needs: \[(.*)\]$/m.exec(app)[1].split(", "), jobs = [...workflow.slice(workflow.indexOf("\njobs:\n")).matchAll(/^  ([\w-]+):$/gm)].map(match => match[1]);
+  const app = job("app"), needs = /^    needs: \[(.*)\]$/m.exec(app)[1].split(", "), jobs = [...workflow.slice(workflow.indexOf("\njobs:\n")).matchAll(/^  ([\w-]+):\s*(?:#.*)?$/gm)].map(match => match[1]);
   // The three names only repeat what their groups say. Any other job, also one added later, has to be waited for here.
   assert.deepEqual([...needs].sort(), jobs.filter(name => !["app", "unit", "integration", "browser"].includes(name)).sort());
   assert.match(app, /if: \$\{\{ always\(\) \}\}/, "a skipped check passes branch protection");
+  assert.doesNotMatch(workflow, /continue-on-error/, "a job or a step that may fail counts as one that succeeded"); assert.equal(app.match(/\bif:/g).length, 1, "a step that is left out succeeds");
   // The step as it is written, with what GitHub would put in for each job: for a matrix, success only when every one of its jobs is.
   const script = app.slice(app.indexOf("run: |\n") + 7).replace(/^ {10}/gm, ""), names = [...app.matchAll(/^          (\w+): (.*\$\{\{.*)$/gm)];
   const green = (event, results) => spawnSync("bash", ["-e", "-c", script], { env: { PATH: process.env.PATH, ...Object.fromEntries(names.map(([, name, value]) => [name, value.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g, (_, need) => { assert.ok(needs.includes(need), `${need} is read but not waited for`); return results[need]; }).replace("${{ github.event_name }}", event)])) } }).status === 0;
