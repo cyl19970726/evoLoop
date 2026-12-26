@@ -31,6 +31,7 @@ const notice=(kind:LeaderResultNotice["kind"]="delivery"):LeaderResultNotice=>({
 function fixture(initial=notice(), ambiguity?: NonNullable<LeaderResultNoticePumpDeps["ambiguity"]>){
   let row=initial, configured:LeaderResultNoticeConfig|undefined=config;
   let principals:Principal[]=[sender,receiver];
+  let accepted:Record<string,unknown>={};
   let roles=[role],sessions=[session],grant=true,execution=true,write=true,native=true,inFlight=false;
   let taskFacts={currentRevisionId:initial.taskRevisionId,state:"todo",assigned:false};
   let taskReads=0,blocks=0,dispositions=0,pendingDispositions=0,refreshes=0;
@@ -89,6 +90,7 @@ function fixture(initial=notice(), ambiguity?: NonNullable<LeaderResultNoticePum
   };
   const workflow={
     listRoles:async()=>({items:roles,nextCursor:null}),
+    getLastStandingRoleRevision:async(_principal:Principal,_project:string,id:string)=>accepted[id]??null,
     listRuntimeSessions:async()=>sessions,
     execute:async(_principal:Principal,command:Record<string,unknown>)=>{
       commands.push(command);
@@ -126,7 +128,7 @@ function fixture(initial=notice(), ambiguity?: NonNullable<LeaderResultNoticePum
     requeue(){row={...row,state:"pending"};},
     setTaskFacts(value:typeof taskFacts){taskFacts=value;},
     setFirstPage(value:LeaderResultNotice[]){firstPage=value;},
-    setRoles(value:RoleRecord[]){roles=value;},setSessions(value:RuntimeSessionRecord[]){sessions=value;},
+    setRoles(value:RoleRecord[],standing:Record<string,unknown>={}){roles=value;accepted=standing;},setSessions(value:RuntimeSessionRecord[]){sessions=value;},
     setGrant(value:boolean){grant=value;},setExecution(value:boolean){execution=value;},setWrite(value:boolean){write=value;},
     setNative(value:boolean){native=value;},
     setInFlight(value:boolean){inFlight=value;},
@@ -189,6 +191,23 @@ test("only an explicitly configured unique ready managed Lead gets a result mess
   f.setExecution(true);await f.pump.tick();
   assert.equal(f.commands.length,1);assert.equal(f.row.state,"linked");assert.equal(f.pendingReason,null);
   assert.deepEqual(f.errors,[]);
+});
+
+test("results reach the Lead while a revision of it is pending, by what was accepted last and not by what is proposed",async()=>{
+  const other="30000000-0000-4000-8000-000000000099",text=role.proposal;
+  const as=(state:string,over:Record<string,unknown>={},id=role.id)=>({...role,id,state,proposal:{...text,...over}}) as RoleRecord;
+  const stood={state:"active",proposal:text};
+  const reached=async(roles:RoleRecord[],standing:Record<string,unknown>)=>{
+    const f=fixture();f.setRoles(roles,standing);await f.pump.tick();
+    return f.commands.length?"posted":f.pendingReason;
+  };
+  assert.equal(await reached([as("candidate")],{[role.id]:stood}),"posted");
+  assert.equal(await reached([as("deferred")],{[role.id]:stood}),"posted");
+  assert.equal(await reached([as("candidate",{templateKey:"cognition"})],{[role.id]:stood}),"posted","what is only proposed does not take the Lead away");
+  assert.equal(await reached([as("active"),as("candidate",{},other)],{[other]:{state:"active",proposal:{...text,templateKey:"cognition"}}}),"posted","nor make a second one");
+  assert.equal(await reached([as("candidate")],{}),"LEADER_ROLE_UNAVAILABLE","nobody has accepted it yet");
+  assert.equal(await reached([as("retirement-pending")],{[role.id]:stood}),"LEADER_ROLE_UNAVAILABLE");
+  assert.equal(await reached([as("retired")],{[role.id]:stood}),"LEADER_ROLE_UNAVAILABLE");
 });
 
 test("missing receiver grant stays pending with a reason and publishes after grant recovery",async()=>{
