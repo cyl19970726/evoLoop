@@ -3,7 +3,7 @@
  * hands it in, once. The hand-in is there when every place was looked at; something not right may go back before that.
  */
 import { Check, ChevronRight, FileText, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import type { TaskCheck } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { handInOf, type Said } from "./judge";
@@ -15,7 +15,9 @@ import { placeKey, useOnScreen } from "./Typed";
 
 const atEnd = (input: HTMLInputElement | null) => input?.setSelectionRange(input.value.length, input.value.length);
 
-export function Review({ situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+export function Review({ newer, handed, situation, marksOf, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+  /** Why nothing can be handed in of what is being looked at: something newer is there. */ newer: string | null;
+  /** The list of what was handed in, where it is of several. */ handed: ReactNode;
   check: TaskCheck;
   /** What the marks are of. */
   marksOf: { taskId: string; deliveryId: string; revisionId: string };
@@ -68,6 +70,7 @@ export function Review({ situation, marksOf, check, places, others, online, curr
     <div className="flex min-h-full flex-col gap-3.5">
       <h2 className="flex items-baseline gap-2.5 text-heading">{waitingFor ? "要看" : "请你看"} {places.length || 1} 处
         {said.length > 0 && <span role="status" className="text-label font-normal text-text-secondary">看过 {done} / {looked.length}，还没交</span>}</h2>
+      {handed}
       {waitingFor && <p role="status" className="text-warning">等{waitingFor}做完才能看</p>}
       {/* The whole of it settles: what has just appeared or moved under the pointer takes no press. */}
       <div ref={settles} className="flex flex-col gap-3.5">
@@ -117,7 +120,7 @@ export function Review({ situation, marksOf, check, places, others, online, curr
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={locked || !online || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
+            <button type="button" disabled={locked || !online || !!newer || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
             </button>
             <span className="text-label">{unsaid.length ? `第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`
@@ -129,7 +132,7 @@ export function Review({ situation, marksOf, check, places, others, online, curr
       {!busy && out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
-      {online && current === "old" && !closed && <p role="status" className="text-label text-warning">没读到最新的任务，先不能交</p>}
+      {!closed && (newer || online && current === "old") && <p role="status" className="text-label text-warning">{newer ?? "没读到最新的任务，先不能交"}</p>}
       {hold.note && !closed && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")

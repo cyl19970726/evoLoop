@@ -1,0 +1,72 @@
+/**
+ * What a hand-in of several pieces holds, each under the name to show. A hand-in of one thing has none of this, and the page says of it what it
+ * always did. The main piece has no name of its own: it is the wanted one of its kind that no other piece claims, else what its address says.
+ */
+import type { TaskDetail } from "@evoloop/contracts";
+import { parseArtifactReference, type ArtifactReference } from "@evoloop/contracts/artifact-reference";
+import { pullRequestNumberOf, type PullRequestsView } from "@evoloop/contracts/pull-requests";
+import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { repository } from "./side";
+
+type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
+type Held = Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">;
+
+export function referenceOf(held: Held): ArtifactReference | null {
+  try { return parseArtifactReference(held.artifactRef, held.artifactRevision, held.projectId, false); }
+  catch { return null; }
+}
+
+export interface Piece {
+  key: string;
+  /** None: no kind fits it. */
+  kind: PartKind | null;
+  /** Its kind in words; of a pull request whose title was not read, with its number. */
+  label: string;
+  /** What the Task called it, or a pull request's number and title. None: the label says it all. */
+  name: string | null;
+  held: Held;
+  pull: { number: number; url: string | null; state: "open" | "merged" | "closed" | null } | null;
+}
+
+/** As a heading of its own, where there is no column for the kind. */
+export const headingOf = (piece: Piece): string =>
+  piece.kind === "pull_request" ? piece.name ?? piece.label : piece.name ? `${piece.label}「${piece.name}」` : piece.label;
+
+const fits = (kind: PartKind, held: Held): boolean => {
+  const number = pullRequestNumberOf(held.artifactRef), ref = referenceOf(held)?.kind;
+  return kind === "pull_request" ? number !== null : kind === "link" ? ref === "web" && number === null : ref === "document";
+};
+const kindOf = (held: Held): PartKind | null => {
+  const ref = referenceOf(held)?.kind;
+  return pullRequestNumberOf(held.artifactRef) !== null ? "pull_request" : ref === "document" ? "document" : ref === "web" ? "link" : null;
+};
+
+export function piecesOf(delivery: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId" | "parts">, wanted: readonly TaskPart[] | undefined,
+  pulls: PullRequestsView["items"], /** The main piece's pull request, when it is one. */ main: { number: number; url: string | null } | null): Piece[] | null {
+  const others = delivery.parts;
+  if (!others?.length) return null;
+  const claimed = (wanted ?? []).find(part => !part.without && !others.some(given => given.name === part.name) && fits(part.kind, delivery));
+
+  const piece = (key: string, kind: PartKind | null, called: string | null, held: Held, address: { number: number; url: string | null } | null): Piece => {
+    const label = kind ? partWords[kind].title : "交来的东西";
+    if (kind === "pull_request" && address) {
+      const snapshot = pulls.find(item => item.number === address.number)?.snapshot;
+      // The service reads by number in this Project's repository, and the hand-in may name another's.
+      const read = snapshot && (!address.url || repository(address.url) === repository(snapshot.url)) ? snapshot : null;
+      const title = read?.title?.trim();
+      return { key, kind, label: title ? label : `${label} ${address.number}`, name: title ? `#${address.number} ${title}` : null, held,
+        pull: { ...address, state: read?.state ?? null } };
+    }
+    // An address made of identifiers says nothing to a person.
+    const name = called ?? (kind || /[0-9a-f]{8}-[0-9a-f]{4}-/i.test(held.artifactRef) ? null : held.artifactRef);
+    return { key, kind, label, name: name === label ? null : name, held, pull: null };
+  };
+
+  const mainKind = claimed?.kind ?? kindOf(delivery);
+  return [
+    piece("main", mainKind, claimed?.name ?? null, delivery, main),
+    // A pull request is only ever the main piece: the service takes none beside it.
+    ...others.map((part, index) => piece(`part ${index}`, part.kind, part.name,
+      { artifactRef: part.artifactRef, artifactRevision: part.artifactRevision, projectId: delivery.projectId }, null)),
+  ];
+}
