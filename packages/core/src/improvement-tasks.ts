@@ -6,14 +6,17 @@ import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 
 const kinds = ["做法", "检查", "工具", "规矩", "本事", "人手"] as const;
 export type ImprovementKind = typeof kinds[number];
-/** The six that are asked first (DEC-080). In an 改进任务 the user left money to the Leader (2026-12-26), who writes down how it was worked out; the other five stay the user's. */
-const MONEY = "花钱", asksOfUser = ["退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"];
+/**
+ * What is asked first (DEC-080). In an 改进任务 money is the Leader's, who writes down how it was worked out; something new to pay for stays the
+ * user's (DEC-083), and so do the other five.
+ */
+const MONEY = "花钱", asksOfUser = ["新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"];
 
 export interface Improvement {
   kind: ImprovementKind | null;
   /** Names of members of the team file; "all": everyone; null: not written, or written twice. */
   members: string[] | "all" | null;
-  /** Which of the six it touches; null: not written, or something else is written there. */
+  /** Which of those it touches; null: not written, or something else is written there. */
   asks: string[] | null;
   /** The day it goes in, `YYYY-MM-DD`. */
   installBy: string | null;
@@ -82,7 +85,7 @@ export function readImprovement(content: string): Improvement {
   const members = membersText === null ? null : list(membersText).includes("所有人") ? "all" as const : list(membersText);
   const asksText = field("要先问的", value => !value);
   const named = asksText === null ? null : /^(?:没有|无)$/.test(asksText) ? [] : list(asksText).map(item => item.replace(/\s*[（(]?\s*说不准\s*[）)]?$/, ""));
-  // 说不准 beside one of the six counts as that one. Alone, or beside anything else, it says nothing that can be read.
+  // 说不准 beside one of them counts as that one. Alone, or beside anything else, it says nothing that can be read.
   const asks = named?.every(ask => ask === MONEY || asksOfUser.includes(ask)) ? named : null;
   if (named?.includes(MONEY)) field("怎么推出来的", value => !value, `${MONEY}，要写怎么推出来的`);
 
@@ -143,7 +146,8 @@ export function whoAgrees(change: Pick<Improvement, "kind" | "members" | "asks" 
   if (first.length) return user(`碰到${first.join("、")}`);
   if (!facts.leaderNames.length) return user("认不出谁是统筹");
   if (!change.raisedBy) return user("没写全是谁提的、原话在哪");
-  const names = change.raisedBy.who.toLowerCase().split(/[\s（）()、，,：:]+/), leader = facts.leaderNames.map(name => name.trim().toLowerCase());
-  if (names.some(name => name.includes("统筹") || leader.includes(name))) return user("是统筹自己提的");
+  // Whole words, one after another: a name may be two of them, and more may stand beside it.
+  const words = (text: string) => ` ${text.toLowerCase().split(/[\s（）()、，,：:]+/).filter(Boolean).join(" ")} `, who = words(change.raisedBy.who);
+  if (who.includes("统筹") || facts.leaderNames.some(name => name.trim() && who.includes(words(name)))) return user("是统筹自己提的");
   return { by: "leader", why: change.asks.includes(MONEY) ? "碰到钱，归统筹点头" : `改的是${change.kind}，没碰到要先问的` };
 }

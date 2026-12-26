@@ -23,7 +23,7 @@
 | [受管 Session 编制](#6-受管-session-编制所需配置) | `residentQueue.roleActors`、`runtime.materialCli`、`runtime.grants` 等 | 无（逐项见该节） | `session prepare` 每次重读；`runtime.enabled`、新增 HTTP 令牌、`runtime.grants` 新增的工作目录或模型要重启 | [准备或复用受管 Session](agent-cli.md#准备或复用受管-session) |
 | [加人规则与试行回看任务](#8-加人规则与试行回看任务) | `staffing` | 不拦、不建任务（未配置或 `enabled:false`） | 每次新建 Session 和每轮回看都重读；`pollIntervalMs` 只在启动时读 | [分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则) |
 | [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
-| [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项，只写 `projectId`） | 空：不拦 | 派活、开工时重读，只在碰到这一类任务时读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
+| [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项，只写 `projectId`）。开之前先看两样：`projectOwners` 写了使用者是谁，不然归使用者点头的派不出去；团队文件里认得出统筹（岗位模板是 `lead`，或收 Leader 通知），不然全归使用者 | 空：不拦 | 派活、开工时重读，只在碰到这一类任务时读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 

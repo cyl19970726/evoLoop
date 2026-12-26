@@ -354,7 +354,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: principal.actorId, settings: () => this.deps.improvementTasks!(command.projectId) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 

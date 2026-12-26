@@ -28,11 +28,14 @@ async function team(tx: Transaction, settings: ImprovementSettings): Promise<{ s
  */
 async function givenOutBy(tx: Transaction, task: Task, operationId: string): Promise<{ actorId: string; fromLine: boolean }> {
   const entry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
-  if (entry?.state !== "starting" || ![entry.assignOperationId, entry.startOperationId].includes(operationId)) return { actorId: tx.improvement!.by, fromLine: false };
-  if (entry.source !== "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "这件改进任务是到点自动排进队伍的，没有人点过头。先拿出队伍，再请统筹来派。");
+  if (entry?.state !== "starting" || ![entry.assignOperationId, entry.startOperationId].includes(operationId)) {
+    if (tx.improvement!.by === null) throw new DomainError("IMPROVEMENT_NOT_AGREED", "这一步是系统自动做的，没有人点过头。请统筹或者使用者本人来派。");
+    return { actorId: tx.improvement!.by, fromLine: false };
+  }
+  if (entry.source !== "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "这件改进任务是系统自动排进队伍的，没有人点过头。先拿出队伍（line.remove），再请统筹或者使用者本人来派。");
   const then = (await tx.listTaskRevisions(task.id)).filter(revision => revision.createdAt <= entry.appendedAt).sort((a, b) => a.version - b.version).at(-1);
   if (!then || agreedText(then.content) !== agreedText(task.content))
-    throw new DomainError("IMPROVEMENT_NOT_AGREED", "派了以后，这件改进任务的正文又改过，点头的不是现在这一份。先拿出队伍，请统筹看过再派一次。");
+    throw new DomainError("IMPROVEMENT_NOT_AGREED", "派了以后，这件改进任务的正文又改过，点头的不是现在这一份。先拿出队伍（line.remove），看过再派一次。");
   return { actorId: entry.sourceActorId, fromLine: true };
 }
 
@@ -53,9 +56,10 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   const { seats, leaders, leaderNames } = await team(tx, settings), giver = await givenOutBy(tx, task, operationId);
   const { by, why } = whoAgrees(change, { seats, leaderNames });
   if (giver.actorId !== settings.owner && !(by === "leader" && leaders.includes(giver.actorId)))
-    throw new DomainError("IMPROVEMENT_NOT_AGREED", by === "leader" ? "派出去就算点头，所以这件改进任务只能由统筹或者使用者本人来派。"
-      : `这件改进任务要使用者点头：${why}。${settings.owner ? "请使用者本人来派。" : "配置里没写使用者是谁（projectOwners），补上再派。"}`);
+    throw new DomainError("IMPROVEMENT_NOT_AGREED", by === "leader" ? "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。"
+      : `这件改进任务要使用者点头：${why}。${settings.owner ? "请使用者本人把它排进队伍，或者点开工；只分派给会话不算。" : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
   // One whose turn has come waits only for those that started: two that both waited would hold each other up.
   const other = await liveUse.onTrial(IMPROVEMENT_METHOD, task.id, !giver.fromLine);
-  if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `一次只试一处，「${other.title}」还没有结论（${other.taskId}）。等它记了好用，或者撤掉并取消了，再派这件。`);
+  if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `一次只试一处，「${other.title}」${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +
+    (other.started ? "等它记了好用，或者撤掉并取消了，再派这件。" : "等它先试完，或者把它拿出队伍（line.remove），再派这件。"));
 }

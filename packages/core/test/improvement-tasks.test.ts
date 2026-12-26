@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
+import { assertAfterCloseLine } from "../src/required-lines.js";
 import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
@@ -83,9 +84,9 @@ test("a way of working, a check or a tool is the Leader's to agree to; a rule, p
   for (const kind of ["规矩", "人手", "本事", "心情", ""]) assert.equal(by(what(kind)), "user", kind);
 });
 
-test("of the six only money stays with the Leader; two of them together go by the one that has to be asked", () => {
+test("of what is asked first only money stays with the Leader, and something new to pay for does not; two together go by the one that has to be asked", () => {
   for (const asks of ["花钱", "花钱（说不准）"]) assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "leader", asks);
-  for (const asks of ["退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查", "新页面（说不准）", "花钱、新页面", "说不准", "别的", "没有、新页面", ""])
+  for (const asks of ["新开销", "新开销（说不准）", "花钱、新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查", "新页面（说不准）", "花钱、新页面", "说不准", "别的", "没有、新页面", ""])
     assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "user", asks);
 });
 
@@ -105,6 +106,12 @@ test("nobody agrees to their own: it goes by who raised it, never by who wrote i
   for (const raised of [null, "", "谁：retro", "原话在哪：记录第 3 条", "retro 提的", "谁：待定\n原话在哪：记录第 3 条"]) assert.equal(by({ 谁提的: raised }), "user", String(raised));
   for (const who of ["leader", "leader-actor", "Leader", "统筹", "统筹（leader）"]) assert.equal(by({ 谁提的: `谁：${who}\n原话在哪：记录第 3 条` }), "user", who);
   assert.equal(by({}, { seats, leaderNames: [] }), "user", "who the Leader is, is not known");
+});
+
+test("the Leader is known by every name it goes by, one of two words too, and nobody is taken for it by a part of a name", () => {
+  const named = { seats, leaderNames: ["leader", "Big Boss", " "] };
+  for (const who of ["leader", "Leader（统筹）", "统筹", "Big Boss", "夜班 big  boss", "retro、Big Boss"]) assert.equal(by({ 谁提的: `谁：${who}\n原话在哪：记录` }, named), "user", who);
+  for (const who of ["retro", "leaders", "Boss", "Big Bosses"]) assert.equal(by({ 谁提的: `谁：${who}\n原话在哪：记录` }, named), "leader", who);
 });
 
 test("the answer says why in words the user reads, and never calls it a 单子", () => {
@@ -139,7 +146,8 @@ test("the method's own example can be copied as it is, and its page names every 
   const example = /```markdown\n([\s\S]*?)\n```/.exec(page)![1]!;
   assert.deepEqual(improvementGaps(readImprovement(example), plan), []);
   assert.equal(whoAgrees(readImprovement(example), facts).by, "leader");
+  assertAfterCloseLine(example, "Task 正文"); // Without that line nobody can register it.
   for (const kind of ["做法", "检查", "工具", "规矩", "本事", "人手"]) assert.ok(page.includes(kind) && readImprovement(body(what(kind))).kind === kind, kind);
-  for (const ask of ["花钱", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"])
+  for (const ask of ["花钱", "新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"])
     assert.ok(page.includes(ask) && readImprovement(body(what("做法", "night-a", ask))).asks?.[0] === ask, ask);
 });

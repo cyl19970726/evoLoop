@@ -67,16 +67,17 @@ after(async () => {
   try { await client.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await client.end(); }
 });
 
-const run = (data: Record<string, unknown>, by: Principal = lead): Promise<CommandResult> =>
-  workflow.execute(by, { operationId: randomUUID(), ...data, projectId } as Command)
+// `written`: it came in through the command entry, as everything a person or an agent sends does.
+const run = (data: Record<string, unknown>, by: Principal = lead, written = true): Promise<CommandResult> =>
+  workflow.execute(by, { operationId: randomUUID(), ...data, projectId } as Command, [], undefined, undefined, written)
     .catch(error => ({ status: "rejected", operationId: "", code: (error as { code?: string }).code ?? "ERROR", message: String(error.message ?? error) }));
 async function apply(data: Record<string, unknown>, by: Principal = lead) {
   const result = await run(data, by);
   assert.equal(result.status, "applied", JSON.stringify(result));
   return result as Extract<CommandResult, { status: "applied" }>;
 }
-async function refused(code: string, data: Record<string, unknown>, by: Principal = lead) {
-  const result = await run(data, by) as { status: string; code: string; message: string };
+async function refused(code: string, data: Record<string, unknown>, by: Principal = lead, written = true) {
+  const result = await run(data, by, written) as { status: string; code: string; message: string };
   assert.equal(result.status, "rejected", JSON.stringify(result));
   assert.equal(result.code, code, result.message);
   assert.doesNotMatch(result.message, /单子/, "read by people: never called that");
@@ -111,6 +112,8 @@ ${more.day ?? day(2)}
 
 谁：${more.by ?? "night-a"}
 原话在哪：交接记录第 3 条
+
+关闭后下一步：无
 `;
 async function create(fields: Record<string, unknown> = {}, title = "交接先写已经问过什么") {
   const taskId = randomUUID();
@@ -152,7 +155,7 @@ test("off, it is a Task like any other: nothing is asked of it, whoever gives it
   for (const off of [async () => null, undefined] as const) {
     const plain = new WorkflowService({ ...deps, improvementTasks: off } as WorkflowDependencies);
     const one = await create({ content: "什么都没写。", liveUsePlan: undefined }), two = await create({ content: "什么都没写。", liveUsePlan: undefined });
-    for (const taskId of [one, two]) assert.equal((await plain.execute(night, { ...await start(taskId), operationId: randomUUID(), projectId } as Command)).status, "applied");
+    for (const taskId of [one, two]) assert.equal((await plain.execute(night, { ...await start(taskId), operationId: randomUUID(), projectId } as Command)).status, "applied", "whoever sends it, the service too");
     await cancel(one); await cancel(two);
   }
 });
@@ -207,6 +210,21 @@ test("the Leader gives it out and that is the agreement; nobody else's giving ou
   await cancel(own);
 });
 
+test("a step the service takes by itself is nobody's agreement, though it signs as the Leader or the user", async () => {
+  const taskId = await create();
+  for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])
+    for (const by of [lead, user]) assert.match(await refused("IMPROVEMENT_NOT_AGREED", command, by, false), /没有人点过头/);
+  await cancel(taskId);
+});
+
+test("the user assigned it to a Session, and that is not yet the word to start: the Leader is told who has to start it", async () => {
+  const taskId = await create({ content: text({ kind: "规矩" }) });
+  await apply(await assign(taskId), user);
+  assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /使用者本人把它排进队伍，或者点开工；只分派给会话不算/);
+  await apply(await start(taskId), user);
+  await cancel(taskId);
+});
+
 test("what is the user's to agree to is given out by the user alone, and the refusal says why", async () => {
   for (const [more, why] of [[{ who: "leader" }, /改到统筹自己头上/], [{ who: "night-a、retro" }, /改到复盘自己头上/], [{ who: "nobody" }, /没有「nobody」/], [{ kind: "规矩" }, /改的是规矩/],
     [{ asks: "新页面" }, /新页面/], [{ by: "统筹" }, /统筹自己提的/], [{ by: "leader-actor" }, /统筹自己提的/]] as const) {
@@ -244,6 +262,7 @@ test("two given out in the same moment: one goes, the other is told which one it
     assert.deepEqual(results.map(result => result.status).sort(), ["applied", "rejected"], JSON.stringify(results));
     const lost = results.findIndex(result => result.status === "rejected"), said = results[lost] as { code: string; message: string };
     assert.equal(said.code, "IMPROVEMENT_ON_TRIAL"); assert.match(said.message, lost ? /第一件/ : /第二件/);
+    assert.match(said.message, /还没开工.*line\.remove/, "it only waits: there is nothing to wait for that will be found good");
     await refused("IMPROVEMENT_ON_TRIAL", await start(lost ? two : one));
     await clear(one); await clear(two);
   }
@@ -252,7 +271,7 @@ test("two given out in the same moment: one goes, the other is told which one it
 test("the place is free once it was found good or was cancelled, and not while it is in use or was found bad", async () => {
   const first = await create(), next = await create({}, "下一件");
   await apply(await start(first));
-  await refused("IMPROVEMENT_ON_TRIAL", await start(next));
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(next)), /还没有结论.*记了好用/);
   const deliveryId = await installed(first);
   await refused("IMPROVEMENT_ON_TRIAL", await start(next));
   await used(first, deliveryId, "bad");

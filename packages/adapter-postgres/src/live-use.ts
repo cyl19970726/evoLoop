@@ -74,16 +74,16 @@ export class PgLiveUse implements LiveUseStore {
         AND NOT EXISTS(SELECT 1 FROM task_handover h WHERE h.project_id=t.project_id AND h.delivery_id=d.delivery_id)
       ORDER BY t.task_id LIMIT $3`, [this.projectId, after, limit])).rows.map(r => r.task_id as string);
   }
-  async onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string } | null> {
-    const r = (await this.client.query(`SELECT t.task_id,t.title FROM task t
+  async onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string; started: boolean } | null> {
+    const r = (await this.client.query(`SELECT t.task_id,t.title,t.state='in_progress' AS started FROM task t
       JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id AND r.method=$2
       WHERE t.project_id=$1 AND t.task_id<>$3 AND (
         t.state='in_progress' AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.result='good'
           AND u.delivery_id=task_handed_over_delivery(t.project_id,t.task_id))
         OR $4 AND t.state='todo' AND EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id
           AND e.state IN ('queued','suspended','starting')))
-      ORDER BY t.state,t.task_id LIMIT 1`, [this.projectId, method, except, waiting])).rows[0];
-    return r ? { taskId: r.task_id, title: r.title } : null;
+      ORDER BY started DESC,t.task_id LIMIT 1`, [this.projectId, method, except, waiting])).rows[0];
+    return r ? { taskId: r.task_id, title: r.title, started: r.started } : null;
   }
   async acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean> {
     // The same question `guard_acceptance_relay_closure` (migration 070) asks of a closure row.
