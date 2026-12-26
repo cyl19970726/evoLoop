@@ -9,7 +9,7 @@ import test, { type TestContext } from "node:test";
 import Fastify from "fastify";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@evoloop/adapter-postgres/chat-media";
+import { attachMedia, PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@evoloop/adapter-postgres/chat-media";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { PullRequestSnapshot, PullRequestSource } from "@evoloop/contracts/pull-requests";
@@ -166,7 +166,7 @@ test("uploads: images by content, files as downloads, and attachments are prepar
   await assert.rejects(f.media.checkInputs(f.projectId, f.otherSession, [image.id], true, "codex"), refused("NOT_FOUND"));
   // What an input named is kept, to tell a retry with other attachments from the original.
   const inputId = randomUUID();
-  await f.media.recordInput(f.projectId, inputId, [doc.id, image.id]);
+  await attachMedia(f.pool, f.projectId, inputId, [doc.id, image.id]);
   assert.deepEqual(await f.media.inputAttachmentIds(f.projectId, inputId), [doc.id, image.id].sort());
   await f.media.consumed(f.projectId, ok.ids, randomUUID());
   const used = await f.pool.query("SELECT count(*)::int AS n FROM session_media WHERE consumed_input_id IS NOT NULL");
