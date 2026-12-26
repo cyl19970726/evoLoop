@@ -184,7 +184,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     // What is not known is never said to be good, nor bad.
     for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "服务不知道备份在哪", false], ["unknown", "备份好没好读不出来", false]] as const) {
       await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
-      assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来");
+      assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--border-strong"));
     }
     // Not read again: the last that was read, and since when it says nothing new.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30") }, { freshness: "failed", readAt: at("13:10"), error: { code: "UNREACHABLE", message: "连不上" } });
@@ -193,6 +193,9 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", 0) }, { freshness: "saved", readAt: at("20:00", 0) });
     await part.getByText("内容截至 12月31日 20:00").waitFor({ timeout: 3_000 });
     assert.equal(await text(1), "备份好了 12月31日 05:30"); assert.equal(await line(1), await token(page, "--border-strong"));
+    // It was missing already when that was read, a day and more: how long it is missing by now is not known.
+    await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -2) }, { freshness: "saved", readAt: at("11:30", -1) });
+    await part.getByText("1 天没有好的备份了").waitFor({ timeout: 3_000 }); assert.equal(await line(1), await token(page, "--danger"));
     // A service from before it said so: nothing is drawn, and what cannot be read is said.
     await tell(null, { state: "ok", lastGoodAt: at("5:30") }); await part.getByText("磁盘").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await part.getByRole("listitem").count(), 1);
     await tell(null, null); await part.waitFor({ state: "detached", timeout: 3_000 });
@@ -207,9 +210,9 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
   });
 
   await t.test("nobody has read anything yet: the page says so instead of an empty list", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { "resource:team": read({ members: [{ ...member("开发甲", 1), sessionId, chat: { sessionKey } }] }), "resource:teamDay": { data: null, readAt: null, freshness: "checking", error: null } } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { "resource:team": read({ members: [{ ...member("开发甲", 1), sessionId, chat: { sessionKey } }] }), "resource:teamDay": { data: null, readAt: null, freshness: "checking", error: null }, "resource:health": { data: null, readAt: null, freshness: "checking", error: null } } });
     await toTeam(page);
-    assert.equal(await row(page, "开发甲").count(), 1);
+    assert.equal(await row(page, "开发甲").count(), 1); assert.equal(await page.getByText("磁盘和备份没读到").count(), 0, "it is still being read");
     assert.equal(await page.getByText("正在读今天各段").count(), 1);
     assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
   });
