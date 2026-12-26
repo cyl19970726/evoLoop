@@ -152,6 +152,8 @@ export function useCommand<B extends Baseline | string | undefined = undefined>(
       const record = await api().operation(context.projectId, operation.operationId);
       if (record.projectId !== context.projectId || record.actorId !== context.principal.actorId || record.commandType !== operation.type)
         throw new Error("操作记录与这次提交不符");
+      // The result is known, so the receipt goes as it does after an answered submission: while it stands nothing more is sent.
+      context.onKnown(operation.operationId);
       setPending(null); keepPending(null);
       const here = appliedHere.current;
       appliedHere.current = undefined;

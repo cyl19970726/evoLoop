@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
 import type { ConnectorRoute, ConnectorRoutePage, ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
-import { ApiError, errorDiagnostic, errorText } from "../../shared/api";
+import { ApiError, errorDiagnostic, errorText, isUnconfirmed } from "../../shared/api";
 import { RefreshCw } from "lucide-react";
 import { Button, EmptyState, ErrorState, Field, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StatusTag, Textarea, cn } from "@evoloop/ui";
 import { date, href } from "../../shared/ui/shared";
@@ -168,7 +168,7 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
       forget(); setForm(previous => ({ ...previous, bindingId: crypto.randomUUID() }));
       setNotice(createdNotice(saved.conversationLabel)); setReadAgain(value => value + 1);
     } catch (cause) {
-      if (!accepted && cause instanceof ApiError && cause.status > 0) { forget(); setError(`创建被拒绝：${errorText(cause)}`); }
+      if (!accepted && cause instanceof ApiError && !isUnconfirmed(cause)) { forget(); setError(`创建被拒绝：${errorText(cause)}`); }
       else setError(`创建结果未确认：${errorText(cause)}。原操作已保存，请先按原 ID 查回。`);
     }
     finally { setBusy(false); }
@@ -191,7 +191,7 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
       if (saved.version !== result.route.version || saved.state !== state) throw new Error("更新结果尚未读回");
       forget(); setNotice(stateChangedNotice(saved.conversationLabel, saved.state, saved.version)); setReadAgain(value => value + 1);
     } catch (cause) {
-      if (!operationId || !accepted && cause instanceof ApiError && cause.status > 0) {
+      if (!operationId || !accepted && cause instanceof ApiError && !isUnconfirmed(cause)) {
         forget(); setError(`状态变更未提交：${errorText(cause)}`); setReadAgain(value => value + 1);
       } else setError(`状态变更结果未确认：${errorText(cause)}。原操作已保存，请先按原 ID 查回。`);
     }

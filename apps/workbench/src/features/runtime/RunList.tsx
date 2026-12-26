@@ -168,7 +168,7 @@ export function Reconcile({ context, run }: { context: MutationContext; run: Run
             || result.nativeTurnId !== run.nativeTurnId || result.version <= run.version) throw new Error("核对响应与当前运行不符");
           setAttempted(true); setMessage("终态观察已核对，请阅读运行回执中的新记录。"); setDetail(undefined); context.onChanged();
         }
-      } catch (cause) { setAttempted(true); setMessage(`${errorText(cause)}。请先回读当前状态与运行回执，确认结果后再操作。`); setDetail(diagnosticOf(cause)); }
+      } catch (cause) { setMessage(`${errorText(cause)}。请先回读当前状态与运行回执，确认结果后再操作。`); setDetail(diagnosticOf(cause)); }
       finally { setBusy(false); }
     }}>
       <p className={mutedText}>仅回读同一原生一轮；保留旧观察并登记修正，不再启动工作，也不自动关闭任务。</p>

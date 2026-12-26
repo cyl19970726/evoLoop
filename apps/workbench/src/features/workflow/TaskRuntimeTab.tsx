@@ -373,7 +373,7 @@ export function ReconcileRun({ context, run }: { context: MutationContext; run: 
           throw new Error("核对响应与当前运行不符");
         setAttempted(true); setMessage("最终状态已核对，请在回执里阅读新记录。"); context.onChanged();
       }
-    } catch (cause) { setAttempted(true); setMessage(`${errorText(cause)}。请先回读当前状态和运行回执，确认结果后再操作。`); }
+    } catch (cause) { setMessage(`${errorText(cause)}。请先回读当前状态和运行回执，确认结果后再操作。`); }
     finally { setBusy(false); }
   }
   return <form onSubmit={submit} aria-label="核对已绑定运行的最终状态" className="flex flex-col gap-3 border-t border-border px-0 py-4">
