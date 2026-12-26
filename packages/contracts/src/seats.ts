@@ -2,6 +2,7 @@ import type { RecoveryHold } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
+import { attachmentIds, type SessionMediaRecord, type TimelineMediaRef } from "./session-media.js";
 import type { SessionTrouble } from "./session-observation.js";
 import type { SessionKey } from "./session-work.js";
 
@@ -20,10 +21,11 @@ export const seatRegisterRequest = z.strictObject({ operationId: id, seatId: id,
 /** `expectedSeq` is the tenure number the caller read (0: the seat never had a Session). */
 export const seatAssignRequest = z.strictObject({ operationId: id, sessionId: id,
   expectedSeq: z.number().int().nonnegative(), reason: why });
-/** `messageId` is also the ID of the message (or interjection) the words first become, so the timeline entry can be matched. */
+/** `messageId` is also the ID of the message (or interjection) the words first become, so the timeline entry can be matched.
+ * `attachmentIds`: pictures and files uploaded to the seat's current Session; the engine has them in the order of their upload. */
 export const seatSendRequest = z.strictObject({ operationId: id, messageId: id,
   content: z.string().trim().min(1).max(16000), context: messageTaskContext.optional(),
-  whenBusy: z.enum(["interject", "queue"]).default("interject") });
+  whenBusy: z.enum(["interject", "queue"]).default("interject"), attachmentIds: attachmentIds.optional() });
 export const seatMessageCancelRequest = z.strictObject({ operationId: id,
   expectedVersion: z.number().int().positive(), reason: why });
 export const seatPlanApplyRequest = z.strictObject({ operationId: id, hash: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -47,7 +49,10 @@ export interface SeatTenure {
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
   "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
-  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD" | "TURN_UNSETTLED";
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD" | "TURN_UNSETTLED" |
+  SeatAttachmentCode;
+/** What the words carry cannot go: a picture or file is not there any more, or the engine takes no pictures. */
+export type SeatAttachmentCode = "MEDIA_NOT_STORED" | "IMAGE_INPUT_UNSUPPORTED";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** Only on a block that comes from a stopped or recovering Session: offer the release exactly when true. */
@@ -59,7 +64,7 @@ export interface SeatBlock {
 }
 /** Why words already in the Session's queue are not being read yet. */
 export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" |
-  "TURN_UNSETTLED" | "RATE_LIMITED";
+  "TURN_UNSETTLED" | "RATE_LIMITED" | SeatAttachmentCode;
 
 export interface Seat {
   projectId: string; seatId: string; roleId: string; name: string;
@@ -72,6 +77,8 @@ export interface SeatSummary extends Seat {
   /** Null: the current Session takes messages now. */
   blocked: SeatBlock | null;
   heldCount: number;
+  /** Whether the engine of its current Session takes pictures; absent while that is not known. Files go to every engine. */
+  takesImages?: boolean;
   /** Of its current Session; absent when there is none. */
   troubles?: SessionTrouble[];
 }
@@ -184,6 +191,8 @@ export interface SeatReader {
   messageByOperation(operationId: string): Promise<SeatMessageRecord | null>;
   /** In their order; `seatId` null: every seat of the project. */
   heldMessages(seatId: string | null): Promise<SeatMessageRecord[]>;
+  /** What goes with the words of this ID, in the order of upload. */
+  attachments(wordsId: string): Promise<SessionMediaRecord[]>;
   /** What the record of an interjection says now; `queued`: it was refused and its words became an ordinary message. */
   interjection(sessionId: string, inputId: string): Promise<{ state: DirectInputState; queued: boolean } | null>;
   /** Per Turn of a Session, when a seat last said words into it that the runtime accepted. */
@@ -210,6 +219,12 @@ export interface SeatReader {
 }
 export interface SeatTransaction extends SeatReader {
   insert(seat: SeatRecord): Promise<void>;
+  /** Of these pictures and files, the ones uploaded to this Session; they stay as they are until this transaction ends. */
+  media(sessionId: string, mediaIds: string[]): Promise<SessionMediaRecord[]>;
+  /** What goes with the words of this ID, whatever they become under it: an interjection, a queued message, words kept here. */
+  attach(wordsId: string, mediaIds: string[]): Promise<void>;
+  /** The same words have a new ID: what goes with them follows, into the Session they are meant for now. The old ID keeps its own. */
+  carryAttachments(fromId: string, toId: string, sessionId: string): Promise<void>;
   /** Moves the predecessor's unprocessed messages into the seat's held ones, appends the tenure and sets the main Session. */
   changeSession(change: SeatSessionChange): Promise<SeatTransfer[]>;
   /** A tenure of the past, read from team history; no messages move. `main`: it is the current one. */
@@ -220,10 +235,14 @@ export interface SeatTransaction extends SeatReader {
   followTeam(input: { spec: import("./team-spec.js").Team; version: number; actorId: string; at: string; operationId: string; reason: string }): Promise<string[]>;
 }
 
+/** A picture or file that goes with the words. Its bytes are read from `sessionId`, which changes when the words change Session. */
+export interface SeatMessageAttachment extends TimelineMediaRef { sessionId: string; hasThumbnail: boolean }
 /** Words sent to a seat. `sent`: they are in a Session; how they fare there is read from that Session's timeline. */
 export interface SeatMessage {
   projectId: string; seatId: string; messageId: string; senderActorId: string;
   content: string; context: MessageTaskContext | null;
+  /** In the order the engine has them. Absent when the words carry none. */
+  attachments?: SeatMessageAttachment[];
   state: "held" | "sent" | "cancelled";
   delivery: "interjected" | "posted" | null;
   sessionKey: SessionKey | null;

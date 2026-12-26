@@ -63,6 +63,15 @@
 | 会话停住或还在恢复（插不进当前轮、没有轮次在跑，或发送者选了 `queue`） | 话留在席位名下，恢复后按顺序送。原生明确拒绝插话的那一句例外：按即时输入的规则进会话队列，等恢复 | `state: held`，`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS`、`PROVIDER_HELD` |
 | 收不到 | 话留在席位名下 | `state: held` |
 
+**带图和文件。** 先上传到席位当前的主会话（`POST /sessions/:sessionId/attachments`），再在请求里带 `attachmentIds`，最多 8 个；字仍然要有。`SeatMessage.attachments` 读回它们，图从 `attachments[].sessionId` 那个会话读。插进当前轮、马上起一轮、排队轮到，图都跟着话走；换主会话、插话被拒后重排，也跟着，不用重发。引擎按上传的先后看到。席位的 `takesImages` 说当前会话的引擎收不收图，还不知道时没有这一格；普通文件都收。
+
+| 什么时候 | 结果 |
+| --- | --- |
+| 发的时候：图不在这个会话里 | 拒绝，`NOT_FOUND`，什么都不存 |
+| 发的时候：图已经清掉了 | 拒绝，`MEDIA_NOT_STORED`，写明是哪一张 |
+| 发的时候：引擎看不了图 | 拒绝，`IMAGE_INPUT_UNSUPPORTED` |
+| 存下以后、送出以前图没了，或换到看不了图的会话 | 不送，也不只送字：`held` 或 `waiting` 写明原因，代码同上 |
+
 | `held.code` | 能做什么 |
 | --- | --- |
 | `SEAT_NO_SESSION` | 给席位指定主会话 |
@@ -75,6 +84,8 @@
 | `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING` | 有权的人开启会话消息或补授权 |
 | `MESSAGE_ROUTE_DENIED` | 团队沟通规则不许直接发：建任务交给统筹，或撤回 |
 | `TASK_MISMATCH` | 带的任务和固定修订对不上：撤回后带对了重发 |
+| `MEDIA_NOT_STORED` | 带的图或文件已经不在了，`reason` 写明是哪一个：撤回，重新贴一次再发 |
+| `IMAGE_INPUT_UNSUPPORTED` | 带着图，这个会话的引擎看不了：撤回，去掉图再发；或换一个看得了图的主会话 |
 | `REVIEW_NOMINATION_INVALID` | 统筹或需求身份点名架构审核的写法不对：撤回改好重发 |
 | `MESSAGE_ID_TAKEN` | 消息编号被别的消息用过：撤回后重发 |
 | `DELIVERY_REFUSED` | 不在上面几类的拒收；服务记录里有拒收码 |

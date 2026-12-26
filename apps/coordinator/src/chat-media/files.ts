@@ -34,6 +34,9 @@ export class MediaFiles {
       return await handle.readFile();
     } finally { await handle.close(); }
   }
+  async has(key: string): Promise<boolean> {
+    return lstat(this.pathOf(key)).then(stat => stat.isFile(), () => false);
+  }
   async remove(keys: string[]): Promise<number> {
     let failed = 0;
     for (const key of keys) {
