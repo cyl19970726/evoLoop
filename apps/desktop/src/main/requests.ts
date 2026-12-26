@@ -94,6 +94,10 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "preview.live": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.live(spaceId, sessionId); return null; }),
     "preview.still": async ({ spaceId, sessionId }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.still(spaceId, sessionId) ?? null } : { ok: false, error: gone },
     "preview.at": async ({ spaceId, sessionId, ...point }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.at(spaceId, sessionId, point) ?? null } : { ok: false, error: gone },
+    "webdoc.show": ({ spaceId, rect, zoom, ...of }) => inSpace(spaceId, space => { client.webdoc?.show({ spaceId, ...of }, { rect, zoom }, () => space.engine.webdoc(of.documentId, of.revisionId)); return null; }),
+    "webdoc.hide": input => inSpace(input.spaceId, () => { client.webdoc?.hide(input); return null; }),
+    "webdoc.retry": input => inSpace(input.spaceId, () => { client.webdoc?.retry(input); return null; }),
+    "webdoc.still": async input => client.opened(input.spaceId) ? { ok: true, value: await client.webdoc?.still(input) ?? null } : { ok: false, error: gone },
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {
