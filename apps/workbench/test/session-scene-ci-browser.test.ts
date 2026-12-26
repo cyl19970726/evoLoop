@@ -1218,6 +1218,10 @@ test("preview: a server that is not on this computer is said above the frame, un
   const last = await pick.boundingBox();
   assert.ok(last.x + last.width <= 420 + 331, "the last button is cut off");
   await line.waitFor({ state: "detached" });
+  // Back on that page, nothing was pressed: it is not said again.
+  await say({});
+  await until(async () => await page.getByRole("textbox", { name: "地址" }).inputValue() === "localhost:5173/", "not back");
+  assert.equal(await line.count(), 0);
   const away = await open(t, scene({ tab: "preview", elsewhere: true }));
   await until(async () => (await calls(away, "show")).length > 0, "never shown");
   await away.evaluate(() => (window as any).h.preview({ port: 5173, path: "/", title: "", state: "ready", message: null, external: null }));

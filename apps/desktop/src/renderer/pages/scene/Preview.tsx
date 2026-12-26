@@ -177,6 +177,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   // Where the view is: a page may have moved itself to another port of the session's, and is left there.
   const at = shownPort === null ? "" : state?.port ? `localhost:${state.port}${state.path}` : `localhost:${shownPort}/`;
+  // Said of the page that was pressed on: gone with it, also when that page comes back.
+  if (unopened && unopened.at !== at) setUnopened(null);
   const trouble = state?.state === "failed" ? state.message ?? "打不开这个地址。" : state?.message ?? null;
   const external = state?.external ?? null;
 
@@ -286,7 +288,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         )}
       </div>
       {elsewhere && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">只能看这个会话在本机开的服务。</p>}
-      {unopened?.at === at && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">{unopened.why}</p>}
+      {unopened && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">{unopened.why}</p>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
         <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">

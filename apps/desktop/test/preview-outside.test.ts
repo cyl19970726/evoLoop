@@ -69,6 +69,16 @@ test("the first time a session is asked, then opened; after that it is opened at
   assert.deepEqual(await again("preview.outside", { spaceId, sessionId: session, agreed: false }), { ok: true, value: "opened" });
 });
 
+test("where the answer cannot be written down, as on a full disk, it still opens the page, and is asked for again the next time", async t => {
+  const port = await server(t), { shown, press, opened, app, spaceId } = await scene(t, [port]);
+  app.opened(spaceId)!.store.setPlace = () => undefined;
+  shown.page = { secure: false, port, path: "/" };
+  assert.equal(await press(false), "ask");
+  assert.equal(await press(true), "opened");
+  assert.deepEqual(opened, [`http://localhost:${port}/`]);
+  assert.equal(await press(false), "ask");
+});
+
 test("while the question stands the page may move itself: what is opened is the one that was pressed on", async t => {
   const port = await server(t), second = await server(t), { shown, press, opened } = await scene(t, [port, second]);
   shown.page = { secure: false, port, path: "/refunds" };

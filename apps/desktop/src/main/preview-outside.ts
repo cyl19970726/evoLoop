@@ -1,8 +1,9 @@
 /**
  * What the preview shows, opened in the person's own browser. Whoever asks names no address: the page on show is taken from the view itself, when
- * the person first presses, so that nothing a page or an agent wrote can lead that browser to a port of this computer (`externalAddress` in
- * main/requests.ts lets no such address out). A page may move itself to a port that is not the session's, so the service is asked for the port
- * each time; and what looks like this computer may be another one's port passed on, so the port is tried here.
+ * the person first presses, and nothing a page or an agent wrote is taken for one (`externalAddress` in main/requests.ts lets no address of this
+ * computer out). A page may move itself to a port that is not the session's, so the service is asked for the port each time; and what looks like
+ * this computer may be another one's port passed on, so the port is tried here. Not known: whether what answers here is the server of there. An
+ * agent of another computer chooses the port it listens on.
  */
 import { connect } from "node:net";
 import type { Reply } from "../shared/bridge";
@@ -41,7 +42,7 @@ export function previewOpener(client: Client, open: (url: string) => Promise<voi
     try { (await space.engine.openTunnel(sessionId, page.port)).destroy(); }
     catch (error) { return no("NOT_GIVEN", error instanceof Refused ? error.message : `打不开 localhost:${page.port}：没有服务在听，或这个端口不是这个会话起的。`); }
     if (!await listensHere(page.port)) return notHere();
-    if (space.store.place(place) !== "agreed") { pressed.set(key, page); return { ok: true, value: "ask" }; }
+    if (!agreed && space.store.place(place) !== "agreed") { pressed.set(key, page); return { ok: true, value: "ask" }; }
     await open(addressOf(page));
     return { ok: true, value: "opened" };
   };
