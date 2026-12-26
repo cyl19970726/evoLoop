@@ -4,6 +4,7 @@
  */
 import { useMemo, useRef } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
 import { useDraft, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
@@ -19,7 +20,7 @@ function useReading<N extends keyof Reads>(sessionId: string, name: N, input: Re
 }
 
 /** The one view of this session: the page says where it stands, the main process draws it. */
-function previewOf(spaceId: string, sessionId: string): Preview {
+function previewOf(spaceId: string, sessionId: string, here: boolean): Preview {
   const at = { spaceId, sessionId };
   return {
     show: input => void ask("preview.show", { ...at, ...input }),
@@ -30,12 +31,13 @@ function previewOf(spaceId: string, sessionId: string): Preview {
     live: () => void ask("preview.live", at),
     still: async () => { const reply = await ask("preview.still", at); return reply.ok ? reply.value : null; },
     at: async point => { const reply = await ask("preview.at", { ...at, x: Math.max(0, point.x), y: Math.max(0, point.y) }); return reply.ok ? reply.value : null; },
+    outside: here ? async agreed => { const reply = await ask("preview.outside", { ...at, agreed }); return reply.ok ? reply.value : { message: reply.error.message }; } : null,
     watch: listener => window.evoloop.subscribe({ kind: "preview", ...at }, listener),
   };
 }
 
 export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO {
-  const { id: spaceId } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id;
+  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id;
   /** The same press again, after an answer that did not come, is the same operation: the service does it once. */
   const operations = useRef(new Map<string, string>());
   return useMemo(() => {
@@ -97,7 +99,7 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
       openExternal: url => { void ask("external.open", { url }); },
       useKept: useDraft,
       terminals,
-      preview: previewOf(spaceId, sessionId),
+      preview: previewOf(spaceId, sessionId, isLocal(origin)),
     } satisfies SceneIO;
-  }, [spaceId, sessionId, sessionKey, ownId]);
+  }, [spaceId, origin, sessionId, sessionKey, ownId]);
 }
