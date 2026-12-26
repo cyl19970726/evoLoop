@@ -336,8 +336,11 @@ export const requestSchemas = {
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
   /** Every draft whose key begins so: for clearing those no page will come back for. */
   "draft.under": z.strictObject({ spaceId, prefix: draftKey }),
-  /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
-  "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
+  /**
+   * Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. Room
+   * for far more than can be sent: no box looks at the answer, and a long paste being cut down has to be there on coming back.
+   */
+  "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
   "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent"]), id: z.uuid().optional() }),
