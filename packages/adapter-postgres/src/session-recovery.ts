@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
 import { ownOpeners, teamSessionSql } from './own-sessions.js';
+import { selfOpeningGateSql } from './provider-recovery.js';
 import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
 import { CHILD_LOSS_ALERT_HOLD_MS, PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
@@ -28,11 +29,11 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
  */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
-  // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts); `child_loss_releasing` is listChildLossGates'.
+  // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
-      COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
-        AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
-        AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
+      -- What never began, or was done after all, is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
+      (SELECT o.kind FROM (${selfOpeningGateSql("now()")}) o WHERE o.project_id=g.project_id AND o.session_id=g.session_id
+        AND (o.kind='no_room' OR o.opens_at > now() - $3::int * interval '1 millisecond') LIMIT 1) AS self_opening,
       -- Only while the system's own resume is due: once the alert wait is over (it was refused, or the runtime is not back), a person releases.
       EXISTS(SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=g.project_id AND c.session_id=g.session_id
         AND c.cause_id=g.cause_id AND c.version=g.version AND c.blocked_since > now() - $3::int * interval '1 millisecond') AS child_loss_releasing,
@@ -48,7 +49,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs])).rows[0];
-  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
+  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_opening==='no_room',settled:row.self_opening&&row.self_opening!=='no_room'?row.self_opening:null,
     childLossReleasing:row.child_loss_releasing,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
 }

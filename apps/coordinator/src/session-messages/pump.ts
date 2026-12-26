@@ -1,6 +1,6 @@
 import type { RecoveryHold } from '@evoloop/contracts/session-messages';
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
-import { WAIT_FOR_UNDATED_TURN, sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
+import { REFUSED_AT_START_FAILURE_CATEGORY, WAIT_FOR_UNDATED_TURN, sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
 import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
@@ -404,7 +404,8 @@ export class SessionMessagePump {
               'Resume response cannot be attributed to the original native connection and request');
           }
           else if(!continuation&&error instanceof RuntimeProtocolError && !(error instanceof RuntimeUnknownError))
-            await this.deps.service.failBeforeStart(message.projectId,message.id,`Native pre-turn rejection: ${error.message}`);
+            await this.deps.service.failBeforeStart(message.projectId,message.id,`Native pre-turn rejection: ${error.message}`,
+              undefined,undefined,REFUSED_AT_START_FAILURE_CATEGORY);
           else await this.deps.service.markUnknown(message.projectId,message.id,'Native start acknowledgement unavailable; reconcile original marker before any retry');
         }
       }finally{
