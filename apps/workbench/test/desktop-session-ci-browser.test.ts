@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import { modulePath, skip, uuid, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { rowsAt } from "./helpers/text-rows";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -741,28 +742,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await push(page, "resource:ownSessions", stuck(problem, 1 + index));
       const line = page.getByRole("status").filter({ hasText: problem });
       await line.waitFor({ timeout: 5_000 });
-      // Folded on purpose, in a box one letter narrower than the sentence is long, and counted in characters: how wide one is differs between machines.
-      const rows = await line.evaluate((element: HTMLElement) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        element.style.whiteSpace = "nowrap";
-        const long = range.getBoundingClientRect().width;
-        element.style.whiteSpace = "";
-        element.style.flex = "none";
-        element.style.width = `${Math.ceil(long - long / element.textContent!.length)}px`;
-        const text = element.firstChild as Text, on: number[] = [];
-        for (let at = 0, top = -Infinity; at < text.length; at += 1) {
-          range.setStart(text, at);
-          range.setEnd(text, at + 1);
-          const box = range.getBoundingClientRect();
-          if (box.top - top > box.height / 2) { on.push(0); top = box.top; }
-          on[on.length - 1]! += 1;
-        }
-        element.style.flex = element.style.width = "";
-        return on;
-      });
+      // Folded on purpose, in a box one letter narrower than the sentence is long.
+      const { rows } = (await rowsAt(line, [1 - 1 / problem.length]))[0]!;
+      assert.equal(rows.join(""), problem);
       // Folded the plain way, the last row holds one character and its full stop.
-      assert.ok(rows.length === 2 && rows[1]! > 2, `${problem} ${rows}`);
+      assert.ok(rows.length === 2 && rows[1]!.length > 2, `${problem} ${rows.join("｜")}`);
       assert.equal(await line.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "pretty");
     }
   });
@@ -777,34 +761,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await push(page, "resource:ownSessions", stuck(problem, 1 + index));
       const line = page.getByRole("status").filter({ hasText: problem });
       await line.waitFor({ timeout: 5_000 });
-      // In boxes 14 to 29 of this machine's own characters wide, so that it folds whatever fonts there are.
-      const found = await line.evaluate((element: HTMLElement) => {
-        const range = document.createRange(), text = element.firstChild as Text, broken: string[] = [];
-        let rows = 0, out = false;
-        const han = text.data.search(/\p{Script=Han}/u);
-        range.setStart(text, han);
-        range.setEnd(text, han + 1);
-        const one = range.getBoundingClientRect().width;
-        element.style.flex = "none";
-        for (let characters = 14; characters <= 29; characters += 1) {
-          const width = Math.ceil(one * characters);
-          element.style.width = `${width}px`;
-          out ||= element.scrollWidth > element.clientWidth;
-          for (let at = 0, top = -Infinity; at < text.length; at += 1) {
-            range.setStart(text, at);
-            range.setEnd(text, at + 1);
-            const box = range.getBoundingClientRect();
-            if (box.top - top <= box.height / 2) continue;
-            top = box.top;
-            rows += 1;
-            if (at && /\p{Script=Han}{2}/u.test(text.data.slice(at - 1, at + 1))) broken.push(`${width}: ${text.data.slice(Math.max(0, at - 3), at)}｜${text.data.slice(at, at + 3)}`);
-          }
-        }
-        element.style.flex = element.style.width = "";
-        return { rows, out, broken };
-      });
-      assert.deepEqual([found.broken, found.out], [[], false], problem);
-      assert.ok(found.rows > 16, `it folded somewhere, or nothing is measured: ${found.rows} rows, ${problem}`);
+      // Sixteen boxes, from just wide enough for its longest stretch of Chinese to a little narrower than the whole.
+      const found = await rowsAt(line, { from: "piece", to: 0.95, steps: 16 });
+      const broken = found.flatMap(({ share, rows }) => rows.slice(1).flatMap((row, n) =>
+        /\p{Script=Han}{2}/u.test(rows[n]!.slice(-1) + row[0]) ? [`${share.toFixed(2)}: ${rows[n]!.slice(-3)}｜${row.slice(0, 3)}`] : []));
+      assert.deepEqual([broken, found.filter(each => each.out).map(each => each.share)], [[], []], problem);
     }
   });
 
