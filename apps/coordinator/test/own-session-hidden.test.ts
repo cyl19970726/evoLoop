@@ -13,7 +13,10 @@ const SECRET = "暗号蓝鲸";
 const OTHERS = ["leader", "other", "requirements", "seat"] as const;
 type Real = Record<"session" | "seat" | "message" | "word" | "own" | "attachment" | "role", string> & { question?: string };
 
-/** One request, read to its end, however long it takes: two answers cut short would pass for the same. A stream has no end and is read for a moment. */
+/**
+ * One request, read to its end: two answers cut short, or a service that could answer neither, would pass for the same. So no answer within 30 seconds, and
+ * one that says the service failed, is an error. A stream has no end and is read for a moment.
+ */
 async function ask(token: string, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
   const stop = new AbortController();
   let status = 0, text = "", heard = false, timer = setTimeout(() => stop.abort(new Error("no answer within 30 seconds")), 30_000);
@@ -23,7 +26,8 @@ async function ask(token: string, method: string, path: string, body?: unknown):
     status = reply.status;
     if (reply.headers.get("content-type")?.startsWith("text/event-stream")) { clearTimeout(timer); timer = setTimeout(() => { heard = true; stop.abort(); }, 700); }
     for await (const chunk of reply.body ?? []) text += Buffer.from(chunk).toString("utf8");
-  } catch (error) { if (!heard) throw new Error(`${method} ${path}: ${error}`, { cause: error }); }
+    if (status >= 500) throw new Error(`answered ${status} ${text.slice(0, 160)}`);
+  } catch (error: any) { if (!heard) throw new Error(`${method} ${path}: ${error.message} ${error.cause?.code ?? ""}`.trim(), { cause: error }); }
   finally { clearTimeout(timer); }
   return { status, text };
 }
@@ -122,7 +126,7 @@ async function walk(real: Real, state: string): Promise<void> {
       if (one.status !== other.status || steady(one.text.replaceAll(operationId, "op")) !== steady(other.text.replaceAll(fake, sent).replace(/"operationId":"[^"]*"/, '"operationId":"op"')))
         fail(`${state}: ${who} POST /api/commands, ${what}\n    real ${one.status} ${one.text.slice(0, 200)}\n    none ${other.status} ${other.text.slice(0, 200)}`);
     }
-  }).map((asked, index) => asked.catch(error => fail(`${state}: ${OTHERS[index]} stopped asking at ${error.message}`))));
+  }).map((asked, index) => asked.catch(error => { failures.unshift(`${state}: ${OTHERS[index]} stopped asking at ${error.message}`); })));
   assert.equal(failures.length, 0, failures.join("\n"));
 }
 
