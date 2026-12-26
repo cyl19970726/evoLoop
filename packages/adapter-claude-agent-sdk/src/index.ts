@@ -488,7 +488,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
    * Admission evidence for an ordinary Session message: an owned full-profile Session whose ledger is readable,
    * not archived and has no running or unsettled Turn. The exact profile is sent with the Turn itself.
    */
-  async qualifyConversationThread(binding: RuntimeBinding): Promise<{ available: boolean; reason: string; fingerprint: string | null }> {
+  async qualifyConversationThread(binding: RuntimeBinding): Promise<{ available: boolean; reason: string; fingerprint: string | null; busy?: boolean }> {
     this.owned(binding);
     const key = this.key(binding);
     const unavailable = (reason: string) => {
@@ -506,7 +506,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     // A settled Turn whose process is only exiting is not running: the next start waits for that exit, bounded.
     const running = this.live.get(key);
     if ((running && !running.settled) || view.turns.some(turn => !turn.withdrawn && !turn.settled))
-      return unavailable("A Claude Turn is running on this Session");
+      return { ...unavailable("A Claude Turn is running on this Session"), busy: true };
     const latest = view.turns.filter(turn => !turn.withdrawn).at(-1) ?? null;
     const fingerprint = createHash("sha256").update(JSON.stringify({
       admission: "evoloop-claude-conversation-v1", projectId: binding.projectId, sessionId: binding.sessionId, roleId: binding.roleId,
