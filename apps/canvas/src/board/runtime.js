@@ -180,7 +180,9 @@ window.canvasPage = ({ mode, file }) => {
     if (/^https?:/i.test(href)) tell({ type: "open", href });
     else if (/\.html?([?#]|$)/i.test(href)) tell({ type: "go", file: resolvePath(file, href.replace(/[?#].*/, "")) });
   });
-  addEventListener("keydown", event => { if (!event.defaultPrevented && !/^(input|textarea|select)$/i.test(event.target?.localName ?? "") && !event.target?.isContentEditable) tell({ type: "key", key: event.key }); });
+  addEventListener("keydown", event => { if (!event.defaultPrevented && !/^(input|textarea|select)$/i.test(event.target?.localName ?? "") && !event.target?.isContentEditable) tell({ type: "key", key: event.key, held: event.metaKey || event.ctrlKey || event.altKey }); });
+  // Only looked at: two clicks on something mean it is to be written on, and that is done on the wall.
+  if (mode === "still") addEventListener("dblclick", event => tell({ type: "twice", x: event.pageX, y: event.pageY }));
   if (mode === "play") { addEventListener("load", () => tell({ type: "ready" })); return; }
   let sent = "", timer = 0;
   const begun = performance.now();

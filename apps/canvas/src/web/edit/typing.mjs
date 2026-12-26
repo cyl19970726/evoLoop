@@ -1,5 +1,5 @@
 // Typing over words where they stand: in a board's own frame, or in a note.
-import { S, commit, emit, select } from "../base/store.mjs";
+import { S, commit, emit, lastDone, select, takeBack } from "../base/store.mjs";
 import { stageBox, toStage } from "../wall/camera.mjs";
 import { boxOf, elOf, items, markAnew, markOf, owner, wordsOf } from "../wall/frames.mjs";
 import { needsRun } from "../../board/page.mjs";
@@ -23,6 +23,11 @@ export function holder(el) {
   return all.length === 1 ? all[0] : null;
 }
 
+/** Whether a person can write here: its own words, on their own, not locked, not made by a script. @param {string} board @param {Element} start */
+export function canWrite(board, start) {
+  const el = holder(start), own = el && markOf(el);
+  return !!el && !!own && !el.closest("[data-locked]") && ownWords(board, own) && !madeByScript(board, own, el);
+}
 /** @param {string} board @param {string} mark @param {{ x: number, y: number } | null} [at] a point of the board, where the caret goes; without one everything is marked */
 export function writeEl(board, mark, at = null) {
   stopWriting();
@@ -36,6 +41,8 @@ export function writeEl(board, mark, at = null) {
   const svg = !!el.closest("svg");
   if (svg) return writeSvg(board, own, el);
   const before = el.innerHTML, { file, id: place } = owner(board, own), html = textOf(file);
+  // A title, a button, a cell: one line, and Enter is the end of it. In a text of several it is a new line.
+  const lines = doc.createRange(); lines.selectNodeContents(el); const oneLine = lines.getBoundingClientRect().height < parseFloat(getComputedStyle(el).fontSize) * 2.2;
   S.writing = { kind: "el", id: own, board };
   select({ board, els: [own] });
   el.contentEditable = "true"; el.style.outline = "none";
@@ -48,7 +55,7 @@ export function writeEl(board, mark, at = null) {
     if (event.isComposing || event.keyCode === 229) return;
     const cmd = event.metaKey || event.ctrlKey;
     if (event.key === "Escape" || event.key === "Enter" && cmd) { event.preventDefault(); stopWriting(); }
-    else if (event.key === "Enter") { event.preventDefault(); doc.execCommand("insertLineBreak"); }
+    else if (event.key === "Enter") { event.preventDefault(); if (oneLine && !event.shiftKey) stopWriting(); else doc.execCommand("insertLineBreak"); }
     else if (cmd && event.altKey && event.code === "KeyM") { event.preventDefault(); emit("say-words", { board, mark: own, words: markedWords() }); }
     else if (cmd && event.key.toLowerCase() === "z" || cmd && /^[bicxvau]$/i.test(event.key)) { if (/^[biu]$/i.test(event.key)) { event.preventDefault(); doc.execCommand("styleWithCSS", false, "true"); doc.execCommand({ b: "bold", i: "italic", u: "underline" }[event.key.toLowerCase()] ?? "bold"); } }
     else if (event.key === "Tab") { event.preventDefault(); stopWriting(); }
@@ -70,7 +77,14 @@ export function writeEl(board, mark, at = null) {
     const made = wrote && to !== null ? clean(el, html) : "";
     if (now !== undefined && now !== html) { const find = finder(html, now); if (!wrote) el.innerHTML = before; markAnew([el, ...el.querySelectorAll("[data-cv]")], board, (from, id) => from === file ? find(id) : id); }
     if (to === null) { if (wrote) homeless(wordsOf(el)); el.innerHTML = before; select(S.index.boards[board] ? { boards: [board] } : {}, true); }
-    else { if (wrote ? !setWords(board, mark, made, now === html) : now === html) el.innerHTML = before; if (mark !== own) select({ board, els: [mark] }, true); }
+    else {
+      // Somebody else wrote here meanwhile, and what is written last stands: whoever wrote it is to know what went for it.
+      const was = parse(html).byId.get(place), there = now !== undefined && now !== html ? parse(now).byId.get(to) : null, theirs = wrote && was && there && bare(words(there)) !== bare(words(was)) && bare(words(there)) !== bare(wordsOf(el)) ? words(there).replace(/\s+/g, " ").trim() : "";
+      const went = !wrote || setWords(board, mark, made, now === html);
+      if (wrote ? !went : now === html) el.innerHTML = before;
+      if (mark !== own) select({ board, els: [mark] }, true);
+      if (theirs && went) { const one = lastDone(); toast(`你写的时候，这里刚被改成“${[...theirs].slice(0, 30).join("")}”，留下的是你的`, { label: "用那边的", run: () => takeBack(one) }, 30_000, "theirs"); }
+    }
     emit("texts", { files: [board], drawn: false });
     emit("select");
   };
@@ -78,13 +92,14 @@ export function writeEl(board, mark, at = null) {
   emit("select");
   return true;
 }
+const bare = (/** @type {string} */ said) => said.replace(/\s+/g, "");
 /** Words whose place is gone are not lost with it. @param {string} said */
 function homeless(said) {
   if (said.trim()) toast(`这里刚被智能体换掉了。你写的是“${[...said].slice(0, 24).join("")}”`, { label: "复制", run: () => void copyWords(said) }, 60_000);
 }
 /** Its words on the wall are not those in its file: a script put them there. @param {string} board @param {string} mark @param {Element} el */
 function madeByScript(board, mark, el) {
-  const { file, id } = owner(board, mark), html = textOf(file), from = needsRun(html) ? parse(html).byId.get(id) : null, bare = (/** @type {string} */ said) => said.replace(/\s+/g, "");
+  const { file, id } = owner(board, mark), html = textOf(file), from = needsRun(html) ? parse(html).byId.get(id) : null;
   return !!from && bare(words(from)) !== bare(el.textContent ?? "");
 }
 /** What the browser made while typing, as an agent would have written it: a tag that was there before keeps its writing. @param {Element} el @param {string} html the file's text */
@@ -103,7 +118,7 @@ function clean(el, html) {
     } else if (one.localName === "span" && !one.attributes.length) one.replaceWith(...one.childNodes);
   }
   for (const one of [...copy.querySelectorAll("div")]) if (!one.attributes.length && !el.querySelector("div[data-cv]")) one.replaceWith(blank.createElement("br"), ...one.childNodes);
-  return copy.innerHTML.replace(/<br>$/, "").replace(/\u200b/g, "").replace(/<[\w-]+ data-kept="(\d+)">/g, (_whole, n) => kept[Number(n)]);
+  return copy.innerHTML.replace(/(<br>\s*)+$/, "").replace(/\u200b/g, "").replace(/<[\w-]+ data-kept="(\d+)">/g, (_whole, n) => kept[Number(n)]);
 }
 /** Words inside a drawing cannot be typed into: a field stands over them. @param {string} board @param {string} mark @param {HTMLElement} el */
 function writeSvg(board, mark, el) {

@@ -4,10 +4,12 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
+import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
-import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath, writeIndex } from "../board/format.mjs";
+import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath } from "../board/format.mjs";
 import { needsRun, resolve, stillPage, stillParts } from "../board/page.mjs";
 import { zip } from "./zip.mjs";
+import { goesAlong } from "../service/share.mjs";
 
 const clean = (/** @type {string} */ name) => name.replace(/[\\/:*?"<>|\n\r]+/g, " ").trim().replace(/^((?:.){80}).*$/su, "$1").toWellFormed() || "画布";
 
@@ -44,10 +46,10 @@ export class Studio {
     });
   }
 
-  /** The wall as the person sees it, one page of it whole. @param {string} [page] */
-  overview(page) {
+  /** The wall as the person sees it, one page of it whole, or a piece of it. @param {string} [page] @param {{ x: number, y: number, w: number, h: number }} [piece] */
+  overview(page, piece) {
     return this.with(chrome => chrome.page({ width: 1680, height: 1050, scale: 1.5 }, async one => {
-      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}`);
+      await one.open(`${this.origin()}/?plain#page=${encodeURIComponent(page ?? "")}${piece ? `&area=${[piece.x, piece.y, piece.w, piece.h].join(",")}` : ""}`);
       // No more of the empty wall round it than makes a picture.
       const area = /** @type {{ x: number, y: number, w: number, h: number }} */ (await one.run("window.canvasReady")), pad = 40, x = Math.max(0, Math.floor(area.x - pad)), y = Math.max(0, Math.floor(area.y - pad - 20));
       return one.shot({ clip: { x, y, width: Math.min(1680 - x, Math.ceil(area.w + pad * 2)), height: Math.min(1050 - y, Math.ceil(area.h + pad * 2 + 20)) }, type: "png" });
@@ -68,7 +70,7 @@ export class Studio {
   }
 
   /**
-   * What the page asks to take along. @param {{ format: "png" | "pdf" | "html" | "zip", files?: string[], page?: string, scale?: number, el?: string, type?: "png" | "jpeg", clear?: boolean, all?: boolean }} ask
+   * What the page asks to take along. @param {{ format: "png" | "pdf" | "html" | "zip", files?: string[], page?: string, scale?: number, el?: string, type?: "png" | "jpeg", clear?: boolean, all?: boolean, words?: boolean }} ask
    * @returns {Promise<{ name: string, type: string, body: Buffer }>}
    */
   async picture(ask) {
@@ -79,7 +81,7 @@ export class Studio {
     const order = [...many.keys()]; files.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     if (ask.format === "zip" && !ask.files?.length) {
       const assets = (await this.folder.list()).filter(path => path !== INDEX && !now.files[path]);
-      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: writeIndex(index) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) })))]) };
+      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: this.folder.withUnread(index, await readText(this.folder.at(INDEX))) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) }))), ...(await goesAlong(this.folder, { words: ask.words })).map(({ path, body }) => ({ name: path, body }))]) };
     }
     if (ask.format === "png") {
       const type = ask.type === "jpeg" ? "jpeg" : "png", ending = type === "jpeg" ? "jpg" : "png";
