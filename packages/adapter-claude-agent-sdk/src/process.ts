@@ -10,10 +10,23 @@ export interface ProcessHooks {
   onPid?(pid: number): void;
 }
 
-/** Signal the child's whole process group (tools it started included); fall back to the child alone. */
-export function signalGroup(child: { pid?: number | undefined; kill(signal: NodeJS.Signals): boolean }, signal: NodeJS.Signals): void {
-  if (child.pid && process.platform !== "win32") {
-    try { process.kill(-child.pid, signal); return; } catch { /* group already gone; try the child */ }
+/** The children in whose group nobody was left at some time. */
+const empty = new WeakSet<ChildProcess>();
+/** The number of a group is not given out while anybody is left in it. Once nobody is, it may be another program's, so it is not asked about again. */
+function left(child: ChildProcess): boolean {
+  if (!child.pid || empty.has(child)) return false;
+  try { process.kill(-child.pid, 0); return true; } catch { empty.add(child); return false; }
+}
+/** What a child leaves in its group when it exits may end at any time after. */
+function watchGroup(child: ChildProcess): void {
+  const look = (ms: number): void => { if (left(child)) setTimeout(look, ms, Math.min(ms * 2, 1_000)).unref(); };
+  child.once("exit", () => look(50));
+}
+
+/** Signal the child's whole process group (tools it started included) while anybody is left in it; else the child alone, which does nothing once it exited. */
+export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (process.platform !== "win32" && left(child)) {
+    try { process.kill(-child.pid!, signal); return; } catch { /* it ended meanwhile; try the child */ }
   }
   try { child.kill(signal); } catch { /* already exited */ }
 }
@@ -57,6 +70,7 @@ export function spawnClaudeProcess(options: SpawnOptions, hooks: ProcessHooks): 
     cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32", windowsHide: true,
   });
+  if (process.platform !== "win32") watchGroup(child);
   if (child.pid) hooks.onPid?.(child.pid);
   child.stderr.on("error", () => undefined);
   child.stderr.resume();
