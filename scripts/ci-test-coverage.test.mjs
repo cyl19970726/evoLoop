@@ -155,7 +155,7 @@ test("a failing, empty or garbled discovery stops test:unit instead of letting i
   assert.deepEqual(assertValidList(["scripts/a.test.mjs"]), ["scripts/a.test.mjs"]);
   // the wiring in package.json: the discovery is captured first with `&&`, so a failure short-circuits the whole script
   const unit = JSON.parse(readFileSync(join(realRoot, "package.json"), "utf8")).scripts["test:unit"];
-  assert.ok(unit.includes(`files=$(node ${DISCOVERY}) && [ -n "$files" ] && node --import tsx --test`), "test:unit must capture the discovery with files=$(…), require it non-empty, and only then run node --test");
+  assert.ok(unit.includes(`files=$(node ${DISCOVERY}) && [ -n "$files" ] && node scripts/lib/unit-test-runner.mjs --import=tsx `), "test:unit must capture the discovery with files=$(…), require it non-empty, and only then run the files");
   assert.ok(/\$files\b/.test(unit));
   // and that shape really stops: a failing discovery means the test command never runs (the same sh construct as test:unit)
   const shape = discovery => `files=$(${discovery}) && [ -n "$files" ] && echo RAN $files`;
