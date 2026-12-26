@@ -551,14 +551,36 @@ test("6b ignored files in a new directory are named too, and the same ones after
     writeFileSync(join(tree, "tool", "local", "more", "a.env"), "只有被忽略的\n");
     writeFileSync(join(tree, "only", "b.env"), "只有被忽略的\n");
     inner(tree, "tool/repo");
+    inner(tree, "tool/deep/bare", false);
+    mkdirSync(join(tree, "tool", "secrets"));
     const names = ["only/", "tool/.env", "tool/deep/pkg/配置.env", "tool/local/", "tool/node_modules/"];
     const seen = await service.ending(owner, projectId, view.id);
     assert.deepEqual(seen.ignored, { names, more: 0, partial: [] });
     writeFileSync(join(tree, "tool", ".env"), "又改了\n");
     await assert.rejects(endWith(view.id, "discard", seen), code("CHANGES_MOVED"));
-    git(tree, "add", "tool/run.js", "tool/deep");
+    git(tree, "add", "tool/run.js", "tool/deep/pkg");
     git(tree, "commit", "-m", "工具");
     assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names, more: 0, partial: [] });
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+  });
+});
+
+test("6c an empty ignored directory is nothing to lose, and what is left beside deleted files is named before their commit too", async () => {
+  await preparing("mkdir -p src/secrets && echo 1 > src/a.js && mkdir pkg && echo 1 > pkg/index.js && git add src pkg && git -c user.name=t -c user.email=t@example.invalid commit -qm prepared", async () => {
+    const { view, tree } = await started("空的被忽略文件夹");
+    mkdirSync(join(tree, "src", "node_modules"));
+    writeFileSync(join(tree, "src", "a.js"), "改过\n");
+    writeFileSync(join(tree, "src", "b.js"), "新的\n");
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0, partial: [] });
+    mkdirSync(join(tree, "pkg", "node_modules"));
+    writeFileSync(join(tree, "pkg", "node_modules", "index.js"), "1\n");
+    rmSync(join(tree, "pkg", "index.js"));
+    const left = { names: ["pkg/"], more: 0, partial: [] };
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, left);
+    git(tree, "add", "--all");
+    git(tree, "commit", "-m", "删了包");
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, left);
     await finishWith(view.id, "discard");
     assert.equal((await drive(view.id)).state, "ended");
   });

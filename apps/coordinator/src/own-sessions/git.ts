@@ -162,8 +162,10 @@ export interface WorkingState {
   dirty: boolean;
   /** Submodules holding changes that are not committed. */
   nested: string[];
+  /** The ignored files, and the wholly ignored directories (ending in a slash), those of submodules too. */
+  ignored: string[];
 }
-async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string }> {
+async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string; ignored: string[] }> {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-index-"));
   try {
     const index = join(directory, "index"), env = { GIT_INDEX_FILE: index };
@@ -187,7 +189,11 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
       if (path === undefined) continue;
       files++; added += Number(plus) || 0; removed += Number(minus) || 0;
     }
-    return { tree, files, added, removed, head };
+    // Listed as if everything were committed: beside files that are not in the index git names none of the ignored ones of a directory, so
+    // from the worktree's own index a `.env` in a new directory shows up only after the commit. The repositories left out above are in too.
+    for (const path of bare) await git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},${path}`], { env });
+    const ignored = (await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"], { env })).split("\0").filter(Boolean);
+    return { tree, files, added, removed, head, ignored };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 /** What the index holds only as a pointer to another repository's commit. */
@@ -270,15 +276,16 @@ async function keepable(directory: string): Promise<boolean> {
 export async function workingState(cwd: string): Promise<WorkingState> {
   const own = await one(cwd);
   const changes = { files: own.files, added: own.added, removed: own.removed };
-  const nested: string[] = [], inside: string[] = [];
+  const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored];
   for (const path of await submodules(cwd)) {
     const at = join(cwd, path), state = await one(at);
+    ignored.push(...state.ignored.map(name => `${path}/${name}`));
     inside.push(`${path}\0${state.tree}\0${state.head}`);
     changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
     if (state.files) nested.push(path);
   }
   const mark = inside.length ? createHash("sha1").update([own.tree, ...inside].join("\0")).digest("hex") : own.tree;
-  return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested };
+  return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested, ignored };
 }
 
 /** The files that differ between two trees `workingState` wrote. */
@@ -363,41 +370,19 @@ const NAMED_INSIDE = 20;
 const READ_INSIDE = 200_000;
 
 const baseline = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-ignored.json"]);
-/**
- * The ignored files and directories inside new directories that hold other files too: `ls-files --directory` names none of them until one
- * of those other files is in the index. Named as it names them then, so that a commit does not change the list.
- */
-async function ignoredInNew(root: string, listed: ReadonlySet<string>): Promise<string[]> {
-  const rows = (await git(root, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames",
-    "--ignore-submodules=all"])).split("\0");
-  const above = (name: string) => [...name.slice(0, -1).matchAll(/\//g)].map(at => name.slice(0, at.index + 1));
-  const holding = new Set(rows.flatMap(row => row.startsWith("?? ") ? above(row.slice(3)) : []));
-  const found = new Set<string>();
-  for (const row of rows) {
-    if (!row.startsWith("!! ")) continue;
-    const name = row.slice(3), within = above(name);
-    if (!listed.has(name) && !within.some(directory => listed.has(directory))) found.add(within.find(directory => !holding.has(directory)) ?? name);
-  }
-  return [...found];
-}
-/** Name to size and time; a wholly ignored directory is one entry. Submodules are read too: they go with the worktree. */
-async function ignoredNow(cwd: string): Promise<Record<string, string>> {
+/** Name to size and time; a wholly ignored directory is one entry. */
+async function withTimes(cwd: string, ignored: readonly string[]): Promise<Record<string, string>> {
   const found: Record<string, string> = {};
-  for (const path of ["", ...await submodules(cwd)]) {
-    const listed = new Set((await git(join(cwd, path), ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"])).split("\0"));
-    for (const entry of [...listed, ...await ignoredInNew(join(cwd, path), listed)]) {
-      if (!entry) continue;
-      const name = path ? `${path}/${entry}` : entry;
-      if (name.endsWith("/")) { found[name] = ""; continue; }
-      const at = await lstat(join(cwd, name)).catch(() => null);
-      if (at) found[name] = `${at.size}:${at.mtimeMs}`;
-    }
+  for (const name of ignored) {
+    if (name.endsWith("/")) { found[name] = ""; continue; }
+    const at = await lstat(join(cwd, name)).catch(() => null);
+    if (at) found[name] = `${at.size}:${at.mtimeMs}`;
   }
   return found;
 }
 /** What `prepare` left, kept in the worktree's own git directory, which goes when the worktree goes. */
 export async function rememberIgnored(cwd: string): Promise<void> {
-  await writeFile(await baseline(cwd), JSON.stringify(await ignoredNow(cwd)));
+  await writeFile(await baseline(cwd), JSON.stringify(await withTimes(cwd, (await workingState(cwd)).ignored)));
 }
 /**
  * The files of one directory written, or put there, since `since`. `all` is false when there may be more than those named.
@@ -433,12 +418,12 @@ export interface NewIgnored {
  * Ignored files and directories that appeared or changed since the worktree was made. In a directory that was already there the
  * files themselves are named; one with more than can be named is in `partial` instead.
  */
-export async function newIgnored(cwd: string): Promise<NewIgnored> {
+export async function newIgnored(cwd: string, ignored: readonly string[]): Promise<NewIgnored> {
   const file = await baseline(cwd);
   const before = await readFile(file, "utf8").then(text => JSON.parse(text) as Record<string, string>, () => ({} as Record<string, string>));
   const since = await stat(file).then(fact => fact.mtimeMs, () => 0);
   const names: string[] = [], partial: string[] = [];
-  for (const [name, at] of Object.entries(await ignoredNow(cwd))) {
+  for (const [name, at] of Object.entries(await withTimes(cwd, ignored))) {
     if (before[name] !== at) { names.push(name); continue; }
     if (!name.endsWith("/")) continue;
     const inside = await changedInside(cwd, name, since);
@@ -458,7 +443,7 @@ export function markOf(content: string, ignored: NewIgnored | string | null): st
       ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial, "", ...ignored.stamps ?? [], "", ...ignored.repositories ?? []].join("\0")).digest("hex").slice(0, 20)}` : "";
   return part ? `${content.slice(0, 40)}${part}` : content;
 }
-export type Standing = Omit<WorkingState, "nested"> & { ignored: NewIgnored; repositories: string[];
+export type Standing = Omit<WorkingState, "nested" | "ignored"> & { ignored: NewIgnored; repositories: string[];
   /** The git directories to bundle before the worktree goes, and the names of those whose commits the owner is shown. */
   inner: InnerGit[]; submoduleCommits: string[] };
 /**
@@ -466,7 +451,7 @@ export type Standing = Omit<WorkingState, "nested"> & { ignored: NewIgnored; rep
  * and new, or a repository too large to keep, which comes first), and one mark for all of it.
  */
 export async function standing(cwd: string): Promise<Standing> {
-  const state = await workingState(cwd), ignored = await newIgnored(cwd);
+  const state = await workingState(cwd), ignored = await newIgnored(cwd, state.ignored);
   const repositories: string[] = [], unsaved: string[] = [];
   const all = await ownRepositories(cwd);
   for (const path of all) {
@@ -491,7 +476,7 @@ export async function standing(cwd: string): Promise<Standing> {
     if (shown || state.nested.includes(one.name) || await hasLocal(one, ["--all", "--reflog"])) inner.push(one);
   }
   submoduleCommits.sort();
-  const { nested: _dirty, ...rest } = state;
+  const { nested: _dirty, ignored: _all, ...rest } = state;
   return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
     mark: markOf(state.mark, { ...gone, repositories: [...repositories, "", ...submoduleCommits] }) };
 }
