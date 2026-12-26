@@ -6,13 +6,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUp, Check, ChevronRight, X } from "lucide-react";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
+import { aboutSentKey } from "../../../shared/draft-keys";
 import { checkedLast, joinedAt, joinedWords, triedOf } from "../../../shared/person";
 import { vendorOf, type TeamMember } from "../../../shared/team";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, useDraft, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
 import { Age } from "../ReadState";
-import { aboutSentKey, fateOfWords, going, keptThenSent, unsureWords } from "../task/kept";
+import { fateOfWords, going, keptThenSent, unsureWords } from "../task/kept";
 import { tellLost, useKept, useStanding } from "../task/send";
 import { notThere, useTrust } from "../trust";
 import { Face } from "./Face";
@@ -91,18 +92,19 @@ function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMem
   const [trouble, setTrouble] = useState<string | null>(null), [went, setWent] = useState(false);
   // It went, and nothing has confirmed it: not said to be still being sent.
   const [doubt, setDoubt] = useState(false);
-  const pressed = useRef(false);
-  /** Back before what was written meanwhile. */
-  const back = async (said: string, why: string) => { const since = (await draftText(spaceId, box)).trim(); writeDraft(spaceId, box, since ? `${said}\n${since}` : said); setTrouble(why); };
+  const pressed = useRef(false), settling = useRef("");
+  /** Back before what was written meanwhile, and only then no longer kept: closed in between, the words are in one of the two. */
+  const back = async (said: string, why: string) => { const since = (await draftText(spaceId, box)).trim(); writeDraft(spaceId, box, since ? `${said}\n${since}` : said); keep(null); setTrouble(why); };
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
     if (!kept) return;
     const fate = fateOfWords(standing, kept.said[1] === "handed"), said = kept.said[0]!;
     if (standing.state === "pending") setDoubt(!!standing.unconfirmed);
-    if (fate === "pending") return;
-    if (fate === "refused" && standing.state === "refused") { keep(null); void back(said, `没发出去：${refusalWords(standing.error)}`); return; }
+    if (fate === "pending" || settling.current === kept.operationId) return;
+    settling.current = kept.operationId;
+    if (fate === "refused" && standing.state === "refused") { void back(said, `没发出去：${refusalWords(standing.error)}`); return; }
     if (fate === "said") { keep(null); setWent(true); return; }
     // Not to be put back where one press would say it again: it is told, with the words.
-    void tellLost(spaceId, box, { line: `跟${lead.name}说的一句话，${unsureWords}，到对话里看一眼`, words: said }).then(told => { if (told) keep(null); });
+    void tellLost(spaceId, box, { line: `跟${lead.name}说的一句话，${unsureWords}，到对话里看一眼`, words: said }).then(told => { if (told) keep(null); else settling.current = ""; });
   });
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -114,16 +116,18 @@ function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMem
     const target = lead.chat, whenBusy = lead.state === "blocked" ? "queue" as const : "interject" as const;
     await keptThenSent([said, "going"], record => { going.add(record.operationId); keep(record); setWords(""); }, async operationId => {
       const reply = await ask("chat.send", { spaceId, target, content, whenBusy, operationId });
+      if (!reply.ok) await back(said, refusalWords(reply.error));
       going.delete(operationId);
-      if (reply.ok) keep({ operationId, said: [said, "handed"] }); else { keep(null); await back(said, refusalWords(reply.error)); }
+      if (reply.ok) keep({ operationId, said: [said, "handed"] });
     });
     pressed.current = false;
   };
+  const there = <button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex flex-none items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button>;
   return (
     <form onSubmit={event => void send(event)} className="flex-none px-5 pb-4 pt-2">
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
-      {kept && <p role="status" className="flex min-w-0 gap-1 pb-1.5 text-label text-text-secondary"><span className="flex-none">{offline || doubt ? "还没确认收到：" : "正在发："}</span><span className="truncate text-foreground">{kept.said[0]}</span></p>}
-      {went && !words && <p role="status" className="pb-1.5 text-label text-text-secondary">放进跟{lead.name}的对话里了<button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button></p>}
+      {kept && <p role="status" className="flex min-w-0 gap-1 pb-1.5 text-label text-text-secondary"><span className="flex-none">{offline || doubt ? "还没确认收到：" : "正在发："}</span><span className="truncate text-foreground">{kept.said[0]}</span>{doubt && there}</p>}
+      {went && !words && <p role="status" className="pb-1.5 text-label text-text-secondary">放进跟{lead.name}的对话里了{there}</p>}
       <div className="flex flex-col gap-2 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         <textarea aria-label={`想让${member.name}改什么`} rows={2} value={words} placeholder="想让它改什么，直接说" onChange={event => { setWords(event.target.value); setTrouble(null); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) void send(event); }}
