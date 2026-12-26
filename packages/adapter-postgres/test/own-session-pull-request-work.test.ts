@@ -683,11 +683,15 @@ test("a failed check or a conflict that was heard and nothing pushed for it: sai
   }
 });
 
-test("three times, and another Session has the pull request by then: the one that is over says to look there, not that nobody was told", async () => {
+test("the Leader has it, and another Session has the pull request by then: the one that is over says to look there, not that nobody was told", async () => {
   const one = await opened(); await look(one, {}, 3);
   for (let n = 1; n <= 3; n++) { await answer(one, "failed"); await look(one); await turnsOver(one); if (n < 3) await look(one, { headRefOid: sha() }, 2); }
   const two = await opened({}, one.number); await ended(one); await look(two, {}, 2);
   assert.match((await shown(two)).why!, /3 次没过，要换个做法。已经告诉组长。$/); assert.match((await shown(one)).why!, /3 次没过，要换个做法。由这个 PR 的另一个会话接着/);
+  // The same for what could not be looked at twice.
+  const first = await opened(); await look(first, {}, 3); await answer(first, "unseen"); await look(first); await answer(first, "unseen");
+  const next = await opened({}, first.number); await ended(first); await look(next, {}, 2);
+  assert.match((await shown(next)).why!, /看了两次，还是没看成。已经告诉组长。$/); assert.match((await shown(first)).why!, /看了两次，还有没看成的。由这个 PR 的另一个会话接着/);
 });
 
 test("it waits for the Leader: that he was told is said once he was, not when there is nobody to tell, and since when it waits stays", async () => {
