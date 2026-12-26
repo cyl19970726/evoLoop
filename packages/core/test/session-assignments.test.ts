@@ -5,6 +5,7 @@ import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { Transaction } from "@evoloop/contracts/ports";
 import type { SessionAssignmentCommand, SessionProfileRecord, TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import { applySessionAssignment } from "../src/session-assignments/index.ts";
+import { checkNamedDispatch } from "../src/team.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const projectId = id(1), taskId = id(2), roleId = id(3), firstLink = id(4), secondLink = id(5), sessionId = id(10);
@@ -83,6 +84,14 @@ test("a Task is assigned within a Role whose revision was put off, by the one ac
     await assert.rejects(() => f.apply(f.setOwned()), (error: { code?: string }) => error.code === "ROLE_UNAVAILABLE", `${state} ${accepted}`);
     assert.equal(f.assignment, null);
   }
+});
+
+test("a member is named to do a Task of a Role whose revision is pending, by the one accepted last; not of one never accepted or on its way out", async () => {
+  const named = (state: string, accepted: boolean) => checkNamedDispatch({ getRole: async () => ({ projectId, id: roleId, state }), getLastStandingRevision: async () => accepted ? { state: "active" } : null } as unknown as Transaction,
+    lead, projectId, taskId, { actorId: "recipient", roleId } as never, {} as never).then(() => "named", (error: { code?: string }) => error.code);
+  for (const state of ["trial", "active", "candidate", "deferred"]) assert.equal(await named(state, true), "named", state);
+  for (const [state, accepted] of [["candidate", false], ["deferred", false], ["rejected", false], ["retirement-pending", true], ["retired", true]] as const)
+    assert.equal(await named(state, accepted), "ROLE_UNAVAILABLE", `${state} ${accepted}`);
 });
 
 test("direct acceptance requires exact recipient and current fixed Task revision", async () => {

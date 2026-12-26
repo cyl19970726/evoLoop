@@ -1130,6 +1130,24 @@ test("a Role whose revision is pending takes new work by the one accepted last; 
     assert.equal(await take(...history), "TASK_OWNER_ROLE_REQUIRED", history.join(" → "));
 });
 
+test("which Role may own a research Task that ends in a decision goes by what was accepted last, not by a revision that is only proposed", async () => {
+  const f = fixture(), stageId = randomUUID();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  f.uow.state.stages[stageId] = { projectId, id: stageId, version: 1, state: "active" } as Stage;
+  const owned = async (...history: [RoleState, "cognition" | "product"][]) => {
+    const roleId = randomUUID(), [state, templateKey] = history.at(-1)!;
+    f.uow.state.roles[roleId] = { projectId, id: roleId, version: history.length, state, proposal: { templateKey } } as RoleRecord;
+    f.uow.state.roleRevisions.push(...history.map(([at, key], index) => ({ projectId, roleId, id: randomUUID(), version: index + 1, state: at, proposal: { templateKey: key } }) as RoleRevision));
+    const result = await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: randomUUID(), title: "Study", content: "# Study", acceptance: "decided", owner: roleId, consumer: roleId,
+      kind: "research", stageId, evidence: "seen", stopCondition: "decided", acceptanceTarget: "decision", documentIds: [] });
+    return result.status === "rejected" ? result.code : result.status;
+  };
+  assert.equal(await owned(["trial", "cognition"]), "applied");
+  assert.equal(await owned(["trial", "cognition"], ["candidate", "product"]), "applied", "it is still what it was");
+  assert.equal(await owned(["trial", "product"]), "ACCEPTANCE_POLICY");
+  assert.equal(await owned(["trial", "product"], ["candidate", "cognition"]), "ACCEPTANCE_POLICY", "nobody has accepted it as that yet");
+});
+
 test("candidate revision, duplicate operation and UTF-8 byte cap are enforced without side effects", async () => {
   const f = fixture();
   await seedTwoTasks(f);
