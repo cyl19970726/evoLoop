@@ -208,7 +208,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own?.activity === "working");
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const pr = own ? prButton(own, sent, pressed) : null;
-  const canCommit = !!own && offersPr(own, sent || pressed !== undefined, !!pr?.again);
+  const canCommit = !!own && offersPr(own, sent, pressed !== undefined, !!pr?.again);
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side and over Turns that change no file: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;

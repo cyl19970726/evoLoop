@@ -19,7 +19,8 @@ import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
 import { plan, planTurn, RESTORE_MS, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
 
 /** An own Session's working tree and what its branch is compared with. */
-export interface OwnScene { worktree: string; base: string }
+/** `base`: the branch its own is compared with; null for the default one of `origin`. */
+export interface OwnScene { worktree: string; base: string | null }
 export interface SceneDeps {
   /** Where the private copies are kept: outside every repository. */
   root: string;
