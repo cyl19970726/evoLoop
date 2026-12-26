@@ -24,6 +24,7 @@ import type { SessionSteerLock } from "./session-steer-lock.js";
 import { errorCode, redact } from "../session-messages/error-line.js";
 import { PreflightError, safePreflightReport } from "./preflight-report.js";
 import type { NativeInputBridge } from "./native-input.js";
+import type { EngineTroubles } from "./engine-troubles.js";
 import type { NativeObservationBridge } from "./native-observation.js";
 import { lookupKnownTurn } from "./turn-lookup.js";
 import type { ReadDocumentOriginal } from "./materials.js";
@@ -195,7 +196,9 @@ export class RuntimeRunner {
     nativeInputs?: NativeInputBridge;
     /** One line per failed or recovered profile activation, already redacted; the key groups repeats for throttling. */
     logProfileActivation?: (key: string, line: string) => void;
-    nativeObservation?: NativeObservationBridge;
+    nativeObservation?: NativeObservationBridge; engineTroubles?: EngineTroubles;
+    /** True as soon as this service may write; false when it will not any more (it stops). */
+    whenWritable?(): Promise<boolean>;
     principals: Principal[]; canWrite(): boolean; allowedCwd(projectId: string, cwd: string): Promise<boolean>;
     hasGrant(scope: RuntimeGrant, session?: RuntimeSessionRecord): boolean | Promise<boolean>;
     /** Exact persisted dynamic Session/Run ownership for read-only reconciliation and one-shot settlement. */
@@ -528,12 +531,30 @@ export class RuntimeRunner {
     this.priorNativeChildDiagnostics=this.status().nativeChildDiagnostics;
     this.attachRuntime();
     await this.runtime.open();
-    await this.deps.nativeInputs?.opened();
-    await this.deps.nativeObservation?.opened();
+    await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+    await this.writable();
+    if (this.stopped || !this.deps.canWrite()) throw new Error("The service stops, or may not write any more");
     for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, this.providers());
     this.available = true;
     await this.pump();
     this.ensureTimer();
+  }
+  /** The lock may be lost again after a wait for it was over. That is no fault of the engine that was just opened: wait once more. */
+  private async writable(): Promise<void> { if (!this.deps.canWrite()) await this.deps.whenWritable?.(); }
+  /**
+   * Saves how an engine ended as soon as this service may write, once more when the database went away on the way, and then gives it up:
+   * a record that failed would keep that engine from ever being replaced.
+   */
+  private async kept(engine: string, save: () => Promise<unknown>): Promise<void> {
+    for (let failed = 0; failed < 2;) {
+      if (await this.deps.whenWritable?.() === false) return;
+      try { await save(); return; }
+      catch (error) {
+        // The writer's lock went with the same database: that is waited for, and is not the record's fault.
+        if (!this.deps.whenWritable || this.deps.canWrite()) failed++;
+        if (failed === 2) console.warn(`How the engine ${engine} ended could not be saved: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
+      }
+    }
   }
   private ensureTimer(): void {
     if (this.timer) return;
@@ -543,10 +564,11 @@ export class RuntimeRunner {
   private attachRuntime(): void {
     this.deps.nativeInputs?.attach(this.runtime);
     this.deps.nativeObservation?.attach(this.runtime);
+    this.deps.engineTroubles?.attach(this.runtime);
     const runtime=this.runtime;
     this.unsubscribeChildDiagnostic=runtime.onChildDiagnostic?.(async diagnostic=>{
       for(const projectId of this.projects())
-        await this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic);
+        await this.kept(`${diagnostic.startId} (pid ${diagnostic.pid})`,async()=>this.deps.trusted.recordNativeChildDiagnostic?.(projectId,diagnostic));
     })??null;
     this.workspaceRuntime=runtime;
     this.unsubscribeWorkspaceUpdate=runtime.onWorkspaceUpdate?.(event=>{
@@ -650,6 +672,8 @@ export class RuntimeRunner {
       this.setAuto({ state: "recovering", attempts: this.autoAttempts.length, nextAttemptAtUtc: null });
       try {
         await this.recover();
+        // It may have ended again while it was put to use. Its loss was told while this loop was at work, so nobody else sees to it.
+        if (!this.autoSettled()) throw new Error("The new connection ended while it was put to use");
         this.setAuto({ state: "idle", reason: null, lastError: null });
         return;
       } catch (error) {
@@ -708,8 +732,11 @@ export class RuntimeRunner {
       this.attachRuntime();
       if (routed) await routed.openProviders(replaced);
       else { await this.runtime.open(); replaced = this.providers(); }
-      await this.deps.nativeInputs?.opened();
-      await this.deps.nativeObservation?.opened();
+      // Together: each waits until this service may write, and what the new connection says is listened to from the start.
+      await Promise.all([this.deps.nativeInputs?.opened(), this.deps.nativeObservation?.opened()]);
+      await this.writable();
+      // Meanwhile this service may have begun to stop, and the new connection may be gone too: then this was no recovery, and the next attempt is due.
+      if (this.stopped || !this.deps.canWrite() || !this.runtime.isReady()) throw new Error("The new connection ended, or this service may not write any more");
       for (const projectId of this.projects()) await this.deps.trusted.recoverDispatching(projectId, replaced);
       this.serviceError = null;
       this.available = true;
@@ -780,6 +807,7 @@ export class RuntimeRunner {
         const codexSessions = sessions.filter(session => sessionProvider(session) === "codex");
         await this.deps.nativeInputs?.pump(projectId, codexSessions);
         await this.deps.nativeObservation?.pump(projectId, codexSessions);
+        await this.deps.engineTroubles?.pump(projectId, codexSessions);
         this.clearFault(projectId);
       } catch (error) { this.recordFault(projectId,"project_scan",error); }
     }
@@ -1700,6 +1728,7 @@ export class RuntimeRunner {
     this.deps.nativeInputs?.detach();
     await this.deps.nativeObservation?.drain();
     this.deps.nativeObservation?.detach();
+    await this.deps.engineTroubles?.stop();
   }
 }
 

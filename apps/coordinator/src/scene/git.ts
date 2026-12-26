@@ -26,20 +26,25 @@ export const NO_INDEX = { GIT_INDEX_FILE: "/nonexistent/evoloop-index" } as cons
 export const commandOf = (args: readonly string[]): string => { let first = 0; while (args[first] === "-c") first += 2; return args[first] ?? "git"; };
 const fixed = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
 
-/** One git command without a shell. A command that takes too long is ended together with what it started. */
+/** One git command without a shell. A command that takes too long is ended together with what it started and is still in its group. */
 export function git(args: string[], options: GitOptions): Promise<GitAnswer> {
   const { answers = [0], timeoutMs = 60_000, maxBytes = 64 * 1024 * 1024 } = options;
   return new Promise((resolve, reject) => {
     const child = spawn("git", [...fixed, ...args], { cwd: options.cwd, env: { ...plain(), ...options.env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
-    const name = commandOf(args), out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null;
-    const stop = (why: string) => { stopped ??= why; try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } };
+    const name = commandOf(args), out: Buffer[] = []; let size = 0, words = "", stopped: string | null = null, gone = false, closed = false;
+    // The number of a group is not given out while anybody is left in it. Once nobody is, it may be another program's, and is not signalled again:
+    // git may be over long before its output is, which one that went off on its own can hold open.
+    const left = () => { if (!gone) try { process.kill(-child.pid!, 0); } catch { gone = true; } return !gone; };
+    const watch = () => { if (!closed && left()) setTimeout(watch, 50).unref(); };
+    child.on("exit", watch);
+    const stop = (why: string) => { stopped ??= why; if (left()) try { process.kill(-child.pid!, "SIGKILL"); } catch { gone = true; } };
     const timer = setTimeout(() => stop(`no answer within ${timeoutMs} ms`), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) stop("answer too large"); else out.push(chunk); });
     child.stderr.on("data", (chunk: Buffer) => { if (words.length < 2000) words += chunk.toString("utf8"); });
     child.stdin.on("error", () => undefined);
     child.on("error", error => { clearTimeout(timer); reject(new GitError(name, null, error.message)); });
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
+      clearTimeout(timer); closed = true;
       if (stopped || code === null || !answers.includes(code)) { reject(new GitError(name, code, stopped ?? [signal && `ended by ${signal}`, words.trim().slice(0, 500)].filter(Boolean).join(": "))); return; }
       const all = Buffer.concat(out);
       resolve({ code, out: all, get text() { return all.toString("utf8"); } });

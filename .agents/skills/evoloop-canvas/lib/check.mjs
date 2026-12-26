@@ -1,0 +1,114 @@
+// What a program can find wrong with a board before a person looks at it: words cut off or on top of each other, words too small or too pale to read,
+// a value that never came, a picture that is not there. It finds what is broken, not whether the drawing is clear: that takes a look at the picture.
+import { boardsOn, nameOf, noteBox, noteSize, numbers, overlap } from "./format.mjs";
+import { parse, walk } from "./source.mjs";
+
+/** Runs in the page of one board. @param {{ w: number, h: number, small: number }} frame */
+export function lookAtPage({ w, h, small }) {
+  /** @type {Array<{ kind: string, say: string, el?: string }>} */
+  const out = [];
+  const add = (/** @type {string} */ kind, /** @type {string} */ say, /** @type {Element | null} */ at) => { if (out.filter(item => item.kind === kind).length < 6) out.push({ kind, say, el: at?.closest("[data-cv]")?.getAttribute("data-cv") ?? undefined }); };
+  const short = (/** @type {string} */ text) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > 24 ? `${line.slice(0, 24)}…` : line; };
+  const root = document.documentElement;
+  const grows = getComputedStyle(root).overflowY !== "hidden";
+  if (root.scrollWidth > w + 1) add("出框", `内容宽 ${root.scrollWidth}，画框只有 ${w}`, null);
+  if (grows && root.scrollHeight > h + 1) add("出框", `内容高 ${root.scrollHeight}，画框只有 ${h}`, null);
+
+  /** @type {Array<{ node: Text, el: HTMLElement, boxes: DOMRect[], text: string, size: number }>} */
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = /** @type {Text | null} */ (walker.nextNode()); node; node = /** @type {Text | null} */ (walker.nextNode())) {
+    const el = node.parentElement;
+    if (!el || !node.data.trim() || /^(script|style|title|noscript|option)$/i.test(el.localName)) continue;
+    const look = getComputedStyle(el);
+    if (look.visibility === "hidden" || look.display === "none" || Number(look.opacity) === 0) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
+    if (boxes.length) texts.push({ node, el, boxes, text: node.data, size: parseFloat(look.fontSize) });
+  }
+  const shown = (/** @type {Element} */ el) => { let seen = 1; for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity); return seen; };
+
+  for (const { el, boxes, text, node } of texts) {
+    if (/\{\{[^}]*\}\}/.test(text)) add("没填上", `“${short(text)}” 还是空位的写法`, el);
+    const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
+    if (right > w + 1 || left < -1 || bottom > (grows ? Math.max(h, 0) : h) + 1 || top < -1) { add("出框", `“${short(text)}” 伸到画框外面`, el); continue; }
+    for (let at = /** @type {HTMLElement | null} */ (el); at && at !== document.body; at = at.parentElement) {
+      const look = getComputedStyle(at), box = at.getBoundingClientRect();
+      const cutX = look.overflowX !== "visible" && (right > box.right + 1 || left < box.left - 1), cutY = look.overflowY !== "visible" && (bottom > box.bottom + 2 || top < box.top - 2);
+      if ((cutX && !/auto|scroll/.test(look.overflowX) || cutY && !/auto|scroll/.test(look.overflowY)) && !look.webkitLineClamp?.match(/\d/)) { add(look.textOverflow === "ellipsis" ? "省略" : "切断", `“${short(text)}” ${look.textOverflow === "ellipsis" ? "被省略号截掉了" : "被切掉了一截"}`, el); break; }
+      if (/absolute|fixed/.test(look.position)) break;
+    }
+    // Words that run out of the box they stand in, onto what is beside it.
+    const holder = /** @type {HTMLElement} */ (node.parentElement), box = holder.getBoundingClientRect();
+    if (getComputedStyle(holder).display !== "inline" && right > box.right + 2 && getComputedStyle(holder).overflowX === "visible" && box.width > 0) add("撑破", `“${short(text)}” 比它的框宽 ${Math.round(right - box.right)}`, el);
+  }
+
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i], b = texts[j];
+    if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+    for (const one of a.boxes) for (const two of b.boxes) {
+      const x = Math.min(one.right, two.right) - Math.max(one.left, two.left), y = Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top);
+      // Lines of text are taller than their letters: only a real overlap counts.
+      if (x > 3 && y > Math.min(one.height, two.height) * 0.4 && shown(a.el) > 0.1 && shown(b.el) > 0.1) {
+        const top = document.elementFromPoint((Math.max(one.left, two.left) + Math.min(one.right, two.right)) / 2, (Math.max(one.top, two.top) + Math.min(one.bottom, two.bottom)) / 2);
+        // One lies on a card that covers the other: that is a layer, not a collision, unless both still show.
+        const covers = top && !(a.el.contains(top) || top.contains(a.el)) !== !(b.el.contains(top) || top.contains(b.el));
+        if (!covers || !hidden(a.el, b.el)) add("叠字", `“${short(a.text)}” 和 “${short(b.text)}” 叠在一起`, a.el);
+        j = texts.length; break;
+      }
+    }
+  }
+  /** One of them stands under a filled box of the other's. */
+  function hidden(/** @type {Element} */ a, /** @type {Element} */ b) {
+    const filled = (/** @type {Element} */ el, /** @type {Element} */ other) => { for (let at = /** @type {Element | null} */ (el); at && !at.contains(other); at = at.parentElement) { const look = getComputedStyle(at); if (look.backgroundImage !== "none" || !/rgba\(.*, 0\)|transparent/.test(look.backgroundColor)) return true; } return false; };
+    return filled(a, b) || filled(b, a);
+  }
+
+  const parts = (/** @type {string} */ color) => { const found = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+%?))?/.exec(color); return found ? [Number(found[1]), Number(found[2]), Number(found[3]), found[4] === undefined ? 1 : parseFloat(found[4]) / (found[4].endsWith("%") ? 100 : 1)] : null; };
+  const light = (/** @type {number[]} */ [r, g, b]) => { const line = (/** @type {number} */ c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b); };
+  for (const { el, text, size } of texts) {
+    if (el.closest("svg")) continue;
+    if (size < small) add("太小", `“${short(text)}” 只有 ${size}px`, el);
+    // A whole sentence in caption size: an explanation nobody reads.
+    else if (size <= 12.5 && [...text.trim()].length >= 18) add("小字长句", `“${short(text)}” 是 ${size}px 的一整句`, el);
+    const ink = parts(getComputedStyle(el).color);
+    let ground = null;
+    for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) {
+      const look = getComputedStyle(at);
+      if (look.backgroundImage !== "none") { ground = null; break; }
+      const color = parts(look.backgroundColor);
+      if (color && color[3] > 0.98) { ground = color; break; }
+      if (color && color[3] > 0) { ground = null; break; }
+      if (!at.parentElement) ground = [255, 255, 255, 1];
+    }
+    if (!ink || !ground || ink[3] < 0.98) continue;
+    const a = light(ink), b = light(ground), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), need = size >= 24 || size >= 18.5 && Number(getComputedStyle(el).fontWeight) >= 700 ? 3 : 4.5;
+    if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el);
+  }
+  for (const img of document.images) if (img.complete && !img.naturalWidth) add("没图", `图片 ${short(img.getAttribute("src") ?? "")} 没有出来`, img);
+  if (!document.body.innerText.trim() && !document.querySelector("img, svg, canvas, video")) add("空白", "这一块什么都没有", null);
+  return out;
+}
+
+/** What the files alone show. @param {{ index: import("./format.mjs").Index, files: Record<string, { text: string }>, trouble: string[] }} canvas */
+export function lookAtFiles({ index, files, trouble }) {
+  const out = trouble.map(say => ({ file: "canvas.json", kind: /文件有，位置表里没有/.test(say) ? "没登记" : "位置表", say })), many = numbers(index);
+  const label = (/** @type {string} */ path) => `第 ${many.get(path)} 块“${nameOf(index, path)}”`;
+  for (const page of index.pages.length ? index.pages.map(item => item.id) : [undefined]) {
+    const list = boardsOn(index, page), notes = Object.entries(index.notes).filter(([, note]) => note.kind === "title1" && (note.page ?? index.pages[0]?.id) === page);
+    for (let i = 0; i < list.length; i++) {
+      for (const other of list.slice(i + 1)) if (overlap(index.boards[list[i]], index.boards[other])) out.push({ file: list[i], kind: "压住", say: `${label(list[i])}和${label(other)}压在一起` });
+      // The name stands above a board: a title there must leave it free.
+      for (const [id, note] of notes) if (overlap({ ...noteBox(note), w: Math.min(noteBox(note).w, [...(note.text ?? "")].length * noteSize(note)) }, { ...index.boards[list[i]], y: index.boards[list[i]].y - 44, h: index.boards[list[i]].h + 44 })) out.push({ file: list[i], kind: "压住", say: `标题“${(note.text ?? id).slice(0, 16)}”压到${label(list[i])}` });
+    }
+  }
+  for (const [path, file] of Object.entries(files)) {
+    if (index.boards[path] && !index.boards[path].title) out.push({ file: path, kind: "没名字", say: `${path} 没有 title，墙上只能显示文件名` });
+    const doc = parse(file.text);
+    for (const el of walk(doc.scope)) if (el.closeStart === el.end && !el.raw && el.kids.length && !["li", "p", "td", "th", "tr", "dt", "dd", "option", "tbody", "thead"].includes(el.tag)) { out.push({ file: path, kind: "没收尾", say: `<${el.tag}>（元素 ${el.id}）没有结束标签` }); break; }
+    if (/\son[a-z]+\s*=\s*["'][^"'{]/i.test(file.text.slice(doc.scope.openEnd, doc.scope.closeStart))) out.push({ file: path, kind: "写法", say: "有 onclick=\"…\" 这样的写法，不会起作用；用 onClick=\"{{ 名字 }}\"" });
+  }
+  return out;
+}
+/** Those that keep a canvas from being shown to a person; the others are worth a look. */
+export const BLOCKING = new Set(["出框", "切断", "叠字", "没填上", "没图", "空白", "压住", "没收尾", "位置表", "出错"]);

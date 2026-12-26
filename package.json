@@ -47,6 +47,7 @@
     "release": "node scripts/release/release.mjs",
     "merge:gate": "node scripts/release/merge-gate.mjs",
     "codex:conformance": "node scripts/codex-conformance.mjs",
+    "codex:troubles": "node scripts/codex-troubles.mjs",
     "test:db": "node --import ./scripts/test-database-guard.mjs --import tsx --test"
   },
   "dependencies": {

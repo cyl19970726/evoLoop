@@ -961,7 +961,7 @@ test('ordinary message recovery verifies which Turn owns live thread activity be
         verifyBinding:async candidate=>candidate.projectId===projectId&&candidate.sessionId===targetSessionId&&
           candidate.nativeThreadId===threadId});
       const bridge=new NativeObservationBridge({service:new NativeObservationService({uow,clock}),
-        canWrite:()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
+        canWrite:()=>true,whenWritable:async()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
       t.after(async()=>{bridge.detach();await runtime.close();await bridge.drain();});
       await runtime.open();
       bridge.attach(runtime);

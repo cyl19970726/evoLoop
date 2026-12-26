@@ -41,6 +41,22 @@ node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，
 
 它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录：档案不能放在 `~/Library/Application Support`、`~/Library/Containers`、`~/.config` 下，也不能是链接（大小写、链接绕不过去）。只开本机地址，页面往外发的请求也会失败（本机地址以外一律走一个不通的代理，Chrome 默认对链路本地地址的直连也关掉了）。闲置 30 分钟自己关，状态文件丢了也会关；关的时候先核对进程的命令行确是这份档案的 Chrome，进程号已被别的程序用了就只清记录、不动它。登录工作台用 `login --token-file`，令牌只输进页面，不打印。`attach <端口>` 改为看本机一个开着调试端口的桌面客户端，只连桌面应用、不连浏览器，`close` 只放开它（怎么开见 [local-run.md](local-run.md)“看一个 PR 那一版的网页”）。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
 
+## 画给人看（画布）
+
+要把一件事画出来、并排几个方案、做能点的界面原型，用项目技能 `evoloop-canvas`（`.agents/skills/evoloop-canvas/SKILL.md`）。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
+
+```bash
+C=.agents/skills/evoloop-canvas/canvas.mjs
+D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
+node $C new $D --title "退款改版"
+node $C add $D Main.dc.html --title "退款要走三步"
+node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
+node $C check $D          # 裁掉、叠住、太小、看不清
+node $C said $D           # 人在墙上说的话
+```
+
+它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome。定稿用 `pack` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
@@ -444,7 +460,7 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 
 先从 snapshot 区分 `session.capabilities.send` 与 `ordinaryExecution`：前者表示身份可保存对话；后者是运行观察，不是消息专用工具或只读资格门。新 Session 固定 full/never/联网。只有原生 `thread/start` 或 `thread/resume` 明确确认 full/never 权限才标 active；`thread/read` 没有权限字段时仍是 `unverified`／`unknown`，不能把历史可读当作 active，也不能判成权限回执丢失。snapshot 查询本身不启动原生进程、不派发 Task 或消息，实际处理仍以消息详情的 native Turn 和结果为准。
 
-新写入沿用 `command schema TYPE` 和 `command run FILE` 的幂等回执入口。`session.profile.set` 维护项目展示名与用途；`task.assignment.set` 指定同 Role 的实际会话，建议先 start 固定 Task 再分派。派给 owned 会话时系统自动发一条分派通知，派完不用再另发消息；回执的 `notices` 写通知了哪条消息，没通知到时写原因和下一步。对方确认后就在那一轮里做，不开 Run；要按 Run 做，改用 `line.append`。没有 Run 的交付被退回时要重新派。通知没送到前改了任务（`task.update`、`task.start`、`task.reopen`、`task.reviewBasis`），回执会说那条通知已作废、要重新派。已结束的任务不能再派（`TASK_NOT_OPEN`）。对方知不知道，看 `evoloop task TASK` 返回的 `assignment.notice`（`work assignment`、`work leader` 里也有）：`undelivered` 是还没送到，`none` 是没人告诉过，`reason` 写原因；`delivered` 是送到了、等确认，`confirmed` 是确认了。指定 actor 用 `task.assignment.acknowledge` 接手；Lead 的实际人工沟通记录另用 `observeAcceptance`，不能冒用执行者。新队列／直接 Run 不得绕过已有的具体分派；旧输入变更后明确重确认。
+新写入沿用 `command schema TYPE` 和 `command run FILE` 的幂等回执入口。`session.profile.set` 维护项目展示名与用途；`task.assignment.set` 指定同 Role 的实际会话，建议先 start 固定 Task 再分派。派给 owned 会话时系统自动发一条分派通知，派完不用再另发消息；回执的 `notices` 写通知了哪条消息，没通知到时写原因和下一步。对方确认后就在那一轮里做，不开 Run；要按 Run 做，改用 `line.append`。没有 Run 的交付被退回时要重新派。通知没送到前改了任务（`task.update`、`task.start`、`task.reopen`、`task.reviewBasis`），回执会说那条通知已作废、要重新派。已结束的任务不能再派（`TASK_NOT_OPEN`）。对方知不知道，看 `evoloop task TASK` 返回的 `assignment.notice`（`work assignment`、`work leader` 里也有）：`undelivered` 是没确定送到，`none` 是没人告诉过，`reason` 写原因；`delivered` 是送到了、这一版分派还没记下确认（Run 已经开了的不用催），`confirmed` 是确认了。旁边的 `words` 是给人看的中文。指定 actor 用 `task.assignment.acknowledge` 接手；Lead 的实际人工沟通记录另用 `observeAcceptance`，不能冒用执行者。新队列／直接 Run 不得绕过已有的具体分派；旧输入变更后明确重确认。
 
 `session.message.post` 的 `applied` 只证明真实发送者、target、正文及可选固定 Task 上下文已保存。普通 Session 消息用 `work message MESSAGE_ID` 核原消息及处理；Task 问题、答复和结果用该 Run 的 Task discussion 与固定 Document，不拿 discussion 事件证明普通消息已处理。普通对话无需新 Task；新的独立工作仍须正式 Task 与 Lead 排序。保存、原生接受、处理结束、完整回复和显式 read 是不同事实；实际收件人按 `command schema session.message.receipt` 对原消息签 read，发送者看到回复不能代签。 原消息已在精确 Session 绑定真实 Turn 且正在处理时即可签 read，无需为补已读再启动一轮；排队、未绑定和 unknown 仍不可签。已读不改变消息处理状态、队列占用或交付验收，失败或超时仍先按原 operation ID 回读，不能把旧的 rejected 意图换内容重试。撤回只适用于未派发的 queued／manual_pending；unknown 保留原 ID 回查。普通消息与业务 Run 使用相同 Session、Thread、adapter、full/never 配置和常规工具；服务按项目通信规则核对发送人与目标；缺省不限累计消息次数，显式 `maxTurns` 正整数才限定该发送者和 Session 的处理次数。业务对象仍按各自项目和固定修订授权读取。external 继续人工转交。
 
