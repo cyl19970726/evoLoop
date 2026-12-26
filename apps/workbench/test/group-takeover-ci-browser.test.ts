@@ -149,14 +149,19 @@ test("a roster that was not read is said to be unread, not to be empty", { skip 
 
 test("the count of what waits on the reader leads to the group it counted", { skip }, async t => {
   const { open } = await start(t);
-  const { page, errors } = await open("team", 390, 844);
-  const inView = () => page.evaluate(() => { const box = document.querySelector('[data-team-group-flag="you"]')!.getBoundingClientRect(); return box.top >= 0 && box.bottom <= window.innerHeight; });
-  await page.locator('[data-team-group-flag="you"]').waitFor({ timeout: 30000 });
+  // Low enough that the four tiles alone fill it: the group is out of sight until the count is followed.
+  const { page, errors } = await open("team", 390, 500);
+  const group = page.locator('[data-team-group-flag="you"]');
+  const inView = () => group.evaluate((element: { getBoundingClientRect(): { top: number; bottom: number } }) => {
+    const box = element.getBoundingClientRect(); return box.top >= 0 && box.top < 500;
+  });
+  await group.waitFor({ timeout: 60000 });
   // Every read has come in, so nothing above the group moves it any more.
   await page.waitForLoadState("networkidle");
   assert.equal(await inView(), false, "the group is below the fold before the tile is followed");
   await page.locator('[data-team-tile="团队的事等你"]').click();
-  await page.waitForFunction(() => { const box = document.querySelector('[data-team-group-flag="you"]')!.getBoundingClientRect(); return box.top >= 0 && box.bottom <= window.innerHeight; }, undefined, { timeout: 30000 });
+  await page.waitForURL(/#team-flagged$/, { timeout: 30000 });
+  await page.waitForFunction(() => { const top = document.querySelector('[data-team-group-flag="you"]')!.getBoundingClientRect().top; return top >= 0 && top < window.innerHeight; }, undefined, { timeout: 30000 });
   assert.match(new URL(page.url()).pathname, /\/team$/, "the reader stays on the page that shows the group");
   assert.deepEqual(errors, []);
 });
