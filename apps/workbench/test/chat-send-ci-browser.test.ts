@@ -226,6 +226,45 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await page.locator("[data-now-fold=collapsed]").first().waitFor();
     await page.locator("[data-now-line]").first().waitFor();
     await shot("now-folded");
+    // DIAG (throwaway): what the list does when somebody keeps scrolling while the card folds, and what the test's own steps do.
+    if (viewport.width >= 760) {
+      const list = page.locator(".workspace-timeline-scroll");
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Animation.enable");
+      const probe = () => page.evaluate(() => {
+        const n = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
+        const mark = document.querySelector<HTMLElement>("[data-diag]");
+        return [Math.round(n.scrollTop), n.scrollHeight, n.clientHeight, Math.round(n.getBoundingClientRect().top),
+          document.querySelector("[data-now-fold]")!.getAttribute("data-now-fold") === "open" ? "O" : "C", mark ? Math.round(mark.getBoundingClientRect().top) : null];
+      });
+      const toEnd = async () => { await page.mouse.wheel(0, 99999); await page.locator("[data-now-fold=open]").first().waitFor(); await page.waitForTimeout(900); };
+      const markMiddle = () => page.evaluate(() => {
+        document.querySelector("[data-diag]")?.removeAttribute("data-diag");
+        const n = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!, box = n.getBoundingClientRect();
+        [...n.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(e => e.getBoundingClientRect().top > box.top + box.height / 2)?.setAttribute("data-diag", "");
+      });
+      for (const [rate, gap, steps] of [[1, 16, 12], [1, 60, 8], [0.1, 200, 8]] as const) {
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+        await toEnd(); await markMiddle();
+        const seen = [await probe()];
+        for (let i = 0; i < steps; i++) { await page.mouse.wheel(0, -30); await page.waitForTimeout(gap); seen.push(await probe()); }
+        await page.waitForTimeout(3000); seen.push(await probe());
+        console.log(`DIAG-READER ${viewport.width} rate=${rate} gap=${gap} wheeled=${steps * 30} ${JSON.stringify(seen)}`);
+      }
+      for (const rate of [1, 0.1]) {
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+        await toEnd(); await page.mouse.wheel(0, -99999); await page.waitForTimeout(400);
+        await page.mouse.wheel(0, 150); await page.waitForTimeout(100); await page.mouse.wheel(0, 150);
+        await page.locator("[data-now-fold=collapsed]").first().waitFor(); await page.waitForTimeout(500);
+        const a = await probe();
+        await list.evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });
+        const b = await probe(); await page.waitForTimeout(200); const c = await probe();
+        await page.mouse.wheel(0, -80); await page.waitForTimeout(150); const d = await probe();
+        console.log(`DIAG-SCRIPT ${viewport.width} rate=${rate} ${JSON.stringify({ a, b, c, d })}`);
+      }
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    }
+    continue;
     // Wait for the 200ms fold to settle (the list keeps its reading position while it grows), then stand in the middle of the history.
     await page.waitForTimeout(500);
     await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });

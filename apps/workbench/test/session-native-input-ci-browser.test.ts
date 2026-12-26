@@ -124,6 +124,43 @@ test("native question stays bound to its Session and one exact operation, then d
     if (await records.getAttribute("aria-expanded") !== "true") await records.click();
   };
   await question.getByText("请选择处理方式").waitFor();
+  // DIAG (throwaway): open the details on a fresh page again and again, on a slowed machine, and say what happened when the history never comes.
+  await page.addInitScript(() => {
+    const log: string[] = ((window as any).__diag = []);
+    const note = (s: string) => log.push(`${Math.round(performance.now())} ${s}`);
+    const seen = new Set<Element>();
+    const records = () => [...document.querySelectorAll("button")].filter(b => b.textContent?.includes("记录、来源与原始标识"));
+    new MutationObserver(() => {
+      const now = records();
+      for (const b of now) if (!seen.has(b)) {
+        seen.add(b); note(`records added #${now.indexOf(b)}/${now.length} ${b.getAttribute("aria-expanded")} float=${!!b.closest("[data-panel-floating],[role=dialog]")}`);
+        new MutationObserver(() => note(`expanded=${b.getAttribute("aria-expanded")}`)).observe(b, { attributes: true, attributeFilter: ["aria-expanded"] });
+      }
+      for (const b of seen) if (!b.isConnected) { note("records removed"); seen.delete(b); }
+    }).observe(document, { childList: true, subtree: true });
+    for (const type of ["pointerdown", "click"]) document.addEventListener(type, e => {
+      const t = e.target as Element;
+      note(`${type} ${(t.closest("button,[role=menuitem]")?.textContent ?? t.tagName).slice(0, 24)} @${Math.round((e as MouseEvent).clientX)},${Math.round((e as MouseEvent).clientY)}`);
+    }, true);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  for (const rate of [1, 4, 8]) {
+    let failed = 0;
+    for (let i = 0; i < 10; i++) {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      await page.reload(); await question.getByText("请选择处理方式").waitFor();
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await openDetails();
+      const ok = await page.locator(".native-question-history").waitFor({ timeout: 6000 }).then(() => true, () => false);
+      if (!ok && failed++ < 3) console.log(`DIAG-NATIVE fail rate=${rate} i=${i} ${JSON.stringify(await page.evaluate(() => ({ log: (window as any).__diag,
+        buttons: [...document.querySelectorAll("button")].filter(b => b.textContent?.includes("记录、来源与原始标识")).map(b => ({ expanded: b.getAttribute("aria-expanded"), y: Math.round(b.getBoundingClientRect().y) })),
+        history: document.querySelectorAll(".native-question-history").length })))}`);
+      if (ok && i === 0) console.log(`DIAG-NATIVE ok rate=${rate} ${JSON.stringify(await page.evaluate(() => (window as any).__diag))}`);
+    }
+    console.log(`DIAG-NATIVE rate=${rate} failed=${failed}/10`);
+  }
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await page.reload(); await question.getByText("请选择处理方式").waitFor();
   await openDetails();
   await page.locator(".native-question-history").waitFor();
   assert.equal(await page.locator(".native-question-history").count(), 1,
