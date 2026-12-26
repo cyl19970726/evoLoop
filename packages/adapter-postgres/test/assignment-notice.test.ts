@@ -319,11 +319,14 @@ test("the notice in work was given again to the same Session, then the provider 
 });
 
 const observation = new SessionObservationService({ uow });
+const words = { none: "没有通知到", undelivered: "还没送到", delivered: "已送到，等对方确认", confirmed: "对方确认接手了" };
 /** What every reading of the assignment says about the notice; all of them must say the same. */
 async function told(taskId: string) {
   const detail = (await workflow.getTask(lead, p, taskId)).assignment, work = await readLeaderWorkTask(pool, p, taskId), session = await observation.assignment(lead, p, taskId);
   assert.deepEqual(work?.assignment?.notice, detail?.notice, "the work index and the Task"); assert.deepEqual(session?.notice, detail?.notice, "the Session page and the Task");
-  return { notice: detail?.notice, nextAction: work!.nextAction };
+  // Each state is said in words as well, the same ones every time.
+  const { words: said, ...notice } = detail?.notice ?? {}; assert.equal(said, detail?.notice && words[detail.notice.state]);
+  return { notice: detail?.notice && notice as Omit<typeof detail.notice, "words">, nextAction: work!.nextAction };
 }
 const set = (messageId: string, state: string, reason: string | null = null) =>
   pool.query("UPDATE session_message SET state=$3,blocked_reason=$4,version=version+1 WHERE project_id=$1 AND message_id=$2", [p, messageId, state, reason]);

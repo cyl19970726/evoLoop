@@ -60,8 +60,9 @@ function messageReason(row: NoticeRow): string {
   return row.blocked_reason ?? (row.message_state === "cancelled" ? "通知被取消" : row.message_state === "processing" ? "正在送" : "还在排队");
 }
 
+const WORDS: Record<AssignmentNotice["state"], string> = { none: "没有通知到", undelivered: "还没送到", delivered: "已送到，等对方确认", confirmed: "对方确认接手了" };
 function noticeOf(row: NoticeRow): AssignmentNotice {
-  const say = (state: AssignmentNotice["state"], by: AssignmentNotice["by"], reason: string | null, messageId: string | null = null): AssignmentNotice => ({ state, by, messageId, reason });
+  const say = (state: AssignmentNotice["state"], by: AssignmentNotice["by"], reason: string | null, messageId: string | null = null): AssignmentNotice => ({ state, words: WORDS[state], by, messageId, reason });
   const fromMessage = (): AssignmentNotice => messageTold(row) ? say("delivered", row.message_by, row.message_state === "unknown" ? messageReason(row) : null, row.message_id)
     : say(row.message_state === "cancelled" ? "none" : "undelivered", row.message_by, messageReason(row), row.message_id);
   if (row.changed && !row.line_state) return say("none", null, "任务改过，要重新派");
