@@ -153,7 +153,8 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
     return <>
       <Drawing key={`${drawing.documentId} ${drawing.revisionId}`} documentId={drawing.documentId} revisionId={drawing.revisionId} name={first ? headingOf(first) : `画稿「${title}」`} when={when} />
       {/* Under the view, never behind it: what else there is of this hand-in. */}
-      {(others || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3">
+      {/* The strip has its own line above: the first thing in it draws none. */}
+      {(others || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
         {others && <PiecesHanded pieces={others} onShow={onShow} />}{pulls}{said}
       </div>}
     </>;
