@@ -9,7 +9,7 @@ import type { UsageOverview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
 import { readerName } from "../../shared/readerNames";
-import type { ArrangementRow } from "../sessions/arrangementModel";
+import type { ArrangementRow } from "../sessions";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
