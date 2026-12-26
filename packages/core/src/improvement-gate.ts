@@ -40,9 +40,8 @@ async function givenOutBy(tx: Transaction, task: Task, operationId: string): Pro
 export async function assertImprovementAgreed(tx: Transaction, task: Task, operationId: string): Promise<void> {
   if (!tx.improvement || task.state !== "todo") return;
   if ((await tx.getTaskRevision(task.id, task.currentRevisionId))?.method !== IMPROVEMENT_METHOD) return;
-  const settings = await tx.improvement.settings().catch(() => {
-    throw new DomainError("IMPROVEMENT_SETTINGS_UNREADABLE", "读不到改进任务的配置（improvementTasks，或它要用的 projectOwners、leaderResultNotices），这次没有派出去。改好配置再派一次。");
-  });
+  // Wrong is not off: what cannot be read is thrown on, and the caller is told which section it is and who corrects it.
+  const settings = await tx.improvement.settings();
   if (!settings) return;
   const change = readImprovement(task.content), proposal = await tx.getTaskProposal(task.id), liveUse = liveUseStore(tx);
   const gaps = [...improvementGaps(change, await liveUse.getLiveUsePlan(task.id), settings.timeZone),

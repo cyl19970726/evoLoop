@@ -9,6 +9,7 @@ import { RuntimeWorkflowService, WorkflowService, type WorkflowDependencies } fr
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump } from "../../../apps/coordinator/src/session-line/pump.ts";
+import { ConfigurationSectionClosed } from "../../../apps/coordinator/src/configuration-sections.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -180,6 +181,21 @@ test("what it hands in is the paper that says it is in place: a Task that struck
   await cancel(struck); await cancel(short);
 });
 
+test("once started the paper cannot be struck out, and a pull request in its place is not handed in", async () => {
+  const taskId = await create(), without = [{ kind: "document", name: "文档", without: "改代码，交 PR" }];
+  assert.deepEqual((await workflow.getTask(lead, projectId, taskId)).proposal?.parts, [{ kind: "document", name: "文档", fromMethod: true }]);
+  await apply(await start(taskId));
+  await refused("REOPEN_REQUIRED", await update(taskId, { parts: without }));
+  await refused("REOPEN_REQUIRED", await update(taskId, { completionBoundary: "delivered" }));
+  assert.match(await refused("DELIVERY_PARTS_MISSING", { type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult: "passed", technicalEvidence: "看过", reason: "合了",
+    artifactRef: "https://github.com/acme/widgets/pull/7", artifactRevision: "a".repeat(40), contentHash: hash("pr") }, night), /文档/);
+  // Back in todo it can be, and then it does not start.
+  await apply({ type: "task.reopen", taskId, expectedVersion: (await task(taskId)).version, reason: "改一下" });
+  await apply(await update(taskId, { parts: without }));
+  assert.match(await refused("IMPROVEMENT_INCOMPLETE", await start(taskId)), /parts.*文档/);
+  await cancel(taskId);
+});
+
 test("the Leader gives it out and that is the agreement; nobody else's giving out counts, however much they may decide", async () => {
   const taskId = await create();
   for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])
@@ -207,8 +223,10 @@ test("no user known, no team known, or settings that cannot be read: it is held 
   try {
     settings = async () => ({ ...on, owner: null });
     await refused("IMPROVEMENT_NOT_AGREED", await start(asked), user);
-    settings = async () => { throw new Error("the section is wrong"); };
-    assert.match(await refused("IMPROVEMENT_SETTINGS_UNREADABLE", await start(taskId)), /improvementTasks/);
+    settings = async () => { throw new ConfigurationSectionClosed("improvementTasks"); };
+    for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])
+      await assert.rejects(workflow.execute(lead, { ...command, operationId: randomUUID(), projectId } as Command), (error: unknown) => error instanceof ConfigurationSectionClosed && error.section === "improvementTasks");
+    assert.equal((await task(taskId)).state, "todo");
     settings = async () => on;
     await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,2,NULL,'owner','retired',now())", [projectId]);
     await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
@@ -291,6 +309,19 @@ test("put into a line by the clock, nobody agreed to it: it stops when its turn 
   const stopped = await entryOf(taskId);
   assert.equal(stopped.state, "suspended"); assert.match(stopped.suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*没有人点过头/);
   await pool.query("UPDATE session_line_entry SET source='leader',schedule_id=NULL WHERE project_id=$1 AND task_id=$2", [projectId, taskId]);
+  await clear(taskId);
+});
+
+test("the settings cannot be read when its turn comes: it is not stopped, and goes on by itself once they are right", async () => {
+  const taskId = await create(), said: unknown[] = [];
+  await apply(await queue(taskId));
+  settings = async () => { throw new ConfigurationSectionClosed("improvementTasks"); };
+  const patient = new SessionLinePump({ workflow, credentials: async () => [lead, night], enabled: async () => true, canWrite: () => true, pollIntervalMs: 1000,
+    onError: error => { said.push(error); }, recipientActorId: async () => "night-a-actor", retryBackoffMs: () => 0 });
+  try { await patient.tick(); await patient.tick(); } finally { settings = async () => on; }
+  assert.equal((await entryOf(taskId)).state, "starting"); assert.ok(said.length && said.every(error => error instanceof ConfigurationSectionClosed));
+  await pump.tick();
+  assert.equal((await entryOf(taskId)).step, "confirm", (await entryOf(taskId)).suspend_reason);
   await clear(taskId);
 });
 
