@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord, TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
@@ -80,6 +81,8 @@ export interface ResourceTypes {
   /** The disk and the backup of the computer the service is on. */
   health: HostHealth;
   role: RoleRecord;
+  /** What a role was really tried at, the newest trial first, at most 100. `id` is the role's. */
+  roleTrials: { items: CapabilityTrial[] };
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
@@ -112,7 +115,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "roleTrials", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

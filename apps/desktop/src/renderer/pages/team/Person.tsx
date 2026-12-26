@@ -1,0 +1,129 @@
+/**
+ * One agent of the team (canvas board 43): what it is there for, what it was seen to be able to do, and a box for what should be changed about it.
+ * It takes nothing but whose it is, so that any page that names an agent can show it. What has no facts behind it is not drawn. Changing it is not
+ * done here: what the person says goes to the one who gives the others their work.
+ */
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowUp, Check, ChevronRight, X } from "lucide-react";
+import { dayOf, shortDay, type Zone } from "../../../shared/day";
+import { joinedAt, joinedWords, triedOf } from "../../../shared/person";
+import { vendorOf, type TeamMember } from "../../../shared/team";
+import { ask, useDraft, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { notThere, useTrust } from "../trust";
+import { Face } from "./Face";
+
+const Part = ({ name, children }: { name: string; children: ReactNode }) => (
+  <section aria-label={name} className="flex flex-col gap-2"><h3 className="text-label font-semibold text-text-secondary">{name}</h3>{children}</section>
+);
+const Missed = ({ words }: { words: string }) => <p role="status" className="text-label text-warning">{words}</p>;
+
+/** Somebody's own words, of any length: the beginning, and all of it when asked for. */
+function Words({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false), [cut, setCut] = useState(false), box = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const element = box.current;
+    if (!element || whole) return;
+    const watching = new ResizeObserver(() => setCut(element.scrollHeight > element.clientHeight + 1));
+    watching.observe(element);
+    return () => watching.disconnect();
+  }, [text, whole]);
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p ref={box} className={`w-full select-text whitespace-pre-wrap text-pretty [overflow-wrap:anywhere] ${whole ? "" : "line-clamp-6"}`}>{text}</p>
+      {(cut || whole) && <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className="-mx-1.5 rounded-sm px-1.5 text-label text-text-secondary hover:text-foreground">{whole ? "收起" : "看全部"}</button>}
+    </div>
+  );
+}
+
+function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: number }) {
+  const read = useResourceIf("roleTrials", member.roleId), missed = useTrust(read) === "old";
+  // A service that runs no engine, or is from before the trials, has none to tell of.
+  const none = notThere(read) || read.error?.code === "CAPABILITY_UNAVAILABLE";
+  if (!read.data) return missed && !none ? <Part name="会什么"><Missed words="没读到" /></Part> : null;
+  const tried = triedOf(read.data.items, member.runtime);
+  if (!tried.length) return null;
+  const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? "今天" : shortDay(at, zone, now).replace(/\d$/, "$& ");
+  return (
+    <Part name="会什么">
+      <ul className="rounded-lg border border-line-strong bg-card px-3.5">
+        {tried.map(({ capability, name, can, at, reason }) => (
+          <li key={capability} className="flex h-[37px] items-center gap-3 border-t border-border first:border-t-0">
+            {can ? <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /> : <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
+            <span className="min-w-0 flex-1 truncate">{name}</span>
+            <span title={can ? undefined : reason} className={`flex-none whitespace-nowrap text-label ${can ? "text-text-secondary" : "text-destructive"}`}>{can ? `${day(at)}试过` : `${day(at)}试过，不行`}</span>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+/** The most one message takes (shared/bridge.ts). */
+const most = 16_000;
+/** Said to the one who gives the others their work, with whom it is about. It is that chat it is in from then on. */
+function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMember; onOpenAgent: (id: string) => void }) {
+  const { id: spaceId } = useSpace(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const [words, setWords] = useDraft(`about:${member.id}`), [trouble, setTrouble] = useState<string | null>(null), [busy, setBusy] = useState(false), [went, setWent] = useState(false);
+  const pressed = useRef(false);
+  const send = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const said = words.trim(), content = `关于“${member.name}”：${said}`;
+    if (!said || pressed.current || !lead.chat) return;
+    if (offline) { setTrouble("离线，这句还没发，留在框里。"); return; }
+    if (content.length > most) { setTrouble("太长了，删短一点。"); return; }
+    pressed.current = true; setBusy(true); setTrouble(null);
+    const reply = await ask("chat.send", { spaceId, target: lead.chat, content, whenBusy: lead.state === "blocked" ? "queue" : "interject" });
+    pressed.current = false; setBusy(false);
+    if (reply.ok) { setWords(""); setWent(true); } else setTrouble(reply.error.message);
+  };
+  return (
+    <form onSubmit={event => void send(event)} className="flex-none px-5 pb-4 pt-2">
+      {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
+      {went && !words && <p role="status" className="pb-1.5 text-label text-text-secondary">放进跟{lead.name}的对话里了<button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button></p>}
+      <div className="flex flex-col gap-2 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
+        <textarea aria-label={`想让${member.name}改什么`} rows={2} value={words} readOnly={busy} placeholder="想让它改什么，直接说" onChange={event => { setWords(event.target.value); setTrouble(null); }}
+          onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) void send(event); }}
+          className="max-h-[168px] w-full resize-none bg-transparent px-1 py-0.5 leading-6 outline-none [field-sizing:content]" />
+        <div className="flex items-center justify-end gap-2.5">
+          <span className="min-w-0 truncate text-label text-text-secondary">发给{lead.name}</span>
+          <button type="submit" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || busy}
+            className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40"><ArrowUp size={16} aria-hidden="true" /></button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+/** `children`: what else is said of it where there is only this one column. */
+export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMember.id */ id: string; now: number; onClose: () => void; onOpenAgent: (id: string) => void; children?: ReactNode }) {
+  const zone = useZone(), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
+  const roleRead = useResourceIf("role", member?.roleId ?? null), role = roleRead.data, missed = useTrust(roleRead) === "old";
+  const seat = useResourceIf("seat", !member || member.id === member.roleId ? null : member.id).data;
+  const close = useRef<HTMLButtonElement>(null);
+  // Opened over what was pressed: the keyboard would be nowhere.
+  useEffect(() => { if (document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, []);
+  if (!member) return null;
+  const since = joinedAt(member, role, seat), lead = members!.find(each => each.lead);
+  const beside = [member.runtime && vendorOf(member.runtime), since && zone && joinedWords(since, now, zone)].filter(Boolean).join("，");
+  // Two of the same words say no more than one.
+  const duty = role && [...new Set([role.proposal.goal, role.proposal.ownerScope].map(text => text?.trim()).filter(Boolean))].join("\n\n");
+  return (
+    <section aria-label={`${member.name}这个人`} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+        <header className="flex items-center gap-3">
+          <Face id={member.id} name={member.name} size="head" />
+          <div className="min-w-0 flex-1 leading-[1.4]">
+            <h2 className="truncate text-[15px] font-semibold">{member.name}</h2>
+            {beside && <p className="truncate text-label text-text-secondary">{beside}</p>}
+          </div>
+          <button type="button" onClick={() => onOpenAgent(member.id)} className="h-[30px] flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
+          <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={15} aria-hidden="true" /></button>
+        </header>
+        {role ? duty && <Part name="管什么"><Words key={duty} text={duty} /></Part> : missed && <Part name="管什么"><Missed words="没读到" /></Part>}
+        <Can member={member} zone={zone} now={now} />
+        {children}
+      </div>
+      {lead?.chat && me?.mayMessage !== false && <Tell member={member} lead={lead} onOpenAgent={onOpenAgent} />}
+    </section>
+  );
+}

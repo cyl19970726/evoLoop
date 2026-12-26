@@ -5,6 +5,7 @@
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import { clockTime } from "./day";
 import type { ResourceTypes } from "./resources";
+import type { TeamMember } from "./team";
 
 export interface DayTurn {
   /** Of the Run, or of the message that began the Turn. */
@@ -114,8 +115,24 @@ export function stretchesOf(turns: readonly DayTurn[], { start, at, whole, works
   return bars;
 }
 
+/** The turns of each, by `TeamMember.id`. What cannot be told whose it was is nobody's. */
+export function turnsOfEach({ turns, owners }: Pick<TeamDay, "turns" | "owners">, members: ReadonlyArray<Pick<TeamMember, "id" | "sessionIds">>): Map<string, DayTurn[]> {
+  const now = new Map(members.flatMap(member => member.sessionIds.map(session => [session, member.id] as const))), each = new Map<string, DayTurn[]>();
+  for (const turn of turns) { const owner = now.get(turn.sessionId) ?? owners[turn.sessionId]; if (owner) each.set(owner, [...each.get(owner) ?? [], turn]); }
+  return each;
+}
+/** The Tasks somebody was at today, the one last heard of first. */
+export function tasksAt(turns: readonly DayTurn[]): Array<{ id: string; title: string | null; last: string }> {
+  const tasks = new Map<string, { id: string; title: string | null; last: string }>();
+  for (const { waits, taskId, title, last } of turns) {
+    if (waits || !taskId) continue;
+    const old = tasks.get(taskId);
+    tasks.set(taskId, { id: taskId, title: old && old.last > last ? old.title ?? title : title ?? old?.title ?? null, last: old && old.last > last ? old.last : last });
+  }
+  return [...tasks.values()].sort((a, b) => b.last.localeCompare(a.last));
+}
 /** How many different Tasks somebody was at today. */
-export const tasksOf = (turns: readonly DayTurn[]): number => new Set(turns.flatMap(turn => turn.waits || !turn.taskId ? [] : [turn.taskId])).size;
+export const tasksOf = (turns: readonly DayTurn[]): number => tasksAt(turns).length;
 
 const hourMs = 3_600_000;
 /** From the hour in which the first of them began to be at something, up to now. */

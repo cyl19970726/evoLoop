@@ -11,6 +11,10 @@ export const turnOf = (id: string, sessionId: string, from: string, to: string |
   ({ id, sessionId, from: at(from), to: to && at(to), last: at(last), taskId: task && uuid(task), title });
 const runs = { gpt: { provider: "codex", model: "gpt-5.6" }, claude: { provider: "claude", model: "claude-opus-5-6" }, kimi: { provider: "claude", model: "kimi-k2" }, deepseek: { provider: "claude", model: "deepseek-v4" } } as const;
 
+/** Where the Tasks stand that 开发甲 was at. */
+const stands = (n: number, title: string, place: string, more: object = {}) => ({ id: uuid(n), title, goalId: null, stageId: null, place, since: at("11:52"), waitingOn: null, waitingTaskId: null, owner: uuid(105), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, ...more });
+const tried = (capability: string, outcome: string, day: number, reason = "") => ({ capability, outcome, code: "", reason, at: at("10:00", day) });
+
 /** One stands still, one waits for the person, one had another Session in the morning; `night`: one has been at it since yesterday. */
 export function aDay({ night = false } = {}): { decisions: unknown[]; resources: Record<string, unknown> } {
   const members = [
@@ -34,6 +38,13 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
     resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
       "resource:health": read({ disk: { freeBytes: 9.97 * 1024 ** 3, minimumBytes: 10 * 1024 ** 3 }, backup: { state: "ok", lastGoodAt: at("5:30") } }),
+      "resource:goalMap": read({ asOf: at("14:41"), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+        tasks: [stands(401, "成员计数修复", "used"), stands(406, "登录页修复", "waiting_other", { waitingOn: "独立体验" }), stands(407, "设置页加搜索", "doing")] }),
+      [`resource:role:${uuid(105)}`]: read({ id: uuid(105), createdAtUtc: at("9:00", -8), proposal: { title: "开发甲", goal: "改代码：先看懂问题，再动手，自己跑过再交。", ownerScope: "不验收自己写的，不发布，不碰生产数据。" } }),
+      [`resource:roleTrials:${uuid(105)}`]: read({ items: [
+        { provider: "codex", model: "gpt-5.6", results: [tried("run-commands", "has", 0), tried("open-pages", "lacks", 0, "职责没有配浏览器")] },
+        { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
+        { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
       [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", causeId: uuid(600), causeState: "failed", blockedSince: at("12:36"), failureCategory: null }, hold: { code: "RECOVERY_BLOCKED", reason: "磁盘只剩 9 GB，测试库起不来。", canRelease: true } }) } };
 }
