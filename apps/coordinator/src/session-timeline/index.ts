@@ -376,7 +376,8 @@ export class SessionTimelineService {
       throw new DomainError('INVALID_CURSOR','读取位置与当前身份、项目、会话或读取范围不符。');
     return parsed.position;
   }
-  private token(position:string|null,fence:string){return position?encode({v:1,fence,position}):null}
+  /** `before`: what the pages read so far have of the published pages, for the next older one (TimelineEnricher). A place given out without it is still good. */
+  private token(position:string|null,fence:string,before?:number){return position?encode({v:1,fence,position,...(before===undefined?{}:{before})}):null}
   private mayReadFullNative(principal:Principal,projectId:string,sessionId:string|null):boolean{
     return mayReadNative(principal,projectId,sessionId);
   }
@@ -603,15 +604,17 @@ export class SessionTimelineService {
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
         current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during read');
-    let outEntries=entries,outTurns=turns;
+    const said=nativeCursor===undefined?undefined:decode(query.cursor!).before;
+    let outEntries=entries,outTurns=turns,before=typeof said==='number'?said:undefined;
     if(this.deps.enrich&&fullNative&&scope.sessionId){
       const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,
-        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest'}).catch(()=>null);
-      if(more){outEntries=more.entries;outTurns=more.turns}
+        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest',
+        before,last:!!native&&!native.nextCursor}).catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns;before=more.from}
     }
     return {sessionKey:key,sessionTitle:scope.title,entries:outEntries.map(entry=>sentIn(times,entry,entry.turnId)),pending,
       turns:outTurns.map(turn=>sentIn(times,turn,turn.id)),
-      nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence):null,
+      nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence,before):null,
       messagesCursor:readMessages?this.token(page.messages.nextCursor,messageFence):null,
       observedAt:native?.observedAt??now,partial:(readNative&&(!native||native.partial||!!native.nextCursor))||
         (readMessages&&!!page.messages.nextCursor)||(readNative&&inputReading.limitations.size>0),
