@@ -140,8 +140,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
     assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
     assert.equal(await page.getByRole("dialog").count(), 0, "nothing is being ended");
+    // Pushed, and the pull request not found: tried again too, and not the button that ends the Session.
+    for (const [index, problem] of ["推上去了，但没找到开着的 PR，可能已经关了或者合了。", "推上去了，但查不到 PR（gh 没装、没登录或读不到）。"].entries()) {
+      await push(page, "resource:ownSessions", read([{ ...failed, problem, version: 2 + index }]));
+      await page.getByRole("status").filter({ hasText: problem }).locator("..").getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("button", { name: "重看" }).count(), 0, problem);
+    }
     // Another trouble is looked at again, as before.
-    await push(page, "resource:ownSessions", read([{ ...failed, problem: "结束前工作目录又变了。", version: 2 }]));
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "结束前工作目录又变了。", version: 4 }]));
     await page.getByRole("status").filter({ hasText: "又变了" }).locator("..").getByRole("button", { name: "重看" }).waitFor({ timeout: 5_000 });
   });
 
