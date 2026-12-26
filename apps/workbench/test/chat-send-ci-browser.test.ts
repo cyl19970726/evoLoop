@@ -357,7 +357,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       next = { kind: "ok" }; earlier = new Promise<void>(done => { arrive = done; });
       await open();
       const list = page.locator(".workspace-timeline-scroll"), frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      await list.locator("[data-workspace-entry=first]").waitFor({ state: "attached" });
+      await list.locator("[data-workspace-entry='message:first']").waitFor({ state: "attached" });
       await atRest();
       await list.hover();
       // The reader goes to the top: the earlier part is asked for, and waits.
@@ -372,9 +372,9 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
       await page.mouse.wheel(0, -99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
-      const line = page.locator("[data-workspace-entry=first]"), at = async () => (await line.boundingBox())!.y;
+      const line = page.locator("[data-workspace-entry='message:first']"), at = async () => (await line.boundingBox())!.y;
       arrive();
-      await page.locator("[data-workspace-entry=older-0]").waitFor({ state: "attached" });
+      await page.locator("[data-workspace-entry='message:older-0']").waitFor({ state: "attached" });
       await frames();
       const before = await at();
       await page.mouse.wheel(0, -10); await frames();
