@@ -739,17 +739,29 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await push(page, "resource:ownSessions", stuck(problem, 1 + index));
       const line = page.getByRole("status").filter({ hasText: problem });
       await line.waitFor({ timeout: 5_000 });
-      const widths = await line.evaluate((element: Element) => {
+      // Folded on purpose, in a box one letter narrower than the sentence is long, and counted in characters: how wide one is differs between machines.
+      const rows = await line.evaluate((element: HTMLElement) => {
         const range = document.createRange();
         range.selectNodeContents(element);
-        const rows = new Map<number, number>();
-        for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
-        return [...rows.values()];
+        element.style.whiteSpace = "nowrap";
+        const long = range.getBoundingClientRect().width;
+        element.style.whiteSpace = "";
+        element.style.flex = "none";
+        element.style.width = `${Math.floor(long - long / element.textContent!.length)}px`;
+        const text = element.firstChild as Text, on: number[] = [];
+        for (let at = 0, top = -Infinity; at < text.length; at += 1) {
+          range.setStart(text, at);
+          range.setEnd(text, at + 1);
+          const box = range.getBoundingClientRect();
+          if (box.top - top > box.height / 2) { on.push(0); top = box.top; }
+          on[on.length - 1]! += 1;
+        }
+        element.style.flex = element.style.width = "";
+        return on;
       });
-      // Three characters of this size are some 40px.
-      assert.ok(widths.length === 1 || widths.at(-1)! >= 45, `${problem} ${widths}`);
+      // Folded the plain way, the last row holds one character and its full stop.
+      assert.ok(rows.length === 2 && rows[1]! > 2, `${problem} ${rows}`);
       assert.equal(await line.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "pretty");
-      if (index === 0) assert.equal(widths.length, 2, "the longest of them folds here, or nothing is measured");
     }
   });
 
