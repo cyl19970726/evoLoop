@@ -41,9 +41,10 @@ The usual ones, in this order. Leave out those that have nothing to say about yo
 | When it is wrong | What stops, what is told, what comes back | one mistake, followed from left to right |
 | Coming back | What does use leave behind, and how does it get in again | a ring: the same thing before and after one round, with what has been added |
 | In use | How does the real work use all this, step by step | the work itself, large; the layer used at each step as a small mark |
+| One layer, opened | What is it made of inside, and what is done to it | see below |
 | The verdict | What is right, half done, missing; what comes first and why | a row for each layer, in the order of the first board |
 
-One case runs through all of them, with the same names and figures. The names of parts are the same on every board, and so is the order of the layers.
+One case runs through all of them, with the same names and figures. The names of parts are the same on every board, and so is the order of the layers. One word never stands for two things: if the rules for writing a page and the rules an agent works by are both called "rules", readers take them for one.
 
 ## Layers
 
@@ -51,6 +52,15 @@ One case runs through all of them, with the same names and figures. The names of
 - **What acts on several layers is not a layer.** A gate, a check that runs at night: they stand upright at the side, across the rows they act on.
 - The ways through are lines across the rows, one for in and one for out, with numbers at the steps, so that a reader can walk along with a finger. Where one of them does not arrive today, it breaks off there.
 - Tell by shape who acts: a store, a program, a model that proposes, a rule that decides. The rule that decides is the one heavy shape.
+
+## One layer, opened
+
+When the reader names a part of the whole, or the subject hangs on one, open that part and ask the same of it: which layers does it have itself, what does each alone do, who writes it? Say on the board which layer of the first board is being looked at. Without that, five layers here and three there read as a contradiction.
+
+- **What is done to it** goes into a grid: a row for each operation, a column for each layer inside, and in each cell whether it is read or written. An empty cell and a missing row are findings: a layer that nothing ever writes can never improve.
+- **Follow the rules to whoever does the work.** Rules that stand in a file or in the source are not yet rules that the model was given. Look at what is really handed over at that step, and draw that beside what there is.
+- **Each cell is a claim of its own.** Look up every one in the source. The cells filled in because the pattern suggested it are the ones that turn out wrong.
+- For anything that checks, write three lists: what it finds, what it reports wrongly, what it cannot see.
 
 ## A model in the reader's head
 
