@@ -194,12 +194,14 @@ jobs:
 
   app:
     if: ${{ always() }}
-    needs: [unit, integration, browser, new-tests]
+    # The groups themselves, not `unit`, `integration` and `browser`, which say the same a little later: each job queues for a machine, and when all are
+    # taken a job of two seconds waits for minutes. For a matrix the result is success only when every one of its jobs succeeded.
+    needs: [unit-shard, integration-shard, browser-shard, new-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Require every parallel job to succeed
         env:
-          RESULTS: ${{ needs.unit.result }} ${{ needs.integration.result }} ${{ needs.browser.result }}
+          RESULTS: ${{ needs.unit-shard.result }} ${{ needs.integration-shard.result }} ${{ needs.browser-shard.result }}
           NEW_TESTS: ${{ needs.new-tests.result }}
           EVENT: ${{ github.event_name }}
         run: |
