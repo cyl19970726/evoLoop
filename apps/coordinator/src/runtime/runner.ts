@@ -10,7 +10,8 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { nativeChildDiagnosticSchema, ownerOf, providerOfOwner, sessionProvider, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError,
   type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";
-import { MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
+import { INTERFACE_TASK_METHOD, MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
+import { readsPrototypePage } from "../task-methods/index.js";
 import type { SessionProfileRecord } from "@evoloop/contracts/session-assignments";
 import type { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import type { RuntimeGrant } from "../configuration.js";
@@ -1177,8 +1178,10 @@ export class RuntimeRunner {
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
     const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
-    const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
-      current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null, taskMethod);
+    const proposal = current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null;
+    const prototypePage = readsPrototypePage(fixed.revision.method, fixed.revision.visualEvidence?.affectsInterface, proposal?.parts)
+      ? await this.deps.taskMethodForHandoff?.(INTERFACE_TASK_METHOD) ?? null : null;
+    const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext, proposal, taskMethod, prototypePage);
     return { protocol: built.protocol, body: built.input, revision: fixed.revision, fixedRevisions };
   }
 

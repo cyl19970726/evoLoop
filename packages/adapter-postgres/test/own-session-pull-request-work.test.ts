@@ -205,7 +205,7 @@ test("it is registered with the page 改软件 of this repository, which has to 
   assert.equal((await methods.describe("method-change-software"))?.title, "改软件", "the page is not in the commit this repository stands at");
   const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
   assert.ok(made, at.why!);
-  assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR" }]]);
+  assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR", fromMethod: true }]]);
 });
 
 test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {
