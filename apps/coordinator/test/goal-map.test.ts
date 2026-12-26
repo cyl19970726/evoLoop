@@ -126,3 +126,10 @@ test("a question, an opinion or a closing that waits for me is neither", () => {
     accepted("human_required", { phase: "awaiting_close", responsible: { kind: "user", id: consumer, label: "关闭的人" } } as never)])
     assert.deepEqual([read(item, consumer).forYou, read(item, consumer).forYouTo], [true, null], item.task.phase);
 });
+
+test("a Task that waits to be closed, with nobody named for it, waits for the lead by the name the pages use", () => {
+  const closing = (id: string | null) => read(accepted("human_required", { phase: "awaiting_close", responsible: { kind: "leader", id, label: "负责关闭的 Leader" } } as never), consumer);
+  assert.deepEqual([closing(null).place, closing(null).waitingOn], ["waiting_other", "统筹"]);
+  // One who is named goes by their own name.
+  assert.equal(closing(other).waitingOn, `名字 ${other}`);
+});

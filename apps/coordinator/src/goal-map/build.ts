@@ -70,7 +70,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
   const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
 
-  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "Leader" : null;
+  // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
+  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
   let waitingOn: string | null = null;
   if (place === "used" || place === "cancelled") waitingOn = null;
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
