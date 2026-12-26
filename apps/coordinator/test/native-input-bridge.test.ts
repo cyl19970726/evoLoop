@@ -6,6 +6,7 @@ import type { NativeInputCapture, NativeInputEvent, NativeInputRecord } from "@e
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import type { NativeInputService } from "@evoloop/core/native-input";
 import { NativeInputBridge } from "../src/runtime/native-input.js";
+import { writerLock } from "./writer-lock.ts";
 
 const now = "2026-10-27T06:00:00.000Z";
 function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; answerWithinMs?: number; clock?: () => string; isOther?: boolean } = {}) {
@@ -17,13 +18,13 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
     questions: [{ id: "q", header: "选择", question: "使用哪一个？", isOther: options.isOther ?? false,
       options: [{ label: "A", description: "第一项" }, { label: "B", description: "第二项" }] }],
     isBlocking: true, supported: true, unavailableReason: null, observedAt: now };
-  let record: NativeInputRecord | null = null, live = true, authority = true, writable = true, sends = 0, failSend = false;
+  let record: NativeInputRecord | null = null, live = true, authority = true, connected = true, captures = 0, sends = 0, failSend = false;
   const instead: Array<Record<string, string[]>> = [];
-  let beforeCapture: (() => void) | null = null;
+  let beforeCapture: (() => void) | null = null; const lock = writerLock(), invalidated: string[] = [];
   let listener: ((event: NativeInputEvent) => void | Promise<void>) | null = null;
   const service = {
     async capture(value: NativeInputCapture) {
-      beforeCapture?.();
+      captures++; beforeCapture?.(); if (record?.id === value.id) return record;
       record = { ...value, version: 1, state: "pending", source: { kind: "run", runId: randomUUID(), operationId: randomUUID(),
         actorId: "worker", taskId: randomUUID(), taskRevisionId: randomUUID() }, response: null, reason: null, createdAt: now, updatedAt: now };
       return record;
@@ -42,6 +43,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
     async get() { return record; }, async list() { return record ? [record] : []; },
     async pendingQuestions() { return record?.state === "pending" && record.supported ? [record] : []; },
     async refreshSources() {}, async invalidateConnections(_project: string, connection: string) {
+      invalidated.push(connection);
       if (record && record.connectionId !== connection) await service.closed(projectId, record.id, record.connectionId, "disconnected");
     },
     async pendingResponses() { return record?.state === "response_saved" && record.response?.outcome === "pending" ? [record] : []; },
@@ -54,7 +56,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
     },
   };
   const runtime = {
-    nativeInputConnectionId: () => connectionId,
+    nativeInputConnectionId: () => connected ? connectionId : null,
     onNativeInput(value: typeof listener) { listener = value; return () => { listener = null; }; },
     hasPendingInput: (id: string, connection: string) => live && id === capture.id && connection === connectionId,
     async respondToInput(id: string, connection: string, answers: Record<string, string[]>) {
@@ -67,7 +69,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
     },
   } as unknown as RuntimePort;
   const bridge = new NativeInputBridge({ service: service as unknown as NativeInputService,
-    canWrite: () => writable, projects: async () => [projectId], principal: async () => principal,
+    canWrite: lock.canWrite, whenWritable: lock.whenWritable, projects: async () => [projectId], principal: async () => principal,
     session: async () => session, executionAuthorized: async () => authority, now: options.clock ?? (() => now),
     ...(options.mayAsk ? { mayAsk: options.mayAsk } : {}), ...(options.answerWithinMs ? { answerWithinMs: options.answerWithinMs } : {}) });
   bridge.attach(runtime);
@@ -78,7 +80,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
       assert.ok(record); record = { ...record, state: "response_saved", response: { operationId: randomUUID(), actorId: principal.actorId,
         answers: { q: ["B"] }, savedAt: now, attemptedAt: null, submittedAt: null, outcome: "pending" } };
     },
-    stopLive() { live = false; }, revoke() { authority = false; }, loseLease() { writable = false; },
+    stopLive() { live = false; }, revoke() { authority = false; }, loseLease() { lock.lose(); }, lock, invalidated, get captures() { return captures; }, goAway() { live = false; connected = false; },
     failSend() { failSend = true; }, beforeCapture(action: () => void) { beforeCapture = action; },
   };
 }
@@ -219,4 +221,51 @@ test("an answer saved just before the time runs out goes out as the owner's; one
   await late.bridge.pump(late.projectId, [late.session]);
   assert.equal(late.instead.length, 1);
   await assert.rejects(() => late.bridge.requireReply(late.principal, late.projectId, late.capture.id), /等了太久没人答，席位已经按自己的判断接着做了/);
+});
+
+// ---- the writer's lock is lost for a few seconds and got back in place ----
+const settle = () => new Promise(done => setTimeout(done, 5));
+
+test("a question asked while nothing can be saved waits and is put to the owner then, instead of being refused on the spot", async () => {
+  const f = setup(); f.loseLease(); let over: string | null = null;
+  const asked = f.emit({ type: "requested", request: f.capture }).then(() => { over = "taken"; }, () => { over = "refused"; });
+  await settle(); assert.deepEqual([over, f.captures], [null, 0]); f.lock.back(); await asked;
+  assert.deepEqual([over, f.record?.state], ["taken", "pending"]); assert.equal((await f.bridge.views(f.principal, f.projectId, f.session.id))[0]!.canReply, true);
+});
+
+test("it waits for half a minute at most, and is then refused as before", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(now) }); const turn = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); };
+  const f = setup(); f.loseLease(); let over: string | null = null; void f.emit({ type: "requested", request: f.capture }).then(() => { over = "taken"; }, () => { over = "refused"; });
+  await turn(); t.mock.timers.tick(29_900); await turn(); assert.equal(over, null); t.mock.timers.tick(200); await turn(); assert.deepEqual([over, f.captures], ["refused", 0]);
+});
+
+test("the connection that asked goes away: the wait is over, so a new one is not held up", async () => {
+  const f = setup(); f.loseLease(); let over: string | null = null; void f.emit({ type: "requested", request: f.capture }).then(() => { over = "taken"; }, () => { over = "refused"; });
+  await settle(); assert.equal(over, null);
+  // Another engine's connection being replaced is no reason to give this one up.
+  let drained = false; const draining = f.bridge.drain().then(() => { drained = true; }); await settle(); assert.deepEqual([over, drained], [null, false]);
+  // At once, and not when the half minute it may wait is over.
+  f.goAway(); void f.bridge.drain(); await settle(); await settle(); assert.deepEqual([over, drained], ["refused", true]); await draining;
+});
+
+test("the database goes away while the question is saved: tried once more, and never put twice", async () => {
+  for (const known of [false, true]) {
+    const f = setup(); let times = 0; f.beforeCapture(() => { if (times++) return; if (known) f.loseLease(); throw new Error("Connection terminated unexpectedly"); });
+    const asked = f.emit({ type: "requested", request: f.capture }); await settle(); if (known) { assert.equal(f.captures, 1); f.lock.back(); } await asked;
+    assert.deepEqual([f.captures, f.record?.state, f.record?.version], [2, "pending", 1]);
+  }
+  const f = setup(); f.beforeCapture(() => { throw new Error("Connection terminated unexpectedly"); }); await assert.rejects(f.emit({ type: "requested", request: f.capture })); assert.equal(f.captures, 2);
+});
+
+test("a question that ends while nothing can be saved is recorded as ended afterwards", async () => {
+  const f = setup(); await f.emit({ type: "requested", request: f.capture }); f.loseLease(); f.stopLive();
+  const ended = f.emit({ type: "closed", projectId: f.projectId, id: f.capture.id, connectionId: f.capture.connectionId, reason: "native_resolved", observedAt: now }); await settle(); assert.equal(f.record?.state, "pending");
+  f.lock.back(); await ended; assert.equal(f.record?.state, "resolved");
+});
+
+test("a connection opened while nothing can be saved: questions of older ones are closed once that is possible, and a stop does not wait", async () => {
+  const f = setup(); f.loseLease(); const opening = f.bridge.opened(); await settle(); assert.deepEqual(f.invalidated, []); f.lock.back(); await opening; assert.deepEqual(f.invalidated, [f.capture.connectionId]);
+  f.loseLease(); const again = f.bridge.opened(); await settle(); f.lock.leave(); await again; assert.equal(f.invalidated.length, 1);
+  // Gone while that was waited for: nothing is closed in its name, the next connection sees to it.
+  const g = setup(); g.loseLease(); const late = g.bridge.opened(); await settle(); g.goAway(); g.lock.back(); await late; assert.deepEqual(g.invalidated, []);
 });

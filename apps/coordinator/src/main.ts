@@ -222,7 +222,11 @@ const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 /** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
 const methodSource = taskMethodSource(skillSourceRoot);
 pool.on("error", () => { /* Requests receive explicit unavailable responses; credentials are never logged. */ });
-const lease = await acquireCoordinatorLease(pool);
+// The pool stops listening to a connection it has lent out. The database going away in the middle of a transaction must fail that transaction, not end the process.
+pool.on("connect", client => { client.on("error", () => { /* Whoever has it gets the error from the query. */ }); });
+/** Another service became the writer while this one could not write. Until there is something to put in order (see `shutdown`), ending is all there is to do. */
+let endTaken = (): void => { process.exit(1); };
+const lease = await acquireCoordinatorLease(pool, { log: line => console.error(line), taken: () => endTaken() });
 // Drain mode: while held, no new Run or message Turn begins (docs/architecture/deployment.md §2).
 const drain = new DrainControl(pool);
 // Applied team.yml files that carry channels or notices replace those projects' grants, notice target and Role actors
@@ -537,11 +541,11 @@ const currentSessionExecutionAuthority = async (session:RuntimeSessionRecord) =>
 const nativeInputService = new NativeInputService({ uow, clock, ids });
 const nativeObservation = new NativeObservationBridge({ service: new NativeObservationService({ uow, clock,
   usageDay: at => usageDay(at, configuredUsageTimeZone) }),
-  canWrite: lease.canWrite, now: clock.now,
+  canWrite: lease.canWrite, whenWritable: lease.whenWritable, now: clock.now,
   session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
 });
-const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWrite: lease.canWrite,
+const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWrite: lease.canWrite, whenWritable: lease.whenWritable,
   now: clock.now,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
   principal: async (projectId, actorId) => (await currentIdentity()).find(p => p.actorId === actorId && p.projectIds.includes(projectId)) ?? null,
@@ -672,7 +676,7 @@ const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
 } : null;
 let managedCliBroker: WorkerCredentialBroker | null = null;
 const sessionSteerLock = new SessionSteerLock();
-const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover: { enabled: process.env.EVOLOOP_RUNTIME_AUTO_RECOVER !== "off" }, workflow: service, trusted: trustedRuntime, nativeInputs, nativeObservation, logProfileActivation: profileActivationLog,
+const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover: { enabled: process.env.EVOLOOP_RUNTIME_AUTO_RECOVER !== "off" }, workflow: service, trusted: trustedRuntime, whenWritable: lease.whenWritable, nativeInputs, nativeObservation, logProfileActivation: profileActivationLog,
   steerLock: sessionSteerLock,
   profileForSession: (_principal, session) => uow.read(session.projectId, async reader => {
     if (!reader.sessionAssignments) throw new Error("Session profile storage unavailable");
@@ -1645,7 +1649,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
-  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity,
+  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity, writer: lease,
     openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
@@ -1881,27 +1885,43 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
 // Who may frame a page: the workbench's own origins unless EVOLOOP_PAGES_FRAME_ANCESTORS names others (space-separated origins). Never "*".
 // The owner's terminals end with the service: none is left without anyone to stop it (see recoverAfterRestart for a service that was killed).
 const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.env.EVOLOOP_PAGES_FRAME_ANCESTORS ?? `http://127.0.0.1:${port} http://localhost:${port}`) : null;
-let shuttingDown = false;
-async function shutdown() {
-  if (shuttingDown) return; shuttingDown = true;
+let shuttingDown: Promise<void> | null = null, poolEnding: Promise<void> | null = null, enginesStopping: Promise<void> | null = null;
+const endPool = () => poolEnding ??= pool.end();
+const stopEngines = () => enginesStopping ??= runner ? runner.stop() : Promise.resolve();
+/** Asked for twice, there is one: whoever ends the process after it must not cut the first one off half way. */
+const shutdown = () => shuttingDown ??= putInOrder();
+async function putInOrder() {
+  // First of all: from here on nobody waits for the writer's lock. The steps below wait for those who do.
+  lease.leaving();
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
     await ownSessions.stop(); await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); unfollowScene(); scene.close(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
-    if (runner) await runner.stop();
-    try { await lease.release(); } finally { await pool.end(); }
+    await stopEngines();
+    try { await lease.release(); } finally { await endPool(); }
   }
 }
 /**
  * A stop that failed is said and ends the process. A child that outlived SIGKILL for 2 seconds comes here too: the lease is not given back then,
  * but it goes with the database connection when this process ends, so another service may start while that child is still there.
  */
-const stopOnSignal = () => void shutdown().catch(error => {
+const stopFailed = (error: unknown) => {
   console.error(`The service did not stop cleanly: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}. Exiting anyway; check for engine processes left behind before starting it again.`);
   process.exit(1);
-});
+};
+const stopOnSignal = () => void shutdown().catch(stopFailed);
+/** How long a service that must not write any more may take to put things in order. */
+const TAKEN_STOP_MS = 20_000;
+endTaken = () => {
+  // Not one word more goes into the database: another service writes there. What is under way there ends, nothing new begins.
+  void endPool().catch(() => undefined);
+  // The engines first, not last: a request that never ends would keep them until the time is up, and the next service starts its own.
+  lease.leaving(); void stopEngines().catch(() => undefined);
+  setTimeout(() => { console.error(`${TAKEN_STOP_MS / 1000} 秒还没停干净，直接退出。重新起来之前，先看有没有留下引擎进程。`); process.exit(1); }, TAKEN_STOP_MS);
+  void shutdown().then(() => process.exit(1), stopFailed);
+};
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
 try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }

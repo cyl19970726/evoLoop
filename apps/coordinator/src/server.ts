@@ -98,6 +98,7 @@ import { registerProjectConfigurationRoutes, type ProjectConfigurationSource } f
 
 declare module "fastify" { interface FastifyRequest { principal: Principal | null; workerIdentity: WorkerIdentity | null } }
 const pageSchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: idSchema.optional() });
+const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复，过一会儿再试。";
 const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT_FOUND" ? 404 : 409;
 /**
  * The one answer a browser may keep. The workbench build names every file it writes into assets/ after the file's content (name-<8 characters>.ext),
@@ -336,7 +337,7 @@ export async function buildServer(options: {
         return rejected(error instanceof HubIdentityError ? error.reason : "verification failed");
       }
       if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite())
-        return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
+        return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
       return;
     }
     request.principal = authenticate(request.headers.authorization, credentials);
@@ -346,7 +347,7 @@ export async function buildServer(options: {
     }
     if (!request.principal) return reply.code(401).send({ code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite()) {
-      return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
+      return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
     }
   });
   // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
@@ -419,7 +420,11 @@ export async function buildServer(options: {
     documentOriginals: !!options.documents, knowledge: !!options.knowledge, runtime: options.runtime?.status().available ?? false,
     sourceConfiguration: options.sourceConfiguration?.(principal) ?? {git: false, wiki: false},
   });
-  app.get("/health", async () => ({ status: options.canWrite?.() === false ? "unavailable" : "ok", capabilities: currentCapabilities() }));
+  app.get("/health", async (_request, reply) => {
+    const writable = options.canWrite?.() !== false;
+    // By the status: whoever watches from outside reads that, and not the text.
+    return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities() });
+  });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
     const principal = who(request.principal);
     if (options.observeAcceptanceIdentity && typeof request.query.acceptanceChallenge === "string" && !request.workerIdentity) {
