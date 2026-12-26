@@ -1,6 +1,7 @@
 // A drawing handed in as a web-format Document, looked at on the desktop client's Task page (canvas board 94). The view itself is the main process's
 // (apps/desktop/test/webdoc.test.ts); here the page says where it stands, when it is away, and what is said instead of it. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { modulePath, skip, uuid, taskId, read, open, pages, stood, type Scene } from "./desktop-pages-harness";
 import { taskKit } from "./desktop-task-kit";
@@ -206,6 +207,50 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await page.waitForTimeout(300);
     const box = (await said.boundingBox())!, room = (await panel.boundingBox())!;
     assert.ok(box.y >= room.y && box.y + box.height <= room.y + room.height + 1, `${JSON.stringify(box)} in ${JSON.stringify(room)}`);
+  });
+
+  await t.test("stacked in a narrow window, pressing the drawing's row brings it up", async t => {
+    const parts = [{ kind: "document", name: "装法说明", ...doc(2) }, { kind: "prototype", name: "导出页画稿", ...doc(1) }];
+    const several = { ...kit.delivery, artifactRef: "https://github.com/example/shop/pull/12", artifactRevision: "c".repeat(40), parts };
+    const { page, main, panel, frame } = await onIt(detail({ deliveries: [several] }));
+    await page.setViewportSize({ width: 760, height: 600 });
+    await stood(page);
+    const columns = main.locator(".task-read").first();
+    await columns.evaluate((element: Element) => { element.scrollTop = 0; });
+    await page.getByRole("region", { name: "请你看" }).getByRole("region", { name: "这次交了 3 样" }).getByRole("button", { name: /^画稿/ }).click();
+    await page.waitForTimeout(300);
+    const name = (await panel.getByText("画稿「导出页画稿」").boundingBox())!, view = (await frame.boundingBox())!, room = (await columns.boundingBox())!;
+    const left = await columns.evaluate((element: Element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+    assert.ok(name.y >= room.y - 1 && (name.y - room.y <= 60 || left <= 1), `its name is ${Math.round(name.y - room.y)} below the top, with ${left} still to scroll`);
+    assert.ok(Math.min(view.y + view.height, room.y + room.height) - view.y >= 200, "and it can be looked at");
+  });
+
+  // A packed canvas (apps/canvas, its wall): pictures that shrink to the column. A browser's zoom leaves the page 1/z of the width and draws it
+  // z times as large: the same is made here with the window's width.
+  await t.test("zoomed in, a wall of boards that shrink to their column grows with it, and is read to its right edge", async t => {
+    const { page } = await onIt();
+    const bare = await page.context().newPage();
+    const picture = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="700"><rect width="1100" height="700"/></svg>');
+    const wall = `<!doctype html><meta charset="utf-8"><style>body{margin:0 auto;padding:32px 24px;max-width:1280px}img{display:block;max-width:100%;height:auto}</style><h1>画布</h1><img width="1100" src="data:image/svg+xml,${picture}">`;
+    // The main process gives the view this rule (main/webdoc-source.ts); read from the source, as one workspace does not import another's.
+    const rule = /export const zoomStyle = [^`]*`([^`]*)`/.exec(await readFile(new URL("../../desktop/src/main/webdoc-source.ts", import.meta.url), "utf8"))?.[1];
+    assert.ok(rule, "the rule is where the view takes it from");
+    const onScreen = async (zoom: number) => {
+      await bare.setViewportSize({ width: Math.round(600 / zoom), height: 400 });
+      await bare.setContent(wall);
+      if (zoom > 1) await bare.addStyleTag({ content: rule.replaceAll("${zoom}", String(zoom)) });
+      return (await bare.locator("img").boundingBox())!.width * zoom;
+    };
+    const full = await onScreen(1);
+    for (const zoom of [1.25, 2]) {
+      const shown = await onScreen(zoom);
+      assert.ok(Math.abs(shown - full * zoom) <= 1.5, `at ${zoom} the picture is ${Math.round(shown)} wide, and ${Math.round(full)} at 100%`);
+      await bare.evaluate(() => scrollTo(100_000, 0));
+      const box = (await bare.locator("img").boundingBox())!;
+      assert.ok(box.x + box.width <= bare.viewportSize()!.width + 1, `at ${zoom} its right edge is reached by scrolling sideways`);
+    }
+    assert.ok(Math.abs(await onScreen(1) - full) <= 1, "and back at 100% it is as before");
+    assert.ok(await bare.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, "with nothing to scroll sideways");
   });
 
   await t.test("a pull request the head cannot offer is under the drawing", async t => {

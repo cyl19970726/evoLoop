@@ -130,3 +130,9 @@ export const blockedFrom = (message: string): WebdocLack | null => {
 
 /** What may be asked for from inside the view: its own address, and what is written out in the Document itself. */
 export const allowedFrom = (own: string, url: string): boolean => url === own || url.startsWith(`${own}/`) || url.startsWith("data:");
+
+/**
+ * A browser's zoom lays a page out again in the narrower width it leaves, so a Document whose pictures shrink to their column, as a packed canvas
+ * does, shows them no larger when zoomed in. With this the page keeps the width it has at 100% and is magnified as a whole, scrolled sideways too.
+ */
+export const zoomStyle = (zoom: number): string | null => zoom <= 1 ? null : `html { width: calc(100% * ${zoom}) !important; }`;

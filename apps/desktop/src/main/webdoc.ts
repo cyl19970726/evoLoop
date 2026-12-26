@@ -8,7 +8,7 @@ import type { PreviewRect, PreviewStill } from "../shared/preview";
 import { noWebdoc, type WebdocLack, type WebdocState } from "../shared/webdoc";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 import type { WebdocHost, WebdocKey } from "./webdoc-host";
-import { allowedFrom, answerWebdoc, blockedFrom, webdocScheme, type Webdoc, type WebdocRead } from "./webdoc-source";
+import { allowedFrom, answerWebdoc, blockedFrom, webdocScheme, zoomStyle, type Webdoc, type WebdocRead } from "./webdoc-source";
 
 /** Views not on screen are kept, so that coming back finds the place in the Document; only so many, each holding up to 16 MiB. */
 const kept = 2;
@@ -22,6 +22,8 @@ interface Entry {
   shown: boolean; used: number; gone: boolean;
   /** The view's page is there: only then does a zoom hold. */
   there: boolean;
+  /** The zoom the page was last given its width for, and the key of the style that does it. */
+  zoomed: number; style: Promise<string | null>;
   /** How it is read, kept from the last `show` for a `retry`. */
   read: (() => Promise<WebdocRead>) | null;
 }
@@ -36,7 +38,7 @@ export class Webdocs implements WebdocHost {
   private entry(of: WebdocKey): Entry {
     let entry = this.entries.get(named(of));
     if (!entry) this.entries.set(named(of), entry = { key: { spaceId: of.spaceId, documentId: of.documentId, revisionId: of.revisionId },
-      state: noWebdoc, listeners: new Set(), view: null, partition: null, doc: null, reading: null, place: null, own: `${webdocScheme}://d${++this.count}`, shown: false, used: 0, gone: false, there: false, read: null });
+      state: noWebdoc, listeners: new Set(), view: null, partition: null, doc: null, reading: null, place: null, own: `${webdocScheme}://d${++this.count}`, shown: false, used: 0, gone: false, there: false, zoomed: 1, style: Promise.resolve(null), read: null });
     return entry;
   }
   private tell(entry: Entry, more: Partial<WebdocState>): void {
@@ -163,7 +165,7 @@ export class Webdocs implements WebdocHost {
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     const say = (more: Partial<WebdocState>) => { if (entry.view === view) this.tell(entry, more); };
     // Set before the page is there, a zoom is not applied (tried: at `did-navigate` it is still too early).
-    contents.on("dom-ready", () => { if (entry.view === view) { entry.there = true; this.put(entry); } });
+    contents.on("dom-ready", () => { if (entry.view === view) { entry.there = true; entry.zoomed = 1; entry.style = Promise.resolve(null); this.put(entry); } });
     contents.on("did-finish-load", () => say({ state: "ready", message: null }));
     contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => { if (isMainFrame && code !== -3) say({ state: "failed", message: "这份文档没有开起来。" }); });
     contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
@@ -180,6 +182,15 @@ export class Webdocs implements WebdocHost {
     if (!window || window.isDestroyed() || !view || !entry.place) return;
     const scale = window.webContents.getZoomFactor(), { rect, zoom } = entry.place;
     view.setBounds({ x: Math.round(rect.x * scale), y: Math.round(rect.y * scale), width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) });
-    if (entry.there) view.webContents.setZoomFactor(zoom * scale);
+    if (!entry.there) return;
+    view.webContents.setZoomFactor(zoom * scale);
+    if (zoom !== entry.zoomed) this.widen(entry, view, zoom);
+  }
+  /** The new width before the old one goes, so that the page is never laid out for neither. */
+  private widen(entry: Entry, view: WebContentsView, zoom: number): void {
+    const contents = view.webContents, before = entry.style, css = zoomStyle(zoom);
+    entry.zoomed = zoom;
+    entry.style = css === null ? Promise.resolve(null) : contents.insertCSS(css).catch(() => null);
+    void Promise.all([before, entry.style]).then(([old]) => old === null ? undefined : contents.removeInsertedCSS(old)).catch(() => undefined);
   }
 }

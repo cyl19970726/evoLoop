@@ -111,8 +111,11 @@ function One({ piece, given, onLook }: { piece: Piece; given: Read | null | unde
   );
 }
 
-/** Where the person asked to go: that piece is focused and brought to the top, and kept there while what is above it is still coming in. */
-function useArrive(to: { key: string; times: number } | null) {
+/**
+ * Where the person asked to go: that piece is focused and brought to the top, and kept there while what is above it is still coming in. `drawn`:
+ * whether it is shown as a drawing, which takes the place of the list.
+ */
+function useArrive(to: { key: string; times: number } | null, drawn: boolean) {
   const pieces = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const target = to && [...pieces.current?.querySelectorAll<HTMLElement>("[data-piece]") ?? []].find(each => each.dataset.piece === to.key);
@@ -126,7 +129,7 @@ function useArrive(to: { key: string; times: number } | null) {
     const stop = () => grown.disconnect();
     for (const move of moves) window.addEventListener(move, stop, { capture: true });
     return () => { stop(); for (const move of moves) window.removeEventListener(move, stop, { capture: true }); };
-  }, [to]);
+  }, [to, drawn]);
   return pieces;
 }
 
@@ -136,7 +139,7 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
   /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; who: string; when: string;
   /** Of a hand-in of several, each of them; and the one the person asked to see. */ pieces: readonly Piece[] | null; to: { key: string; times: number } | null;
   /** Whether the list of them stands beside this side; and to see one of them here. */ listed: boolean; onShow: (key: string) => void }) {
-  const arrive = useArrive(to), { id: spaceId } = useSpace();
+  const { id: spaceId } = useSpace();
   // What this side would show whole, if it is of web format: the piece asked for, else the first drawing, else the first Document; of a hand-in
   // of one thing, that.
   const first = pieces ? (to && pieces.find(piece => piece.key === to.key)) || pieces.find(piece => piece.kind === "prototype" && documentOf(piece.held)) || pieces.find(piece => documentOf(piece.held)) || null : null;
@@ -147,6 +150,7 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
   // be. The words' own failure holds while they are asked anew, so the view is not taken down in between.
   const offline = read?.code === "OFFLINE" || read?.code === "UNREACHABLE";
   const drawing = ref && (webOnes.has(`${spaceId} ${ref.documentId} ${ref.revisionId}`) || read?.html || first?.kind === "prototype" && offline) ? ref : null;
+  const arrive = useArrive(to, !!drawing);
 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
     <h3 className="font-semibold">这件任务关联的 PR</h3>
@@ -163,14 +167,18 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
 
   if (drawing) {
     const others = !listed && pieces;
-    return <>
-      <Drawing key={`${drawing.documentId} ${drawing.revisionId}`} documentId={drawing.documentId} revisionId={drawing.revisionId} name={first ? headingOf(first) : `画稿「${title}」`} when={when} />
-      {/* Under the view, never behind it: what else there is of this hand-in. */}
-      {/* The strip has its own line above: the first thing in it draws none. */}
-      {(others || unlisted || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
-        {others && <PiecesHanded pieces={others} onShow={onShow} />}{unlisted}{pulls}{said}
-      </div>}
-    </>;
+    return (
+      <div ref={arrive} className="flex min-h-0 flex-1 flex-col">
+        <div {...first && { "data-piece": first.key }} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+          <Drawing key={`${drawing.documentId} ${drawing.revisionId}`} documentId={drawing.documentId} revisionId={drawing.revisionId} name={first ? headingOf(first) : `画稿「${title}」`} when={when} />
+          {/* Under the view, never behind it: what else there is of this hand-in. */}
+          {/* The strip has its own line above: the first thing in it draws none. */}
+          {(others || unlisted || pulls || said) && <div className="task-read flex max-h-[35%] flex-none flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
+            {others && <PiecesHanded pieces={others} onShow={onShow} />}{unlisted}{pulls}{said}
+          </div>}
+        </div>
+      </div>
+    );
   }
   return (
     <div className="task-read min-h-0 flex-1 overflow-y-auto px-5 py-5">
