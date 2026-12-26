@@ -121,7 +121,7 @@ export class EngineTroubles {
   private observe(event: RuntimeEvent): void {
     if (!heard.has(event.method)) return;
     const params = object(event.params) ?? {}, connectionId = this.connection();
-    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${redactSecrets(params.message).slice(0, 1000)}`);
+    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${redactSecrets(params.message.slice(0, 4000)).slice(0, 1000)}`);
     if (!connectionId || !event.projectId || !event.sessionId) return;
     this.forgetOld();
     const { projectId, sessionId } = event, key = keyOf(projectId, sessionId);

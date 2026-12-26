@@ -140,7 +140,8 @@ test("nothing old is left standing: the engine is gone, another one is there, th
   const lines = t.logged.length; t.warn(); assert.equal(t.logged.length, lines + 1, "heard once, not twice"); t.compact(turn, .91); assert.equal(t.of()[0]?.times, 3);
   await t.troubles.pump(t.projectId, [{ id: t.sessionId, state: "ready" } as RuntimeSessionRecord]); assert.equal(t.of().length, 2);
   // It is being closed, which was told while the trouble still stood: that it is gone is told too, and once.
-  const told = t.told.length; for (const state of ["closing", "closing", "closed"]) await t.troubles.pump(t.projectId, [{ id: t.sessionId, state } as RuntimeSessionRecord]);
+  const told = t.told.length;
+  for (const state of ["closing", "closing", "closed"]) { await t.troubles.pump(t.projectId, [{ id: t.sessionId, state } as RuntimeSessionRecord]); assert.deepEqual(t.of(), [], state); }
   assert.deepEqual([t.of(), t.troubles.counts().compacting_in_circles, t.told.length], [[], 0, told + 1]);
   // Another engine is there before anything has said that the last one is gone.
   t.warn(); assert.equal(t.of().length, 1); t.connect(randomUUID()); assert.deepEqual([t.of(), t.troubles.counts().model_unknown], [[], 0]);
