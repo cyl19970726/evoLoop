@@ -133,7 +133,7 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 {"runtime":{"enabled":true,"protocolVersion":"0.166.0-alpha.5.1"}}
 ```
 
-官方 [App Server 方法说明](https://learn.chatgpt.com/docs/app-server#api-overview)和 [Turn 生命周期](https://learn.chatgpt.com/docs/app-server#turns)是外部合同；每次 CLI 升级都要重新生成 schema，核对所选能力对应的标准／实验指纹。子进程只继承白名单环境变量（不继承协调服务的凭据和 Node 执行参数），`runtime.codexHome` 可以给它单独的 Codex 状态目录，不配时与用户自己的 `~/.codex` 共用。
+官方 [App Server 方法说明](https://learn.chatgpt.com/docs/app-server#api-overview)和 [Turn 生命周期](https://learn.chatgpt.com/docs/app-server#turns)是外部合同；每次 CLI 升级都要重新生成 schema，核对所选能力对应的标准／实验指纹；再跑一遍 `npm run codex:troubles -- --bin <新版的绝对路径>`，看[引擎跑歪了](#引擎跑歪了)靠的那几条通知变没变：它们不在 schema 里。它用自己的空目录和本机的假模型，不登录，不花额度。子进程只继承白名单环境变量（不继承协调服务的凭据和 Node 执行参数），`runtime.codexHome` 可以给它单独的 Codex 状态目录，不配时与用户自己的 `~/.codex` 共用。
 
 ## 审批、原生提问与动态工具
 
@@ -243,6 +243,22 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 - **不是审计。** 投影不是可重放的全量事件。断线、重启或 Session 不可用时保留最后读数并标过期，等新连接的实际事实。
 - **Token。** `total` 是 Thread 累计的绝对快照，重复通知直接覆盖，不能累加；`last` 保留原生提供的范围，不能用相邻快照之差冒充。逐 Turn 用量单独记为 `turnUsage`：该 Turn 首个用量通知的 `total − last`（这一轮第一次请求之前的累计）与该 Turn 最新的 `total`，两者之差才是这一轮的输出与推理 token；任一侧缺失或倒退即为未知。`total − last` 只有在同一连接上先观察到该 Turn 的 `turn/started` 时，才能证明是“这一轮第一次请求之前”的累计（同一连接上的通知有序），否则起点记未知、整轮读数标不完整。投影超限时先丢旧 Turn 的 `turnUsage`，再丢当前 Turn 的条目预览。只覆盖协调服务在线时观察到的 Turn，不回填更早的历史。cached input 已含在 input 里，reasoning output 已含在 output 里，不再相加。缺失的指标是未知；配置的模型不当作实际逐 Turn 用模；没有原生费用时不推测货币成本。
 - **刷新。** Session 快照与 CLI 读同一份投影和时间；前端 5 秒查询加 runner 周期内合并，不是实时推送或延迟保证。变化游标只触发刷新，进度刷新不写进业务活动历史，不增加 `runtime_record_event`，也不改 Run 或 Task 终态。
+
+### 引擎跑歪了
+
+引擎自己会说两件事，服务听着，记在会话上，给人看。只报，不替人停。代码在 `apps/coordinator/src/runtime/engine-troubles.ts`。
+
+| `kind` | 什么时候有 | 什么时候没 |
+| --- | --- | --- |
+| `model_unknown` 认不出型号 | 引擎发了 `warning`，开头是 “Model metadata for ”，后面有 “not found”。它不认得这个型号，按默认的设置在跑 | 后来有一轮有人说话、从头到尾没再收到这句。叫停的一轮、只压缩的一轮不算 |
+| `compacting_in_circles` 原地打转 | 同一轮里，连着两次压缩，压完第一次请求都还占窗口 75% 以上 | 有一次压完降到 75% 以下，或者这一轮结束 |
+
+- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。配了告警出口的，团队会话另发[告警](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)。
+- **通知的先后。** 认不出型号的那句，在 `turn/start` 的回答和 `turn/started` 之前就来，所以从上一轮结束算起。压缩用掉的、压之前的旧数，在压缩的 `item/started` 和 `item/completed` 之间来；`item/completed` 之前还有一个 0。所以从 `item/completed` 往后取第一条不是 0 的 `last.inputTokens`，除以 `modelContextWindow`。没有 `item/completed` 的压缩是没压成，不数。
+- **管不到的。** 压缩正常、却一直在重读同样的东西，从这些数里看不出来。
+- **只在内存里。** 引擎换了连接、服务重启，都从头记。只管 Codex，Claude 没有这两样通知。
+- **别的 `warning`** 不上页面，按原话写进服务的日志（认得出的令牌遮掉），十分钟里重复的只记几次。
+- **型号在不在清单里**是另一处：`GET /runtime/models` 的 `inUseNotListed` 是开着的 Codex 会话最近一轮实际用的、清单里又没有的型号。名字要整个对上：清单里有 `codex/x`，不等于引擎认得 `x`。引擎自己藏起来的型号（`model/list` 的 `hidden`）也不在清单里，所以会出现在这里，那不等于引擎不认得；认不认得只看 `troubles`。清单没读到时没有这一项。`authorizedModels` 里有，也不等于引擎认得。
 
 ### Session 工作区的历史与实时读取
 

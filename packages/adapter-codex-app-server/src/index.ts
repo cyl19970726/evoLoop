@@ -15,6 +15,7 @@ import { mapWorkspaceEvent } from "./workspace-map.js";
 import { WorkspaceHistoryReader } from "./workspace-read.js";
 import { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
 export { redactSecrets } from "./workspace-map.js";
+export { unknownModel } from "./unknown-model.js";
 export { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
 
 const OWNER = ownerOf("codex");
@@ -930,7 +931,11 @@ export class CodexAppServerAdapter implements RuntimePort {
       const threadId = params?.threadId;
       if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
       if (nonempty(threadId)) this.trials.get(threadId)?.notice(message.method, params!);
-      if (!nonempty(threadId) || !this.bindings.has(threadId)) return;
+      if (!nonempty(threadId) || !this.bindings.has(threadId)) {
+        // Not about a Session of ours, and still the engine's own word about itself.
+        if (message.method === "warning") this.emit({ method: message.method, params: message.params });
+        return;
+      }
       const turn = object(params?.turn);
       const status=object(params?.status)?.type??params?.status;
       if(nonempty(params?.turnId)||nonempty(turn?.id)||
@@ -939,7 +944,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const binding = this.bindings.get(threadId)!;
       const event: RuntimeEvent = { method: message.method, projectId: binding.projectId, sessionId: binding.sessionId,
         threadId, params: message.params, ...(nonempty(params?.turnId) ? { turnId: params.turnId } : nonempty(turn?.id) ? { turnId: turn.id } : {}) };
-      for (const listener of this.events) { try { listener(event); } catch { /* observers cannot break transport */ } }
+      this.emit(event);
       const update=mapWorkspaceEvent(message.method,message.params,binding,new Date().toISOString(),this.connectionId);
       if(update)for(const listener of this.workspaceUpdates){try{listener(update);}catch{/* observers cannot break transport */}}
       return;
@@ -959,6 +964,9 @@ export class CodexAppServerAdapter implements RuntimePort {
     else { pending.reject(new RuntimeProtocolError(`${pending.method}: response lacks result`)); this.disconnect("malformed response"); }
   }
 
+  private emit(event: RuntimeEvent): void {
+    for (const listener of this.events) { try { listener(event); } catch { /* observers cannot break transport */ } }
+  }
   private async emitNativeInput(event:NativeInputEvent):Promise<void>{
     for(const listener of this.nativeInputListeners)await listener(event);
   }
