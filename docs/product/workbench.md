@@ -4,7 +4,7 @@
 
 2026-10-30 迁移说明：页面和前端实现细则已归入独立前端目录；下面的旧试用说明和证据保留其原有范围。
 
-2026-10-24 · **产品目标与本机试用并存，前端已重组并完成有限浏览器与独立 Agent QA，真人使用反馈待收集。** 本页定义人如何阅读、判断和反馈，以及 Agent 怎样在同一事实与权限边界下接续工作；它不是已上线界面或前端技术选型。依据[产品定义](definition.md)的两维度、四部分、[核心场景](core-scenarios.md)与[项目数据边界](../architecture/project-data.md)。页面可由分阶段的界面与既有协作入口共同承载，页面、交互和实现统一从[前端文档](../frontend/README.md)进入；具体前端架构见[前端边界](../frontend/architecture.md)。[可点击工作台原型](../assets/workbench-prototype.html)仅含示例数据，未连接 evoLoop 或 Codex 服务，不能作为运行证据。
+2026-10-24 · **产品目标与本机试用并存，前端已重组并完成有限浏览器与独立 Agent QA，真人使用反馈待收集。** 本页定义人如何阅读、判断和反馈，以及 Agent 怎样在同一事实与权限边界下接续工作；它不是已上线界面或前端技术选型。它是网页工作台的设计，整套东西怎么分看[全图](core-model.md)。依据[产品定义](definition.md)的两维度、四部分、[核心场景](core-scenarios.md)与[项目数据边界](../architecture/project-data.md)。页面可由分阶段的界面与既有协作入口共同承载，页面、交互和实现统一从[前端文档](../frontend/README.md)进入；具体前端架构见[前端边界](../frontend/architecture.md)。[可点击工作台原型](../assets/workbench-prototype.html)仅含示例数据，未连接 evoLoop 或 Codex 服务，不能作为运行证据。
 
 ## 入口换成桌面客户端
 

@@ -2,341 +2,459 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "产品文档怎样组织 · 四张卫星图，各自展开成页",
-    "subtitle": "每页回答一个问题。卫星图和小图都用 Archify",
+    "title": "文档地图：全图上每个位置的主页",
     "locale": "zh-CN",
     "output": "docs/assets/product-docs-map.html",
-    "quality_profile": "showcase",
-    "animation": "none",
+    "quality_profile": "standard",
     "legend": {
-      "mode": "hidden"
+      "entries": {
+        "external": {
+          "label": "人和外面"
+        },
+        "backend": {
+          "label": "智能体"
+        },
+        "cloud": {
+          "label": "系统和底座"
+        },
+        "database": {
+          "label": "页面"
+        }
+      }
     }
   },
   "components": [
     {
-      "id": "def",
-      "type": "frontend",
+      "id": "you",
+      "type": "external",
+      "label": "你",
+      "pos": [
+        270,
+        46
+      ],
+      "size": [
+        430,
+        60
+      ],
+      "sublabel": "定要什么；要紧的点头；随时能叫停"
+    },
+    {
+      "id": "l1",
+      "type": "external",
+      "label": "一 要什么结果",
+      "pos": [
+        270,
+        158
+      ],
+      "size": [
+        430,
+        60
+      ],
+      "sublabel": "先说清要什么，看哪个数"
+    },
+    {
+      "id": "rl1",
+      "type": "database",
       "label": "产品定义",
-      "sublabel": "四张卫星图都在这页",
       "pos": [
-        60,
-        70
+        740,
+        158
       ],
       "size": [
-        210,
-        64
-      ]
+        340,
+        60
+      ],
+      "sublabel": "主页"
     },
     {
-      "id": "scn",
-      "type": "frontend",
-      "label": "核心场景",
-      "sublabel": "八条，使用者视角",
+      "id": "l2",
+      "type": "external",
+      "label": "二 用在哪些真事上",
       "pos": [
-        380,
-        70
+        270,
+        270
       ],
       "size": [
-        210,
-        64
-      ]
+        430,
+        60
+      ],
+      "sublabel": "真事跑得通，才算数"
     },
     {
-      "id": "day",
-      "type": "frontend",
-      "label": "我的一天",
-      "sublabel": "每天看什么做什么 · 小图",
+      "id": "rl2",
+      "type": "database",
+      "label": "全图 · 九件真事",
       "pos": [
-        700,
-        70
+        740,
+        270
       ],
       "size": [
-        210,
-        64
-      ]
+        340,
+        60
+      ],
+      "sublabel": "主页"
     },
     {
-      "id": "model",
-      "type": "frontend",
-      "label": "核心模型",
-      "sublabel": "效果到底座 · 走到哪",
+      "id": "l3",
+      "type": "database",
+      "label": "三 一件任务怎么走完",
       "pos": [
-        1020,
-        70
+        270,
+        382
       ],
       "size": [
-        210,
-        64
-      ]
+        430,
+        60
+      ],
+      "sublabel": "两头说死，中间自己拼，真用过才算完"
     },
     {
-      "id": "task",
+      "id": "rl3",
+      "type": "database",
+      "label": "任务与过程文档",
+      "pos": [
+        740,
+        382
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "sublabel": "主页"
+    },
+    {
+      "id": "l4",
       "type": "backend",
-      "label": "任务",
-      "sublabel": "一件事怎样做完 · 已有 4 图",
+      "label": "四 谁来做，怎么配合",
       "pos": [
-        60,
-        270
+        270,
+        494
       ],
       "size": [
-        210,
-        64
-      ]
-    },
-    {
-      "id": "req",
-      "type": "backend",
-      "label": "每天的需求从哪来",
-      "sublabel": "发现、筛选、选定",
-      "pos": [
-        380,
-        270
+        430,
+        60
       ],
-      "size": [
-        210,
-        64
-      ]
+      "sublabel": "活是什么样就怎么排人，做的人不验自己的"
     },
     {
-      "id": "dec",
-      "type": "security",
-      "label": "决定与授权",
-      "sublabel": "什么要我定 · 小图",
-      "pos": [
-        700,
-        270
-      ],
-      "size": [
-        210,
-        64
-      ]
-    },
-    {
-      "id": "lead",
-      "type": "backend",
-      "label": "Leader",
-      "sublabel": "读什么定什么交给谁",
-      "pos": [
-        1020,
-        270
-      ],
-      "size": [
-        210,
-        64
-      ]
-    },
-    {
-      "id": "evo",
-      "type": "cloud",
-      "label": "复盘",
-      "sublabel": "为什么返工，改了是否更好",
-      "pos": [
-        60,
-        470
-      ],
-      "size": [
-        210,
-        64
-      ]
-    },
-    {
-      "id": "role",
-      "type": "cloud",
+      "id": "rl4",
+      "type": "database",
       "label": "角色与分工",
-      "sublabel": "各自收什么交什么",
       "pos": [
-        380,
-        470
+        740,
+        494
       ],
       "size": [
-        210,
-        64
-      ]
+        340,
+        60
+      ],
+      "sublabel": "主页"
     },
     {
-      "id": "meth",
+      "id": "l5",
+      "type": "backend",
+      "label": "五 每个人要会什么",
+      "pos": [
+        270,
+        606
+      ],
+      "size": [
+        430,
+        60
+      ],
+      "sublabel": "开工前真试过，才算会"
+    },
+    {
+      "id": "rl5",
+      "type": "database",
+      "label": "全图 · 能力",
+      "pos": [
+        740,
+        606
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "sublabel": "主页"
+    },
+    {
+      "id": "l6",
       "type": "cloud",
-      "label": "方法沉淀",
-      "sublabel": "一类事越做越好",
+      "label": "六 规矩和账",
       "pos": [
-        700,
-        470
+        270,
+        718
       ],
       "size": [
-        210,
-        64
+        430,
+        60
+      ],
+      "sublabel": "这就是 evoLoop 自己，换谁来都一样"
+    },
+    {
+      "id": "rl6",
+      "type": "database",
+      "label": "架构总览",
+      "pos": [
+        740,
+        718
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "sublabel": "主页"
+    },
+    {
+      "id": "l7",
+      "type": "cloud",
+      "label": "七 模型、电脑、渠道",
+      "pos": [
+        270,
+        830
+      ],
+      "size": [
+        430,
+        60
+      ],
+      "sublabel": "想做到都能换，换了上面不用动"
+    },
+    {
+      "id": "rl7",
+      "type": "database",
+      "label": "Session 运行时",
+      "pos": [
+        740,
+        830
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "sublabel": "主页"
+    },
+    {
+      "id": "w1",
+      "type": "external",
+      "label": "你",
+      "pos": [
+        40,
+        46
+      ],
+      "size": [
+        160,
+        60
       ]
     },
     {
-      "id": "ms",
-      "type": "database",
-      "label": "里程碑与路线",
-      "sublabel": "到期怎么办 · 小图",
+      "id": "w2",
+      "type": "backend",
+      "label": "统筹",
       "pos": [
-        60,
-        670
+        40,
+        270
       ],
       "size": [
-        210,
-        64
+        160,
+        60
       ]
     },
     {
-      "id": "meas",
-      "type": "database",
-      "label": "实测与基线",
-      "sublabel": "带日期的抽样",
+      "id": "w3",
+      "type": "backend",
+      "label": "组长（还没有）",
       "pos": [
-        380,
-        670
+        40,
+        494
       ],
       "size": [
-        210,
-        64
+        160,
+        60
       ]
     },
     {
-      "id": "ref",
-      "type": "database",
-      "label": "参考",
-      "sublabel": "Wiki、工作台、决定",
+      "id": "w4",
+      "type": "backend",
+      "label": "自己",
       "pos": [
-        700,
-        670
+        40,
+        718
       ],
       "size": [
-        210,
-        64
+        160,
+        60
       ]
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "label": "两个圈，一直转",
+      "pos": [
+        270,
+        960
+      ],
+      "size": [
+        430,
+        64
+      ],
+      "sublabel": "主页：复盘、能力循环；另见每天的需求、方法沉淀"
+    },
+    {
+      "id": "alive",
+      "type": "cloud",
+      "label": "一直活着",
+      "pos": [
+        270,
+        1068
+      ],
+      "size": [
+        430,
+        64
+      ],
+      "sublabel": "主页：全图 · 一直活着；另见部署与迁移、运行值守"
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "入口 · 先读这四页",
+      "label": "谁说了算（决定与授权）",
       "wraps": [
-        "def",
-        "scn",
-        "day",
-        "model"
-      ],
-      "pad": 26
-    },
-    {
-      "kind": "region",
-      "label": "经营交付卫星图 · 展开成四页",
-      "wraps": [
-        "task",
-        "req",
-        "dec",
-        "lead"
-      ],
-      "pad": 26
-    },
-    {
-      "kind": "region",
-      "label": "组织改进卫星图",
-      "wraps": [
-        "evo"
-      ],
-      "pad": 26
-    },
-    {
-      "kind": "region",
-      "label": "分工卫星图",
-      "wraps": [
-        "role"
-      ],
-      "pad": 26
-    },
-    {
-      "kind": "region",
-      "label": "任务改进卫星图",
-      "wraps": [
-        "meth"
-      ],
-      "pad": 26
-    },
-    {
-      "kind": "region",
-      "label": "走到哪了 · 阶段与依据",
-      "wraps": [
-        "ms",
-        "meas",
-        "ref"
-      ],
-      "pad": 26
+        "w1",
+        "w2",
+        "w3",
+        "w4"
+      ]
     }
   ],
   "connections": [
     {
-      "from": "def",
-      "to": "scn",
-      "label": "展开成场景",
+      "id": "d0",
+      "from": "you",
+      "to": "l1",
+      "label": "说一个想要的结果",
+      "fromSide": "bottom",
+      "toSide": "top",
       "variant": "emphasis",
-      "route": "straight"
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "from": "scn",
-      "to": "day",
-      "label": "使用者这一侧",
+      "id": "d1",
+      "from": "l1",
+      "to": "l2",
+      "label": "结果要在真事里看得到",
+      "fromSide": "bottom",
+      "toSide": "top",
       "variant": "emphasis",
-      "route": "straight"
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "from": "def",
-      "to": "task",
-      "label": "每张图各有展开页",
+      "id": "d2",
+      "from": "l2",
+      "to": "l3",
+      "label": "一件真事拆成一件件任务",
+      "fromSide": "bottom",
+      "toSide": "top",
       "variant": "emphasis",
-      "route": "straight"
+      "labelDx": 96,
+      "labelDy": 24
     },
     {
-      "from": "req",
-      "to": "task",
-      "label": "认可的登记成任务",
+      "id": "d3",
+      "from": "l3",
+      "to": "l4",
+      "label": "每件任务有人做、另有人验",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "d4",
+      "from": "l4",
+      "to": "l5",
+      "label": "排上去的人得真会",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "d5",
+      "from": "l5",
+      "to": "l6",
+      "label": "人会了还得有规矩",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "d6",
+      "from": "l6",
+      "to": "l7",
+      "label": "规矩和账得有地方跑",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis",
+      "labelDx": 96,
+      "labelDy": 24
+    },
+    {
+      "id": "u0",
+      "from": "w4",
+      "to": "w3",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "u1",
+      "from": "w3",
+      "to": "w2",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "u2",
+      "from": "w2",
+      "to": "w1",
+      "label": "定不了往上",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 46,
+      "labelDy": 0
+    },
+    {
+      "id": "back",
+      "from": "loop",
+      "to": "l3",
+      "label": "判哪一层，改那一处",
       "variant": "dashed",
-      "route": "straight"
-    },
-    {
-      "from": "lead",
-      "to": "dec",
-      "label": "超出权限时上交",
-      "variant": "dashed",
-      "route": "straight"
-    },
-    {
-      "from": "ms",
-      "to": "meas",
-      "label": "当前状态以此为准",
-      "variant": "dashed",
-      "route": "straight"
-    }
-  ],
-  "cards": [
-    {
-      "dot": "cyan",
-      "title": "四张卫星图是核心",
-      "items": [
-        "经营交付、组织改进、分工、任务改进，同一种画法，都放在产品定义里。",
-        "其余各页从其中一张展开，开头先指回那张图。"
-      ]
-    },
-    {
-      "dot": "amber",
-      "title": "三张页内小图",
-      "items": [
-        "我的一天、决定请求的往返、里程碑的一生。",
-        "任务页原有的四张图和方法成熟度图照旧。"
-      ]
-    },
-    {
-      "dot": "rose",
-      "title": "旧页去向",
-      "items": [
-        "Agent loop 并进产品定义。",
-        "日常闭环、功能场景合成核心场景。",
-        "带日期的实测全部移到实测与基线。"
-      ]
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        [
+          251,
+          992
+        ],
+        [
+          251,
+          412
+        ]
+      ],
+      "labelDx": 0,
+      "labelDy": 0
     }
   ]
 }
