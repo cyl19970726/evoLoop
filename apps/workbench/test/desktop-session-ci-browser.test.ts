@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 import { rowsAt } from "./helpers/text-rows";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
@@ -225,15 +225,16 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByText("搜索框放哪里").first().waitFor({ timeout: 5_000 });
   });
 
-  // The box of a session of one's own while it works: 核对口径 is run by Claude Code, whose model the recovery reading gives.
+  // The box of a session of one's own while it works: 核对口径 is run by Claude Code, whose model the recovery reading gives. The readings are of
+  // the Session the conversation reaches.
   const working = chatOf([words("q", "看一下")], [turn()], { session: "working" });
-  const said = (can: boolean | null) => ({ ...own, [`resource:interjectable:${uuid(805)}`]: read({ can }), [`resource:recovery:${uuid(805)}`]: read({ gate: null, hold: null, profile: { model: "m", effort: "high" } }) });
+  const boxed = (can: boolean | null) => ({ ...own, [`resource:interjectable:${sessionId}`]: read({ can }), [`resource:recovery:${sessionId}`]: read({ gate: null, hold: null, profile: { model: "m", effort: "high" } }) });
   const ways = (page: any) => page.getByRole("radiogroup", { name: "怎么发" });
   const way = (page: any, name: string) => ways(page).getByRole("radio", { name, exact: true });
   const kept = async (sent: (name: string) => Promise<any[]>) => (await sent("place.write")).filter(item => item.page === "composer").map(item => item.text);
 
   await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
-    const { page, sent } = await open(t, dist, { chat: working, resources: said(true) });
+    const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
     const who = page.getByRole("group", { name: "谁在答" });
     assert.equal((await who.innerText()).replace(/\s+/g, " ").trim(), "Claude Code 示例模型 高");
@@ -267,7 +268,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("what was chosen last is what is lit when the app comes up again", async t => {
-    const { page, sent } = await open(t, dist, { chat: working, resources: said(true), places: { composer: "queue" } });
+    const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true), places: { composer: "queue" } });
     await enter(page, "核对口径");
     await way(page, "这轮完了再说").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
     const box = page.getByRole("textbox", { name: "给它发消息" });
@@ -278,9 +279,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
   await t.test("where words cannot go in, or that is not known yet, there is one way and no other to press", async t => {
     for (const can of [false, null, undefined]) {
-      const resources = said(true) as Record<string, unknown>;
-      if (can === undefined) delete resources[`resource:interjectable:${uuid(805)}`];
-      else resources[`resource:interjectable:${uuid(805)}`] = read({ can });
+      const resources = boxed(true) as Record<string, unknown>;
+      if (can === undefined) delete resources[`resource:interjectable:${sessionId}`];
+      else resources[`resource:interjectable:${sessionId}`] = read({ can });
       const { page, sent } = await open(t, dist, { chat: working, resources });
       await enter(page, "核对口径");
       await way(page, "这轮完了再说").waitFor({ timeout: 5_000 });
@@ -296,17 +297,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("down to a chat 320 wide the two ways stay beside the send button and nothing leaves the box", async t => {
-    const { page } = await open(t, dist, { chat: working, resources: said(true) });
+    const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
     await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
     const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
     const width = () => form.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
     for (const wanted of [1192, 600, 400, 360, 320]) {
-      // The window is made whatever size leaves the chat this wide.
-      for (let tries = 0, viewport = 1280; tries < 6 && await width() !== wanted; tries += 1) {
-        viewport += wanted - await width();
-        await page.setViewportSize({ width: viewport, height: 800 });
-      }
+      // The box is what gets narrow (the chat beside an open right side), whatever the window is.
+      await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
       assert.equal(await width(), wanted);
       assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${wanted} something is wider than the box`);
       assert.equal(await ways(page).getByRole("radio").count(), 2);
