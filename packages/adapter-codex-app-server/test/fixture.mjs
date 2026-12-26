@@ -312,7 +312,7 @@ for await (const line of lines) {
     }
     const nativeModel=mode==='full-resume-wrong-model'||mode==='full-resume-thread-model-mismatch'?'other-model':params.model??'gpt-6-sol';
     // Pinned App Server reattaches a loaded systemError Thread; only turn/start clears the flag.
-    const nativeThread={...thread,model:nativeModel,status:{type:mode.startsWith('full-network-')?'systemError':'idle',activeFlags:[]},...(mode==='changed-session'?{sessionId:'different-session'}:{})};
+    const nativeThread={...thread,model:nativeModel,status:{type:mode.startsWith('full-network-')?'systemError':mode==='full-active'?'active':'idle',activeFlags:[]},...(mode==='changed-session'?{sessionId:'different-session'}:{})};
     if(mode==='full-network-lost-resume')continue;
     send({id,result:{thread:nativeThread,model:mode==='full-resume-thread-model-mismatch'?'gpt-6-sol':nativeModel,modelProvider:'openai',cwd:thread.cwd,
       approvalPolicy:params.approvalPolicy,

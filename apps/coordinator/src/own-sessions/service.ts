@@ -54,6 +54,8 @@ export interface OwnSessionServiceDeps {
   unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
   /** What is wrong with how the engine works in a Session now. Absent: nobody looks. */
   troubles?(projectId: string, sessionId: string): SessionTrouble[];
+  /** Why the Session that was asked for is not being made yet; null when nothing keeps it waiting. Absent: nobody can tell. */
+  notCreatedYet?(projectId: string, sessionId: string): string | null;
   /** Reads the records again, so that the authorizations made from them are current. */
   refresh(): Promise<void>;
   /** Projects' records that still need work. */
@@ -224,7 +226,9 @@ export class OwnSessionService {
     let changes: OwnSession["changes"] = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
-    const problem = changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem;
+    // Not written on the record: it is over by itself once the engine will do.
+    const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
+    const problem = waits ?? (changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem);
     const starting = record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
