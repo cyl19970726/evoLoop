@@ -150,6 +150,14 @@ test("reading older ones in keeps the names of the lines and of the rows under t
   assert.deepEqual(after.find(row => row.id === "day:2026-12-26"), { kind: "day", id: "day:2026-12-26", date: "2026-12-26" });
 });
 
+test("a long conversation has its days worked out once each, not once for every row", t => {
+  // Working out a date in a zone is slow: once a row, twenty thousand of them cost a second at every word that arrives.
+  const worked = t.mock.method(Date.prototype, "toLocaleDateString");
+  const rows = rowBuilder()([segment(Array.from({ length: 600 }, (_, n) => when(`e${n}`, n * 10)))], closed, [], false, false, zone);
+  assert.equal(days(rows).length, 5);
+  assert.ok(worked.mock.callCount() < 40, `${worked.mock.callCount()} dates for ${rows.length} rows over ${days(rows).length} days`);
+});
+
 test("a change of session next to a new day is one line, which writes the date", () => {
   const at = (handoverMinute: number) => [segment([when("a", -10)]), segment([when("s", 5, "input", "t2")], [turn("t2")], { sessionKey: "owned:s2", handover: { at: night(handoverMinute), by: "使用者", reason: "换人" } } as Partial<ChatSegment>)];
   for (const minute of [1, -1]) {

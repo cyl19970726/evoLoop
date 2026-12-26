@@ -6,7 +6,7 @@ import { serviceWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
-import { dayOf, type Zone } from "../../../shared/day";
+import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -278,11 +278,12 @@ export function rowBuilder() {
     // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
     // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
     const lined: Row[] = [];
-    let day: string | null = null;
+    // `until`: the moment the day after `day` begins. A date in a zone is slow to work out, so it is done once a day, not once a row.
+    let day: string | null = null, until = -Infinity;
     rows.forEach((row, index) => {
       const time = times[index];
       let drawn = row;
-      if (zone && typeof time === "number" && Number.isFinite(time) && row.kind !== "step" && row.kind !== "failure") {
+      if (zone && typeof time === "number" && Number.isFinite(time) && time >= until && row.kind !== "step" && row.kind !== "failure") {
         const here = dayOf(time, zone);
         if (day === null ? !more : here > day) {
           const before = lined.at(-1);
@@ -291,7 +292,11 @@ export function rowBuilder() {
           else if (before?.kind === "handover") lined[lined.length - 1] = { ...before, day: here };
           else lined.push({ kind: "day", id: `day:${here}`, date: here });
         }
-        if (day === null || here > day) day = here;
+        if (day === null || here > day) {
+          day = here;
+          // A day and a half after its first moment is inside the next one, however the clocks change.
+          until = midnightOf(midnightOf(time, zone).getTime() + 36 * 3_600_000, zone).getTime();
+        }
       }
       lined.push(drawn);
     });
