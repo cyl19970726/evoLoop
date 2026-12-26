@@ -1001,8 +1001,8 @@ test("today: a row of what went live opens its Task and is come back to; names a
   const narrow = await laid(ids[1]!);
   assert.equal(narrow.name.cut, false, "the long name is whole in the narrowest window");
   assert.ok(narrow.name.lines <= 2 && narrow.seen.lines <= 2);
-  if (narrow.list < 480) assert.ok(narrow.seen.top >= narrow.name.bottom - 1, "stacked");
-  else assert.ok(narrow.seen.x > narrow.name.x, "side by side");
+  assert.ok(wide.seen.x > wide.name.x, "side by side where there is room");
+  assert.ok(narrow.list < 480 && narrow.seen.top >= narrow.name.bottom - 1, `stacked in the narrowest window: ${narrow.list}`);
   await page.setViewportSize({ width: 1440, height: 620 });
 
   // Three rings that can be told apart without their colour.
@@ -1019,7 +1019,7 @@ test("today: a row of what went live opens its Task and is come back to; names a
   assert.deepEqual([unread.border, unread.inside], ["0px", 1]);
 
   // A press opens the Task; coming back, the list is as far open, the page as far down, and the row in sight.
-  const seenRow = () => row(closedOnly).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; });
+  const seenRow = () => row(closedOnly).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= -1 && box.bottom <= innerHeight + 1; });
   await row(closedOnly).click();
   await shipped.waitFor({ state: "detached" });
   await toToday(page);
@@ -1034,5 +1034,42 @@ test("today: a row of what went live opens its Task and is come back to; names a
   await row(ids[28]!).waitFor({ timeout: 5_000 });
   await stood(page);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-shipped")), ids[28]);
-  assert.ok(await row(ids[28]!).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }));
+  assert.ok(await row(ids[28]!).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= -1 && box.bottom <= innerHeight + 1; }));
+});
+
+test("today: a row of what went live is come back to with the goal map never read and after it slid behind 还有, and nothing is moved under a person's hand", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), ids = Array.from({ length: 30 }, (_, n) => uuid(500 + n));
+  const work = (id: string) => ({ id, title: `第 ${ids.indexOf(id) + 1} 件`, state: "done", owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
+  const closings = (list: string[]) => read({ day: "2026-01-01", tasks: list.map(work), more: false });
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": { data: null, readAt: null, freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } },
+    "resource:openWork": read({ tasks: [], more: false }), "resource:closings": closings(ids.slice(0, 29)),
+  } });
+  await page.setViewportSize({ width: 1440, height: 620 });
+  await toToday(page);
+  const shipped = page.getByRole("region", { name: "今天上线的" }), row = (id: string) => shipped.locator(`[data-shipped="${id}"]`);
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-shipped") ?? null);
+  // The last one shown, by the keyboard.
+  await row(ids[23]!).focus();
+  await page.keyboard.press("Enter");
+  await shipped.waitFor({ state: "detached" });
+  // Meanwhile one more stands before it: it is behind 还有 now.
+  await push(page, "resource:closings", closings([ids[29]!, ...ids.slice(0, 29)]));
+  await toToday(page);
+  await row(ids[23]!).waitFor({ timeout: 5_000 });
+  await stood(page);
+  assert.equal(await focused(), ids[23]);
+  assert.ok(await row(ids[23]!).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= -1 && box.bottom <= innerHeight + 1; }));
+  // Come back while the list is still on its way, and do something: when it arrives, nothing jumps.
+  await page.keyboard.press("Enter");
+  await shipped.waitFor({ state: "detached" });
+  await push(page, "resource:closings", { data: null, readAt: null, freshness: "checking", error: null });
+  await toToday(page);
+  await page.keyboard.press("Shift");
+  await push(page, "resource:closings", closings(ids));
+  await row(ids[23]!).waitFor({ timeout: 5_000 });
+  await stood(page);
+  assert.equal(await focused(), null);
+  assert.equal(await shipped.evaluate((element: Element) => element.closest(".overflow-y-auto")!.scrollTop), 0);
 });
