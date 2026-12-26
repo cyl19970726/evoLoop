@@ -10,6 +10,8 @@
  *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
+ *   听开关的  goes on until told otherwise, and says what it used as it begins and at each new word in <stand>/switch/turn: `用` and it goes
+ *           on, `完` and it ends, `断` and this program ends without another word.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
@@ -43,6 +45,7 @@ const apply = record => {
   if (record.kind === "thread") { const [, kind, count] = /^(talk|steps)-(\d+)/.exec(basename(record.cwd)) ?? []; threads.set(record.id, { ...record, made: Number(count ?? 0), perTurn: kind === "steps" ? 400 : 10, turns: [], items: [], active: null }); return; }
   const thread = threads.get(record.threadId);
   if (record.kind === "name") thread.name = record.name;
+  if (record.kind === "used") thread.used = record.used;
   if (record.kind === "turn") { const at = thread.turns.findIndex(turn => turn.id === record.turn.id); if (at < 0) thread.turns.push(record.turn); else thread.turns[at] = record.turn; }
   if (record.kind === "item") { const at = thread.items.findIndex(row => row.item.id === record.row.item.id); if (at < 0) thread.items.push(record.row); else thread.items[at] = record.row; }
 };
@@ -129,6 +132,19 @@ async function special(thread, turnId, text, item) {
   } else if (text.includes("发张图")) {
     writeFileSync(join(thread.cwd, "before.png"), screen(true)); writeFileSync(join(thread.cwd, "after.png"), screen(false));
     say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
+  } else if (text.includes("听开关的")) {
+    const { active } = thread, file = join(dirname(state), "switch", "turn"), word = () => existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+    const tokens = total => ({ inputTokens: total, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: total });
+    const uses = () => {
+      keep({ kind: "used", threadId: thread.id, used: (thread.used ?? 0) + 1000 });
+      send({ method: "thread/tokenUsage/updated", params: { threadId: thread.id, turnId, tokenUsage: { total: tokens(thread.used), last: tokens(1000), modelContextWindow: null } } });
+    };
+    let heard = word(); uses();
+    while (!active.stop) {
+      const now = word();
+      if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("断")) process.exit(1); }
+      await pause(50);
+    }
   } else if (text.includes("让我选")) {
     say("搜索框的位置会影响页头高度，需要你定：", "commentary");
     const reply = await question(thread.id, turnId);
