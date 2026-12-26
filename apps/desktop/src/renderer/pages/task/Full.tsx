@@ -10,7 +10,8 @@ import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
 import { ink, mark, placeOf } from "../goals/look";
 import { repository, type Neighbours, type Turn } from "./side";
-import { referenceOf } from "./Handed";
+import { referenceOf, type Piece } from "./pieces";
+import { PieceList, states } from "./PieceList";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
 import { Acceptance, Story } from "./Spec";
@@ -21,6 +22,8 @@ type Pull = { number: number; url: string | null };
 
 /** Where the spread page was read to, Task by Task: gone to another and back, it is there again. In this window only. */
 const readTo = new Map<string, number>();
+/** Asked for anew, the spread page of a Task is read from the top, wide or narrow. */
+export const readAnew = (at: string): void => { readTo.delete(`${at}:narrow`); readTo.delete(`${at}:wide`); };
 /** What stands above the place may come late (pictures), so it is put back there as the page grows, until the reader does something. */
 function useKeptScroll(key: string) {
   const held = useRef(false);
@@ -49,15 +52,16 @@ function useKeptScroll(key: string) {
   };
 }
 
-export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, linked, pulls, complaint, around, mapAge, onTwo, onOpenTask }: {
+export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, pieces, linked, pulls, complaint, around, mapAge, onTwo, onOpenTask }: {
   detail: TaskDetail; standing: GoalMapTask | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
   turn: Turn | null; people: ReadonlyArray<readonly [string, string]>; handed: Delivery | null;
   /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
   pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
+  /** Of a hand-in of several, each of them. */ pieces: readonly Piece[] | null;
   complaint: ReactNode;
   /** What comes before and after it; null: nothing to show. */ around: Neighbours | null;
   /** As of when the goal map they are from is, where it could not be read again. */ mapAge: ReactNode;
-  /** Back to the two columns, at a side of the right one when one is named. */ onTwo: (side?: "handed" | "records" | "chat") => void;
+  /** Back to the two columns, at a side of the right one when one is named, and at a piece of what was handed in. */ onTwo: (side?: "handed" | "records" | "chat", piece?: string) => void;
   onOpenTask: (taskId: string) => void;
 }) {
   // Narrow, the whole of it scrolls; wide, the words do.
@@ -95,8 +99,11 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
             {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{who}</dd></div>)}
           </dl>
         </Part>}
-        {(handed || linked.length > 0) && <Part name="成果">
-          {pull ? <PullRow pull={pull} pulls={pulls} onNoAddress={() => onTwo("handed")} /> : handed && <HandedRow handed={handed} onPress={() => onTwo("handed")} />}
+        {(handed || linked.length > 0) && <Part name={pieces ? `成果 ${pieces.length} 样` : "成果"}>
+          {pieces ? <>
+            <PieceList pieces={pieces} stacked onShow={key => onTwo("handed", key)} />
+            {pull && !pieces.some(piece => piece.pull?.number === pull.number) && <PullRow pull={pull} pulls={pulls} onNoAddress={() => onTwo("handed")} />}
+          </> : pull ? <PullRow pull={pull} pulls={pulls} onNoAddress={() => onTwo("handed")} /> : handed && <HandedRow handed={handed} onPress={() => onTwo("handed")} />}
           {linked.map(each => <PullRow key={each.number} pull={each} pulls={pulls} />)}
         </Part>}
         <Part name="更多">
@@ -159,8 +166,6 @@ const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; titl
     {task && <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>}
   </span>
 );
-
-const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
 
 /**
  * A pull request, and how it stands where that was read of this very one: the service reads by number in this Project's repository, and the

@@ -281,7 +281,7 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 - `startedAt` 是服务进程启动时间，页面叫“启动时间”，不是发布时间。
 - 发布脚本在 `build` 步骤（构建和 carry-assets 之后）把 `build-info.json` 写进源码目录根（`commit` 是该目录 `HEAD` 的完整哈希，`builtAt` 是写入时的 UTC 时间）；写不出来（取不到提交哈希、目录不可写）这一步失败，此时还没有停服务，什么都没有变。`post-check` 钩子通过后，发布脚本自己再请求配置里的 `versionUrl`（`GET /api/version`），`commit` 必须与本次发布的提交一致（互为前缀，7–40 位）；服务还没起来会按 `versionCheck.retries`（默认 10）、`intervalMs`（默认 3000）重试，最后仍不一致或读不到提交就**判发布失败**，按现有规则停掉并恢复旧服务，发布记录里 `acceptance.versionCheck` 写 `failed` 与原因，成功时写 `passed` 与读到的提交。`versionUrl` 是必填的（私有配置里写服务自己的地址）；确实不检查要显式写 `skipVersionCheck: true`，发布记录会写 `skipped by config` 并打警告。回滚（`rollback`）不做这个检查。私有发布钩子里原来临时补写 `build-info.json` 的部分在这个版本生效后可以去掉（由需求 Session 处理）。
 - 验证阶梯 `/ladder` 读该项目登记的仓库（裸仓库用 `git show`，不联网）里 `refs/remotes/origin/main`（没有则 `refs/heads/main`）的 `docs/roadmap.md`，所以仓库要有 main 分支并随合并同步；没有该文件返回“没有”，没有 main 分支才是 409 `LADDER_UNREADABLE`。
-- 阶段与路线图阶段的关联存在 `stage_phase_key`（迁移 101），用 `stage.phaseKey.set`（Task 决定权）设置；未关联显示“未登记”。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
+- 阶段与路线图阶段的关联记在 `stage_milestone` 的 `ladder_keys`，用 `stage.milestone.set` 设置（见[项目数据](../architecture/project-data.md)）。旧的 `stage.phaseKey.set`（写 `stage_phase_key`，迁移 101）还收得下，但没有页面读它，不要再用。旧的 `GET /milestones` 已下线（Task 523938fb），总览读 `/stages/milestones` 与 `/ladder`。
 
 ### 迁移 118：阶段里程碑与任务归属旁表
 
@@ -375,6 +375,14 @@ git diff --check
 - `--import ./scripts/lib/left-open.mjs`：一个文件的测试都完了，60 秒还没退出，就写 `测试都完了 60 秒还没退出：<路径>（还留着：…）`，退出码 1。常见的是断言红了，起的服务没关；收尾要放在 `t.after` 里，不要写在断言后面。60 秒从登记过的测试头一次全做完算起，所以不要在文件最外层等完一条测试，再登记下一条。
 
 管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
+
+**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+
+- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
+- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
 
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
