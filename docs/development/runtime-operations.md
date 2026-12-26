@@ -26,6 +26,26 @@
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 
+### 私有配置写错时
+
+一处写错，只停它那一段，别的照常。哪一段停了，看 `GET /health` 的 `configuration`（不用登录，只有段名和状态）；错在哪一项，看服务日志，只写位置和规则，不写值。
+
+| 写错的是 | 会怎样 |
+| --- | --- |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
+| `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`）。`alerts` 写成关的，或者 `outlet` 跟上一份不一样，一律当没写：不再往旧地址发 |
+| `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`）。`materialCli`、`dailyBudget`、`contextBudget`、`blockedVersions` 自己写对了的用新的，文件里找不到的照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
+| `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
+| `groupHarness`、`ownSessions`、`projectTimeZones` | 各有各的规矩：前两个只关自己，时区只去掉写错的那条 |
+
+`runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
+
+**开着的时候写错，有几处照启动那份。** `runtime.grants`：看型号名单、恢复执行服务、重新核对一个 Run；`scheduling`：建新定时。它们本来就只认启动那份，`/health` 照样写 `closed`。开会话、派活、发消息每次都读现在这份。
+
+**停着的时候，有三样要知道。** 发给群的通知和“这件事后来怎样”的通知一直等着，不算失败，改对以后自己发出去。点名架构审核的消息，`leaderResultNotices` 或 `sessionMessages` 写错时不发，回 503；不带点名那一行的照发。启动时 `repositories` 就写错的，绑了 PR 的任务照样能打开，合没合并写“读不到”，这时关不了，要改对并重启。
+
+**改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。`runtime.grants` 或 `runtime.delegationTemplates` 启动时就写错的，受管编排整个不跑，它名下的活等着，不会换个身份开。
+
 ## 1. Leader 结果通知
 
 业务结果写入时，数据库在同一事务里登记一条通知；哪些事实会登记，见 [Leader 通知层](../architecture/contracts.md#leader-通知层)。通知泵把通知作为一条普通 Session 消息发给受管 Leader Session。没打开时，通知照常入库，在表里等待投递。
@@ -575,11 +595,11 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 - 第一页里没有这一轮；
 - 第一页每一轮都已结束，且按运行时的精度能确认每一轮都早于这条 processing 的开始时间。Codex 只报完成所在的整秒，完成和派发落在同一秒时仍需查证；
 - 开始时间已超过 10 分钟。
-失败原因写成 `Bound native Turn … never appeared in native history … Treated as never started; not resent.`，并带上作证据的最新一轮 ID 和时间；服务在事务里按存下的 processing 再核一遍。消息不自动重发；之后照常由有决定权的身份 resume 恢复门，被挡住的通知包由 Leader 用 `leader.notice.recover` 恢复。
+失败原因写成 `Bound native Turn … never appeared in native history … Treated as never started; not resent.`，并带上作证据的最新一轮 ID 和时间；服务在事务里按存下的 processing 再核一遍。消息不自动重发。恢复门从第一次关门算起满 5 分钟自己开，[结果清楚了，门自己开](../architecture/session-runtime.md#结果清楚了门自己开)写明的几种仍由有决定权的身份 resume；被挡住的通知包由 Leader 用 `leader.notice.recover` 恢复。
 
 以下情况仍记 `unknown`，等人核对（这一轮送出去不到两分钟的先不记，等下一次再读）：列表为空、最新一轮还在进行、有一轮无法确认在派发前结束、列表读取出错，或还在宽限期内。
 
-**启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。泵在 10 分钟宽限期后检查最新回合。如果每轮都能确认在派发前结束，泵还须读到该线程当前空闲，重读最新一页，并核对当前连接的原生观察。活动回合、状态读不到，或近期终态回合尚未出现在历史里时，保留 `unknown`。空闲检查开始后到达的 `notLoaded` 或 `systemError` 会撤销本轮空闲证据。即使这次历史读取结束前收到了空闲通知，下一轮也须重新核对同线程状态和历史。证据齐备后，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发，恢复门照旧由有决定权的身份 resume。
+**启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。泵在 10 分钟宽限期后检查最新回合。如果每轮都能确认在派发前结束，泵还须读到该线程当前空闲，重读最新一页，并核对当前连接的原生观察。活动回合、状态读不到，或近期终态回合尚未出现在历史里时，保留 `unknown`。空闲检查开始后到达的 `notLoaded` 或 `systemError` 会撤销本轮空闲证据。即使这次历史读取结束前收到了空闲通知，下一轮也须重新核对同线程状态和历史。证据齐备后，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发。恢复门从第一次关门算起满 5 分钟自己开，[结果清楚了，门自己开](../architecture/session-runtime.md#结果清楚了门自己开)写明的几种仍由有决定权的身份 resume。
 
 已有轮次可能对应这次派发时，包括 Codex 只报同秒完成的情况，泵最多读取两页回合列表，检查其中 20 个可能匹配的回合，每个回合最多读取 50 页条目。列表读到末尾，或一整页都能确认早于派发，才能排除未读的旧回合。绑定前再核同线程的实时观察。线程报告活跃时，实时观察与回合列表都须把带唯一标记的回合确认为同一个在途回合。若观察仍停留在上一已完成回合、活动归属不明，或另一个可能匹配的回合还未读到，保留未绑定的 `unknown`。候选读不全或出现多个标记时也保留 `unknown`。只有归属唯一才沿原回合绑定并结算。若已确认原轮结束但回复超出有界读取范围，仍沿原轮结算，并标明没有读到完整回复。有待复核或接续的 writer 拒绝凭据时，自动结算保留原处理状态，按[精确的原生 writer 拒绝后接续](agent-cli.md#精确的原生-writer-拒绝后接续)办理。
 
@@ -619,7 +639,7 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 ```
 
 - **读在哪。** `GET /api/projects/PROJECT_ID` 的 `timeZone`，没写就是 `null`；经过 Hub 时由 Hub 自己答，没有这一项。目标图和阶段这两个接口，请求不带 `timeZone` 时先用它，没有再用 UTC；请求带了，照请求的。
-- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错、整份配置都不算，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
+- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错到[整份不收](#私有配置写错时)，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
 - **写错了只当没写。** 名字要是认得的 IANA 时区。写错的那条不算；同一个项目写了两条，两条都不算。别的项目、别的配置照旧。日志里说一次是第几条（从 0 数）、错在哪，不写值。
 - **装和退的先后。** 不认得这一项的旧版，会把整份配置当成坏的。所以**先装新版，起来以后再加这一段；要退回旧版，先把这一段去掉**。
 - **别的时区各管各的。** `runtime.dailyBudget.timeZone` 管额度按哪天分，`groupHarness` 里的管群里的时刻，日程的时区管那一条日程。

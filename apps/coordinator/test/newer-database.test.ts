@@ -1,0 +1,91 @@
+// A release is taken back, and the database keeps what the newer one did to it: the older service only reads it, says so, and leaves the lock to
+// whoever may write. A built service on a database of its own, with an own Session open and an engine it must not start.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import pg from "pg";
+import { unknownMigrations } from "@evoloop/adapter-postgres";
+import { readOnlyUrl } from "../src/lease.ts";
+import { connect, mine, ok, origin, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
+
+const later = "998_what_comes_later", harmless = "999_one_more_column_older_code_runs";
+const applied = (name: string) => rows("INSERT INTO pgmigrations(name,run_on) VALUES($1,now())", [name]);
+const taken = (name: string) => rows("DELETE FROM pgmigrations WHERE name=$1", [name]);
+const health = async () => { const reply = await fetch(`${origin}/health`); return { status: reply.status, body: await reply.json() as Record<string, any> }; };
+/** What every table holds, read one after another on one connection. */
+const everything = async () => {
+  const client = await connect(), held: Record<string, unknown> = {};
+  try {
+    const tables = (await client.query<{ name: string }>("SELECT format('%I.%I',schemaname,tablename) AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1")).rows;
+    assert.ok(tables.length > 50);
+    for (const { name } of tables) held[name] = (await client.query(`SELECT md5(coalesce(string_agg(t::text,E'\\n' ORDER BY t::text),'')) AS sum FROM ${name} t`)).rows[0].sum;
+  } finally { await client.end(); }
+  return held;
+};
+const open = (text: string) => mine("/own-sessions", { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+const engines = () => spawnSync("pgrep", ["-P", String(service().pid)], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+
+test("a migration it does not know: everything can be read, nothing is written, no engine runs, and /health says which one", async () => {
+  await until("an engine", async () => engines().length, count => count > 0);
+  const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
+  let before: Record<string, unknown> = {};
+  await restart(async () => { await applied(later); before = await everything(); }, reply => reply.status === 503);
+  const said = await health();
+  assert.deepEqual([said.status, said.body.status, said.body.readOnly], [503, "unavailable", { reason: "database_is_newer", migrations: [later] }]);
+  assert.match(serviceLog(), new RegExp(`数据库比这个服务新.*${later}`));
+  assert.equal((await mine("/goals?limit=1")).status, 200);
+  assert.equal((await ok(`/own-sessions/${opened.body.id}`)).id, opened.body.id);
+  const refused = await open("再开一个");
+  assert.deepEqual([refused.status, refused.body.code], [503, "UNAVAILABLE"]); assert.match(refused.body.message, /数据库比这个服务新.*装上新的那一版/);
+  // Longer than any of its loops waits between two rounds that matter here.
+  await wait(8000);
+  assert.deepEqual(await everything(), before, "it wrote to a database that is newer than it is");
+  assert.deepEqual(engines(), [], "an engine runs that nothing can be saved of");
+  const client = await connect();
+  try { assert.equal((await client.query("SELECT pg_try_advisory_lock(731209842) AS free")).rows[0].free, true, "it keeps out the service that may write"); } finally { await client.end(); }
+  // The way on is a release: it does not wait for the Turn that was at work, which nothing brings to its end here, and says so.
+  const release = spawnSync(process.execPath, [fileURLToPath(new URL("../../../scripts/release-drain.mjs", import.meta.url)), "start", "--reason", "the way on"],
+    { encoding: "utf8", timeout: 30_000, env: { PATH: process.env.PATH, EVOLOOP_API_URL: origin, EVOLOOP_TOKEN: tokens.owner } });
+  assert.deepEqual([release.status, release.stdout], [2, ""], release.stderr); assert.match(release.stderr, /older than its database \(998_what_comes_later\)[^]*Stopped:[^]*1 more that are not named here: in own Sessions/);
+  assert.equal(service().exitCode, null);
+});
+
+test("one that says of itself that older code runs with it changes nothing, and neither does taking the other one back", async () => {
+  const old = service();
+  await restart(async () => { await taken(later); await applied(harmless); });
+  assert.deepEqual([old.exitCode, old.signalCode], [0, null], "the one that could only be read did not stop by itself");
+  const said = await health();
+  assert.deepEqual([said.status, said.body.status, "readOnly" in said.body], [200, "ok", false]);
+  assert.equal((await open("再开一个")).status, 200);
+  await until("an engine", async () => engines().length, count => count > 0);
+});
+
+test("which migrations are not known: by name, in the order they were applied, and none on a database that was never migrated", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-migrations-")), client = await connect(), schema = "never_migrated";
+  t.after(async () => { await client.query(`DROP SCHEMA ${schema} CASCADE`); await client.end(); await rm(directory, { recursive: true, force: true }); });
+  for (const name of ["001_one.mjs", "002_two.mjs"]) await writeFile(join(directory, name), "");
+  await client.query(`CREATE SCHEMA ${schema}`);
+  const { user, password, host, port, database } = client, url = new URL("postgres://x"); url.host = `${host.startsWith("/") ? "localhost" : host}:${port}`; url.pathname = database!; url.username = user!; url.password = password ?? "";
+  if (host.startsWith("/")) url.searchParams.set("host", host);
+  url.searchParams.set("options", `-c search_path=${schema}`);
+  assert.deepEqual(await unknownMigrations(url.href, directory), []);
+  await client.query(`CREATE TABLE ${schema}.pgmigrations(id serial, name text)`);
+  const have = async (...names: string[]) => { await client.query(`TRUNCATE ${schema}.pgmigrations`); for (const name of names) await client.query(`INSERT INTO ${schema}.pgmigrations(name) VALUES($1)`, [name]); return await unknownMigrations(url.href, directory); };
+  assert.deepEqual(await have("001_one", "002_two"), []);
+  assert.deepEqual(await have("001_one"), [], "one that is still to come is not this service's to say");
+  assert.deepEqual(await have("001_one", "004_four", "003_three", "005_five_older_code_runs", "006_older_code_runs_not"), ["004_four", "003_three", "006_older_code_runs_not"]);
+  // An address that cannot be taken apart is not told: it has the password in it.
+  assert.throws(() => readOnlyUrl("postgres://me:secret@/db?host=/tmp"), (error: Error) => /解析不了/.test(error.message) && !/secret/.test(String(error.stack)) && !("input" in error) && !error.cause);
+  // A read-only connection keeps what the address asked for already.
+  const reads = new pg.Client({ connectionString: readOnlyUrl(url.href) }); await reads.connect();
+  try {
+    assert.equal((await reads.query("SELECT count(*)::int AS n FROM pgmigrations")).rows[0].n, 5);
+    await assert.rejects(reads.query("DELETE FROM pgmigrations"), /read-only transaction/);
+  } finally { await reads.end(); }
+});

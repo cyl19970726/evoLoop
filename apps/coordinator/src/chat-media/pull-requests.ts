@@ -54,6 +54,8 @@ export class GhPullRequestSource implements PullRequestSource {
 
 export interface PullRequestServiceDeps {
   store: PgPullRequests; source: PullRequestSource; now?: () => number;
+  /** False: nothing read could be kept, so the last snapshot is given, and said to be old. */
+  canWrite: () => boolean;
   /** Repository directories registered for the project (first one is read). */
   roots: (projectId: string) => string[];
   /** Throws unless the principal may read this Task. */
@@ -95,6 +97,8 @@ export class PullRequestService {
       const error = "这个项目没有登记仓库，读不到 PR 状态";
       return { number, snapshot: before?.snapshot ?? null, fetchedAt: before?.fetchedAt ?? new Date(this.now()).toISOString(), stale: true, error };
     }
+    if (!this.deps.canWrite())
+      return { number, snapshot: before?.snapshot ?? null, fetchedAt: before?.fetchedAt ?? new Date(this.now()).toISOString(), stale: true, error: "这个服务现在不能写，没有去读新的 PR 状态" };
     try {
       const snapshot = await this.slot(() => this.deps.source.read(root, number));
       await this.deps.store.saveSnapshot(projectId, number, snapshot);

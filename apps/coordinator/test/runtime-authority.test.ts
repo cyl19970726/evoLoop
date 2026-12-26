@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import { authorizeCommand, type WorkflowService } from "@evoloop/core";
 import { RuntimeRunner } from "../src/runtime/runner.js";
 import { buildServer } from "../src/server.js";
-import { delegationTemplateHash, hasExactEngineeringActionGrant, loadIntegrations, runtimeThreadConfig, runtimeThreadConfigForSession } from "../src/configuration.js";
+import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
+import { delegationTemplateHash, hasExactEngineeringActionGrant, currentThreadConfig, loadIntegrations, runtimeThreadConfig, runtimeThreadConfigForSession } from "../src/configuration.js";
+import { closes, keepsRuntime } from "./configuration-sections-fixture.js";
 import { currentSessionGrant, isBoundDynamicSession } from "../src/orchestration/dynamic-admission.js";
 import { loopIntentId } from "../src/orchestration/runner.js";
 
@@ -50,13 +52,14 @@ test("runtime protocol version defaults to the reviewed 0.166 schema and preserv
     assert.equal(runtime0170?.nativeUserInput, true);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.166.0-alpha.6",nativeUserInput:true,grants:[]}}));
     assert.equal((await loadIntegrations(file)).runtime?.protocolVersion, "0.166.0-alpha.6");
-    assert.equal((await loadIntegrations(file)).runtime?.nativeUserInput, true);
+    const right = (await loadIntegrations(file)).runtime;
+    assert.equal(right?.nativeUserInput, true);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.154.0",nativeUserInput:true,grants:[]}}));
-    await assert.rejects(loadIntegrations(file), /Invalid integration configuration/);
+    await keepsRuntime(file, right);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.165.0",grants:[]}}));
-    await assert.rejects(loadIntegrations(file), /Invalid integration configuration/);
+    await keepsRuntime(file, right);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.167.0-alpha.3.1",grants:[]}}));
-    await assert.rejects(loadIntegrations(file), /Invalid integration configuration/);
+    await keepsRuntime(file, right);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 
@@ -70,7 +73,7 @@ test("resident queue business actor bindings have one actor per project and Role
     assert.equal((await loadIntegrations(file)).residentQueue?.roleActors.length,2);
     await writeFile(file,JSON.stringify({residentQueue:{enabled:true,roleActors:[binding,
       {...binding,actorId:"worker-b"}]}}));
-    await assert.rejects(loadIntegrations(file),/Invalid integration configuration/);
+    await closes(loadIntegrations(file),"residentQueue");
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 test("engineering action grant matches the actual project as well as scope, hash and expiry",()=>{
@@ -159,7 +162,9 @@ test("legacy model and bounded models remain exact within one full execution gra
     assert.equal(legacy.hasRuntimeGrant({...grant,model:"gpt-6"}),true);
     assert.equal(legacy.hasRuntimeGrant({...grant,model:"deepseek/deepseek-flash"}),false);
     await writeFile(file,JSON.stringify({runtime:{enabled:true,grants:[{...grant,models:["*"]}]}}));
-    await assert.rejects(loadIntegrations(file),/Invalid integration configuration/);
+    const wrong=await closes(loadIntegrations(file),"runtime.grants");
+    // Not "no grant", which would reject a Run for good.
+    assert.throws(()=>wrong.hasRuntimeGrant({...grant,model:"gpt-6"}),/the section runtime\.grants is wrong/);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 
@@ -218,6 +223,20 @@ test("orchestration disabled still classifies a persisted dynamic Session before
     assert.equal((await app.inject({method:"POST",url:"/api/commands",headers,payload:reserveSession})).statusCode,403);
     assert.equal((await app.inject({method:"POST",url:"/api/commands",headers,payload:reserveRun})).statusCode,403);
   } finally { await app.close(); }
+});
+
+test("while the grants are wrong a Session of the team that works in a tree is not resumed on the engine's own network setting", async () => {
+  const tree={...grant,sandbox:"workspace-write" as const,model:"model",approvalPolicy:"on-request" as const,networkAccess:false};
+  const spec={...grant,sessionId,model:"model",approvalPolicy:"on-request" as const,sandbox:"workspace-write" as const};
+  const off={"sandbox_workspace_write.network_access":false}, wrong={get grants(): never { throw new ConfigurationSectionClosed("runtime.grants"); }};
+  assert.deepEqual(await currentThreadConfig({runtime:{grants:[tree]},ownRuntimeGrants:[]},spec,null),off);
+  await assert.rejects(currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},spec,null),ConfigurationSectionClosed);
+  // The owner's own Sessions, and one with a binding of its own, are not named there.
+  assert.deepEqual(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[tree]},spec,null),off);
+  assert.deepEqual(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},spec,{isDynamicSession:async()=>true,networkAccessForSession:async()=>false}),off);
+  // Nothing hangs on a network setting there, and with grants that say nothing about it all is as before.
+  assert.equal(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},{...spec,sandbox:"danger-full-access"},null),undefined);
+  assert.equal(await currentThreadConfig({runtime:{grants:[]},ownRuntimeGrants:[]},spec,null),undefined);
 });
 
 test("dynamic network access follows the exact Session binding despite a colliding static or expired template",async()=>{
@@ -305,7 +324,9 @@ test("delegation template is explicit, versioned, canonical and cannot inherit a
     assert.equal(await loaded.getDelegationTemplate(projectId,randomUUID()),null);
     assert.equal(loaded.hasRuntimeGrant({...grant,roleId:template.existingRoleIds[0]}),false);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,grants:[grant],delegationTemplates:[template,{...template,revision:2}]}}));
-    await assert.rejects(loadIntegrations(file),/Invalid integration configuration/);
+    const wrong = await closes(loadIntegrations(file),"runtime.delegationTemplates");
+    await assert.rejects(wrong.getDelegationTemplate(projectId,template.id),/the section runtime\.delegationTemplates is wrong/);
+    assert.equal(wrong.hasRuntimeGrant(grant),true);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 
@@ -538,6 +559,6 @@ test("current grants default to full execution while legacy missing fields retai
     assert.equal(legacy.approvalPolicy,"on-request");assert.equal(legacy.networkAccess,false);
     for(const invalid of [{...identity,sandbox:"danger-full-access",networkAccess:false},
       {...identity,sandbox:"danger-full-access",approvalPolicy:"on-request"}])
-      await assert.rejects(load(invalid),/Invalid integration configuration/);
+      await closes(load(invalid),"runtime.grants");
   }finally{await rm(directory,{recursive:true,force:true});}
 });
