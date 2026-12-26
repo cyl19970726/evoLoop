@@ -14,6 +14,7 @@ import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgLeaderWorkWriter, readLeaderWorkTask, readLeaderWorkTasks, readTaskStageFacts } from "../src/work-index.ts";
 import { PgResidentQueue } from "../src/queues.ts";
+import { disposeStalePendingTodo, disposeStaleTodoMessage } from "../src/leader-result-notices.ts";
 import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
 import { PgTaskOrigins } from "../src/task-origin.ts";
@@ -177,6 +178,67 @@ test("a Task with a missing side registers but is not dispatched or started; old
   const now = await read(taskId);
   assert.equal(now.task.content.match(/## 怎样算完成/g)?.length, 1, "the table is rewritten, not appended again");
   assert.equal(now.proposal?.taskSize, "small");
+});
+
+test("a waiting Task reviewed once is announced again when its prerequisite is handed over, and when real use of it turns out bad", async () => {
+  const prerequisite = randomUUID();
+  await apply({ ...base(prerequisite), acceptanceItems: items, notPass: "旧任务打不开", liveUsePlan: plan() });
+  // A Task that waits for it: its todo notice is about a revision that is no longer current, and the Leader has reviewed the current one.
+  const waiting = async () => {
+    const taskId = randomUUID(), writer = new PgLeaderWorkWriter(pool);
+    await apply({ ...base(taskId), completionBoundary: "delivered", acceptanceItems: items, taskSize: "small" });
+    await writer.setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId, expectedTaskVersion: 1, expectedDependencyVersion: 0,
+      dependsOnTaskIds: [prerequisite], reason: "Needs it" });
+    await apply({ ...base(taskId), type: "task.update", completionBoundary: undefined, expectedVersion: 1, reason: "Said more clearly" });
+    return taskId;
+  };
+  const review = async (taskId: string) => {
+    const row = await indexRow(taskId);
+    assert.equal((await new PgLeaderWorkWriter(pool).setTaskReview(lead, projectId, { operationId: randomUUID(), projectId, taskId, expectedTaskVersion: row.version,
+      expectedTaskRevisionId: row.currentRevisionId, expectedWorkChangeSequence: row.workChangeSequence, decision: "deferred", reason: "It waits" })).status, "applied");
+    assert.ok((await indexRow(taskId)).review, "reviewed");
+  };
+  const notices = async (taskId: string) => (await pool.query(`SELECT notice_id,message_id,state,blocked_reason,task_revision_id FROM leader_result_notice
+    WHERE project_id=$1 AND task_id=$2 AND kind='task_todo' ORDER BY occurred_at,notice_id`, [projectId, taskId])).rows;
+  /** The old notice is retired unsent, or as a message that still waits in the Leader's Session: both ask whether the review still stands. */
+  const retire = async (taskId: string, sent: boolean) => {
+    const [old] = await notices(taskId);
+    if (!sent) { assert.equal(await disposeStalePendingTodo(pool, projectId, old.notice_id), "disposed"); return; }
+    await pool.query(`UPDATE leader_result_notice SET state='linked',recipient_session_id=$3,receiver_role_id=$4,receiver_actor_id='lead',sender_actor_id='lead',
+      linked_session_id=$3,updated_at=now() WHERE project_id=$1 AND notice_id=$2`, [projectId, old.notice_id, sessionId, roleId]);
+    await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,context_task_id,context_task_revision_id,
+      state,version,created_at,updated_at) VALUES($1,$2,$3,'owned',$4,'lead','Old todo',$5,$6,'queued',1,now(),now())`,
+    [projectId, old.message_id, randomUUID(), sessionId, taskId, old.task_revision_id]);
+    assert.equal(await disposeStaleTodoMessage(pool, projectId, old.notice_id, old.message_id), "disposed");
+  };
+  const announcedAgain = async (taskId: string) => { const all = await notices(taskId), now = (await task(taskId)).currentRevisionId;
+    return all.filter(notice => notice.task_revision_id === now && notice.state === "pending").length; };
+  const [before, handed, handedSent, bad, badSent] = [await waiting(), await waiting(), await waiting(), await waiting(), await waiting()];
+
+  await apply({ type: "task.start", taskId: prerequisite, expectedVersion: 1, reason: "Start" });
+  git("checkout", "-q", "-b", "waited-for"); const head = commit("waited-for"); git("checkout", "-q", "main");
+  const deliveryId = await deliver(prerequisite, { artifactRef: "https://github.com/owner/repo/pull/70", artifactRevision: head, contentHash: "7".repeat(64) });
+  await apply(accept(prerequisite, deliveryId), checker);
+  for (const taskId of [before, handed, handedSent]) await review(taskId);
+  await retire(before, false); assert.equal(await announcedAgain(before), 0, "nothing changed since the review: said once is enough");
+
+  git("merge", "--no-ff", "-q", "-m", "Merge pull request #70 from owner/waited-for", "waited-for");
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [prerequisite]);
+  for (const [taskId, sent] of [[handed, false], [handedSent, true]] as const) {
+    assert.equal((await indexRow(taskId)).review, null, "the page asks for another look");
+    await retire(taskId, sent); assert.equal(await announcedAgain(taskId), 1, "so it is announced again");
+  }
+
+  for (const taskId of [bad, badSent]) await review(taskId);
+  await apply(use(prerequisite, deliveryId, "bad", "进度线点不开。"), user);
+  for (const [taskId, sent] of [[bad, false], [badSent, true]] as const) {
+    assert.equal((await indexRow(taskId)).review, null);
+    await retire(taskId, sent); assert.equal(await announcedAgain(taskId), 1);
+  }
+  // A notice settled before stays settled: only what is retired from now on is asked about.
+  assert.equal((await indexRow(before)).review, null); assert.equal(await announcedAgain(before), 0);
+  assert.equal(await disposeStalePendingTodo(pool, projectId, (await notices(before))[0]!.notice_id), "current");
+  assert.equal(await announcedAgain(before), 0);
 });
 
 test("accepted and merged is handed over, not done; a bad use sends it back; a good one closes it", async () => {

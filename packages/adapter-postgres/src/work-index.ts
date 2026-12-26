@@ -1,6 +1,7 @@
 import { pendingPersonalReviewSql } from "./team.js";
 import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
+import { PREREQUISITE_CHANGE_KINDS_SQL, relatedTaskChangeScope } from "./task-change-scope.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
 import { ownSessionIsDoingIt, ownSessionIsStuck } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
@@ -69,22 +70,6 @@ function optionalIso(value: unknown): string | null {
 }
 function int(value: unknown): number {
   return typeof value === "number" ? value : Number(value);
-}
-
-/** Changes that affect a Task itself or the current acceptance state of its direct prerequisites. */
-function relatedTaskChangeScope(projectColumn: string, taskColumn: string, changeAlias: string): string {
-  return `(
-    ${changeAlias}.task_id=${taskColumn}
-    OR (
-      ${changeAlias}.entity_kind IN ('task','closure','queue','handover','live_use')
-      AND EXISTS (
-        SELECT 1 FROM task_dependency related_dependency
-        WHERE related_dependency.project_id=${projectColumn}
-          AND related_dependency.task_id=${taskColumn}
-          AND related_dependency.depends_on_task_id=${changeAlias}.task_id
-      )
-    )
-  )`;
 }
 
 /** The wait that is left once the declared consumer has signed `used` (defect b1f5d4c7). The same order as the `phase` CASE in taskFactsSql. */
@@ -367,7 +352,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
         COALESCE((SELECT MAX(c.sequence) FROM task_dependency d
           JOIN leader_work_change c ON c.project_id=d.project_id AND c.task_id=d.depends_on_task_id
           WHERE d.project_id=t.project_id AND d.task_id=t.task_id
-            AND c.entity_kind IN ('task','closure','queue','handover','live_use')),0)
+            AND c.entity_kind IN ${PREREQUISITE_CHANGE_KINDS_SQL}),0)
       )::bigint AS work_change_sequence) work_change_latest ON true
     LEFT JOIN LATERAL (SELECT c.sequence,c.entity_kind,c.entity_id,c.changed_at,
         (c.entity_kind='assignment' AND ${unresolvedHandoffChangeSql("c")}) AS unresolved_handoff
