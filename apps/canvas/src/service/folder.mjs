@@ -6,7 +6,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writ
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
 import { previewSize } from "../board/page.mjs";
-import { merge } from "../board/merge.mjs";
+import { finder, merge } from "../board/merge.mjs";
 import { hash, parsed, readText, writeWhole } from "./files.mjs";
 import { Hand } from "./hand.mjs";
 
@@ -41,7 +41,7 @@ async function clearLeft(lock) {
 }
 const alive = (/** @type {number} */ pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return /** @type {any} */ (error).code === "EPERM"; } };
 
-/** @typedef {{ id: number, file: string | null, note?: string, el?: string, tag?: string, quote?: string, words?: string, page?: string, spot?: { x: number, y: number }, ring?: import("../board/format.mjs").Box, things?: import("../board/format.mjs").Ringed[], many?: number, version: number, hash?: string, by: string, at: string, text: string, state: "open" | "done", replies: Array<{ by: string, at: string, text: string }>, told?: string }} Thread */
+/** @typedef {{ id: number, file: string | null, note?: string, el?: string, tag?: string, quote?: string, nth?: number, words?: string, page?: string, spot?: { x: number, y: number }, ring?: import("../board/format.mjs").Box, things?: import("../board/format.mjs").Ringed[], many?: number, version: number, hash?: string, by: string, at: string, text: string, state: "open" | "done", replies: Array<{ by: string, at: string, text: string }>, told?: string }} Thread */
 
 export class Folder {
   /** @param {string} dir */
@@ -228,17 +228,25 @@ export class Folder {
       if (typeof given.note === "string") thread.note = given.note.slice(0, 60);
       if (!file && typeof given.page === "string") thread.page = given.page.slice(0, 60);
       for (const key of /** @type {const} */ (["el", "tag", "quote", "words"])) if (typeof given[key] === "string" && given[key]) thread[key] = given[key].slice(0, key === "quote" || key === "words" ? 400 : 200);
+      const nth = (/** @type {any} */ one) => Number.isInteger(one.nth) && one.nth >= 0 ? { nth: one.nth } : {}; Object.assign(thread, nth(given));
       if (given.spot && Number.isFinite(given.spot.x) && Number.isFinite(given.spot.y)) thread.spot = { x: given.spot.x, y: given.spot.y };
       const { x, y, w, h } = given.ring ?? { x: NaN, y: NaN, w: NaN, h: NaN };
       if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
         thread.ring = { x: Math.round(x), y: Math.round(y), w: Math.ceil(w), h: Math.ceil(h) };
         const things = (Array.isArray(given.things) ? given.things : []).filter((/** @type {any} */ thing) => thing && Number.isFinite(thing.x) && Number.isFinite(thing.y));
-        if (things.length) thread.things = things.slice(0, 12).map((/** @type {any} */ thing) => ({ ...Object.fromEntries(["el", "tag", "quote", "file", "note"].filter(key => typeof thing[key] === "string" && thing[key]).map(key => [key, thing[key].slice(0, key === "quote" ? 400 : 200)])), x: thing.x, y: thing.y }));
+        if (things.length) thread.things = things.slice(0, 12).map((/** @type {any} */ thing) => ({ ...Object.fromEntries(["el", "tag", "quote", "file", "note"].filter(key => typeof thing[key] === "string" && thing[key]).map(key => [key, thing[key].slice(0, key === "quote" ? 400 : 200)])), ...nth(thing), x: thing.x, y: thing.y }));
         if (things.length > 12) thread.many = things.length;
       }
       all.threads.push(thread);
       return thread;
     });
+  }
+  /** What was pointed at, by its ids of now: followed from the board as it was when this was said, where that is kept. Several may say the same words. @param {Thread} thread @returns {Promise<Thread>} */
+  async since(thread) {
+    const { file, version, hash: then } = thread, was = file && version ? (await this.version(version).catch(() => null))?.texts[file]?.text : undefined, now = file ? await readText(this.at(file)) : null;
+    if (was === undefined || now === null || hash(was) !== then) return thread;
+    const go = finder(was, now), follow = (/** @type {any} */ one) => { const to = one.el && !one.el.includes("#") ? go(one.el) : null; return to === null ? one : { ...one, el: to, quote: undefined }; };
+    return { ...follow(thread), ...thread.things ? { things: thread.things.map(follow) } : {} };
   }
   /** @param {number} id @param {(thread: Thread, all: { threads: Thread[] }) => void} work */
   onThread(id, work) { return this.changeComments(all => { const thread = all.threads.find(item => item.id === id); if (!thread) throw new CanvasError(`没有第 ${id} 条`, "GONE"); work(thread, all); return thread; }); }

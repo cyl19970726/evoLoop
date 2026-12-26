@@ -6,7 +6,7 @@ import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
 import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
-import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, ringNow, safePath } from "../board/format.mjs";
+import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, foundIn, ringNow, safePath } from "../board/format.mjs";
 import { needsRun, resolve, stillPage, stillParts } from "../board/page.mjs";
 import { zip } from "./zip.mjs";
 import { goesAlong } from "../service/share.mjs";
@@ -39,22 +39,25 @@ export class Studio {
       return work(page);
     }));
   }
-  /** @param {string} file @param {number} [scale] @param {{ el?: string, ring?: { area: Box, things?: Ringed[] }, type?: "png" | "jpeg" | "webp", clear?: boolean }} [options] @returns {Promise<{ body: Buffer, trouble: string[] }>} */
-  async shot(file, scale = 1, { el, ring, type = "png", clear } = {}) {
+  /** @param {string} file @param {number} [scale] @param {{ el?: string, about?: Pick<import("../service/folder.mjs").Thread, "el" | "tag" | "quote" | "ring" | "things">, type?: "png" | "jpeg" | "webp", clear?: boolean }} [options] `about` is something that was said: the place it is of @returns {Promise<{ body: Buffer, trouble: string[], lost?: boolean }>} */
+  async shot(file, scale = 1, { el, about, type = "png", clear } = {}) {
     const { index } = await this.folder.read(), size = index.boards[file];
     if (!size) throw new CanvasError(`没有 ${file} 这一块`, "GONE");
     return this.board(file, { w: size.w, h: size.h, scale }, async page => {
       let clip = { x: 0, y: 0, width: size.w, height: size.h };
       if (el) clip = await page.run(`(() => { const el = document.querySelector('[data-cv=${JSON.stringify(el)}]'); if (!el) return null; const box = el.getBoundingClientRect(); return { x: box.x, y: box.y, width: Math.max(1, box.width), height: Math.max(1, box.height) }; })()`);
       if (!clip) throw new CanvasError(`${file} 里没有 ${el} 这一件`, "GONE");
-      if (ring) {
-        // The ring as the person drew it, with some of the board round it.
-        const things = ring.things ?? [], stood = await page.run(`(${JSON.stringify(things.map(thing => thing.el ?? null))}).map(mark => { const box = mark && document.querySelector('[data-cv="' + CSS.escape(mark) + '"]')?.getBoundingClientRect(); return box ? { x: box.x, y: box.y } : null; })`);
-        const { x, y, w, h } = ringNow(ring.area, things, thing => stood[things.indexOf(thing)]), left = Math.max(0, x - ROOM), top = Math.max(0, y - ROOM);
+      let lost = false;
+      if (about?.ring || about?.el) {
+        // The ring as the person drew it, or one round what they pointed at, with some of the board round it.
+        const things = about.things?.filter(thing => !thing.note) ?? (about.el ? [about] : []), stood = /** @type {Array<Array<Box | null>>} */ (await page.run(`(() => { const found = ${foundIn}; return ${JSON.stringify([true, false])}.map(sure => ${JSON.stringify(things)}.map(thing => { const box = found(document, thing, sure)?.getBoundingClientRect(); return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null; })); })()`));
+        const one = stood[0][0] ?? stood[1][0], now = about.ring ? ringNow(about.ring, about.things && /** @type {Ringed[]} */ (things), (thing, sure) => stood[sure ? 0 : 1][things.indexOf(thing)]) : one && { x: one.x - 6, y: one.y - 6, w: one.w + 12, h: one.h + 12 };
+        lost = !now;
+        const { x, y, w, h } = now ?? about.ring ?? { x: 0, y: 0, w: size.w, h: size.h }, left = Math.max(0, x - ROOM), top = Math.max(0, y - ROOM);
         await page.run(`(() => { const ring = document.createElement("div"); ring.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #e4572e;border-radius:10px;left:${x}px;top:${y}px;width:${w}px;height:${h}px"; document.documentElement.append(ring); })()`);
         clip = { x: left, y: top, width: Math.max(1, Math.min(size.w, x + w + ROOM) - left), height: Math.max(1, Math.min(size.h, y + h + ROOM) - top) };
       }
-      return { body: await page.shot({ clip, type, clear, ...type === "png" ? {} : { quality: 90 } }), trouble: page.trouble };
+      return { body: await page.shot({ clip, type, clear, ...type === "png" ? {} : { quality: 90 } }), trouble: page.trouble, lost };
     });
   }
 

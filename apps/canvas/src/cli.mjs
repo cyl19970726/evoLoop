@@ -181,9 +181,10 @@ const commands = {
     await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out) await oldAway(folder, dir, many);
     await with_(folder, async studio => {
       if (about) {
-        const { ring, file, el, things } = about, at = join(dir, `说-${about.id}.png`);
+        const { ring, file, things } = about, at = join(dir, `说-${about.id}.png`);
         if (file && !index.boards[file]) throw new CanvasError(`第 ${about.id} 条说的那一块已经不在了：${file}。看当时的：shot --said ${about.id} --version ${about.version}`, "GONE");
-        await writeFile(at, file ? (await studio.shot(file, Number(flags.scale) || 1, ring ? { ring: { area: ring, things } } : { el })).body : await studio.overview(about.page, ring && ringNow(ring, things, thing => stands(index, thing)), !!ring)); return say(at);
+        const now = !file && ring ? ringNow(ring, things, thing => stands(index, thing)) : null, { body, lost } = file ? await studio.shot(file, Number(flags.scale) || 1, { about: await folder.since(about) }) : { body: await studio.overview(about.page, now ?? ring, !!ring), lost: !!ring && !now };
+        await writeFile(at, body); return say(`${at}${lost ? "　当时指着的东西已经找不到了，图上是原来的位置" : ""}`);
       }
       if (flags.wall || !only.length && !words.length && flags.page) { const at = join(dir, "墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
       if (flags.in) { const area = called(index, flags.in), at = join(dir, `${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }

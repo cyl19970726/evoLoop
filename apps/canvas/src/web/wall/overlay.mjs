@@ -1,10 +1,10 @@
 // What stands over the wall and does not grow with it: the boards' names, the frame round what is chosen, the marks of what was said, the lines that help
 // to put things straight.
-import { PAPER, nameOf, numbers, numbered, overlap, ringNow, stands } from "../../board/format.mjs";
+import { PAPER, foundIn, nameOf, numbers, numbered, overlap, ringNow, stands } from "../../board/format.mjs";
 import { S, commit, on, pageId, shownBoards, shownNotes } from "../base/store.mjs";
 import { differences } from "../../board/differ.mjs";
 import { seen, stageBox, toStage, wasSeen } from "./camera.mjs";
-import { boxOf, elOf, elsOf, items } from "./frames.mjs";
+import { boxOf, docOf, elOf, elsOf } from "./frames.mjs";
 import { SLIM, areaOf, kindOf, titles } from "./notes.mjs";
 import { h, iconButton } from "../base/ui.mjs";
 import { bounds } from "../../board/format.mjs";
@@ -188,7 +188,7 @@ export function help(...els) { helps.textContent = ""; helps.append(...els); }
 
 /** Where a word was said, now: by the element, or by its words when the board was drawn anew. @param {import("../../service/folder.mjs").Thread} thread */
 export function placeOf(thread) {
-  const ring = ringOf(thread)?.area;
+  const ring = ringAt(thread);
   if (ring) return { x: ring.x + ring.w, y: ring.y };
   if (thread.note && S.index.notes[thread.note]) { const area = areaOf(thread.note); return { x: area.x + area.w, y: area.y }; }
   if (!thread.file) return thread.spot && (!thread.page || thread.page === pageId()) ? { x: thread.spot.x, y: thread.spot.y } : null;
@@ -203,15 +203,23 @@ export function placeOf(thread) {
   }
   return { x: board.x + board.w * (thread.el ? 1 : thread.spot?.x ?? 1), y: board.y + board.h * (thread.el ? 0 : thread.spot?.y ?? 0) };
 }
-/** Drawn round something: where that is now, and what of it is still there. @param {Pick<import("../../service/folder.mjs").Thread, "file" | "page" | "ring" | "things">} thread @returns {{ area: Area, things: Area[] } | null} */
-export function ringOf(thread) {
+/** @typedef {Pick<import("../../service/folder.mjs").Thread, "file" | "page" | "ring" | "things">} Drawn */
+/** One thing of a ring, where it is now. @param {Drawn} thread @param {import("../../board/format.mjs").Ringed} thing @param {boolean} [sure] @returns {Area | null} */
+function thingAt({ file }, thing, sure) {
+  if (thing.file) return S.index.boards[thing.file] ?? null;
+  if (thing.note) return S.index.notes[thing.note] ? areaOf(thing.note) : null;
+  const el = file ? found({ ...thing, file }, sure) : null; return el && file ? boxOf(file, el) : null;
+}
+/** Where a ring that was drawn round something is now. @param {Drawn} thread @returns {Area | null} */
+export function ringAt(thread) {
   const board = thread.file ? S.index.boards[thread.file] : { x: 0, y: 0 };
   if (!thread.ring || !board || !thread.file && thread.page && thread.page !== pageId()) return null;
-  const els = new Map((thread.things ?? []).flatMap(thing => { const el = thing.el ? found({ file: thread.file, ...thing }) : null; return el && thread.file ? [[thing, boxOf(thread.file, el)]] : []; }));
-  const now = (/** @type {import("../../board/format.mjs").Ringed} */ thing) => els.get(thing) ?? stands(S.index, thing);
-  const area = ringNow(thread.ring, thread.things, thing => { const at = now(thing); return at && { x: at.x - board.x, y: at.y - board.y }; });
-  return { area: { ...area, x: area.x + board.x, y: area.y + board.y }, things: (thread.things ?? []).flatMap(thing => els.get(thing) ?? (thing.file ? S.index.boards[thing.file] : thing.note && S.index.notes[thing.note] ? areaOf(thing.note) : null) ?? []) };
+  // A board and a note are counted from their corner, however high the note is drawn.
+  const now = ringNow(thread.ring, thread.things, (thing, sure) => { const at = stands(S.index, thing) ?? thingAt(thread, thing, sure); return at && { x: at.x - board.x, y: at.y - board.y }; }) ?? thread.ring;
+  return { ...now, x: now.x + board.x, y: now.y + board.y };
 }
+/** And what of it is still there. @param {Drawn} thread @returns {{ area: Area, things: Area[] } | null} */
+export function ringOf(thread) { const area = ringAt(thread); return area && { area, things: (thread.things ?? []).flatMap(thing => thingAt(thread, thing) ?? []) }; }
 /** The ring that is spoken of now. @type {null | (() => { area: Area, things: Area[] } | null)} */ let ringed = null;
 export function setRing(/** @type {typeof ringed} */ next) { ringed = next; soon(); }
 function drawRing() {
@@ -219,14 +227,15 @@ function drawRing() {
   const now = ringed?.();
   if (now) rings.append(...now.things.map(area => frameOf(area, ".in-ring")), frameOf(now.area, ".ring"));
 }
-/** @param {{ file: string | null, el?: string, tag?: string, quote?: string }} thread */
-export function found(thread) {
-  if (!thread.file || !thread.el) return null;
-  const there = elOf(thread.file, thread.el), said = (/** @type {Element} */ el) => (/** @type {HTMLElement} */ (el).innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
-  if (!thread.quote || there && said(there).slice(0, 400) === thread.quote) return there;
-  const doc = items.get(thread.file)?.frame?.contentDocument;
-  for (const el of doc?.querySelectorAll(`${thread.tag ?? "*"}[data-cv]`) ?? []) if (said(el).slice(0, 400) === thread.quote) return /** @type {HTMLElement} */ (el);
-  return there && there.localName === thread.tag ? there : null;
+/** What was found, as long as the board is as it was: it is asked for again with every step of the wall. @type {WeakMap<Document, Map<string, { text?: string, el: HTMLElement }>>} */ const known = new WeakMap();
+/** @param {{ file: string | null, el?: string, tag?: string, quote?: string, nth?: number }} thread */
+export function found(thread, sure = false) {
+  const { file, el, tag, quote, nth } = thread, doc = file && (el || quote) ? docOf(file) : null, text = file ? S.files.get(file)?.text : undefined;
+  if (!doc) return null;
+  const all = known.get(doc) ?? new Map(), key = JSON.stringify([el, tag, quote, nth, sure]), had = all.get(key);
+  if (had && had.text === text && had.el.isConnected) return had.el;
+  const one = foundIn(doc, thread, sure); if (one) { all.set(key, { text, el: one }); known.set(doc, all); }
+  return one;
 }
 let current = 0;
 export function setPin(/** @type {number} */ id) { current = id; soon(); }

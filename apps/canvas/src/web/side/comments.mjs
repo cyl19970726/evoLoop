@@ -6,8 +6,8 @@ import { boxOf, callIt, elOf, isGround, markOf, owner, wordsOf } from "../wall/f
 import { textOf } from "../edit/edit.mjs";
 import { refind } from "../../board/merge.mjs";
 import { areaOf, kindOf } from "../wall/notes.mjs";
-import { chosen, found, pinBox, placeOf, ringOf, setPin, setRing } from "../wall/overlay.mjs";
-import { areaIn, noted } from "../wall/ring.mjs";
+import { chosen, found, pinBox, placeOf, ringAt, ringOf, setPin, setRing } from "../wall/overlay.mjs";
+import { areaIn, noted, nthOf } from "../wall/ring.mjs";
 import { net } from "../base/net.mjs";
 import { clamp, h, icon, iconButton, menu, toast } from "../base/ui.mjs";
 
@@ -103,7 +103,7 @@ export function sayAt(at) {
     if (el && !isGround(at.file, el)) {
       const area = boxOf(at.file, el);
       quote = wordsOf(el).slice(0, 400);
-      Object.assign(thread, { el: markOf(el), tag: el.localName, quote, ...at.words ? { words: at.words } : {}, spot: { x: clamp((at.x - area.x) / (area.w || 1), 0, 1), y: clamp((at.y - area.y) / (area.h || 1), 0, 1) } });
+      Object.assign(thread, { el: markOf(el), tag: el.localName, quote, ...nthOf(el, quote), ...at.words ? { words: at.words } : {}, spot: { x: clamp((at.x - area.x) / (area.w || 1), 0, 1), y: clamp((at.y - area.y) / (area.h || 1), 0, 1) } });
       about = at.words ? `“${at.words}”` : callIt(el); if (!ring) select({ board: at.file, els: [markOf(el)] });
     } else thread.spot = { x: clamp((at.x - board.x) / board.w, 0, 1), y: clamp((at.y - board.y) / board.h, 0, 1) };
   } else thread.spot = spot;
@@ -150,7 +150,7 @@ export function showThread(id, go = false, over = go) {
   if (!thread) return;
   if (thread.page && S.index.pages.some(page => page.id === thread.page) && (S.page ?? S.index.pages[0]?.id) !== thread.page && !thread.file) { S.page = thread.page; emit("page"); }
   if (thread.file && S.index.boards[thread.file]?.page && S.index.boards[thread.file].page !== (S.page ?? S.index.pages[0]?.id)) { S.page = S.index.boards[thread.file].page; emit("page"); }
-  if (go) { const at = placeOf(thread), board = thread.file ? S.index.boards[thread.file] : null; if (board) fit(board, { most: 1 }); else if (ringOf(thread)) fit(ringOf(thread)?.area ?? null); else if (thread.note && S.index.notes[thread.note]) fit(areaOf(thread.note)); else if (at) fit(roundIt(at)); }
+  if (go) { const at = placeOf(thread), board = thread.file ? S.index.boards[thread.file] : null; if (board) fit(board, { most: 1 }); else if (ringAt(thread)) fit(ringAt(thread)); else if (thread.note && S.index.notes[thread.note]) fit(areaOf(thread.note)); else if (at) fit(roundIt(at)); }
   const { field, button } = writer(`thread:${id}`, "再说一句", async text => { await net.reply(id, text); });
   const done = thread.state === "done";
   const box = h("div.say", { role: "dialog", "aria-label": `第 ${id} 条` },
@@ -159,7 +159,7 @@ export function showThread(id, go = false, over = go) {
       iconButton("more", "更多", event => menu(event.currentTarget, [{ label: "拿掉这一条", icon: "trash", danger: true, run: () => { void net.unsay(id); shut(); } }], { right: true }), { size: 16 })),
     h("div.thread", null, said(thread.by, thread.at, thread.text), (thread.replies ?? []).map(reply => said(reply.by, reply.at, reply.text)), standing(thread)),
     field, h("div.acts", null, h("span", { style: { flex: "1" } }), button));
-  put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread), ring = ringOf(thread); return onStage(ring ? ring.area : el && thread.file ? boxOf(thread.file, el) : null); });
+  put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread), ring = ringAt(thread); return onStage(ring ? ring : el && thread.file ? boxOf(thread.file, el) : null); });
   if (over && open) { open.over = true; stand(); }
   setPin(id); if (thread.ring) setRing(() => ringOf(thread));
   const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight;

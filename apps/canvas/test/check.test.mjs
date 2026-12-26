@@ -39,12 +39,12 @@ test("words that run over the edge of their card are told, whichever edge; a lab
     "Loose.dc.html": page(card("<p style=\"margin:0\">没有边的一段<br>乙<br>丙<br>丁</p>")),
     // Large figures set close: their line reaches over the edge of the board and of the card that hides what goes over it, the letters do not.
     "Figure.dc.html": page(`<b style="position:absolute;left:400px;top:6px;font-size:150px;line-height:.8">24</b>${card("<b style=\"display:block;font-size:110px;line-height:.86\">24</b>", "background:#fbe3d3;overflow:hidden")}`),
-    "High.dc.html": page('<b style="position:absolute;left:400px;top:-14px;font-size:60px;line-height:1">国</b>'), "Cut.dc.html": page(card("<b style=\"display:block;margin-top:-20px;font-size:60px;line-height:1\">国</b>", "background:#fbe3d3;overflow:hidden")),
+    "Capitals.dc.html": page('<b style="position:absolute;left:400px;top:-30px;font-size:100px;line-height:1;text-transform:uppercase">ace</b>'), "High.dc.html": page('<b style="position:absolute;left:400px;top:-14px;font-size:60px;line-height:1">国</b>'), "Cut.dc.html": page(card("<b style=\"display:block;margin-top:-20px;font-size:60px;line-height:1\">国</b>", "background:#fbe3d3;overflow:hidden")),
   };
   for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
   await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "查", pages: [], notes: {}, order: Object.keys(files), boards: Object.fromEntries(Object.keys(files).map((name, i) => [name, { x: i * 900, y: 0, w: 800, h: 500, title: name }])) }));
   const service = await serve(await Folder.open(dir));
-  try { const told = await service.studio.check(), all = told.filter(one => one.kind === "撑破"); assert.deepEqual(all.map(one => one.file).sort(), ["Below.dc.html", "Middle.dc.html"]); assert.deepEqual(told.filter(one => /出框|切断/.test(one.kind)).map(one => [one.file, one.kind, /上边/.test(one.say)]).sort(), [["Cut.dc.html", "切断", true], ["High.dc.html", "出框", true]]); assert.match(all.find(one => one.file === "Below.dc.html").say, /“丁” .*下边/); } finally { await service.close(); }
+  try { const told = await service.studio.check(), all = told.filter(one => one.kind === "撑破"); assert.deepEqual(all.map(one => one.file).sort(), ["Below.dc.html", "Middle.dc.html"]); assert.deepEqual(told.filter(one => /出框|切断/.test(one.kind)).map(one => [one.file, one.kind, /上边/.test(one.say)]).sort(), [["Capitals.dc.html", "出框", true], ["Cut.dc.html", "切断", true], ["High.dc.html", "出框", true]]); assert.match(all.find(one => one.file === "Below.dc.html").say, /“丁” .*下边/); } finally { await service.close(); }
 });
 
 test("a board of nothing but words in boxes is told; cells one can count, bars, lines between things, a picture are pictures; a screen is what it is", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {

@@ -11,6 +11,7 @@ import * as format from "../src/board/format.mjs";
 import { findChrome } from "../src/picture/chrome.mjs";
 import { unzip } from "../src/picture/zip.mjs";
 import { Folder, hash } from "../src/service/folder.mjs";
+import { serve } from "../src/service/server.mjs";
 import { board, fresh, program } from "./kit.mjs";
 
 const run = promisify(execFile), chrome = findChrome(), here = fileURLToPath(new URL("..", import.meta.url));
@@ -176,6 +177,23 @@ test("a picture taken before its board was changed is not left to be taken for h
   assert.deepEqual(await size(await canvas("shot", dir, "--said", "1")), [320, 210]); const [wide, high] = await size(await canvas("shot", dir, "--said", "2")); assert.ok(wide > high * 1.4 && wide > 1200, `${wide} ${high}`); await assert.rejects(canvas("shot", dir, "--said", "9"), /没有第 9 条/);
   await rm(join(dir, "A.dc.html")); await assert.rejects(canvas("shot", dir, "--said", "1"), /已经不在了：A\.dc\.html。看当时的：shot --said 1 --version 1/); assert.deepEqual(await size(await canvas("shot", dir, "--said", "1", "--version", "1")), [320, 210]);
 });
+test("the board changed since: the picture of what was said is still of the thing it was said about, and says so when that is gone", { skip: chrome ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
+  Object.assign(process.env, env); const dir = await fresh(), line = (text, high = 40) => `<p style="margin:0;height:${high}px">${text}</p>`, put = lines => writeFile(join(dir, "A.dc.html"), `<!doctype html>\n<html><body>\n${lines.join("\n")}\n</body></html>\n`);
+  await put([line("甲"), line("打开"), line("打开"), line("乙")]); await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "后来改了", pages: [], order: ["A.dc.html"], boards: { "A.dc.html": { x: 0, y: 0, w: 600, h: 500, title: "甲" } }, notes: {} })); const folder = await Folder.open(dir), service = await serve(folder), ring = { x: 100, y: 45, w: 200, h: 30 };
+  try {
+    // By the person: how it stood is kept, so the second of two that say the same is told from the first. By an agent it is not kept: only the words are left to go by.
+    const [button, last, press, empty] = [await folder.say({ file: "A.dc.html", text: "大一点", ring: { ...ring, y: 85 }, things: [{ el: "2", tag: "p", quote: "打开", x: 0, y: 80 }] }, "使用者"), await folder.say({ file: "A.dc.html", text: "短一点", ring: { ...ring, y: 125 }, things: [{ el: "3", tag: "p", quote: "乙", x: 0, y: 120 }] }, "智能体"), await folder.say({ file: "A.dc.html", text: "只点了一下", el: "0", tag: "p", quote: "甲", spot: { x: 0.5, y: 0.5 } }, "智能体"), await folder.say({ file: "A.dc.html", text: "这儿空着", ring }, "智能体")];
+    /** How high a picture is tells where the ring is: 60 of the board above it and below, or as much as there is. */
+    const seen = async (...all) => Promise.all(all.map(async thread => { const { body, lost } = await service.studio.shot("A.dc.html", 1, { about: await folder.since(thread) }); return [body.readUInt32BE(20), lost]; }));
+    assert.deepEqual(await seen(button, last, press, empty), [[150, false], [150, false], [106, false], [135, false]]);
+    await put([line("插进来的", 20), line("又一段", 25), line("甲"), line("打开"), line("打开"), line("乙")]); assert.deepEqual(await seen(button, last, press, empty), [[150, false], [150, false], [151, false], [135, false]]);
+    // Near the top how high it is shows which one is ringed: the second of the same words, and the last line, not what stands in its old place.
+    await put([line("甲", 3), line("打开", 4), line("打开", 5), line("乙", 8), line("丙", 8)]); assert.deepEqual(await seen(button, last), [[7 + 5 + 30 + 60, false], [12 + 5 + 30 + 60, false]]);
+    await writeFile(join(dir, "A.dc.html"), "<!doctype html>\n<html><body>\n<h2>全都重画了</h2>\n</body></html>\n"); assert.deepEqual(await seen(button, last, press, empty), [[150, true], [150, true], [500, true], [135, false]]);
+    assert.match((await run(process.execPath, [program, "shot", dir, "--said", "1"], { env })).stdout, /说-1\.png　当时指着的东西已经找不到了，图上是原来的位置/);
+  } finally { await service.close(); }
+});
+
 test("boards written first and added one by one stand in the order they are added, beside what is named; a board may be told by its place on the disk", async () => {
   const dir = join(await fresh(), "先写后加"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), xs = async () => { const { boards, order } = JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); return order.map(path => [path[0], boards[path].x, boards[path].w]); };
   await canvas("new", dir); for (const name of ["A", "B", "C", "Z"]) await writeFile(join(dir, `${name}.dc.html`), board("", { w: 390, h: 844 }));
