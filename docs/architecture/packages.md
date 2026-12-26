@@ -87,12 +87,14 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 
 [打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
 
+`trace-files` 没画在图上：它不依赖谁，只有本机命令 `scripts/traces.mjs` 用它。
+
 | 规则 | 说明 |
 | --- | --- |
 | contracts 在最底层 | 只依赖 `zod`，不导入任何工作区包 |
 | core 只朝下看 | 只依赖 contracts；端口的实现由应用装配进来，core 不导入边界包或平台包 |
 | 边界包各管一个外部系统 | 依赖 contracts 和自己的平台 SDK；只有 `adapter-postgres` 另依赖 core（复用到期计算、任务关注评估和规范 JSON 等纯函数）。边界包之间不互相依赖 |
-| 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
+| 三个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上；`trace-files` 只用 Node 自带的 |
 | 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 和 `desktop` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
 | canvas 不和谁相连 | 它不依赖任何工作区包，也没有工作区依赖它，图上它没有线。evoLoop 认识它，它不认识 evoLoop：接法只在 `.agents/skills/evoloop-canvas`，经命令行用它；`scripts/skills/evoloop-canvas.test.mjs` 检查这个方向 |
 

@@ -17,7 +17,9 @@ export interface ReworkSource {
   observation: Pick<ConsumerObservation, "id" | "observer" | "result" | "evidence" | "reason" | "createdAt"> | null;
   observationId: string | null;
   /** Set when a `bad` record of real use sent the Delivery back; then there is no observation. */
-  liveUse?: { id: string; record: Pick<LiveUseRecord, "actorId" | "where" | "seen" | "usedAt"> | null };
+  liveUse?: { id: string; record: Pick<LiveUseRecord, "actorId" | "where" | "seen" | "usedAt"> | null;
+    /** An 改进任务: found bad means that it is taken out again, not that it is made better (its method page). */
+    takeOut?: boolean };
 }
 
 const resultWord: Record<string, string> = { failed: "failed（没做到）", notUsed: "notUsed（没被使用）", used: "used" };
@@ -28,9 +30,10 @@ const cut = (text: string, limit: number): { text: string; cut: boolean } =>
 /** The rework paragraph, at most `budget` characters: the header always, then evidence and reason sharing what is left (the reason gets its share first, it is the shorter one). */
 export function reworkBlock(projectId: string, taskId: string, source: ReworkSource, budget: number): string {
   if (source.liveUse) {
-    const { id, record } = source.liveUse;
+    const { id, record, takeOut } = source.liveUse;
     const read = `读全文：evoloop task ${taskId} --project ${projectId}，在返回的 completion.liveUse.records 里找编号 ${id}。`;
-    const head = ["【返工】这不是新任务：交付真用下来不好，被退回了，请按实际看到的问题改，然后重新交付。",
+    const head = [takeOut ? "【撤掉】这不是新任务：这处改进试下来不好。请把装的地方换回原样，再告诉统筹撤了、到哪看得出来，由统筹取消这件任务；不用改好，也不用再交付。"
+      : "【返工】这不是新任务：交付真用下来不好，被退回了，请按实际看到的问题改，然后重新交付。",
       `针对交付 ${source.deliveryId}；真用记录 ${id}${record ? `（使用者 ${record.actorId}，${record.usedAt}）` : ""}。`];
     if (!record) return [...head, `这条记录现在读不到原文。${read}`].join("\n");
     const room = Math.max(200, budget - [...head, record.where, read].join("\n").length - 60);

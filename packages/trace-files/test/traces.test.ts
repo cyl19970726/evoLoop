@@ -504,3 +504,94 @@ test("a session that is gone goes to neither when another scope means the same f
   const config = readTraceConfig({ traces: { enabled: true, stateDir: box.state, timeZone: "UTC", scopes: [["alpha", box.records], ["beta", link]].map(([projectId, path]) => ({ projectId, readers: [], folders: [{ path, startedIn: [START] }] })) } });
   assert.equal((await new Traces(config, config.scopes[0]!).find({ from: "2026-12-20" })).total, 0);
 });
+
+// ---------------------------------------------------------------- what the first real use missed
+
+const paste = (body: string, mark = "k1"): string => `<pasted_content id="${mark}">\n${body}\n</pasted_content id="${mark}">`;
+const pasted = (hits: readonly Hit[]): string[][] => hits.map(hit => hit.words?.state === "read" ? hit.words.pastes.map(String) : []);
+const notes = async (traces: Traces, query: Parameters<Traces["find"]>[0]): Promise<string> => (await traces.find(query)).notes.join("\n");
+
+test("what was pasted is listed beside what was typed, each paste by its first words, and never as typed", async t => {
+  const box = await place(t), long = "长".repeat(400);
+  await box.put(file(id(1)), new Session(id(1)).owner(paste("硬盘快满了\n先停一停")).owner(`看这两段${paste(long)}中间${paste("第二段", "k2")}<system-reminder>提醒</system-reminder>`).owner("只有打的").owner(paste("  ")).text());
+  const found = await box.open().find({ saidBy: "owner", words: true });
+  assert.deepEqual(spoken(found.hits), ["", "看这两段\n\n中间", "只有打的", ""]);
+  assert.deepEqual(pasted(found.hits), [["硬盘快满了\n先停一停"], [`${"长".repeat(300)}…`, "第二段"], [], []]);
+});
+
+test("the first words of a paste are covered by what the whole stretch tells, before they are cut", async t => {
+  const box = await place(t), value = digits(), key = `sk-proj-${random("base62", 40)}`;
+  await box.put(file(id(1)), new Session(id(1)).owner(`服务器密码：\n${paste("Harbor2071")}`).owner(paste("🔑 Bluefin@4471 先看")).gives("password: Bluefin@4471").owner(paste("后台的验证码是多少")).owner(paste(value)).owner(paste(`${"垫".repeat(285)} ${key}`)).text());
+  const traces = box.open(), hits = (await traces.find({ saidBy: "owner", words: true })).hits, shown = pasted(hits).map(item => item[0]!);
+  assert.deepEqual(shown.slice(0, 4), [COVER, `🔑 ${COVER} 先看`, "后台的验证码是多少", COVER]); assert.equal(leaked(key, shown[4]!), false); assert.equal(shown[4]!.includes("sk-"), false);
+  for (const [i, hit] of hits.entries()) assert.ok((await opened(traces, hit.place)).includes(shown[i]!.replace(/…$/, "")), "nothing that opening the place would not show");
+});
+
+test("a word picks the stretches whose opening words, typed or pasted, hold it", async t => {
+  const box = await place(t), far = `${"远".repeat(400)}硬盘`;
+  await box.put(file(id(1)), new Session(id(1)).owner("硬盘还剩多少").says("甲").owner("别的事").says("硬盘还剩不少").runs("df 硬盘").owner(paste("Disk 硬盘 full")).owner(far).owner("听着<system-reminder>硬盘</system-reminder>").peer("硬盘的事我来").text());
+  const traces = box.open(), mine = await traces.find({ saidBy: "owner", has: " 硬盘 " });
+  assert.deepEqual([mine.total, spoken(mine.hits)[0], pasted(mine.hits)[1]], [3, "硬盘还剩多少", ["Disk 硬盘 full"]]);
+  assert.deepEqual(mine.hits.map(hit => hit.words?.state === "read" && hit.words.further === true), [false, false, true], "in the opening words, after what is listed of them");
+  assert.equal((await traces.find({ from: "2026-12-20", has: "硬盘" })).total, 4); assert.equal((await traces.find({ saidBy: "owner", has: "disk 硬盘 FULL" })).total, 1);
+  assert.match(await notes(traces, { saidBy: "owner", has: "硬盘" }), /只比开口那句话/); assert.doesNotMatch(await notes(traces, { saidBy: "owner", words: true }), /只比/);
+  const second = await traces.find({ saidBy: "owner", has: "硬盘", perPage: 2, page: 2 }); assert.deepEqual([second.total, second.pages, second.hits.length], [3, 2, 1]);
+  for (const query of [{ has: "硬盘" }, { has: "硬盘", words: true }]) await assert.rejects(traces.find(query), refused(/要说清查什么/)); await assert.rejects(traces.find({ saidBy: "owner", has: "  " }), refused(/没写要挑哪个词/));
+});
+
+test("a word is looked for in what may be seen, so that asking cannot tell a covered value", async t => {
+  const box = await place(t), key = `sk-proj-${random("base62", 40)}`, value = digits();
+  await box.put(file(id(1)), new Session(id(1)).owner(`密码：Harbor2071，先看 ${key} 再说`).owner(paste(`登录密码\n${value}`)).owner([{ type: "text", text: "看图" }, { type: "image", source: {} }] as never).text());
+  const traces = box.open(), of = async (has: string) => { const found = await traces.find({ saidBy: "owner", has }); return [found.total, found.notes.length]; };
+  assert.deepEqual(await of("先看"), [1, 1]);
+  for (const word of ["Harbor2071", "harbor", "2071", key, key.slice(0, 12), key.slice(20, 26), value, value.slice(0, 3), "不会有的字"]) assert.deepEqual(await of(word), [0, 1]);
+  for (const mark of ["遮住了", "⟦", "一张图"]) assert.deepEqual(await of(mark), [0, 1], "marks of our own are not their words");
+  assert.deepEqual(await of("，先看  再说"), [0, 1]);
+});
+
+test("a stretch that cannot be opened is counted, not taken as without the word, and the same whatever the word", async t => {
+  const box = await place(t), filler = "垫".repeat(4000), body = (word: string) => new Session(id(1)).owner(filler).owner(word).owner(filler).owner("硬盘丙").text(), path = await box.put(file(id(1)), body("硬盘甲"));
+  const change = async (word: string) => { const was = await stat(path); await writeFile(path, body(word)); await utimes(path, was.atime, was.mtime); }, of = async (has: string) => { const found = await traces.find({ saidBy: "owner", has }); return [found.total, /另有 (.*)，没法挑/.exec(found.notes.join("\n"))?.[1]]; };
+  const traces = box.open(); assert.deepEqual(await of("硬盘"), [2, undefined]);
+  await change("内存乙"); assert.deepEqual(await of("没这个词"), [0, "1 段的原文变过（再找一次就有）"]); assert.deepEqual(await of("内存"), [1, undefined], "the round after has read it again");
+  await change("硬盘丁"); assert.deepEqual(await of("硬盘"), [1, "1 段的原文变过（再找一次就有）"]); assert.deepEqual(await of("硬盘"), [2, undefined]);
+  await rm(path); assert.deepEqual(await of("硬盘"), [0, "4 段的原文件没了"]);
+  const other = await box.put(file(id(2)), new Session(id(2), "2026-12-21", undefined, "c").owner(filler).owner("甲").owner(filler).text()); await of("甲"); const was = await stat(other); await writeFile(other, (await readFile(other, "utf8")).replace("甲", "乙")); await utimes(other, was.atime, was.mtime);
+  assert.deepEqual(await of("乙"), [0, "4 段的原文件没了，1 段的原文变过（再找一次就有）"]);
+});
+
+test("everything found can be listed at once; without asking for it a page is fifty", async t => {
+  const box = await place(t), session = new Session(id(1)); for (let i = 0; i < 520; i++) session.owner(`第${i}句`); await box.put(file(id(1)), session.text());
+  const traces = box.open(), first = await traces.find({ saidBy: "owner" }), all = await traces.find({ saidBy: "owner", all: true });
+  assert.deepEqual([first.total, first.pages, first.hits.length], [520, 11, 50]); assert.deepEqual([all.total, all.pages, all.page, all.hits.length], [520, 1, 1, 520]); assert.equal((await traces.find({ saidBy: "session", all: true })).pages, 1);
+});
+
+test("while records are still being taken in, what follows the last one taken in is minded all the same", async t => {
+  const box = await place(t), value = digits(), said = paste(value); await box.put(file(id(1)), new Session(id(1)).owner(said).owner("上面那个是登录密码").text());
+  for (const query of [{ words: true }, { has: value }, { has: value.slice(0, 3) }]) {
+    await rm(box.state, { recursive: true, force: true }); const found = await box.open({ limits: { roundBytes: 100 } }).find({ saidBy: "owner", ...query }); assert.ok(found.coverage.waiting > 0, "one stretch taken in, the next not yet");
+    assert.deepEqual([found.total, pasted(found.hits)], query.has ? [0, []] : [1, [[COVER]]]);
+  }
+});
+
+test("words held twice are given from the one that opens", { skip: process.getuid?.() === 0 }, async t => {
+  const box = await place(t), origin = new Session(id(1)).owner("硬盘满了怎么办").says("清"), first = await box.put(file(id(1)), origin.text()), second = await box.put(file(id(2)), origin.text());
+  const traces = box.open(), of = async (query: Parameters<Traces["find"]>[0]) => (await traces.find({ saidBy: "owner", ...query })).hits.map(hit => [hit.session, hit.copies, spoken([hit])[0]]);
+  assert.deepEqual(await of({ has: "硬盘" }), [[id(1), 1, "硬盘满了怎么办"]]);
+  await chmod(first, 0o000); for (const query of [{ has: "硬盘" }, { words: true }]) assert.deepEqual(await of(query), [[id(2), 1, "硬盘满了怎么办"]]); await chmod(first, 0o600);
+  await chmod(second, 0o000); assert.deepEqual((await traces.find({ saidBy: "owner", has: "没这个词" })).notes.length, 1, "one of them told it is not there"); await chmod(second, 0o600);
+  await rm(first); for (const query of [{ has: "硬盘" }, { words: true }]) assert.deepEqual(await of(query), [[id(2), 1, "硬盘满了怎么办"]]);
+  const after = await traces.find({ saidBy: "owner", has: "硬盘" }); assert.equal(after.notes.length, 1); assert.deepEqual((await traces.find({ saidBy: "owner" })).hits.map(hit => [hit.session, hit.gone]), [[id(2), false]]);
+  await chmod(second, 0o000); assert.match((await traces.find({ saidBy: "owner", has: "硬盘" })).notes.join("\n"), /另有 1 段的原文件打不开，没法挑/); await chmod(second, 0o600);
+});
+
+test("one session kept in two folders is looked into where it opens, as when it is read", { skip: process.getuid?.() === 0 }, async t => {
+  const box = await place(t), body = new Session(id(1)).owner("硬盘满了").text(), paths = [await box.put(`one/${id(1)}.jsonl`, body), await box.put(`two/${id(1)}.jsonl`, body)]; const traces = box.open(); assert.equal((await traces.find({ saidBy: "owner", has: "硬盘" })).total, 1);
+  for (const path of paths) { await chmod(path, 0o000); const found = await traces.find({ saidBy: "owner", has: "硬盘" }); assert.deepEqual([found.total, found.notes.length], [1, 1], path.slice(-50)); await chmod(path, 0o600); }
+  for (const path of paths) await chmod(path, 0o000); const none = await traces.find({ saidBy: "owner", has: "硬盘" }); assert.equal(none.total, 0); assert.match(none.notes.join("\n"), /另有 1 段的原文件打不开，没法挑/); for (const path of paths) await chmod(path, 0o600);
+});
+
+test("the length told of a paste is of what may be seen of it", async t => {
+  const box = await place(t); await box.put(file(id(1)), new Session(id(1)).owner(`密码：\n${paste("Harbor2071Harbor2071Harbor2071")}`).text());
+  const words = (await box.open().find({ saidBy: "owner", words: true })).hits[0]!.words; assert.ok(words?.state === "read"); assert.deepEqual([words.pastes, words.pasted], [[COVER], COVER.length]);
+});

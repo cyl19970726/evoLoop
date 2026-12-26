@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/contracts/division";
-import type { ImprovementSettings, Principal } from "@evoloop/contracts";
+import { hasPermission, type ImprovementSettings, type Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
@@ -199,7 +199,11 @@ const integrationSchema = z.strictObject({
   methodResultReviewers: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(240) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One method result reviewer per project").default([]),
   /** The projects whose 改进任务 go through their door before anybody starts (docs/architecture/contracts.md). Not listed: a Task of that method is like any other. */
-  improvementTasks: z.array(z.strictObject({ projectId: z.uuid() })).max(200)
+  improvementTasks: z.array(z.strictObject({ projectId: z.uuid(),
+    /** Whose name the service writes in when one stands still past its day, and asks the user in. Not the Leader's. Absent: it does neither. */
+    senderActorId: z.string().trim().min(1).max(100).optional(),
+    /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
+    remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
@@ -379,10 +383,18 @@ export const activeTaskTimingGrants = (configuration: SchedulingConfiguration | 
 /** The external knowledge backend serves this project. */
 export const knowledgeServesProject = (knowledge: IntegrationFile["knowledge"], projectId: string): boolean =>
   !!knowledge?.enabled && knowledge.projectIds.includes(projectId);
+const mayWrite = (people: readonly Principal[], projectId: string, actorId: string): boolean =>
+  people.some(person => person.actorId === actorId && hasPermission(person, projectId, "task") && hasPermission(person, projectId, "session"));
+/** Someone 改进任务 are to be written about as who cannot do it: then nobody is told and nobody asked, as if the name were not written. */
+export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks">, people: readonly Principal[]): SectionProblem[] {
+  const wrong = orWithout(() => loaded.improvementTasks, []).flatMap(({ projectId, senderActorId }, at) => senderActorId && !mayWrite(people, projectId, senderActorId) ? [at] : []);
+  return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
+}
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */
-export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string): ImprovementSettings | null {
-  if (!loaded.improvementTasks.some(entry => entry.projectId === projectId)) return null;
-  return { leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
+export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string, people: readonly Principal[]): ImprovementSettings | null {
+  const entry = loaded.improvementTasks.find(item => item.projectId === projectId);
+  if (!entry) return null;
+  return { sender: entry.senderActorId && mayWrite(people, projectId, entry.senderActorId) ? entry.senderActorId : null, everyMs: entry.remindEveryMinutes * 60_000, leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
     owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
 }

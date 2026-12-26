@@ -378,5 +378,6 @@ export function pagesOf(body: Masked, bytes: number): Masked[] {
   return pages as Masked[];
 }
 
+export function trimmed(text: Masked): Masked { return text.trim() as Masked; }
 /** Cuts after covering, never before: half a key is still a key. */
 export function cut(text: Masked, length: number): Masked { return (text.length <= length ? text : `${text.slice(0, length)}…`) as Masked; }
