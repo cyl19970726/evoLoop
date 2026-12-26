@@ -1,0 +1,22 @@
+{
+  "name": "agent-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A wall you share with an agent: every board is an HTML file, both of you change the same ones. Opens in any browser, needs no account, works with any model.",
+  "bin": {
+    "canvas": "bin/canvas.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "references",
+    "examples",
+    "SKILL.md",
+    "LICENSE-lucide.txt"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --test test/*.test.mjs"
+  }
+}

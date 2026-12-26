@@ -1,0 +1,76 @@
+# 画布
+
+> A wall you share with an agent. Every board is a plain HTML file; you and the agent change the same ones at the same time. Opens in any browser, needs no account and no build step, and works with any model that can write files. The interface is in Chinese.
+
+你和智能体共用的一面墙。智能体把一件事画成几块画板，你在浏览器里看、拖、改字、圈着说话；它读到你说的话，接着改。
+
+![示例画布：一次退款改版。上面一排是四个界面，下面是手机上的样子和钱怎么走](examples/refund.png)
+
+不用注册，不用装别的包，不挑模型：能写文件的智能体都能用。不用智能体，自己打开看也行。
+
+## 打开看看
+
+要有 [Node](https://nodejs.org) 24。截图和自查还要有 Chrome、Chromium 或 Edge。
+
+```bash
+git clone --depth 1 https://github.com/cyl19970726/evoLoop
+node evoLoop/apps/canvas/bin/canvas.mjs open evoLoop/apps/canvas/examples/refund --show
+```
+
+点下面那排最后一个图标（说话的气泡），再点画上任何一处，就能说一句。双击任何一行字，直接改。
+
+## 让你的智能体会画
+
+这个文件夹自己就是一个 skill，整个拷过去就行，不用别的文件：
+
+```bash
+mkdir -p ~/.claude/skills && cp -R evoLoop/apps/canvas ~/.claude/skills/canvas    # Claude Code
+mkdir -p ~/.agents/skills && cp -R evoLoop/apps/canvas ~/.agents/skills/canvas    # Codex
+```
+
+然后跟它说“用画布画出来”。
+
+## 一张画布是什么
+
+一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。能放进 git，能打包发给人。写法见[文件怎么写](references/format.md)，画法见[怎么画，人才看得懂](references/drawing.md)。
+
+| 要做的事 | 命令 |
+| --- | --- |
+| 新开一张，加一块 | `new`、`add`、`tidy` |
+| 开给人看，关上 | `open`、`status`、`stop` |
+| 挑毛病，截图 | `check`、`shot` |
+| 听人说，回他 | `said`、`wait`、`answer`、`view` |
+| 留一版，看差别 | `keep`、`versions`、`diff` |
+| 带走 | `export`：图片、PDF、一页 HTML、压缩包、文件夹 |
+
+全部写法：`node bin/canvas.mjs help`。
+
+## 接进自己的平台
+
+画布不认识任何平台，平台来接它。有三个口：
+
+- **放进你的界面**：`open` 回一个本机地址，用 `<iframe>` 放进来。只有本机的页面能嵌它。
+- **给你的智能体**：把这个文件夹放到它找 skill 的地方，再另写一个你自己的 skill，说明画布放哪、定稿存到哪。
+- **存进你的文档或任务**：`export 画布 --format folder --out 新文件夹`。`index.html` 谁都能打开，`canvas/` 里是画布本身，存哪儿都行，拿回来还能 `open`。
+
+evoLoop 就是这样接的，全部在 [`.agents/skills/evoloop-canvas`](../../.agents/skills/evoloop-canvas/)，可以照着写自己的。
+
+## 目录
+
+```
+bin/canvas.mjs     命令的入口
+src/cli.mjs        每条命令做什么
+src/board/         一块画板：怎么读、怎么改、两份改动怎么合。网页和命令共用
+src/service/       画布的文件夹，和只给本机开的网页服务
+src/picture/       用 Chrome 截图、自查、导出
+src/web/           墙：base 状态和小件，wall 墙面，edit 改东西，side 旁边的面板
+references/        给智能体读的画法和文件写法
+examples/          示例，内容是编的
+test/              node --test test/*.test.mjs
+```
+
+## 只在本机
+
+服务只听 `127.0.0.1`，别的网站写不进来。画板跑在隔开的框里，出不了本机，Google 字体除外。
+
+图标来自 [Lucide](https://lucide.dev)（ISC，见 `LICENSE-lucide.txt`）。
