@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CanvasError, Folder, changedBetween, ownCanvas, tellThread } from "./service/folder.mjs";
+import { CanvasError, Folder, changedBetween, hash, ownCanvas, tellThread } from "./service/folder.mjs";
 import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
 import { stillPage } from "./board/page.mjs";
 import { bundle } from "./picture/bundle.mjs";
@@ -37,6 +37,8 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
 const commands = {
   async add(folder, [file], flags) {
     if (!file || !isBoard(file)) throw new CanvasError("要一个 .dc.html 或 .html 的文件名", "USE");
+    const other = folder.another(file);
+    if (other) throw new CanvasError(`${other} 是另一张画布，要加就加到那一张：add ${join(folder.root, other)}`, "USE");
     const at = await folder.changeIndex(async ({ index, files }) => {
       const w = whole(flags.w, 1280), h = whole(flags.h, 720), had = index.boards[file];
       const page = flags.page ? index.pages.find(one => one.id === flags.page || one.name === flags.page)?.id ?? addPage(index, flags.page) : flags.under ? index.boards[flags.under]?.page : undefined;
@@ -60,6 +62,8 @@ const commands = {
   },
   async open(folder, _words, flags) {
     let now = await running(folder);
+    // Opened by another version of this program, or by a copy of it elsewhere: that one would go on giving the page it had, or none if it is gone.
+    if (now && now.program !== await mark()) { await close(folder, now); now = await running(folder); }
     if (!now) {
       await folder.ownSide();
       const was = await lastPort(folder), log = join(folder.side, "server.log"), out = openSync(log, "w");
@@ -75,13 +79,13 @@ const commands = {
     if (flags.show) spawn(process.platform === "darwin" ? "open" : "xdg-open", [now.url], { stdio: "ignore", detached: true }).on("error", () => say("没有打开浏览器，把上面的地址给人")).unref();
   },
   async serve(folder, _words, flags) {
-    const idleMs = 8 * 3600_000, start = (/** @type {number} */ port) => serve(folder, { port, idleMs, log: line => process.stderr.write(`${line}\n`), onIdle: () => void end() });
+    const which = await mark(), idleMs = 8 * 3600_000, start = (/** @type {number} */ port) => serve(folder, { port, idleMs, log: line => process.stderr.write(`${line}\n`), onIdle: () => void end() });
     const port = whole(flags.port, 0);
     const made = await start(port).catch(error => { if (flags["or-any"]) return start(0); throw error; });
     let over = false;
     const end = async () => { if (over) return; over = true; await rm(join(folder.side, "server.json"), { force: true }); await made.close(); process.exit(0); };
     await folder.ownSide();
-    await writeFile(join(folder.side, "server.json"), `${JSON.stringify({ url: made.url, port: made.port, pid: process.pid, key: made.key })}\n`);
+    await writeFile(join(folder.side, "server.json"), `${JSON.stringify({ url: made.url, port: made.port, pid: process.pid, key: made.key, program: which })}\n`);
     await writeFile(join(folder.side, "port.json"), `${JSON.stringify({ port: made.port })}\n`);
     say(made.url);
     process.on("SIGTERM", () => void end()); process.on("SIGINT", () => void end());
@@ -91,8 +95,7 @@ const commands = {
   async stop(folder) {
     const now = await running(folder);
     if (!now) return say("本来就没开");
-    await fetch(`${now.url}api/stop`, { method: "POST", headers: { "x-canvas": "1" }, body: JSON.stringify({ key: now.key }) }).catch(() => undefined);
-    for (let i = 0; i < 50 && await running(folder); i++) await pause(60);
+    await close(folder, now);
     say("关上了");
   },
   async check(folder, words) {
@@ -188,7 +191,18 @@ async function chosen(folder, words) {
   return words.map(word => { const found = index.boards[word] ? word : many.find(([path, n]) => String(n) === word || path.replace(/(\.dc)?\.html?$/, "") === word || nameOf(index, path) === word)?.[0]; if (!found) throw new CanvasError(`没有“${word}”这一块`, "GONE"); return found; });
 }
 async function lastPort(/** @type {Folder} */ folder) { try { return JSON.parse(await readFile(join(folder.side, "port.json"), "utf8")).port; } catch { return 0; } }
-/** The service of this very canvas, if it is up. @param {Folder} folder @returns {Promise<{ url: string, port: number, key: string } | null>} */
+/** Which program this is: where it lies and every file of it. */
+async function mark() {
+  const at = dirname(fileURLToPath(import.meta.url)), names = (await readdir(at, { recursive: true })).filter(name => extname(name)).sort();
+  return hash([at, ...await Promise.all(names.map(async name => `${name} ${hash(await readFile(join(at, name)))}`))].join("\n"));
+}
+/** Asks it to end, and waits till it has: its address is free then. @param {Folder} folder @param {{ url: string, key: string, pid?: number }} now */
+async function close(folder, now) {
+  await fetch(`${now.url}api/stop`, { method: "POST", headers: { "x-canvas": "1" }, body: JSON.stringify({ key: now.key }) }).catch(() => undefined);
+  const there = () => { try { return now.pid ? process.kill(now.pid, 0) : false; } catch { return false; } };
+  for (let i = 0; i < 60 && (there() || await running(folder)); i++) await pause(50);
+}
+/** The service of this very canvas, if it is up. @param {Folder} folder @returns {Promise<{ url: string, port: number, key: string, pid?: number, program?: string } | null>} */
 async function running(folder) {
   try {
     const now = JSON.parse(await readFile(join(folder.side, "server.json"), "utf8"));

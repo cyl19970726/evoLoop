@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import * as format from "../src/board/format.mjs";
 import { findChrome } from "../src/picture/chrome.mjs";
+import { Folder, hash } from "../src/service/folder.mjs";
 import { board, fresh, program } from "./kit.mjs";
 
 const run = promisify(execFile), chrome = findChrome(), here = fileURLToPath(new URL("..", import.meta.url));
@@ -50,6 +51,24 @@ test("copied out on its own it is whole: opened, every script of the page is the
   } finally { await canvas("stop", dir); }
 });
 
+test("what another version of the program has open is taken over at the same address, what this one has open is left", { timeout: 60_000 }, async () => {
+  const room = await fresh(), dir = join(room, "画布"), copy = async name => { await cp(here, join(room, name), { recursive: true, filter: from => !/node_modules|[/\\]test$|\.canvas/.test(from) }); return async (...args) => (await run(process.execPath, [join(room, name, "bin/canvas.mjs"), ...args], { env })).stdout; };
+  const before = await copy("旧"), now = await copy("新"), pid = async () => JSON.parse(await readFile(join(dir, ".canvas/server.json"), "utf8")).pid;
+  await writeFile(join(room, "新/src/web/index.html"), (await readFile(join(room, "新/src/web/index.html"), "utf8")).replace("</head>", '<meta name="from" content="new"></head>'));
+  await now("new", dir);
+  try {
+    const url = (await before("open", dir)).split("\n")[0], first = await pid();
+    await before("open", dir); assert.equal(await pid(), first);
+    await rm(join(room, "旧"), { recursive: true });
+    assert.equal((await now("open", dir)).split("\n")[0], url); assert.notEqual(await pid(), first);
+    const page = await fetch(url); assert.equal(page.status, 200); assert.match(await page.text(), /name="from"/);
+    const second = await pid(); await now("open", dir); assert.equal(await pid(), second);
+    // One from before programs said which they are.
+    const said = JSON.parse(await readFile(join(dir, ".canvas/server.json"), "utf8")); delete said.program; await writeFile(join(dir, ".canvas/server.json"), JSON.stringify(said));
+    assert.equal((await now("open", dir)).split("\n")[0], url); assert.notEqual(await pid(), second);
+  } finally { await now("stop", dir); }
+});
+
 test("a folder that holds one canvas is that canvas, one that holds several asks which", async () => {
   const room = await fresh(), canvas = (...args) => run(process.execPath, [program, ...args], { env });
   await canvas("new", join(room, "甲")); await canvas("add", room, "A.dc.html", "--title", "甲的一块");
@@ -71,6 +90,23 @@ test("a new canvas is made where it was asked for, whatever lies beside or insid
     await canvas("add", wall, "B.dc.html", "--title", "墙自己的一块");
     assert.ok(existsSync(join(wall, "B.dc.html"))); for (const name of inside) assert.ok(!existsSync(join(wall, name, "B.dc.html")), name);
   }
+});
+
+test("a canvas inside another keeps its boards to itself; a plain folder's are the outer one's as ever", async () => {
+  const canvas = (...args) => run(process.execPath, [program, ...args], { env }), wall = join(await fresh(), "墙"), index = async () => JSON.parse(await readFile(join(wall, "canvas.json"), "utf8"));
+  const boards = async () => Object.keys((await (await Folder.open(wall)).read()).index.boards).sort();
+  await canvas("new", join(wall, "甲")); await canvas("add", join(wall, "甲"), "A.dc.html", "--title", "甲的一块");
+  await canvas("new", wall); await canvas("add", wall, "B.dc.html", "--title", "墙的一块"); await canvas("add", wall, "散的/C.dc.html", "--title", "也是墙的");
+  // What was taken along of a canvas is one too, with its page beside it.
+  await cp(join(wall, "甲"), join(wall, "带走/canvas"), { recursive: true }); await writeFile(join(wall, "带走/index.html"), "<p>一页</p>");
+  assert.deepEqual(await boards(), ["B.dc.html", "散的/C.dc.html"]); assert.deepEqual(Object.keys((await index()).boards).sort(), ["B.dc.html", "散的/C.dc.html"]);
+  await assert.rejects(canvas("add", wall, "甲/D.dc.html"), error => error.code === 2 && /甲 是另一张画布/.test(error.stderr) && !existsSync(join(wall, "甲/D.dc.html")));
+  // One of the first version, which listed them: the entry is passed over without a word, and the wall cannot write there.
+  const had = await index(), was = await readFile(join(wall, "甲/A.dc.html"), "utf8"); had.boards["甲/A.dc.html"] = { ...had.boards["B.dc.html"], y: 2000 }; had.order.push("甲/A.dc.html"); await writeFile(join(wall, "canvas.json"), JSON.stringify(had));
+  const folder = await Folder.open(wall), now = await folder.read(); assert.deepEqual([Object.keys(now.index.boards).sort(), now.trouble], [["B.dc.html", "散的/C.dc.html"], []]);
+  const said = await folder.save({ files: [{ path: "甲/A.dc.html", text: null, base: hash(was) }] });
+  assert.match(said.refused["甲/A.dc.html"], /另一张画布“甲”/); assert.equal(await readFile(join(wall, "甲/A.dc.html"), "utf8"), was);
+  assert.equal(Object.keys((await (await Folder.open(join(wall, "甲"))).read()).index.boards).length, 1, "it is there in its own");
 });
 
 test("a canvas from nothing to a folder to give away, and back", { skip: chrome ? false : "no Chrome on this machine", timeout: 120_000 }, async () => {
