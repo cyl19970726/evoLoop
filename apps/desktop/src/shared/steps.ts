@@ -261,10 +261,10 @@ export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns:
     const of = (id: string | null) => id === sessionId || !!who && isOf(who, id);
     if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }
     // Who made it is not trying it, and the others speak about it as well, the lead first of all. Where who is to try it is told as one of the team,
-    // only theirs is trying it. Mostly it is an identity, which the team does not list, or nobody was written down: then any but those two may be the
-    // one, and one outside the team only where it is known that one of the team made it.
+    // only theirs is trying it. Mostly it is an identity, which the team does not list, or nobody was written down and it is the role that made it:
+    // then any but those two may be the one, and one outside the team only where it is known that one of the team made it.
     else if (of(task.from)) continue;
-    else if (members.some(member => isOf(member, task.by) && !isOf(member, task.from)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
+    else if (task.by !== (memberOf(task.from)?.roleId ?? task.from) && members.some(member => isOf(member, task.by)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
   }
   return { tried, made, idle: id => { const who = memberOf(id); return !!who && who.sessionId === id && who.state === "idle"; } };
 }

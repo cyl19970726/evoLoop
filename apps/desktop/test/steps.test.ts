@@ -286,6 +286,8 @@ test("who is at it, by the Turns of the day: made by who has it, tried by somebo
   // Nobody was written down: the service has the role that made it there, which is not trying its own.
   const nobody = row("awaiting_acceptance", { delivery: handed({ consumer: null }) });
   assert.deepEqual(["s-lead", "s-dev", "s-old", "s-try"].map(id => tries(id, {}, nobody)), [false, false, false, true]);
+  const two = [...team, { ...seat("dev2", ["s-dev2"]), roleId: "role-dev" }];
+  assert.equal(atNow([task("a", nobody)], [turn("a", "s-try")], two).tried.has("a"), true, "with another seat of that role as well");
   const makes = (sessionId: string, item = row("rework", { delivery: sentBack })) => atNow([task("a", item)], [turn("a", sessionId)], team).made.has("a");
   assert.deepEqual([makes("s-dev"), makes("s-try"), makes("s-dev", row("rework", { assignment: null, responsible: { kind: "role", id: "role-dev", label: "" } }))], [true, false, true]);
   const { idle } = atNow([], [], team);
