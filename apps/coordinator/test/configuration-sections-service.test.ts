@@ -7,21 +7,13 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, connect, mine, ok, origin, projectId, restart, service, serviceLog, tokens, until } from "./own-session-harness.js";
+import { at, connect, mine, ok, origin, projectId, restart, service, serviceLog, tell, tokens, until, working } from "./own-session-harness.js";
 
 const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
 const put = (content: unknown) => writeFileSync(at("integrations.json"), JSON.stringify(content), { mode: 0o600 });
 const configuration = async () => { const reply = await fetch(`${origin}/health`); assert.equal(reply.status, 200); return (await reply.json() as { configuration: unknown }).configuration; };
-let words = 0;
 /** One own Session from its first word to the end of its Turn. */
-const own = async () => {
-  const id = randomUUID();
-  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "听开关的", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const { sessionId } = await until("at work", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "working" && !!view.sessionId);
-  writeFileSync(at("switch/turn"), `完 ${words += 1}`);
-  await until("over", () => ok(`/own-sessions/${id}`), view => view.activity === "idle");
-  return sessionId as string;
-};
+const own = async () => { const { id } = await working(); tell("完"); await until("over", () => ok(`/own-sessions/${id}`), view => view.activity === "idle"); };
 const wrong = () => ({ ...right(), repositories: "not this", runtime: { ...right().runtime, grants: "not this" } });
 const closed = (repositories: string, grants = repositories) => ({ state: "partly", sections: [{ section: "runtime.grants", state: grants }, { section: "repositories", state: repositories }] });
 /** Reads a file of the registered repository, through the section that names it. */
