@@ -35,6 +35,14 @@ export interface OnceToLeaderDeps extends LeaderWordDeps {
   /** Why nobody was told: once for each reason and Session until it is told, not every round. */
   note(words: string): void;
 }
+/** Whether the Leader has this one already, also from before the service was restarted. One that cannot be looked up is not known to be there. */
+export const leaderHas = (deps: Pick<OnceToLeaderDeps, "target" | "id"> & { message(projectId: string, messageId: string): Promise<unknown> }) => async (projectId: string, about: string): Promise<boolean> => {
+  try {
+    const target = await deps.target(projectId);
+    return !!target && !!await deps.message(projectId, deps.id("message", projectId, target.sessionId, about));
+  } catch { return false; }
+};
+
 /** `never`: nobody is named, or it is refused for good. After that and after `told` there is nothing left to wait for. */
 export type LeaderHeard = "told" | "never" | "later";
 /**

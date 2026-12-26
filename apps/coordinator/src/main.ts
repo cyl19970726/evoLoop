@@ -114,7 +114,7 @@ import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { principalOf } from "./identity-principal.js";
-import { leaderWord, onceToLeader } from "./leader-word.js";
+import { leaderHas, leaderWord, onceToLeader } from "./leader-word.js";
 import { GroupNoticePump } from "./group-notices/pump.js";
 import { cancelAsAuthor, retryNoticeCopy } from "./group-notices/retry.js";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
@@ -1585,6 +1585,7 @@ const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => he
 // As the automatic dispatch would make them with work for this identity waiting; it lists only those that have some.
 const tryingRoutes = async (projectId: string, actorId: string) => { const sessionId = await teamMemberSession(pool, projectId, actorId);
   return (await mergedAcceptanceRoutes(sessionId ? [{ projectId, recipient: actorId, sessionId }] : [])).routes; };
+const ownPullRequestWordId = (kind: string, ...parts: string[]) => fixedId(`own-pr-${kind}`, ...parts);
 // What an own Session's pull request changes is tried by somebody else, for a project that names who (own-sessions.md §7).
 const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyMainAdded, principal: harnessPrincipal,
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
@@ -1603,7 +1604,8 @@ const pullRequestWork = new PullRequestWork({ uow, now: () => clock.now(), onlyM
   },
   say: (projectId, sessionId, words, messageId, operationId) => postReminder(projectId, sessionId, words, messageId, operationId),
   tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
-    id: (kind, ...parts) => fixedId(`own-pr-${kind}`, ...parts), note: words => console.error(`Own session pull requests: ${words}`) }) });
+    id: ownPullRequestWordId, note: words => console.error(`Own session pull requests: ${words}`) }),
+  leaderHas: leaderHas({ target: leaderNoticeSession.target, id: ownPullRequestWordId, message: (projectId, messageId) => uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId)) }) });
 // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
 const ownSessions = new OwnSessionService({ uow, work: pullRequestWork, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
   configuration: async () => {
