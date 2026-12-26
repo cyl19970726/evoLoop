@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { fileURLToPath } from "node:url";
 import { balanceForecast, cyclesAt, formatReading, listRollouts, loadConfig, parseBalances, readDeltas, reading, sumWindow, tokenDeltas } from "./quota-reading.mjs";
 
 const T = text => Date.parse(text);
@@ -125,11 +126,11 @@ test("Q7. the config: an absolute path outside the repository, an absolute sessi
   const loaded = loadConfig(JSON.stringify(ok), "/etc/quota.json");
   assert.deepEqual([loaded.rateWindowHours, loaded.lowHours, loaded.staleHours, loaded.balanceUnit], [3, 4, 3, "元"]);
   assert.throws(() => loadConfig(JSON.stringify(ok), "relative.json"), /absolute path outside the repository/);
-  assert.throws(() => loadConfig(JSON.stringify(ok), new URL("../../x.json", import.meta.url).pathname), /outside the repository/);
+  assert.throws(() => loadConfig(JSON.stringify(ok), fileURLToPath(new URL("../../x.json", import.meta.url))), /outside the repository/);
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, codexSessionsRoot: "rel" }), "/etc/q.json"), /codexSessionsRoot/);
   assert.throws(() => loadConfig(JSON.stringify({ codexSessionsRoot: "/srv/codex" }), "/etc/q.json"), /databaseUrl \+ projectId .* or holds/);
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, balanceReadings: "balances.txt" }), "/etc/q.json"), /balanceReadings must be an absolute path outside the repository/);
-  assert.throws(() => loadConfig(JSON.stringify({ ...ok, balanceReadings: new URL("../../b.txt", import.meta.url).pathname }), "/etc/q.json"), /balanceReadings must be an absolute path outside the repository/);
+  assert.throws(() => loadConfig(JSON.stringify({ ...ok, balanceReadings: fileURLToPath(new URL("../../b.txt", import.meta.url)) }), "/etc/q.json"), /balanceReadings must be an absolute path outside the repository/);
   assert.equal(loadConfig(JSON.stringify({ ...ok, balanceReadings: "/srv/balances.txt" }), "/etc/q.json").balanceReadings, "/srv/balances.txt");
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, lowHours: 0 }), "/etc/q.json"), /lowHours must be a positive number/);
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, rateWindowHours: "x" }), "/etc/q.json"), /rateWindowHours/);
