@@ -1,9 +1,11 @@
 // The canvas on disk and served on this machine: nobody's change is lost, nothing reaches outside the folder, and no other website is answered.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import fs, { existsSync } from "node:fs";
 import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { setInner } from "../src/board/change.mjs";
 import * as format from "../src/board/format.mjs";
@@ -157,4 +159,20 @@ test("what a page is told last is what was read last, however long an earlier re
     await folder.told([1]); await new Promise(done => setTimeout(done, 400)); await folder.reply(1, "改好了", "智能体"); await new Promise(done => setTimeout(done, 1800));
     assert.equal(told.at(-1), "1", told.join(" "));
   } finally { stop.abort(); await service.close(); }
+});
+
+test("a system that is late to tell of a changed file, or never does: what changed is told all the same, and nothing when all is still", async t => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
+  const folder = await Folder.open(dir), told = /** @type {string[]} */ ([]), pause = ms => new Promise(done => setTimeout(done, ms));
+  /** What is told when it is told, and that nothing follows it. */
+  const next = async () => { for (const late = Date.now() + 15_000; !told.length && Date.now() < late;) await pause(50); await pause(1300); return told.splice(0); };
+  for (const how of ["says nothing", "has none left"]) {
+    t.mock.method(fs, "watch", () => { if (how === "has none left") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); return Object.assign(new EventEmitter(), { close() {} }); }); syncBuiltinESMExports();
+    const stop = folder.watch(what => told.push(Object.keys(what).filter(key => what[key]).join("+")));
+    try {
+      await pause(1300); assert.deepEqual(told.splice(0), [], how);
+      await writeFile(join(dir, "a.tmp"), board(`<p>${how}</p>`)); await rename(join(dir, "a.tmp"), join(dir, "a.dc.html")); const files = await next(); assert.deepEqual([...new Set(files)], ["files"], how);
+      await folder.say({ text: "改短一点" }, "使用者"); assert.deepEqual(await next(), ["side"], how);
+    } finally { stop(); t.mock.restoreAll(); syncBuiltinESMExports(); }
+  }
 });
