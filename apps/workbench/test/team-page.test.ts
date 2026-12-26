@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readerName } from "../src/shared/readerNames.ts";
 import { legacyTeamAddress } from "../src/shared/routes.ts";
-import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
+import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, heldTasks, taskWord, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Person } from "../src/features/team/teamModel.ts";
 import { identityLook } from "../src/features/sessions/identityLook.ts";
 
@@ -209,4 +209,23 @@ test("团队页: a closed Session is not a person of the team: the old 统筹 cl
   const closing = groupPeople({ sessions: [session("c", "closing")], roles: null, tasksOf: () => [], unassigned: [], usedToday: new Map(), now: Date.now(),
     kindOf: () => "lifecycle", isLeader: () => true, nameOf: () => "c" });
   assert.equal(closing[0]!.people[0]!.state, "stopped");
+});
+
+test("团队页: a task waiting in an agent's line is in its hands, with its place", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const lined = openTask("b", "unassigned", 2 * dayMs, "dev", { sessionLine: { sessionId: "s", state: "queued" } });
+  const held = heldTasks({ running: [], assigned: [], queued: [{ taskId: "b", title: "任务 b", position: 2, held: false, holdCode: null }] }, new Map([["b", lined]]));
+  assert.deepEqual(held.map(task => [task.taskId, task.place]), [["b", 2]]);
+  assert.equal(taskTail(held[0]!, taskWord(held[0]!)), "排第 2，已等 2 天");
+  assert.equal(taskTail({ ...held[0]!, place: null }, "take"), "在排队，已等 2 天", "a line that gives no rank still says it waits");
+
+  // Free for two days with only a task in line: it has something in hand, and nobody is asked whether to close the seat.
+  const idleRow = (person: Person) => flags([duty("dev", "功能开发", [person])], [], [], now, false).find(row => row.kind === "idle")!;
+  const lineOnly = idleRow(teamPerson("功能开发 · 实现", held, { idleMs: 2 * dayMs }));
+  assert.doesNotMatch(lineOnly.lead + lineOnly.rest, /手上没有任务|撤/u);
+  // A line that was not read is not an empty one.
+  const unread = idleRow(teamPerson("功能开发 · 实现", [], { idleMs: 2 * dayMs, lineUnread: true }));
+  assert.doesNotMatch(unread.lead + unread.rest, /手上没有任务|撤/u);
+  assert.match(unread.lead + unread.rest, /排队的任务没读到/u);
+  assert.match(idleRow(teamPerson("功能开发 · 实现", [], { idleMs: 2 * dayMs })).rest, /撤/u);
 });
