@@ -113,6 +113,8 @@ interface Seen {
   /** When what was asked for was asked first, and when the Turns that answer what was said were first seen over, by message. */
   askedAt: number | null; over: Map<string, number>;
   shown: string | null; shownAt: string | null;
+  /** The numbers the clients were told of last. */
+  sized: string | null;
   /** The Leader was told of what it waits for him for, or had been, when it was looked at last. */
   told: boolean;
   /** The Session was at something at the last look that asked. */
@@ -168,7 +170,7 @@ const untried = (last: Handed | undefined, pr: PullRequestDetails | null, same: 
 export function workOf(recorded: OwnSessionPullRequest, session: OwnSessionRecord["state"], task: TaskNow | null, seen: Pick<Seen, "pr" | "same" | "trouble" | "refusedHead" | "byAnother" | "told">): OwnSessionWork | null {
   const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task ? backs(task) : 0;
   const at = (step: OwnSessionWorkStep, why: string | null = null, since: string | null = null): OwnSessionWork =>
-    ({ taskId: task?.id ?? null, step, failures, why: why ?? (state === "open" && seen.byAnother ? BY_ANOTHER : null), since, mergedAt: pr?.mergedAt ?? null });
+    ({ taskId: task?.id ?? null, step, failures, why: why ?? (state === "open" && seen.byAnother ? BY_ANOTHER : null), since, mergedAt: pr?.mergedAt ?? null, size: pr?.size ?? null });
   const unknown = "服务刚起来，还没去查这个 PR。", silent = seen.byAnother ? BY_ANOTHER : unheard[session] ?? "", told = seen.byAnother ? BY_ANOTHER : seen.told ? LEADER_TOLD : "";
   if (state === "closed") return at("closed");
   if (!task && state === "merged") return null;
@@ -207,7 +209,7 @@ export class PullRequestWork {
   private at(record: OwnSessionRecord): Seen {
     const key = `${record.projectId}\u0000${record.id}\u0000${record.pullRequest!.url}`;
     let seen = this.seen.get(key);
-    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, byAnother: false, askedAt: null, over: new Map(), shown: null, shownAt: null, told: false, atWork: false });
+    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, byAnother: false, askedAt: null, over: new Map(), shown: null, shownAt: null, sized: null, told: false, atWork: false });
     return seen;
   }
   private clock() { return Date.parse(this.deps.now()); }
@@ -243,13 +245,15 @@ export class PullRequestWork {
     try { done = await this.step(look); }
     finally {
       seen.trouble = look.trouble; seen.told = look.leaderTold;
-      const work = workOf(record.pullRequest!, record.state, await this.task(record.projectId, record.pullRequest!), seen), shown = shownAs(work);
-      if (shown !== seen.shown) {
+      const work = workOf(record.pullRequest!, record.state, await this.task(record.projectId, record.pullRequest!), seen), shown = shownAs(work), sized = JSON.stringify(work?.size ?? null), changed = shown !== seen.shown, resized = sized !== seen.sized;
+      if (changed) {
         // Not known since when, for what was already so when the service started. That the Leader was told of it is nothing new of the work.
         if (seen.shown === null || shown.replace(LEADER_TOLD, "") !== seen.shown.replace(LEADER_TOLD, "")) seen.shownAt = seen.shown === null ? null : this.deps.now();
         seen.shown = shown;
-        await this.deps.uow.transaction(record.projectId, tx => tx.ownSessions!.announce(record.id));
       }
+      seen.sized = sized;
+      // More was pushed and it is at the same step: nothing new since when, but other numbers to be shown.
+      if (changed || resized) await this.deps.uow.transaction(record.projectId, tx => tx.ownSessions!.announce(record.id));
     }
     return done;
   }
