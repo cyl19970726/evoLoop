@@ -9,8 +9,14 @@ import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecovery
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
 
 const iso=(value:Date|string):string=>new Date(value).toISOString();
+/**
+ * SQL: what is known by now of the outcome that closed gate `g`. The gate keeps what it was closed with; a message whose outcome was unknown
+ * then and that was read back as done since has a completed processing, and a release is no longer refused for it.
+ */
+const CAUSE_STATE_NOW_SQL=`CASE WHEN g.cause_state='unknown' AND g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p
+  WHERE p.project_id=g.project_id AND p.message_id=g.cause_id AND p.state='completed') THEN 'completed' ELSE g.cause_state END`;
 const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,sessionId:r.session_id,
-  version:r.version,phase:r.phase,causeKind:r.cause_kind,causeId:r.cause_id,causeState:r.cause_state,
+  version:r.version,phase:r.phase,causeKind:r.cause_kind,causeId:r.cause_id,causeState:r.cause_state_now??r.cause_state,
   reason:r.reason,queueId:r.queue_id,claimId:r.claim_id,retryRunId:r.retry_run_id,
   resumeMessageId:r.resume_message_id,decisionOperationId:r.decision_operation_id,updatedAt:iso(r.updated_at),
   ...(r.blocked_since ? {blockedSince:iso(r.blocked_since)} : {}),
@@ -30,7 +36,7 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
  */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
   // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.
-  const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
+  const row=(await db.query(`SELECT g.phase,${CAUSE_STATE_NOW_SQL} AS cause_state,f.category,
       -- What never began, or was done after all, is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
       (SELECT o.kind FROM (${selfOpeningGateSql("now()")}) o WHERE o.project_id=g.project_id AND o.session_id=g.session_id
         AND (o.kind='no_room' OR o.opens_at > now() - $3::int * interval '1 millisecond') LIMIT 1) AS self_opening,
@@ -93,7 +99,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     return result.rows.some(row=>dynamicSessionId(row.dispatch_id as string)===sessionId);
   }
   async getRecoveryGate(sessionId:string):Promise<SessionRecoveryGate|null>{
-    const r=await this.client.query(`SELECT g.*,COALESCE((SELECT p.failure_category FROM session_message_processing p
+    const r=await this.client.query(`SELECT g.*,${CAUSE_STATE_NOW_SQL} AS cause_state_now,COALESCE((SELECT p.failure_category FROM session_message_processing p
       WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id
       ORDER BY p.updated_at DESC LIMIT 1),(SELECT r.failure_category FROM runtime_run r
       WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS failure_category

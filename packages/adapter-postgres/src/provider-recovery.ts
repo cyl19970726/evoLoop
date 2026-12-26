@@ -106,14 +106,14 @@ export async function listSelfOpeningGates(db: Queryable, projectId: string, now
   return rows.map(row => ({ sessionId: row.session_id, version: row.version, causeId: row.cause_id, resumeMessageId: row.resume_message_id, kind: row.kind }));
 }
 
-export interface NeverBeganSenderNotice { messageId: string; sessionId: string; senderSessionId: string; noticeMessageId: string; noticeOperationId: string; at: string }
+export interface NeverBeganSenderNotice { messageId: string; sessionId: string; senderSessionId: string; noticeMessageId: string; noticeOperationId: string; /** When it was sent, not when it was its turn. */ at: string }
 /**
  * Messages of the last day that never began and whose sending Session has not been told so yet, whether or not a gate opened since. Told
  * once: the notice's ids are derived from the message. `skip`: messages given up on or waiting a retry.
  */
 export async function listNeverBeganSenderNotices(db: Queryable, projectId: string, now: string, skip: readonly string[] = []): Promise<NeverBeganSenderNotice[]> {
   const noticeId = derivedUuidSql("never-began-sender-message", "m.message_id::text");
-  const rows = (await db.query(`SELECT m.message_id,m.session_id,sender.session_id AS sender_session_id,p.started_at,${noticeId} AS notice_message_id,
+  const rows = (await db.query(`SELECT m.message_id,m.session_id,sender.session_id AS sender_session_id,m.created_at,${noticeId} AS notice_message_id,
       ${derivedUuidSql("never-began-sender-operation", "m.message_id::text")} AS notice_operation_id
     FROM session_message_processing p
     JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id AND m.state='failed'
@@ -123,5 +123,5 @@ export async function listNeverBeganSenderNotices(db: Queryable, projectId: stri
       AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=m.project_id AND n.message_id=${noticeId})
     ORDER BY p.updated_at LIMIT 20`, [projectId, now, skip])).rows;
   return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),
-    noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), at: new Date(row.started_at).toISOString() }));
+    noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), at: new Date(row.created_at).toISOString() }));
 }

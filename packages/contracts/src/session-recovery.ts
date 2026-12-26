@@ -34,7 +34,9 @@ export interface SessionExecutionProfile {
 }
 export interface SessionRecoveryGate {
   projectId:string;sessionId:string;version:number;phase:RecoveryPhase;
-  causeKind:'run'|'message'|'execution_profile'|null;causeId:string|null;causeState:string|null;
+  causeKind:'run'|'message'|'execution_profile'|null;causeId:string|null;
+  /** The outcome that closed it. Read outside a decision: `completed` once a message that closed it as `unknown` is read back as done. */
+  causeState:string|null;
   reason:string;queueId:string|null;claimId:string|null;retryRunId:string|null;
   /** Chosen under the failure's Session lock; a later message cannot replace this one. */
   resumeMessageId:string|null;decisionOperationId:string|null;updatedAt:string;

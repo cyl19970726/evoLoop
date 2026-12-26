@@ -113,8 +113,9 @@ async function post(sessionId: string, fromSession?: string): Promise<string> {
   return messageId;
 }
 const gate = async (sessionId: string) => (await uow.read(p, r => r.recovery!.getRecoveryGate(sessionId)))!;
-/** The database stamps a gate with its own clock. */
-const closedAt = async (sessionId: string) => Date.parse((await gate(sessionId)).blockedSince!);
+/** The database stamps a gate with its own clock, to the microsecond: the first whole millisecond that is not before it. */
+const closedAt = async (sessionId: string) => Number((await pool.query("SELECT ceil(extract(epoch FROM blocked_since)*1000) AS at FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2",
+  [p, sessionId])).rows[0].at);
 const state = async (id: string) => (await messages.get(p, id)).state;
 const timesSent = (id: string) => sent.filter(one => one.input.includes(id)).length;
 const opened = async (sessionId: string) => (await uow.read(p, r => r.recovery!.listRecoveryDecisions(sessionId, 20))).filter(d => d.actorId === PROVIDER_RECOVERY_ACTOR);
@@ -238,6 +239,9 @@ test("what is not clear, or is somebody's to decide, stays for a person", async 
     assert.equal((await gate(s)).phase, "blocked", why); assert.deepEqual(await opened(s), [], why);
     if (later < HOUR) assert.doesNotMatch((await readRecoveryHold(pool, p, s))!.reason, /自动恢复/, why);
   }
+  // Done since, and left to a person: it is no longer called unknown, or nobody could release it.
+  const left = (await readRecoveryHold(pool, p, stopped))!;
+  assert.equal(left.canRelease, true); assert.match(left.reason, /放行/); assert.equal((await gate(stopped)).causeState, "completed");
 
   const paused = await open(); await turnedAway(paused);
   const holdId = randomUUID();
@@ -287,14 +291,23 @@ test("a gate that should have opened and has not says that somebody has to relea
   // The wait after which it is overdue, moved back past the five minutes.
   const overdue = (await readRecoveryHold(pool, p, s, -(5 * MINUTE + 1000)))!;
   assert.equal(overdue.canRelease, true); assert.match(overdue.reason, /放行/); assert.ok(CHILD_LOSS_ALERT_HOLD_MS > 0);
+  const done = await open(), { turn } = await lostSight(done);
+  assert.equal((await gate(done)).causeState, "unknown"); assert.equal((await readRecoveryHold(pool, p, done, -(5 * MINUTE + 1000)))!.canRelease, false);
+  await foundDone(done, turn);
+  assert.equal((await gate(done)).causeState, "completed"); assert.equal((await readRecoveryHold(pool, p, done))!.canRelease, false, "it opens by itself in a moment");
+  const doneOverdue = (await readRecoveryHold(pool, p, done, -(5 * MINUTE + 1000)))!;
+  assert.equal(doneOverdue.canRelease, true); assert.match(doneOverdue.reason, /放行/); assert.doesNotMatch(doneOverdue.reason, /不明/);
 });
 
 test("the Session that sent a message which never ran is told once that it was not sent again, also when the gate stays closed; nobody else is", async () => {
   const sender = await open(), s = await open(), { roundAt, told } = recovery();
   const forS = () => told.filter(one => one.content.includes(s));
-  const first = await turnedAway(s, sender); await roundAt(await closedAt(s) + 1000);
+  // It waited ten minutes for its turn: the sender is told when it sent it.
+  engine.get(s)!.start = "refuse"; time -= 10 * MINUTE;
+  const sentAt = clock.now(), first = await post(s, sender); time += 10 * MINUTE; await look(s);
+  assert.equal(await state(first), "failed"); await roundAt(await closedAt(s) + 1000);
   assert.deepEqual(forS().map(one => one.sessionId), [sender], "at once, not when the gate opens");
-  assert.ok(forS()[0]!.content.includes(first)); assert.match(forS()[0]!.content, /没有跑.*没有重发/s); assert.match(forS()[0]!.content, /not sent again/);
+  assert.ok(forS()[0]!.content.includes(first)); assert.equal(forS()[0]!.content.split(sentAt).length, 3, "in both languages"); assert.match(forS()[0]!.content, /没有跑.*没有重发/s); assert.match(forS()[0]!.content, /not sent again/);
   assert.doesNotMatch(forS()[0]!.content, /refused_at_start|never_started/);
   const since = await closedAt(s); await roundAt(since + 5 * MINUTE); await roundAt(since + 6 * MINUTE);
   assert.equal(forS().length, 1, "once");
