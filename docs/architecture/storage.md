@@ -159,7 +159,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `task_session_assignment` / `_revision` | 032 | Task 指派到哪个 Session：`assigned`、`accepted`、`released`，带确认方式和证据 |
 | `task_assignment_confirmation` | 087 | 按分派版本记录执行确认：`verdict`、`plan`、`missing`、`expectedRevisionId`，不可变；`confirm` 必须有 plan，`return` 必须有 missing |
 | `session_recovery_gate` / `session_recovery_decision` | 034、039、083 | 每个 Session 一道恢复门；决定是 `retry_failed` 或 `resume`，每个门版本至多一个。预检失败（`requested` → `failed`，没有原生 Turn、没有队伍占用）不再关门；派发后的原生拒绝、未知或中断结果和真实失败仍然关门 |
-| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，或协调器据原生历史证实未启动时写的 `never_started`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
+| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，协调器据原生历史证实未启动时写的 `never_started`，或引擎在开始前就拒绝时写的 `refused_at_start`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
 | `session_message_review_nomination` | 181、186 | 统筹或需求点名架构审核的凭据，和那条消息在同一事务里写入，不可改：点名人的身份类别、收件会话、固定 Task 修订、消息全文；`review_ref`（186，由全文里的点名行算出）是所点的 `仓库#PR`，合并闸门和流转都读它 |
 | `session_message_rate_limited_attempt` | 190 | 模型服务没有容量时被拒的那次处理，整行保存、只追加；有了这一行，原处理才能移走，消息才能带着 `retry_at` 回到队列 |
 | `session_message_manual_stop_evidence` / `_preflight` | 049、050 | 外部核实停止原消息 Turn 的证据，只追加；新停止必须指向停止前抓取的身份锚点 |

@@ -1,11 +1,12 @@
 // Gets the instance going again after a model provider said no. A spent quota pauses the provider; when its reset time comes, this makes one
 // smallest request, and only an answer releases the pause, through the same command a person uses. A pause whose tries are used up stays for
 // a person, who can release it at any time. Gates a rate limit closed open again by themselves after a short wait, and so do gates closed
-// by a Turn that a lost Codex child cut off, once the child is back (`canStart` holds only while the runtime is ready).
-import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
+// by a Turn that a lost Codex child cut off, once the child is back (`canStart` holds only while the runtime is ready), and gates closed by a
+// message whose outcome is clear by now: it was done after all, or it never began. No message is sent again here.
+import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_RECOVERY_ACTOR } from "@evoloop/contracts/provider-hold";
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { claimDueProbes, listChildLossGates, listRateLimitedGates, settleProbe, type ChildLossGate } from "@evoloop/adapter-postgres/provider-recovery";
+import { claimDueProbes, listChildLossGates, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe, type ChildLossGate, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
 import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
 
 export interface ProviderRecoveryDeps {
@@ -21,14 +22,20 @@ export interface ProviderRecoveryDeps {
   onNote?(line: string): void;
   onError?(error: unknown): void;
   /**
-   * Tells the agent Session that sent a message a lost child cut off, after its Session was got going again, that the message was not sent
-   * again (the existing notice path: an ordinary message from the notice sender). Never a person. The ids are fixed per interrupted message.
+   * Tells the agent Session that sent a message which a lost child cut off, or which never began, that it was not sent again (the existing
+   * notice path: an ordinary message from the notice sender). Never a person. The ids are fixed per message.
    */
   tellSender?(projectId: string, senderSessionId: string, content: string, messageId: string, operationId: string):
     Promise<{ ok: true } | { ok: false; reason: string; definitelyRejected?: boolean }>;
 }
 
 const SENDER_RETRY_MS = 10 * 60_000;
+/** What a resume by the system records, for whoever reads the Session's recovery afterwards. */
+const OPENS: Record<SelfOpeningKind, { evidence: string; reason: string; after: string }> = {
+  no_room: { evidence: "rate-limited outcome", after: "a rate limit", reason: "上一轮因模型服务没有容量而失败，结果明确，等待后自动恢复接活。" },
+  completed: { evidence: "completed outcome of message", after: "a message read back as done", reason: "上一轮先前结果不明，后来读到已经做完了，自动恢复接活。那条消息没有重发。" },
+  never_began: { evidence: "message that never began", after: "a message that never began", reason: "上一轮没有跑起来，结果明确，等待后自动恢复接活。那条消息没有做，也没有重发，需要的话请重发。" },
+};
 /** Only this pump holds it: it exists in no identity file, and no token resolves to it. */
 const recoveryPrincipal = (projectId: string, actorId = PROVIDER_RECOVERY_ACTOR): Principal =>
   ({ actorId, projectIds: [projectId], permissions: ["session"], decisions: true, identityKind: "agent" });
@@ -50,6 +57,11 @@ export function childLossSenderText(notice: { messageId: string; sessionId: stri
   return `【消息被打断，没有重发】你发给会话 ${notice.sessionId} 的消息（${notice.messageId}）在 ${notice.lostAt} 被 Codex 引擎断开打断了。会话已自动恢复，但这条消息按规则不重发；如果还需要，请重新发送。\n`
     + `[Interrupted, not resent] Your message ${notice.messageId} to Session ${notice.sessionId} was cut off by a Codex runtime disconnect at ${notice.lostAt}. `
     + "The Session is running again, but the message is not replayed; send it again if it is still needed.";
+}
+/** The same for a message that never began. It says nothing of the Session: its gate may stay closed for a person. */
+export function neverBeganSenderText(notice: { messageId: string; sessionId: string; at: string }): string {
+  return `【消息没有跑，没有重发】你在 ${notice.at} 发给会话 ${notice.sessionId} 的消息（${notice.messageId}）没有跑起来，那边什么都没做。这条消息按规则不重发；如果还需要，请重新发送。\n`
+    + `[Never ran, not resent] Your message ${notice.messageId} to Session ${notice.sessionId}, sent at ${notice.at}, never began there and nothing was done. It is not sent again; send it again if it is still needed.`;
 }
 
 export class ProviderRecoveryPump {
@@ -96,13 +108,22 @@ export class ProviderRecoveryPump {
   }
 
   private async openGates(projectId: string): Promise<void> {
-    const before = new Date(Date.parse(this.now()) - RATE_LIMITED_GATE_WAIT_MS).toISOString();
-    for (const gate of await listRateLimitedGates(this.deps.pool, projectId, before)) {
+    for (const gate of await listSelfOpeningGates(this.deps.pool, projectId, this.now())) {
+      const { evidence, reason, after } = OPENS[gate.kind];
       const resumed = await this.deps.execute(recoveryPrincipal(projectId), { projectId, operationId: this.deps.nextId(), type: "runtime.session.recovery.resume",
         sessionId: gate.sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId, resumeMessageId: gate.resumeMessageId,
-        evidenceRef: `rate-limited outcome ${gate.causeId}`, reason: "上一轮因模型服务没有容量而失败，结果明确，等待后自动恢复接活。" });
-      if (resumed.status === "rejected") this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a rate limit: ${resumed.code}.`);
+        evidenceRef: `${evidence} ${gate.causeId}`, reason });
+      // Refused: the Session is busy just then, or a person was there first. No decision is recorded, so it is not a try; the next round looks again.
+      if (resumed.status === "rejected") this.noteOnce(gate, `Session ${gate.sessionId} stays blocked after ${after}: ${resumed.code}.`);
     }
+  }
+  /** One line for each closing of a gate, however often its resume is refused. */
+  private noteOnce(gate: { sessionId: string; causeId: string; version: number }, line: string): void {
+    const key = `${gate.sessionId}:${gate.causeId}:${gate.version}`;
+    if (this.noted.has(key)) return;
+    this.noted.add(key);
+    if (this.noted.size > 1000) this.noted.delete(this.noted.values().next().value!);
+    this.deps.onNote?.(line);
   }
 
   private async openChildLossGates(projectId: string): Promise<void> {
@@ -113,32 +134,29 @@ export class ProviderRecoveryPump {
         resumeMessageId: gate.resumeMessageId, evidenceRef: `child-loss ${gate.lossReason} at ${gate.lostAt}; interrupted ${gate.causeKind} ${gate.causeId}`,
         reason: childLossResumeReason(gate) });
       // Refused: someone else decided first, or the Session changed. The on-call alert of the loss then goes out once its wait is over.
-      const key = `${gate.sessionId}:${gate.causeId}:${gate.version}`;
-      if (resumed.status === "rejected" && !this.noted.has(key)) {
-        this.noted.add(key);
-        if (this.noted.size > 1000) this.noted.delete(this.noted.values().next().value!);
-        this.deps.onNote?.(`Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
-      }
+      if (resumed.status === "rejected") this.noteOnce(gate, `Session ${gate.sessionId} stays blocked after a lost Codex child: ${resumed.code}.`);
     }
   }
 
   /**
-   * The agent Sessions whose message a lost child cut off hear that it was not sent again: at most once each. A failed post is tried again
-   * after SENDER_RETRY_MS; one refused for good is noted once and left. Neither keeps newer notices out of the batch.
+   * The agent Sessions whose message a lost child cut off, or never began, hear that it was not sent again: at most once each. A failed post
+   * is tried again after SENDER_RETRY_MS; one refused for good is noted once and left. Neither keeps newer notices out of the batch.
    */
   private async tellSenders(projectId: string): Promise<void> {
     if (!this.deps.tellSender) return;
     const now = Date.parse(this.now());
     for (const [id, at] of this.senderRetryAt) if (at <= now) this.senderRetryAt.delete(id);
     const skip = [...this.senderGivenUp, ...this.senderRetryAt.keys()];
-    for (const notice of await listChildLossSenderNotices(this.deps.pool, projectId, skip)) {
-      const sent = await this.deps.tellSender(projectId, notice.senderSessionId, childLossSenderText(notice), notice.noticeMessageId, notice.noticeOperationId)
+    const notices = [...(await listChildLossSenderNotices(this.deps.pool, projectId, skip)).map(notice => ({ ...notice, text: childLossSenderText(notice) })),
+      ...(await listNeverBeganSenderNotices(this.deps.pool, projectId, this.now(), skip)).map(notice => ({ ...notice, text: neverBeganSenderText(notice) }))];
+    for (const notice of notices) {
+      const sent = await this.deps.tellSender(projectId, notice.senderSessionId, notice.text, notice.noticeMessageId, notice.noticeOperationId)
         .catch((): { ok: false; reason: string; definitelyRejected?: boolean } => ({ ok: false, reason: "POST_FAILED" }));
       if (sent.ok) continue;
       if (sent.definitelyRejected || sent.reason.startsWith("NOTICE_SENDER_UNAVAILABLE")) {
         this.senderGivenUp.add(notice.messageId);
         if (this.senderGivenUp.size > 10_000) this.senderGivenUp.delete(this.senderGivenUp.values().next().value!);
-        this.deps.onNote?.(`The sender of interrupted message ${notice.messageId} cannot be told it was not resent: ${sent.reason.slice(0, 80)}.`);
+        this.deps.onNote?.(`The sender of message ${notice.messageId} cannot be told it was not resent: ${sent.reason.slice(0, 80)}.`);
       } else this.senderRetryAt.set(notice.messageId, now + SENDER_RETRY_MS);
     }
   }

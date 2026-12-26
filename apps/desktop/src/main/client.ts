@@ -48,7 +48,7 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "tallyMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "tallyMs" | "inMemory" | "zoneMs">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
 }
 
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
