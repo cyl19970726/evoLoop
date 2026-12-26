@@ -1,6 +1,8 @@
 // The desktop client's Today and goals pages, clicked in a real browser: a press chooses only what was aimed at, and says which. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { acceptanceConditions } from "@evoloop/contracts";
+import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
 
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
@@ -890,8 +892,8 @@ test("today: what went live today stands in one list, and is ticked only where i
   const used = uuid(311), closedUsed = uuid(312), closedOnly = uuid(313), before = uuid(314), doing = uuid(315), half = uuid(316), bad = uuid(317), tester = uuid(101), oldClosed = uuid(318), unread = uuid(319);
   const titles = { [used]: "登录页移动端修复", [closedUsed]: "商家导出退款记录", [closedOnly]: "订单搜索支持手机号", [before]: "昨天就用上的那件", [doing]: "设置页加搜索", [half]: "结算页金额换行", [bad]: "刚说了不好用的那件",
     [oldClosed]: "昨天用过今天才关的那件", [unread]: "记录还没读到的那件" };
-  // One condition, written as an item: the record keeps the whole line the service makes of it.
-  const line = "怎么试：打开；应该看到：打得开";
+  // One condition, written as an item: laid out by the service's own hand, and the record keeps the whole line read back out of it.
+  const items = [{ how: "打开", expect: "打得开" }], acceptance = renderAcceptance(items, undefined), line = acceptanceConditions(acceptance)[0]!;
   const mapped = (id: string, place: string, since: string, closed = false) => ({ id, title: titles[id], goalId: null, stageId: null, place, since, waitingOn: null, waitingTaskId: null,
     owner: uuid(100), forYou: false, closed, useDueAt: null, sessionId: null, pullRequest: null });
   const map = (tasks: unknown[]) => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks, truncated: false });
@@ -899,7 +901,7 @@ test("today: what went live today stands in one list, and is ticked only where i
   /** Handed over at minute 4; `looks`: what was written of its one condition, and when. */
   const detail = (id: string, minute: number, seen: string, looks: Array<[number, string, string]> = [], result = "good", usedAt = at(minute)) => read({
     task: { id, title: titles[id], state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
-    revision: { id: "rev", content: "", acceptance: `1. ${line}`, createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used", acceptanceItems: [{ how: "打开", expect: "打得开" }] },
+    revision: { id: "rev", content: "", acceptance, createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used", acceptanceItems: items },
     deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), actorId: uuid(100) }],
     observations: looks.map(([when, outcome, words]) => ({ id: uuid(700 + when), taskId: id, deliveryId: uuid(302), observer: tester, actorId: tester, result: "used", reason: "看过了", evidence: "看过了", createdAt: at(when),
       conditionReview: { results: [{ number: 1, condition: line, result: outcome, seen: words }] } })),
