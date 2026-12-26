@@ -339,15 +339,27 @@ test('a Leader on the provider that stopped hears once, when it can read again, 
   at(300);await stops(s);at(400);await letGo();at(461);await tick();assert.equal(told.length,1);
 });
 
-test('what the on-call was told is not told again; an alert that never got out changes nothing',async()=>{
+test('whether or not the alert got to the on-call, the Leader is told once that it stopped and once that it is over',async()=>{
   const lead={sessionId:await session('claude'),provider:'claude' as const},s=await session();
   const first=await stops(s);await alertOf(first.id,clock.now());
-  const {told,tick}=telling(()=>lead);
-  at(61);await tick();await letGo();at(70);await tick();assert.deepEqual(told,[]);
+  const {told,tick}=telling(()=>lead),tenRounds=async()=>{for(let i=0;i<10;i++){time+=MINUTE;await tick();}};
+  at(61);await tick();assert.equal(told.length,1,'an alert that got through is not yet somebody who looked at it');assert.match(told[0]!,/停到现在/);
+  await tenRounds();assert.equal(told.length,1);
+  await letGo();at(77);await tick();assert.equal(told.length,2);assert.match(told[1]!,/恢复了/);assert.match(told[1]!,/1 小时 11 分钟/);
+  await tenRounds();assert.equal(told.length,2);
   at(300);const second=await stops(s);await alertOf(second.id,null);
-  at(361);await tick();assert.equal(told.length,1);
-  await letGo();at(370);await tick();assert.equal(told.length,2);
-  assert.match(told[1]!,/1 小时 1 分钟/,'only the stop that was told of');
+  at(361);await tick();assert.equal(told.length,3);
+  await letGo();at(370);await tick();assert.equal(told.length,4);
+  assert.match(told[3]!,/1 小时 1 分钟/,'only the stop not yet told as over');
+});
+
+test('a Leader on the provider that stopped hears at the end of a stop the on-call has the alert of',async()=>{
+  const s=await session(),lead={sessionId:s,provider:'codex' as const};
+  const hold=await stops(s);await alertOf(hold.id,clock.now());
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.deepEqual(told,[]);
+  at(120);await letGo();at(126);await tick();assert.equal(told.length,1);assert.match(told[0]!,/恢复了/);assert.match(told[0]!,/2 小时 0 分钟/);
+  await tick();assert.equal(told.length,1);
 });
 
 test('who was told that it stopped is told that it is over, though the alert got out in between; and which Sessions stayed behind',async()=>{

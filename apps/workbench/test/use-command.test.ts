@@ -4,51 +4,12 @@
 // result blocks the form until it is read back by its original operation ID.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
 import type { Operation } from "@evoloop/contracts";
 import {
   changedParts, conflictingFields, contentMoved, followLatest, formDirty, keepEdits, movedFields, permissionText, personMessage, restoredFormState, submissionRefusal, useCommand,
   type MutationContext, type RecoverableCommand, type SavedDraft,
 } from "../src/shared/command/index.ts";
-
-/**
- * Runs a hook outside a renderer: state and refs live in slots across renders, every update is applied at the next
- * render, and an effect runs right after the render whose dependencies changed.
- */
-function hookRunner<P, R>(hook: (props: P) => R) {
-  const slots: unknown[] = [];
-  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown } })
-    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-  return (props: P): R => {
-    let index = 0;
-    const effects: Array<() => void> = [];
-    const dispatcher = {
-      useState(initial: unknown) {
-        const at = index++;
-        if (!(at in slots)) slots[at] = typeof initial === "function" ? (initial as () => unknown)() : initial;
-        const set = (next: unknown) => { slots[at] = typeof next === "function" ? (next as (value: unknown) => unknown)(slots[at]) : next; };
-        return [slots[at], set];
-      },
-      useRef(initial: unknown) {
-        const at = index++;
-        if (!(at in slots)) slots[at] = { current: initial };
-        return slots[at];
-      },
-      useEffect(effect: () => void, deps?: unknown[]) {
-        const at = index++;
-        const before = slots[at] as unknown[] | undefined;
-        if (!before || !deps || deps.length !== before.length || deps.some((dep, i) => !Object.is(dep, before[i]))) effects.push(effect);
-        slots[at] = deps;
-      },
-    };
-    const previous = internals.H;
-    internals.H = dispatcher;
-    let result: R;
-    try { result = hook(props); } finally { internals.H = previous; }
-    for (const effect of effects) effect();
-    return result;
-  };
-}
+import { hookRunner } from "./hook-runner.ts";
 
 const projectId = "10000001-0000-4000-8000-000000000001";
 const taskId = "10000002-0000-4000-8000-000000000002";

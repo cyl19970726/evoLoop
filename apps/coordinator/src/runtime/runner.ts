@@ -80,6 +80,8 @@ const dispatchFailureDetail = (error: unknown): string => {
   return "unclassified_failure";
 };
 
+/** An engine nothing may be started on: older than `needs`, or its version could not be read (null). */
+export interface UnfitEngine { name: string; version: string | null; needs: string }
 export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBinding(binding: RuntimeBinding): Promise<void>;
   isReady(): boolean; onDisconnect(listener: (reason: string) => void): () => void;
   listChildDiagnostics?(): NativeChildDiagnostic[];
@@ -94,6 +96,8 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   probeModel?(spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult>;
   /** The engine version Turns run on. */
   engineVersion?():Promise<string>;
+  /** What keeps its engine from being started on now; null, or no such method: nothing does. */
+  unfitEngine?():Promise<UnfitEngine|null>;
   /** One whole Turn outside every Session, to try what the engine can do. */
   trialTurn?(spec:CapabilityTrialTurn):Promise<CapabilityTrialTurnResult>;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
@@ -485,9 +489,9 @@ export class RuntimeRunner {
     return `${projectId}:${runId ? `run:${runId}` : sessionId ? `session:${sessionId}` : "project"}:${phase}`;
   }
   private recordFault(projectId: string, phase: RuntimeFaultPhase, error: unknown,
-    sessionId?: string, runId?: string, category = faultCategory(error)) {
+    sessionId?: string, runId?: string, category = faultCategory(error), message = faultMessage[phase]) {
     const fault: RuntimeFault = {projectId,sessionId:sessionId??null,runId:runId??null,
-      phase,category,message:faultMessage[phase],observedAtUtc:new Date().toISOString()};
+      phase,category,message,observedAtUtc:new Date().toISOString()};
     if ((error instanceof RuntimeServerError || error instanceof RuntimeUnknownError) &&
       (error.method === "thread/archive" || error.method === "thread/resume" || error.method === "turn/start")) fault.nativeMethod = error.method;
     if (error instanceof RuntimeServerError) {
@@ -888,9 +892,33 @@ export class RuntimeRunner {
       archiveError ? faultCategory(archiveError) : "unknown_outcome");
     return false;
   }
+  /**
+   * Whether nothing may be started on this Session's engine. Asked before anything is written down about a start: the Session or the Run stays as it
+   * was, the fault says why, and the next poll asks again.
+   */
+  private async engineUnfit(session: RuntimeSessionRecord, phase: RuntimeFaultPhase, runId?: string): Promise<boolean> {
+    const unfit = await runtimeForProvider(this.runtime, sessionProvider(session))?.unfitEngine?.();
+    if (unfit) this.recordFault(session.projectId, phase, null, session.id, runId, "unavailable", unfit.version
+      ? `${unfit.name} ${unfit.version} 太旧，要 ${unfit.needs} 或更新。还没开始，换好以后自动接着做。`
+      : `读不出 ${unfit.name} 的版本，不知道能不能用。还没开始，读得出来以后自动接着做。`);
+    else {
+      // What this said is over now, not when the Run ends.
+      const key = this.faultKey(session.projectId, phase, session.id, runId);
+      if (this.saidUnfit(key)) this.faults.delete(key);
+    }
+    return !!unfit;
+  }
+  /** What `engineUnfit` said and still stands; a fault in the phase's own words is about something else. */
+  private saidUnfit(key: string): string | null {
+    const fault = this.faults.get(key);
+    return fault && fault.message !== faultMessage[fault.phase] ? fault.message : null;
+  }
+  /** Why a Session that was asked for is not being made yet; null when nothing keeps it waiting. */
+  notCreatedYet(projectId: string, sessionId: string): string | null { return this.saidUnfit(this.faultKey(projectId, "session_create", sessionId)); }
   private async create(session: RuntimeSessionRecord): Promise<void> {
     if (!await this.authorized(session) || !await this.deps.allowedCwd(session.projectId, session.cwd)) return;
     if (this.deps.mayCreateSession && !await this.deps.mayCreateSession(session)) return;
+    if (await this.engineUnfit(session, "session_create")) return;
     await this.deps.trusted.beginSessionCreate(session.projectId, session.id);
     try {
       const binding = await this.runtime.create(specOf(session));
@@ -1395,6 +1423,7 @@ export class RuntimeRunner {
     if(!binding||unstarted&&!canStart)return false;
     let run = original;
     if ((run.state === "requested" || continuation) && !run.nativeTurnId) {
+      if (await this.engineUnfit(session, "run_start", run.id)) return false;
       let input: string;
       let images: string[] = [];
       let inputReceipt: { protocol: string; contentHash: string; byteLength: number } | undefined;
