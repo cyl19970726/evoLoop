@@ -3,6 +3,7 @@
 // under a finger. The state lives in the fold's own content: it is kept while the fold closes and starts again the next time it opens.
 import type { ReactNode } from "react";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
+import { LoadingState } from "@evoloop/ui";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { useDrawn } from "./diagnosticsOrder";
 import { useModelReads } from "./SessionModelControl";
@@ -27,6 +28,7 @@ export function DiagnosticsBody({ projectId, session, recoveryRead, dutiesRead, 
     <SectionBoundary label="运行环境">{environment}</SectionBoundary>
     {environmentDrawn && trial && <SectionBoundary label="试行">{trial}</SectionBoundary>}
     <SectionBoundary label="它能用的资料">{materials(environmentDrawn)}</SectionBoundary>
-    {materialsDrawn && below}
+    {/* Until then their place says that something is still coming: a read that hangs takes its retries before it gives up. */}
+    {materialsDrawn ? below : <LoadingState lines={2} label="正在读取下面几项" />}
   </div>;
 }
