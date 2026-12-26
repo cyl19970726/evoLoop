@@ -316,7 +316,8 @@ export class SceneService implements TurnStarts {
   /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
   async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
     const place = this.ownPlace(projectId, sessionId);
-    if (!place) return [];
+    // Without a working tree nothing is at work in it, and its record of the steps cannot be read any more.
+    if (!place || !existsSync(place.worktree)) return [];
     const settling = place.marks.doings.settling(Date.now());
     const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
     if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");

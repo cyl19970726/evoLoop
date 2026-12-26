@@ -162,7 +162,10 @@ export interface WorkingState {
   dirty: boolean;
   /** Submodules holding changes that are not committed. */
   nested: string[];
-  /** The ignored files, and the wholly ignored directories (ending in a slash), those of submodules too. */
+  /**
+   * The ignored files, and the wholly ignored directories (ending in a slash), those of submodules too; and the directories of submodules
+   * that are not checked out, where there are files in one. Nothing saves any of them.
+   */
   ignored: string[];
 }
 async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string; ignored: string[] }> {
@@ -206,14 +209,32 @@ const pointers = async (root: string) => (await git(root, ["ls-files", "--stage"
 async function submodules(cwd: string, under = ""): Promise<string[]> {
   const root = join(cwd, under);
   if (!existsSync(join(root, ".gitmodules"))) return [];
-  const registered = new Set((await attempt(root, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
-    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []));
+  // Name and path are apart by a line end here: either may have a space in it.
+  const registered = new Set((await attempt(root, ["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
+    .split("\0").flatMap(row => row.includes("\n") ? [row.slice(row.indexOf("\n") + 1)] : []));
   const found: string[] = [];
   for (const path of await pointers(root)) {
     if (!registered.has(path) || !existsSync(join(root, path, ".git"))) continue;
     const full = under ? `${under}/${path}` : path;
     found.push(full, ...await submodules(cwd, full));
   }
+  return found;
+}
+
+/** Whether there is a file anywhere in a directory. One that cannot be read may hold some. */
+async function holdsFile(directory: string): Promise<boolean> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : null);
+  if (!entries || entries.some(entry => !entry.isDirectory())) return true;
+  for (const entry of entries) if (await holdsFile(join(directory, entry.name))) return true;
+  return false;
+}
+/**
+ * Where the index points at another repository and none is there: git says nothing of files in such a directory, neither untracked nor
+ * ignored. Those that hold any, ending in a slash.
+ */
+async function unseen(root: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const path of await pointers(root)) if (!existsSync(join(root, path, ".git")) && await holdsFile(join(root, path))) found.push(`${path}/`);
   return found;
 }
 
@@ -276,10 +297,10 @@ async function keepable(directory: string): Promise<boolean> {
 export async function workingState(cwd: string): Promise<WorkingState> {
   const own = await one(cwd);
   const changes = { files: own.files, added: own.added, removed: own.removed };
-  const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored];
+  const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored, ...await unseen(cwd)];
   for (const path of await submodules(cwd)) {
     const at = join(cwd, path), state = await one(at);
-    ignored.push(...state.ignored.map(name => `${path}/${name}`));
+    ignored.push(...[...state.ignored, ...await unseen(at)].map(name => `${path}/${name}`));
     inside.push(`${path}\0${state.tree}\0${state.head}`);
     changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
     if (state.files) nested.push(path);
@@ -294,15 +315,31 @@ export async function changedBetween(cwd: string, from: string, to: string): Pro
 }
 
 /** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */
-export async function unbranched(cwd: string): Promise<number> {
-  return Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));
+const onNoBranch = async (cwd: string) => Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));
+/**
+ * The commit git made of the changes it put aside when a rebase or a merge began (`--autostash`), while that has not come to its end:
+ * only a file in the worktree's own git directory names it.
+ */
+async function putAside(cwd: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const file of ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"]) {
+    const name = (await readFile(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", file]), "utf8").catch(() => "")).trim();
+    const commit = name && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]);
+    if (commit) found.push(commit);
+  }
+  return found;
 }
-/** Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. */
-export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null): Promise<number> {
-  if (!branch) return unbranched(cwd);
+/** How many commits go with the worktree unless they are kept: those on no branch, and the changes git put aside, which are one too. */
+export const unbranched = async (cwd: string): Promise<number> => await onNoBranch(cwd) + (await putAside(cwd)).length;
+/**
+ * Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. One that was there before
+ * (`existed`) may have had some at the start already: of it all count that no remote branch has, where git has seen any.
+ */
+export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null, existed = false): Promise<number> {
+  if (!branch) return onNoBranch(cwd);
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
-  const from = remote ?? baseCommit;
-  return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
+  const from = remote ? [remote] : existed && await attempt(cwd, ["for-each-ref", "--count=1", "refs/remotes"]) ? ["--remotes"] : baseCommit ? [baseCommit] : null;
+  return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
 /**
  * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
@@ -495,10 +532,10 @@ export async function keepDiscarded(cwd: string, id: string, tree: string): Prom
   await git(cwd, ["update-ref", ref, await commitOf(cwd, tree, `discarded changes of own session ${id}`)]);
   return ref;
 }
-/** Commits that only the worktree pointed at stay under a ref of their own, which nothing expires. */
+/** Commits that only the worktree pointed at stay under refs of their own, which nothing expires. */
 export async function keepCommits(cwd: string, id: string): Promise<void> {
-  const head = await line(cwd, ["rev-parse", "HEAD"]);
-  await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${head.slice(0, 12)}`, head]);
+  const tips = [...await onNoBranch(cwd) ? [await line(cwd, ["rev-parse", "HEAD"])] : [], ...await putAside(cwd)];
+  for (const tip of tips) await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${tip.slice(0, 12)}`, tip]);
 }
 /**
  * Short file names for what is saved of directories, since a path written out can pass what a file name may hold. Which is which is

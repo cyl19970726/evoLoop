@@ -21,7 +21,7 @@ import { PostgresUnitOfWork } from "../src/index.ts";
 import { liveOwnSessions } from "../src/own-sessions.ts";
 import { PgSeats } from "../src/seats.ts";
 import { readWorkBoard } from "../src/work-board.ts";
-import { workingState } from "../../../apps/coordinator/src/own-sessions/git.ts";
+import { unpushed, workingState } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { ownSessionEntries } from "../../../apps/coordinator/src/own-sessions/composition.ts";
 import { loadIntegrations } from "../../../apps/coordinator/src/configuration.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
@@ -427,6 +427,15 @@ exec '${real}' "$@"
   assert.equal(saved(), "要留底");
 });
 
+test("2b a Session whose working directory somebody removed can be ended; its branch stays", async () => {
+  const { view, tree } = await started("目录被人删了");
+  rmSync(tree, { recursive: true, force: true });
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.ok(!git(repository, "worktree", "list").includes(`/trees/${view.id} `), "the worktree is still registered");
+  assert.ok(git(repository, "branch", "--list", view.branch!));
+});
+
 test("3 what is written after the owner looked is not thrown away unsaid: before the Turn stops, and after the Session closed", async () => {
   const early = await started("停下前又写");
   await working(early.view.sessionId);
@@ -463,6 +472,49 @@ test("4 commits on no branch are shown and kept under a ref", async () => {
   await finishWith(view.id, "plain");
   assert.equal((await drive(view.id)).state, "ended");
   assert.ok(refs().split("\n").some(ref => git(repository, "rev-parse", ref) === commit), "no ref points at the commit");
+});
+
+test("4b changes a rebase put aside when it stopped at a conflict are counted with those commits, and kept", async () => {
+  const { view, tree } = await started("变基撞了冲突");
+  writeFileSync(join(tree, "README.md"), "这条分支改的\n");
+  writeFileSync(join(tree, "notes.txt"), "记着\n");
+  git(tree, "add", "-A"); git(tree, "commit", "-m", "on the branch");
+  git(tree, "checkout", "-q", "--detach", "origin/main");
+  writeFileSync(join(tree, "README.md"), "别处改的\n");
+  git(tree, "commit", "-am", "elsewhere"); git(tree, "branch", "elsewhere-4b"); git(tree, "checkout", "-q", view.branch!);
+  assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 0);
+  // Not committed when the rebase begins; git gives it back only when the rebase is over.
+  writeFileSync(join(tree, "notes.txt"), "没提交，被收起来了\n");
+  assert.throws(() => git(tree, "rebase", "--autostash", "elsewhere-4b"));
+  assert.equal(readFileSync(join(tree, "notes.txt"), "utf8").includes("没提交"), false);
+  assert.equal((await service.ending(owner, projectId, view.id)).unbranched, 1);
+  await finishWith(view.id, "discard");
+  assert.equal((await drive(view.id)).state, "ended");
+  const kept = refs().split("\n").filter(ref => ref.startsWith(`refs/evoloop/commits/${view.id}-`));
+  assert.deepEqual(kept.map(ref => git(repository, "show", `${ref}:notes.txt`)), ["没提交，被收起来了"]);
+  git(repository, "branch", "-D", "elsewhere-4b");
+});
+
+test("4c a branch that was there before: commits on it that no remote branch has are not pushed", async () => {
+  git(repository, "branch", "kept-local", "origin/main");
+  const first = join(directory, "elsewhere-4c");
+  git(repository, "worktree", "add", first, "kept-local");
+  writeFileSync(join(first, "local.txt"), "没推过\n");
+  git(first, "add", "-A"); git(first, "commit", "-m", "never pushed");
+  git(repository, "worktree", "remove", first);
+  const { view, tree } = await started("接着没推过的分支", { mode: "branch_existing", branch: "kept-local" });
+  assert.equal((await service.ending(owner, projectId, view.id)).unpushed, 1);
+  git(tree, "push", "origin", "kept-local");
+  assert.equal((await service.ending(owner, projectId, view.id)).unpushed, 0);
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  // Where git knows of no remote there is nothing they could be missing from: those since the start are counted, as of a new branch.
+  const alone = join(directory, "alone-4c");
+  mkdirSync(alone); git(alone, "init", "-b", "main");
+  writeFileSync(join(alone, "a.txt"), "一\n"); git(alone, "add", "-A"); git(alone, "commit", "-m", "one");
+  const start = git(alone, "rev-parse", "HEAD");
+  writeFileSync(join(alone, "a.txt"), "二\n"); git(alone, "commit", "-am", "two");
+  assert.equal(await unpushed(alone, "main", start, true), 1);
 });
 
 test("5 the repository's hooks do not run, and prepare sees none of the service's secrets", async () => {
@@ -1015,6 +1067,37 @@ test("10 what was not read is said to be not read, and never looks like nothing"
     openTerminals: async () => [] } });
   try { assert.deepEqual((await service.ending(owner, projectId, view.id)).unread, ["services"]); }
   finally { service = before; }
+});
+
+test("14b files where a submodule was not checked out are named before they go, and a submodule may have a space in its name", async () => {
+  const library = join(directory, "lib14b");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n"); writeFileSync(join(library, ".gitignore"), "*.key\n");
+  git(library, "add", "-A"); git(library, "commit", "-m", "lib");
+  git(repository, "-c", "protocol.file.allow=always", "submodule", "add", library, "mods/with space");
+  git(repository, "-c", "protocol.file.allow=always", "submodule", "add", library, "mods/plain");
+  git(repository, "commit", "-am", "two submodules"); git(repository, "push", "origin", "main");
+  try {
+    const { view, tree } = await started("子模块没检出");
+    // Not checked out, each is an empty directory: nothing to lose, nor in a directory of nothing but directories.
+    mkdirSync(join(tree, "mods/plain/empty/deeper"), { recursive: true });
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0, partial: [] });
+    writeFileSync(join(tree, "mods/plain/empty/draft.txt"), "写错了地方\n");
+    git(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "mods/with space");
+    writeFileSync(join(tree, "mods/with space/my.key"), "被忽略的\n");
+    writeFileSync(join(tree, "mods/with space/lib.txt"), "改了\n");
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(seen.ignored.names, ["mods/plain/", "mods/with space/my.key"]);
+    assert.equal(seen.changes!.files, 1);
+    assert.deepEqual(seen.repositories, []);
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+    assert.ok(keptFile(view.id, "mods/with space", "submodules"));
+  } finally {
+    git(repository, "rm", "-q", "-f", ".gitmodules", "mods/with space", "mods/plain");
+    git(repository, "commit", "-m", "drop them"); git(repository, "push", "origin", "main");
+  }
 });
 
 test("7 edits inside a submodule are seen and saved, and a worktree with one can be removed", async () => {

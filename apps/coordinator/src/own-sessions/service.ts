@@ -453,7 +453,7 @@ export class OwnSessionService {
       terminals = await part("terminals", hooks.openTerminals, []);
     const ignored = state?.ignored ?? { names: [], partial: [] };
     return { changes: state?.changes ?? null, tree: state?.mark ?? null,
-      unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
+      unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit, record.mode === "branch_existing") : 0,
       unbranched: made ? await repo.unbranched(record.cwd) : 0,
       unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
       ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
@@ -948,7 +948,7 @@ export class OwnSessionService {
           if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
           if (state?.inner.length) await repo.keepNested(record.cwd, record.id, state.inner);
           if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
-          if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
+          if (record.prepared) await repo.keepCommits(record.cwd, record.id);
         } catch (error) {
           const problem = `改动没存下来，什么都没删，会再试：${said(error).slice(0, 400)}`;
           if (record.problem !== problem) record = await this.move(record, { problem });
