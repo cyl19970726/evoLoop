@@ -74,9 +74,10 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
     return { html: asHtml(parts), text: asText(parts) };
   };
 
+  // The wait is counted from a move onto it: what comes under a pointer that lies still (after a scroll, or when a bar is put away) does not count.
   return (
     <div ref={root} data-said="" data-who={who} data-at={when} {...formatted ? {} : { "data-plain": "" }} tabIndex={0}
-      onPointerEnter={wait} onPointerMove={event => { if (event.buttons) drop(); else wait(); }} onPointerLeave={() => { shut.current = false; drop(); }}
+      onPointerMove={event => { if (event.buttons) drop(); else wait(); }} onPointerLeave={() => { shut.current = false; drop(); }}
       onPointerDown={event => { if (!(event.target as HTMLElement).closest("[data-bar]")) drop(); }}
       onFocus={event => { if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) setKeyed(true); }}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyed(false); }}

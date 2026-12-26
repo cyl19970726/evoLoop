@@ -29,6 +29,8 @@ async function still(page: any) {
     await page.waitForTimeout(100);
   }
 }
+/** The fonts in, nothing sliding or scrolling: a list that still settles takes the bar away, as any scroll does. */
+const settled = async (page: any) => { await page.evaluate(() => document.fonts.ready); await arrived(page); await still(page); };
 /** Drags from the start of `from` to the end of `to`, as a person marks words. */
 async function mark(page: any, from: string, to: string = from) {
   const spot = (needle: string, end: boolean) => page.evaluate(([text, last]: [string, boolean]) => {
@@ -64,6 +66,7 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
 
   await t.test("nothing until the pointer has rested, gone with it, and nothing while the list scrolls", async t => {
     const { page } = await open(t, dist, { clock, chat: chatOf(Array.from({ length: 60 }, (_, n) => words(`w${n}`, `第 ${n} 句`)), [turn()]) });
+    await settled(page);
     await holdClock(page);
     await sentence(page, "第 58 句").hover();
     await pass(page, 300);
@@ -94,7 +97,7 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
   await t.test("it takes no room: no row moves or grows, and it never lies over the first line of what it is for", async t => {
     const { page } = await open(t, dist, { clock, chat: conversation() });
     const tops = () => page.evaluate(() => [...document.querySelectorAll("[data-row]")].map(row => { const rect = row.getBoundingClientRect(); return [rect.top, rect.height]; }));
-    await arrived(page);
+    await settled(page);
     const before = await tops();
     await rest(page, "改好了");
     assert.deepEqual(await tops(), before);
@@ -161,6 +164,7 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
   await t.test("复制 puts formatted and clean words on the clipboard; the person's own words plain only, and it says so for a moment", async t => {
     const { page } = await open(t, dist, { clock, chat: conversation() });
     await watchCopies(page);
+    await settled(page);
     await holdClock(page);
     await rest(page, "按钮被挤出屏幕");
     await bar(page).getByRole("button", { name: "复制" }).click();
