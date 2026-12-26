@@ -224,12 +224,15 @@ async function validateTemplate(client: PoolClient, projectId: string, template:
     if (!result.rows.length) throw new TaskTimingConflict(`dependency ${id} needs review before copying`);
   }
 }
+/** `leader_role` goes by what was accepted of the Role last; of a Role that has none (never accepted, or on its way out), by its current text. */
 async function loadSeries(client: PoolClient, projectId: string, seriesId: string, lock = false): Promise<SeriesRow | null> {
   const result = await client.query(`SELECT s.*,r.timezone,r.repeat,r.execute_at_utc,r.template,
-      COALESCE(standing.proposal->>'templateKey'='lead',false) AS leader_role
+      COALESCE(COALESCE(standing.proposal,role_rev.proposal)->>'templateKey'='lead',false) AS leader_role
     FROM task_timing_series s JOIN task_timing_series_revision r
       ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
     JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
+    JOIN role_revision role_rev ON role_rev.project_id=role.project_id AND role_rev.role_id=role.role_id
+      AND role_rev.revision_id=role.current_revision_id
     LEFT ${standingRevisionSql("role", "standing")}
     WHERE s.project_id=$1 AND s.series_id=$2 ${lock ? "FOR UPDATE OF s" : ""}`, [projectId, seriesId]);
   return result.rows[0] ?? null;
