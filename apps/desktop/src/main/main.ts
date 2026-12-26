@@ -40,7 +40,7 @@ else {
       network: () => net.isOnline(),
       onWaiting: total => { app.setBadgeCount(total); } });
     Menu.setApplicationMenu(menu());
-    // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens nothing there.
+    // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens no `http:` address.
     serveRequests(client, openOutside, url => shell.openExternal(url));
     app.on("before-quit", () => { letWindowsClose(); previews.close(); client.stop(); });
     const open = () => {

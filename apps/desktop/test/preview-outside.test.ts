@@ -125,7 +125,7 @@ test("a port the service gives and nobody has here is another computer's: said, 
   assert.deepEqual(opened, []);
 });
 
-test("the page names no address, and a link to this computer still leads nowhere", async t => {
+test("the page names no address, and an http link to this computer still leads nowhere", async t => {
   const port = await server(t), { shown, press, opened, handle } = await scene(t, [port]);
   shown.page = { secure: false, port, path: "/" };
   for (const more of [{ url: "http://localhost:1/" }, { port: 1 }, { path: "/x" }]) assert.equal(await press(false, session, more), "页面发来的请求不对。");

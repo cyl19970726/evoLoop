@@ -1,9 +1,9 @@
 /**
  * What the preview shows, opened in the person's own browser. Whoever asks names no address: the page on show is taken from the view itself, when
- * the person first presses, and nothing a page or an agent wrote is taken for one (`externalAddress` in main/requests.ts lets no address of this
- * computer out). A page may move itself to a port that is not the session's, so the service is asked for the port each time; and what looks like
- * this computer may be another one's port passed on, so the port is tried here. Not known: whether what answers here is the server of there. An
- * agent of another computer chooses the port it listens on.
+ * the person first presses, and nothing a page or an agent wrote is taken for one (`externalAddress` in main/requests.ts lets no `http:` address
+ * out; an `https:` one of this computer goes out like any other, unasked, as it did before this). A page may move itself to a port that is not the
+ * session's, so the service is asked for the port each time; and what looks like this computer may be another one's port passed on, so the port is
+ * tried here. Not known: whether what answers here is the server of there. An agent of another computer chooses the port it listens on.
  */
 import { connect } from "node:net";
 import type { Reply } from "../shared/bridge";
