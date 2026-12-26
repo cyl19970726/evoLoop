@@ -1,13 +1,15 @@
 /** The right half of a Session's page: the tabs, and what each shows. It speaks with the left half only through `SceneProps`, and with everything else through `SceneIO`. */
 import { useEffect, useState } from "react";
 import { IconButton } from "@evoloop/ui";
-import { ArrowUpRight, ArrowDownLeft, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowUpRight, ArrowDownLeft, CircleCheck, CircleDashed, CircleDot, CircleX, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
 import type { SceneRange } from "@evoloop/contracts/scene";
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
 import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
+import { workShown } from "../../../shared/work";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
 import { useIO } from "./io";
@@ -15,7 +17,20 @@ import { Moved, useSteadyRead } from "./steady";
 
 const names = { preview: ["预览", Globe], changes: ["改动", FileDiff], terminal: ["终端", SquareTerminal], files: ["文件", File], pr: ["PR", GitBranch] } as const;
 
-function Side(props: SceneProps) {
+/** The mark before 任务, which goes with how far it has got. */
+function mark(view: ReturnType<typeof workShown>): [typeof CircleDot, string] {
+  if (!view) return [CircleDashed, ""];
+  if (view.marks.includes("red")) return [CircleX, "text-destructive"];
+  if (view.tone === "yours") return [CircleDot, "text-warning"];
+  if (view.tone === "done") return [CircleCheck, "text-(--role-green)"];
+  return view.tone === "idle" ? [CircleDashed, ""] : [CircleDot, "text-running"];
+}
+
+/** What the 任务 tab is opened with. Its body reads the application's data, which this half does not: whoever puts the half there gives it. */
+export interface WorkAt { port: number | null; openPreview: (port: number) => void; toChanges: () => void; open: (url: string) => void }
+type Props = SceneProps & { workPanel?: ((at: WorkAt) => ReactNode) | undefined };
+
+function Side(props: Props) {
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
   const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
@@ -24,9 +39,13 @@ function Side(props: SceneProps) {
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  // With somebody to try it the pull request is a Task, and its tab is called so.
+  const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
+  const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0, props.own!.activity) : null);
+  const running = useSteadyRead("scene.processes", work && tab === "pr" ? {} : null).data?.services[0]?.port ?? null;
   // An address pressed in the chat: the preview is turned to, and goes there. One that is not among the services is asked for all the same, and
   // the service says whether it may be seen.
-  const { preview } = useIO();
+  const io = useIO(), { preview } = io;
   useEffect(() => {
     const address = props.address;
     if (!address) return;
@@ -68,11 +87,11 @@ function Side(props: SceneProps) {
       <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
         <div role="tablist" aria-label="现场页签" className="window-still flex min-w-0 overflow-x-auto">
           {tabs.map(key => {
-            const [name, Icon] = names[key];
+            const [name, Icon] = key === "pr" && work ? ["任务", WorkIcon] as const : names[key];
             return (
               <button key={key} type="button" role="tab" aria-selected={key === tab} onClick={() => to(key)}
                 className={`flex flex-none items-center gap-1.5 border-b-2 px-3 text-small ${key === tab ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}>
-                <Icon size={14} aria-hidden="true" />{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
+                <Icon size={14} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
               </button>
             );
           })}
@@ -82,14 +101,15 @@ function Side(props: SceneProps) {
           <IconButton compact label="收起右半边" icon={<X aria-hidden="true" />} onClick={props.close} />
         </div>
       </div>
-      <div role="tabpanel" aria-label={names[tab][0]} className="flex min-h-0 flex-1 flex-col">
+      <div role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className="flex min-h-0 flex-1 flex-col">
         {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} range={range} picked={picked} bare={bare} choose={setPicked} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => to("changes"), open: url => io.openExternal(url) })
+            : <Pr sessionId={props.sessionId} own={props.own} />)}
         </>}
       </div>
     </section>
@@ -97,7 +117,7 @@ function Side(props: SceneProps) {
 }
 
 /** Under whatever reads and writes it is given. Nothing of one Session stays on screen for the next. */
-export function SceneView(props: SceneProps) {
+export function SceneView(props: Props) {
   const moved = props.own ? `${props.own.state} ${props.own.activity} ${props.own.changes?.files}` : "";
   return <Moved.Provider value={moved}><Side key={props.sessionId} {...props} /></Moved.Provider>;
 }

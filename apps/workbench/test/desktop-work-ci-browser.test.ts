@@ -1,0 +1,159 @@
+// The 任务 tab of a session of one's own (canvas boards 77 and 78): where its pull request has got to, and what was found of each thing to try.
+// See desktop-pages-harness.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { acceptanceConditions } from "@evoloop/contracts";
+import { renderAcceptance } from "@evoloop/core/live-use";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
+
+const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
+const conditions = ["手机宽 390，按钮不超出", "键盘弹出来，按钮还看得见"], expects = ["按钮右边留出空", "停在键盘上面"];
+// What counts as done is laid out by the service's own hand, and a record keeps the whole line read back out of it, not the short 怎么试.
+const items = conditions.map((how, index) => ({ how, expect: expects[index]! }));
+const acceptance = renderAcceptance(items, undefined), lines = acceptanceConditions(acceptance);
+const task = (more: Record<string, unknown> = {}) => ({
+  task: { id: taskId, title: "登录页移动端修复", state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
+  revision: { id: "rev", content: "", acceptance, createdAt: at(1), basisSetId: null }, basis: null,
+  proposal: { consumer: tester, acceptanceMode: "agent_allowed", completionBoundary: "used", acceptanceItems: items },
+  deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], completion: { boundary: "used", met: false, handedOver: null, liveUse: null }, ...more,
+});
+/** What the one trying it said of one delivery, condition by condition. */
+const looked = (n: number, of: number, results: Array<[string, string?]>) => ({ id: uuid(500 + n), taskId, deliveryId: uuid(400 + of), observer: tester, actorId: tester, result: results.some(([result]) => result === "failed") ? "failed" : "used",
+  reason: "看过了", evidence: "看过了", observerKind: "agent", projectId: uuid(1), createdAt: at(10 * of + 2 + n), conditionReview: { results: results.map(([result, seen], index) => ({ number: index + 1, condition: lines[index], result, ...seen ? { seen, reason: seen } : {} })) } });
+const work = (step: string, more: Record<string, unknown> = {}) => ({ taskId, step, failures: 0, why: null, since: at(30), mergedAt: null, ...more });
+const session = (more: Record<string, unknown> = {}) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`,
+  title: "登录页修一下", mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null,
+  firstMessage: null, activity: "idle", waitingYou: false, changes: null, pullRequest: { number: 128, url: "https://example.test/pull/128", state: "open" }, createdAt: at(0), lastAt: "2025-12-31T02:00:00Z", version: 1, ...more });
+const scene = (own: unknown, detail: unknown = task(), more: Record<string, unknown> = {}) => ({ clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+  "resource:ownOptions": read({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": read([own]),
+  ...detail === null ? {} : { [`resource:task:${taskId}`]: read(detail) },
+  "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }, { id: "m2", name: "独立体验", roleId: tester, chat: { sessionKey: "owned:tester" }, sessionId: uuid(202), state: "idle", sessionIds: [uuid(202)] }] }), ...more },
+  sceneReads: { "changes:branch": { range: "branch", base: "main", branch: "fix/x", asOf: at(30), tree: "t", truncated: false, unavailable: null, undo: { available: false, reason: "不能撤", restore: null },
+    files: [{ path: "src/LoginPage.tsx", change: "modified", added: 24, removed: 9, patch: null, patchTruncated: false }] } } });
+
+/** The session's page, its right half turned to the pull request. */
+async function toTab(page: any, name: "任务" | "PR") {
+  await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+  await page.getByRole("tab", { name }).click();
+  return page.getByRole("tabpanel", { name });
+}
+/** What is written under 试: who, and when. */
+const tried = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("listitem").nth(1).innerText();
+const marks = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")));
+
+test("the desktop pages: the 任务 tab of a session's pull request", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  await t.test("without anybody to try it the tab is PR, as before", async t => {
+    const { page } = await open(t, dist, scene(session()));
+    const panel = await toTab(page, "PR");
+    await panel.getByRole("button", { name: "打开" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("tab", { name: "任务" }).count(), 0);
+  });
+
+  await t.test("it failed twice and is being changed: what failed is first, with what was seen, and the count is said", async t => {
+    const detail = task({ deliveries: [delivery(1), delivery(2)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "按钮被键盘挡住"]]), looked(2, 2, [["passed", "按钮右边离屏幕 24"], ["failed", "横过来拿还是挡住"]])] });
+    const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }), activity: "working" }), detail));
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("status").filter({ hasText: "在改，第 2 次" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：没过", "上线：还没到", "真用过：还没到"]);
+    const rows = panel.getByRole("list", { name: "逐条" }).getByRole("listitem");
+    assert.deepEqual((await rows.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)),
+      [["键盘弹出来，按钮还看得见", "横过来拿还是挡住"], ["手机宽 390，按钮不超出", "按钮右边离屏幕 24"]]);
+    assert.match(await panel.innerText(), /1 个文件/);
+    assert.match(await panel.innerText(), /\+24\s+−9/);
+    // At rest nobody is changing it.
+    await push(page, "resource:ownSessions", read([session({ work: work("fixing", { failures: 2 }), version: 2 })]));
+    await panel.getByRole("status").filter({ hasText: "没过，第 2 次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    // Stopped for something other than three failures: what was tried is said to be of the delivery before.
+    await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "看了两次，还有没看成的。已经告诉组长。" }), version: 3 })]));
+    await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：还没到", "真用过：还没到"]);
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }), version: 4 })]));
+    await panel.getByRole("status").filter({ hasText: "还没到试" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
+    // Handed in again and not tried yet: what shows is of the one before that, and each line says so itself.
+    await push(page, `resource:task:${taskId}`, read({ ...detail, deliveries: [delivery(1), delivery(2), delivery(3)] }));
+    await panel.getByText("前一版：", { exact: false }).first().waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    // And the time the one before was tried is not put under the trial of this one.
+    await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 5 })]));
+    await panel.getByRole("status").filter({ hasText: "在试新的一版" }).waitFor({ timeout: 5_000 });
+    assert.match(await tried(panel), /^试\s+独立体验$/);
+  });
+
+  await t.test("the steps come from the service as they change; one this client does not know is only explained", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("trying") }), task({ deliveries: [delivery(1)] })));
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("status").filter({ hasText: "独立体验在试" }).waitFor({ timeout: 5_000 });
+    assert.match(await panel.getByRole("list", { name: "逐条" }).innerText(), /应该看到：停在键盘上面/);
+    await panel.getByRole("button", { name: "去看它试" }).waitFor();
+    const to = (step: string, more: Record<string, unknown> = {}, version = 2) => push(page, "resource:ownSessions", read([session({ work: work(step, more), version })]));
+    await to("used", {}, 2);
+    await panel.getByRole("status").filter({ hasText: "用过了，都对" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：完", "真用过：完"]);
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 用过了/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByRole("button", { name: "我用着不对" }).count(), 0);
+    await to("owner_only", {}, 3);
+    await panel.getByRole("button", { name: "我用着不对" }).waitFor({ timeout: 5_000 });
+    await to("asks_owner", {}, 4);
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 等你/ }).waitFor({ timeout: 5_000 });
+    await to("a_newer_one", { why: "这一步这台客户端还不认得" }, 5);
+    await panel.getByText("这一步这台客户端还不认得").waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByRole("list", { name: "走到哪" }).count(), 0);
+  });
+
+  await t.test("not registered says why; a task not read yet is said to be not read, with no list made up", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("not_registered", { taskId: null, why: "这个 PR 改了页面。改页面的要先有画稿，现在还不会自动登记。" }) }), null));
+    const panel = await toTab(page, "任务");
+    await panel.getByText("这个 PR 改了页面。改页面的要先有画稿，现在还不会自动登记。").waitFor({ timeout: 5_000 });
+    await panel.getByRole("status").filter({ hasText: "还没登记成任务" }).waitFor();
+    assert.equal(await panel.getByRole("list", { name: "逐条" }).count(), 0);
+    await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 2 })]));
+    await panel.getByText("任务还没读到").waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByRole("list", { name: "逐条" }).count(), 0);
+  });
+
+  await t.test("with no connection nothing is said to be going on", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("trying") }), task({ deliveries: [delivery(1)] })));
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("status").filter({ hasText: "独立体验在试" }).waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await panel.getByRole("status").filter({ hasText: "离线，没读到最新的" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("merged and not installed: one column whatever was written since, and no count of files that the merge has emptied", async t => {
+    const after = { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]]), createdAt: at(40) };
+    const detail = task({ deliveries: [delivery(1)], observations: [after] });
+    const { page } = await open(t, dist, scene(session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("to_install", { mergedAt: at(20), why: "没等试完就合了。" }) }), detail));
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("list", { name: "逐条" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：在做", "真用过：还没到"]);
+    assert.equal(await panel.getByText("上线后").count(), 0);
+    assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    await panel.getByRole("button", { name: "看改动" }).waitFor();
+  });
+
+  await t.test("after the merge and looked at again there are two columns, and the task is gone into from its name", async t => {
+    const merged = at(20), after = { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "正式站上横过来就挡住"]]), createdAt: at(40) };
+    const detail = task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]]), after] });
+    const { page } = await open(t, dist, scene(session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: merged }) }), detail));
+    const panel = await toTab(page, "任务");
+    await panel.getByText("上线后").first().waitFor({ timeout: 5_000 });
+    const first = panel.getByRole("list", { name: "逐条" }).getByRole("listitem").first();
+    assert.match(await first.innerText(), /键盘弹出来[\s\S]*正式站上横过来就挡住/);
+    assert.deepEqual(await first.getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["看过：完", "看过：没过"]);
+    // At rest nobody is changing it; at work it is said to be.
+    await panel.getByRole("status").filter({ hasText: "上线后不对" }).waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: merged }), activity: "working", version: 2 })]));
+    await panel.getByRole("status").filter({ hasText: "在改" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：完", "真用过：没过"]);
+    // Under 试 stands when it was tried, not when it was looked at again once installed.
+    assert.match(await tried(panel), /^试\s+独立体验，16:13$/);
+    await panel.getByRole("button", { name: "登录页移动端修复" }).click();
+    await page.getByRole("region", { name: "说明和验收" }).waitFor({ timeout: 5_000 });
+  });
+});

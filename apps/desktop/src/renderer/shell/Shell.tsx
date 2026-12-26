@@ -33,7 +33,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
-    if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onNew={() => setPlace({ kind: "new-session" })} />;
+    if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}
       spread={!!place.spread} onSpread={on => spreadTask(place.id, on)} />;
     const member = place.kind === "agent" ? memberAt(place.id) : undefined;

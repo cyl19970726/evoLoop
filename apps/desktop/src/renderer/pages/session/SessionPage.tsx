@@ -22,7 +22,7 @@ import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
 
-interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onNew: () => void }
+interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
   const list = useResource("ownSessions");
@@ -36,7 +36,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   );
 }
 
-function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSession }) {
+function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { session: OwnSession }) {
   const { id: spaceId } = useSpace(), link = useLink(), me = useResource("me").data;
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
@@ -116,7 +116,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
           composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
-        <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
+        <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
           close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}

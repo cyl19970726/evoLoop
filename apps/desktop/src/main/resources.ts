@@ -119,7 +119,9 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
   // What becomes of words said to a seat is reported as something of its Session's, naming the seat.
   const seat = event.kind === "object.changed" && event.seatId && event.objectType !== "seat" ? [{ ref: { name: "seat" as const, id: event.seatId }, version: null }] : [];
   // One's own sessions are seats: whether one of them runs, or waits for an answer, is in their list.
-  const own = event.seatId || event.kind === "object.changed" && event.objectType === "seat" ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
+  // A Task's change is in there too (below, with the rest of what it makes stale).
+  const task = event.kind === "object.changed" && event.objectType === "task";
+  const own = !task && (event.seatId || event.kind === "object.changed" && event.objectType === "seat") ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
   return [...seat, ...own, ...affectedByObject(event)];
 }
 function affectedByObject(event: StoredProjectEvent): Affected[] {
@@ -133,7 +135,8 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
     // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
-    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
+    // And where the pull request of one's own session has got to goes by its Task: the service works it out as that list is read.
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" }, { name: "ownSessions" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
