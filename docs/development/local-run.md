@@ -61,6 +61,30 @@ npm run --silent cli -- identity migrate --input legacy-auth.json --out auth.jso
 
 `read` 变为项目成员读取；`write` 变为 `task`、`document`、`session` 写权限；`review` 只有在明确确认后才变为 `management` 加决定权。因此 `read` + `write` 的 owner-proxy 身份不会被授予开工、关闭或阶段决定；需要这些动作时，单独给 agent 身份加 `"decisions": true`。命令先打印逐身份的转换前后表，再写 0600 新文件；没有 `--confirm-review-as-management` 时只要含 `review` 就拒绝，避免把旧复核权静默扩大成项目管理。
 
+身份文件里的一条，可以只写指纹、不写钥匙原文（`tokenFingerprint`，和 `token` 正好写一个）。这样拿到文件的人，冒充不了这个身份。它挡得住顺手搜到、图省事拿来用，挡不住存心的：智能体和服务是同一个系统用户。
+
+给一个身份换成只存指纹，要这个人自己跑，用这台 Mac 自带的“终端”，不用 evoLoop 客户端里的终端：中间要重启服务，那种终端会跟着关掉。新钥匙只放进剪贴板，不打印，也不写进文件：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner
+```
+
+照它说的重启服务，看一眼有没有刚来的“要你决定”，有就答掉。再在客户端里点左上角的项目名，选“连接另一个服务”，地址照旧填，新钥匙贴进“访问令牌”，不用先退出登录。登进去以后去掉旧的：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner --finish
+```
+
+去掉以后，开终端、实时更新这些地方马上就不认旧钥匙；别的地方要再重启一次服务才不认。
+
+换之前先看这几件事：
+
+- **正在跑的这一版，和它的上一版，都要认得指纹。** 正在跑的不认得，一写进去就开始出错：很多地方每次都重读这个文件。上一版不认得，切回去服务起不来。命令看不出哪一版认不认得，要人自己确认。
+- **收尾会去掉这个名字别的所有钥匙。** 同一个名字给别的电脑、脚本也发过钥匙的，那几把一起没了，要另外给它们身份。
+- **开着的“要你决定”，先用旧钥匙答完。** 重启以前开的，问的只是旧钥匙，用新钥匙看不到，也答不了。旧钥匙还没去掉时，用它登录还能答；去掉以后，只能撤了重问。重启以后开的，新旧两把都能答。
+- **读这个文件里钥匙原文的脚本，先改好。** 比如拿每个身份读一遍来核对的，要跳过没有原文的。
+- **给浏览器读页面用的只读身份（`readerActorId`）不要换。** 那里要用原文登录，而且只认这个名字恰好有一条，第一步写完就读不了。
+
 集成默认关闭。以 `0600` 权限创建 `.local/integrations.json`，初始内容如下（`repositories`、`feishu` 均可暂时省略）：
 
 ```json
@@ -84,7 +108,7 @@ npm run db:migrate
 npm start
 ```
 
-在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
+在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录；换成只存指纹的，用你自己留着的那把。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
 
 ### Hub 与机器加入
 
@@ -139,7 +163,7 @@ worker 的 `cwd` 是启动上下文，不是文件读取白名单；当前 Sessi
 
 ```bash
 export EVOLOOP_AUTH_FILE="$PWD/.local/auth.json"
-export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0].token)')"
+export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; const {token}=JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0]; if(!token) throw new Error("第一条只存了指纹，换一条有 token 的身份"); console.log(token)')"
 node scripts/seed-review-demo.mjs --project YOUR_PROJECT_UUID
 ```
 
@@ -348,7 +372,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动；等空闲那步没过，排空可能已经开了，会留着。修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。切回的旧版本[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)，也算恢复失败，记录和日志会写明是这一种，列出它不认识的迁移。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
 
-**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。两处还有一项 `drain`，说排空是不是还开着：发布自己跑 `wait-idle` 会开，配了 `skillSync` 的，切回还会自己再跑一次。`on` 是开着：等到了空闲，后来什么都没启动过。`may be on` 是可能开着：没等完，或者是以前哪一趟开的，或者后来启动过服务，启动钩子可能自己解除了，脚本看不见；用 `release-drain.mjs status` 看。切回自己不解除它，开着的时候不开新活；日志里也说这一句。等能写的服务起来、核对过，用 `release-drain.mjs release` 解除。`rollbacks` 里没有这一项，不等于排空没开：平常发布走到 `wait-idle` 开的，也要自己解除。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
 
 ### 装之前演练一遍
 
@@ -360,9 +384,9 @@ EVOLOOP_TEST_PG_ROOT=/私有/临时库 EVOLOOP_PG_BIN_DIR=/PostgreSQL18/bin \
 ```
 
 - **不碰正在用的库。** 它只收导出文件，没有填库地址的地方；`scripts/backup.mjs` 备份目录里的 `db.dump` 就能用。临时库自己起，目标不是测试库就拒绝；调用者环境里的库地址和令牌不会传给新版本。
-- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务、问题等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
+- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
 - **新版本在拷贝上起来，只能看。** 能写的服务一起来，会照库里记的进程号收拾上次没关好的终端；拷贝里记的，就是这台电脑上真开着的那些。所以演练往拷贝里加一个谁都不认识的迁移名，让新版本[只能看](../architecture/deployment.md#发布脚本的边界)。它认不认这一条，先在一个空库上试：不认的，不拿拷贝起，写没过。起来以后，它说不认识的必须正好只有加的那一个；多出来的，是库里有、新版本没有的迁移。
-- **有两样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么。读得出也只说明没报错，内容对不对它不管。
+- **有三样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么；“等我决定的”那一页（`decisions-for-me`）里指名问某个人的那几样，演练用的身份没人问，要人决定的问题另外一个个读。读得出也只说明没报错，内容对不对它不管。
 - **屏幕上只有过没过。** 哪一件、报什么错，写在 `--details` 指的文件里（默认是 `EVOLOOP_TEST_PG_ROOT` 里的 `rehearsal.json`，每次换掉上一次的，权限 600；已经有的别的文件不动）。里面有项目里的编号，也会有接口答的话和服务日志，别发出去。
 - 退出码：0 过了，1 有没过的，2 没做成。备份里一件任务都没有，读了等于没读，算没做成。中途被停下，临时的库、目录和服务都收掉；被 `kill -9` 或者断电的收不掉，自己去看 `EVOLOOP_TEST_PG_ROOT` 下的 `rehearse-*`，那是一整份数据的拷贝。
 

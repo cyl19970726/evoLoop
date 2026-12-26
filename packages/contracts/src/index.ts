@@ -77,7 +77,11 @@ export const taskKindSchema = z.enum(["implementation", "research", "validation"
 export const taskMethodSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const NEW_TASK_METHOD = "new";
 /** What the service knows about one method skill at the source commit it reads. */
-export interface TaskMethodInfo { name: string; title: string; maturity: "trial" | "approved" }
+export interface TaskMethodInfo { name: string; title: string; maturity: "trial" | "approved";
+  /** What a Task of this kind hands in unless it says otherwise. Absent: the page names nothing. */
+  parts?: import("./task-parts.js").PartKind[];
+  /** Words in the page's `parts` line that name no kind of piece; no Task can be registered with the page until they are put right. */
+  unknownParts?: string[] }
 export const documentKindSchema = z.enum(["task", "issue", "spec", "discussion", "report", "organization_review", "brief"]);
 export const documentStatusSchema = z.enum(["draft", "published", "archived"]);
 export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: idSchema.optional() });

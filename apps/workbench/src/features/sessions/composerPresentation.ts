@@ -66,6 +66,8 @@ const steerCauses: Record<string, string> = {
   NATIVE_TURN_NOT_ACTIVE: "运行时里这一轮已经不在进行",
   NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断",
   PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
+  CONFIGURATION_SECTION_CLOSED: "实例的私有配置有一段写错了，要请实例管理员改好",
+  CONFIGURATION_REFUSED: "实例的私有配置现在读不了，要请实例管理员改好",
   RECOVERY_BLOCKED: "会话停住了，要放行",
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中",
   TURN_UNSETTLED: "上一轮中断了，正在核对",

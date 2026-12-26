@@ -10,7 +10,8 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "../shared/local";
-import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
+import { readWebdoc, type WebdocRead } from "./webdoc-source";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import { stopCurrent, stopTurn, type Stopped } from "./stop";
@@ -624,6 +625,19 @@ export class Space {
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A web-format Document, read for a view of its own (main/webdoc.ts). */
+  webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {
+    const online = () => !this.closed && this.mayRead();
+    return readWebdoc(async <T>(path: string) => {
+      // A project that was left is read no further.
+      if (!online()) throw new UnreachableError("offline");
+      // Up to 16 MiB in one answer, 22 as it travels: two minutes, not the quarter of one other reads have.
+      return this.deps.api.read<T>(path, 120_000);
+    }, this.deps.info.projectId, documentId, revisionId, online).catch(error => {
+      if (error instanceof ServiceError && error.status === 401 && !this.closed) this.deps.onRefused("identity", { code: error.code, message: "这个令牌不能用了。" });
+      return { problem: failureOf(error).message, offline: false };
+    });
   }
   pictures(taskId: string): Promise<Reply<TaskPictures>> { return taskPictures(this.pictureDeps(), taskId); }
   documentPictures(documentId: string, revisionId: string): Promise<Reply<TaskPictures>> { return documentPictures(this.pictureDeps(), documentId, revisionId); }

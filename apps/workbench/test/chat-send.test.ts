@@ -6,6 +6,7 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, clearChatDrafts, dropChatDraft, isEmptyDraft, readChatDraft, writeChatDraft } from "../src/features/sessions/chatDraft";
 import { directFailure, failureOf, notReadyCode } from "../src/features/sessions/sendFailure";
 import { sessionSendBlock } from "@evoloop/contracts/session-messages";
+import { ConfigurationRefused, ConfigurationSectionClosed, configurationWrong } from "../../coordinator/src/configuration-sections";
 import { newSince, reachedOf, reachedText, sendStateText, visibleSends, settledAfterMs, type LocalSend } from "../src/features/sessions/localSends";
 import { overLimit, pasteKeptApart, pasteLabel, plainCauses, queueAfter, reachState, withPastes, messageMaxLength } from "../src/features/sessions/composerPresentation";
 
@@ -46,6 +47,10 @@ test("a refusal is said in the reader's words, with the service's own text kept 
   const direct = directFailure("SESSION_INPUT_BUSY: busy", "steer");
   assert.match(direct.reason, /另一条输入/); assert.equal(direct.exit, "requeue");
   assert.match(directFailure(null, "start").reason, /不能开始新的一轮/);
+  for (const error of [new ConfigurationSectionClosed("directInputs"), new ConfigurationRefused()]) for (const way of ["steer", "start"] as const) {
+    const said = `这句话没有送出去。${configurationWrong(error)!.words}`, wrong = directFailure(said, way);
+    assert.deepEqual([wrong.reason, wrong.detail], ["实例的私有配置现在读不了，这句没有发出去，要请实例管理员改好", said], "not that the agent takes nothing now");
+  }
 });
 
 const me = "actor-1";

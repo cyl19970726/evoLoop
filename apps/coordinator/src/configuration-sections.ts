@@ -41,6 +41,10 @@ export class ConfigurationSectionClosed extends Error {
 }
 /** What is written there is not known now, and may be right at the next look: whoever counts failures and gives up after some does not count this one. */
 export const configurationUnknown = (error: unknown): boolean => error instanceof ConfigurationSectionClosed || error instanceof ConfigurationRefused;
+/** The same for a person who asked for what depends on it: a code, and words without values. Null: the error is about something else. */
+export const configurationWrong = (error: unknown): { code: string; words: string } | null =>
+  error instanceof ConfigurationSectionClosed ? { code: "CONFIGURATION_SECTION_CLOSED", words: `实例的私有配置里“${error.section}”这一段写错了，请实例管理员改好。` }
+    : error instanceof ConfigurationRefused ? { code: "CONFIGURATION_REFUSED", words: "实例的私有配置现在读不了，请实例管理员改好。" } : null;
 /**
  * `closed`: nobody may; `previous`: as it last was right; `unset`: as if it were not written; `partly`: only the wrong entries are left out.
  * `detail` has paths and rules, never values.

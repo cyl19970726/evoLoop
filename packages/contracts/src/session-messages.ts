@@ -243,12 +243,21 @@ export function recoveryHold(value: RecoveryGate & { readOnly?: boolean }): Reco
   return held && { ...held, reason: whileReadOnly(held.reason, value.readOnly) };
 }
 /**
- * What recoveryHold says of a gate the service opens by itself, also where it was saved as a waiting reason, as it is where the service can only be read
- * until another version is installed (its database is newer): nothing opens by itself there. Without the word Session, for the desktop app shows such a
- * sentence as written (apps/desktop, pages/agent/words.ts).
+ * What is said of a wait that the service ends by itself (a gate it opens, a release under way, a Turn it checks, a message it sends again), also where it
+ * was saved as a waiting reason, as it is where the service can only be read until another version is installed (its database is newer): nothing goes on
+ * there. Without the words for Session and release, for the desktop app shows such a sentence as written (apps/desktop, pages/agent/words.ts).
  */
-export const whileReadOnly = <T extends string | null | undefined>(words: T, readOnly: boolean | undefined): T => !readOnly || !words ? words
-  : words.replace(/会话暂停着，会自动恢复。|(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, said => `${said.startsWith("会话暂停") ? "先停着。" : ""}这个服务现在只能看，要等装上新版才会恢复。`) as T;
+export function whileReadOnly<T extends string | null | undefined>(words: T, readOnly: boolean | undefined): T {
+  if (readOnly && words) for (const [said, now, then] of [
+    [/会话暂停着，会自动恢复。/, "先停着。", "恢复"], [/(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, "", "恢复"],
+    [/会话已经放行，正在恢复。/, "已经让它接着做了，还没恢复好。", "接着恢复"], [/正在核对.*?要你放行。/, "还没核对完。", "接着核对"],
+    [/正在核对；话已经排队。/, "还没核对完；话已经排队。", "接着核对"], [/正在核对。/, "还没核对完。", "接着核对"],
+    // With its code: a client has its own words for that one, and they say that the message is sent soon.
+    [/^DRAINING: 实例正在收尾，暂不开始新的消息轮次；收尾结束后按顺序送达。/, "服务停下以前没来得及送。", "按顺序送达"],
+    [/，[^，]+后自动重发，不用处理。/, "。", "重发"], [/，会自动再试。/, "。", "再试"],
+  ] as const) if (said.test(words)) return words.replace(said, `${now}这个服务现在只能看，要等装上新版才会${then}。`) as T;
+  return words;
+}
 interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
