@@ -87,14 +87,16 @@ export class Folder {
     });
   }
 
-  /** Every file but the side folder. @returns {Promise<string[]>} */
+  /** The folder in this one that is a canvas by itself and holds this path: its boards are that one's, not this one's. @param {string} path @returns {string | null} */
+  another(path) { const parts = path.split("/"); for (let n = 1; n < parts.length; n++) { const sub = parts.slice(0, n).join("/"); if (ownCanvas(join(this.root, sub))) return sub; } return null; }
+  /** Every file but the side folder and what is another canvas's. @returns {Promise<string[]>} */
   async list() {
     const out = /** @type {string[]} */ ([]);
     const go = async (/** @type {string} */ sub) => {
       for (const item of await readdir(join(this.root, sub), { withFileTypes: true })) {
         const path = sub ? `${sub}/${item.name}` : item.name;
         if (item.name.startsWith(".") || item.name === "node_modules" || !safePath(path)) continue;
-        if (item.isDirectory()) await go(path); else if (item.isFile()) out.push(path);
+        if (item.isDirectory()) { if (!ownCanvas(join(this.root, path))) await go(path); } else if (item.isFile()) out.push(path);
       }
     };
     await go("");
@@ -107,8 +109,10 @@ export class Folder {
     const big = new Set(all.filter(path => isBoard(path) && !path.startsWith("ds/") && !boards.includes(path)));
     await Promise.all(boards.map(async path => { const text = await readText(join(this.root, path)); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text) }; else if (text !== null) big.add(path); }));
     const raw = await readText(join(this.root, INDEX)), trouble = /** @type {string[]} */ ([]);
-    let said = {};
+    let said = /** @type {any} */ ({});
     try { said = JSON.parse(raw ?? "{}"); } catch (error) { trouble.push(`${INDEX} 读不懂：${/** @type {Error} */ (error).message}`); }
+    // Listed from when the boards of a canvas inside this one were taken for its own.
+    if (said.boards && typeof said.boards === "object") for (const path of Object.keys(said.boards)) if (this.another(path)) delete said.boards[path];
     const made = readIndex(said, Object.keys(files), path => previewSize(files[path].text));
     return { root: this.root, index: made.index, indexHash: hash(raw ?? ""), files, trouble: [...trouble, ...[...big].map(path => `${path}：太大或者太多，画不出来`), ...made.trouble.filter(say => !big.has(say.split("：")[0]))], broken: trouble.length > 0 };
   }
@@ -139,6 +143,8 @@ export class Folder {
       const clash = /** @type {string[]} */ ([]), refused = /** @type {Record<string, string>} */ ({}), ready = /** @type {Array<{ path: string, text: string | null }>} */ ([]);
       for (const { path, text, base, from } of given.files ?? []) {
         if (!isBoard(path) || !safePath(path)) { refused[path] = "这个文件名不行"; continue; }
+        const other = this.another(path);
+        if (other) { refused[path] = `那是另一张画布“${other}”的`; continue; }
         if (text !== null && text.length > LIMITS.board) { refused[path] = "超过 2 MB"; continue; }
         const now = await readText(this.at(path)), same = now === null ? base === null : base === hash(now);
         if (same || now === text) { ready.push({ path, text }); continue; }

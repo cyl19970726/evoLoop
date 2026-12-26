@@ -37,6 +37,8 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
 const commands = {
   async add(folder, [file], flags) {
     if (!file || !isBoard(file)) throw new CanvasError("要一个 .dc.html 或 .html 的文件名", "USE");
+    const other = folder.another(file);
+    if (other) throw new CanvasError(`${other} 是另一张画布，要加就加到那一张：add ${join(folder.root, other)}`, "USE");
     const at = await folder.changeIndex(async ({ index, files }) => {
       const w = whole(flags.w, 1280), h = whole(flags.h, 720), had = index.boards[file];
       const page = flags.page ? index.pages.find(one => one.id === flags.page || one.name === flags.page)?.id ?? addPage(index, flags.page) : flags.under ? index.boards[flags.under]?.page : undefined;
