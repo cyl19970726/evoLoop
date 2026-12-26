@@ -1,17 +1,19 @@
+#!/usr/bin/env node
 // Makes an evoLoop Document out of a canvas: the import request that `evoloop request document.import` sends. The canvas is asked, through its command
 // line, for a folder to give away; what is evoLoop's own is only here: ids, hashes, the names a Document's files go by.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-const CANVAS = fileURLToPath(new URL("./canvas.mjs", import.meta.url));
-export const PACK_HELP = `
-  pack DIR --project UUID --author ACTOR --out 私有.json [--title 名字] [--reason 为什么] [--document UUID --expected-version N]
-                                          做成 evoLoop 文档的导入请求
+const CANVAS = fileURLToPath(new URL("../../../apps/canvas/bin/canvas.mjs", import.meta.url));
+const HELP = `
+  pack.mjs DIR --project UUID --author ACTOR --out 私有.json [--title 名字] [--reason 为什么] [--document UUID --expected-version N]
+                                              做成 evoLoop 文档的导入请求
 `;
 /** What a Document may hold (packages/contracts, documentImportSchema). */
 const MOST = { files: 50, bytes: 16 * 1024 * 1024 };
@@ -20,6 +22,7 @@ class Refused extends Error {}
 
 /** @param {string} dir the canvas @param {Record<string, string | undefined>} flags */
 async function pack(dir, flags) {
+  if (!existsSync(CANVAS)) throw new Refused(`画布的程序不在 ${CANVAS}。这个技能要在 evoLoop 的仓库里用，仓库要有 apps/canvas`);
   for (const need of ["project", "author"]) if (!flags[need]) throw new Refused(`要 --${need}`);
   if (!!flags.document !== !!flags["expected-version"]) throw new Refused("改已有的文档要同时给 --document 和 --expected-version");
   const room = await mkdtemp(join(tmpdir(), "evoloop-canvas-pack-"));
@@ -48,13 +51,15 @@ async function pack(dir, flags) {
 }
 
 /** @param {string[]} args @returns {Promise<number>} what the program ends with */
-export async function packCommand(args) {
+async function main(args) {
   try {
     const { positionals: [dir], values } = parseArgs({ args, allowPositionals: true, options: Object.fromEntries(["project", "author", "out", "title", "reason", "document", "expected-version"].map(name => [name, { type: /** @type {const} */ ("string") }])) });
-    if (!dir || !values.out) { process.stderr.write(PACK_HELP); return 2; }
+    if (!dir || !values.out) { process.stderr.write(HELP); return 2; }
     const { command, uploads, bytes } = await pack(dir, values), out = resolve(values.out);
     await writeFile(out, JSON.stringify({ command, uploads }), { mode: 0o600, flag: "wx" });
     process.stdout.write(`${out}\n文档 ${command.documentId}　修订 ${command.revisionId}　${uploads.length} 个文件，${(bytes / 1024 / 1024).toFixed(1)} MB\n`);
     return 0;
   } catch (error) { process.stderr.write(`${error instanceof Refused || error.code?.startsWith?.("ERR_PARSE_ARGS") ? error.message : error.stack}\n`); return 2; }
 }
+
+process.exitCode = await main(process.argv.slice(2));
