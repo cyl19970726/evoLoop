@@ -7,6 +7,14 @@ import { teamSessionSql } from "./own-sessions.js";
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 
+/**
+ * How long the on-call has a delivered alert to itself. What is still not over by then is told to the requirements Session or the Leader as if
+ * there were no outlet, once: a message that got through is not yet somebody who looked at it.
+ */
+const ON_CALL_ALONE = "interval '30 minutes'";
+/** SQL: the opening message of the alert `alert` got through, and less than half an hour before `now`. */
+export const onCallAloneSql = (alert: string, now: string) => `${alert}.open_delivered_at > ${now} - ${ON_CALL_ALONE}`;
+
 /** Opens the alert of a provider pause (kind `provider_hold`, subject the provider); an existing alert with the key is left as it is. */
 export async function openProviderHoldAlert(db: Queryable, value: { projectId: string; alertKey: string; provider: string; openedAt: string | null; details: unknown }): Promise<void> {
   await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'provider_hold',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
@@ -145,21 +153,15 @@ export async function endedSessionQuotaAlerts(db: Queryable, projectId: string, 
 }
 
 /**
- * SQL: the on-call has the quota block that closes the gate `g` now: an open `session_quota_block` alert of that Session for this very span (the same
- * failed Turn and the same moment the gate closed), whose opening message got through the outlet. An older alert left open (the pump stopped
+ * SQL: at `now` the quota block that closes the gate `g` is the on-call's alone (onCallAloneSql): an open `session_quota_block` alert of that
+ * Session for this very span (the same failed Turn and the same moment the gate closed). An older alert left open (the pump stopped
  * watching before it could end it) does not count for a later span.
  */
-export const quotaAlertDeliveredSql = (g: string) => {
+export const quotaOnCallSql = (g: string, now: string) => {
   if (!/^[a-z_]+$/.test(g)) throw new Error("gate alias must be a plain identifier");
   return `EXISTS(SELECT 1 FROM ops_alert qa WHERE qa.project_id=${g}.project_id AND qa.kind='session_quota_block' AND qa.state='open'
     AND qa.subject=${g}.session_id::text AND qa.details->>'causeId'=${g}.cause_id::text
-    AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND qa.open_delivered_at IS NOT NULL)`;
-};
-
-/** SQL: the on-call was told of the provider pause `h`: its alert (key `hold:<hold id>`) got through the outlet. */
-export const holdAlertDeliveredSql = (h: string) => {
-  if (!/^[a-z_]+$/.test(h)) throw new Error("hold alias must be a plain identifier");
-  return `EXISTS(SELECT 1 FROM ops_alert ha WHERE ha.project_id=${h}.project_id AND ha.alert_key='hold:'||${h}.hold_id::text AND ha.open_delivered_at IS NOT NULL)`;
+    AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND ${onCallAloneSql("qa", now)})`;
 };
 
 export type EngineTroubleKind = "model_unknown" | "compacting_in_circles";

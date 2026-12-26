@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 import type { ChatTarget, PendingOperation } from "../src/shared/bridge";
 import { requestHandler } from "../src/main/requests";
 import { Store, type StoredOutgoing } from "../src/main/store";
+import type { TeamView } from "../src/shared/team";
 import { answer, minute, otherProjectId, projectId, turn, uuid, type FakeService } from "./fixture/service";
 import { bodies, client, see, Seen, seeApp, seeChat, seeLink, service, signedIn, tempDir, token } from "./fixture/setup";
 
@@ -380,6 +381,19 @@ test("quit right after the last keystroke: it is there at the next start", async
   app.stop();
   const again = client(t, dir); await again.start();
   assert.equal(again.opened(spaceId)!.store.draft(draftKey), "写到最后一个字");
+});
+
+test("who is in the team is decided here: a list the version before saved is read again once connected, though nothing changed", async t => {
+  const { dir, app, spaceId, path } = await open(t, 5);
+  await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the team is on this computer");
+  app.stop();
+  // As the version before left it: an agent its own filter did not list.
+  const file = new DatabaseSync(path);
+  assert.equal(file.prepare("UPDATE resource SET body = ?, version = NULL, stale = 0 WHERE name = 'team'").run(JSON.stringify({ members: [] })).changes, 1);
+  file.close();
+  const again = client(t, dir);
+  await again.start();
+  await see<TeamView>(again, spaceId, { name: "team" }).until(item => !!item.data?.members.length, "the list is read again");
 });
 
 test("signing out counts what may not have arrived", async t => {
