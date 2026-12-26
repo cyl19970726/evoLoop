@@ -5,7 +5,7 @@
 import { Check, ExternalLink, X } from "lucide-react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
-import type { ConsumerObservation } from "@evoloop/contracts";
+import { acceptanceConditions, type ConsumerObservation } from "@evoloop/contracts";
 import { dayOf, shortDay } from "../../../shared/day";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
@@ -69,7 +69,9 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
     work.mergedAt ? `合并，${when(work.mergedAt)}` : "", used ? said(used.actorId, used.usedAt) : ""];
 
   // What each thing to try came to: before the merge, and after it where somebody has looked since.
-  const items = detail ? itemsOf(detail) : [], conditions = items.map(item => item.how);
+  const items = detail ? itemsOf(detail) : [], lines = detail ? acceptanceConditions(detail.revision.acceptance) : [];
+  // A record keeps of a condition its whole line, as the service wrote it: matched by that, not by the short 怎么试 shown here.
+  const conditions = lines.length ? lines : items.map(item => item.how);
   const records = detail?.observations ?? [];
   const later = installedAt ? records.filter(item => item.createdAt > installedAt) : [];
   const stages = !detail ? [] : (later.length ? [records.filter(item => item.createdAt <= installedAt!), later] : [records]).map(observations => {
