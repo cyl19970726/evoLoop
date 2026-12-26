@@ -57,7 +57,7 @@ export interface ResourceTypes {
   /** Every step of the Task's personal hand-offs, newest first: an answer writes its own words over what was handed over. */
   taskHandoffs: { items: Handoff[] };
   /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
-  taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader">;
+  taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader" | "delivery">;
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
