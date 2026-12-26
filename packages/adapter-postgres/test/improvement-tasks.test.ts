@@ -360,7 +360,7 @@ test("through a line: the entry keeps who gave it out, and the Task starts on th
 });
 
 test("found bad: where it is turned on it is to be taken out; where it is not, it goes back with the words every Task has", async () => {
-  for (const [state, words] of [[on, /【撤掉】/], [null, /【返工】/]] as const) {
+  for (const [state, words] of [[{ ...on, sender: "herald" }, /【撤掉】/], [null, /【返工】/]] as const) {
     settings = async () => state;
     const taskId = await create();
     await apply(await queue(taskId)); await pump.tick(); await pump.tick(); await confirm(taskId);
@@ -371,9 +371,14 @@ test("found bad: where it is turned on it is to be taken out; where it is not, i
     await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
     const deliveryId = await installed(taskId, { runId, end: () => runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() }) });
     await used(taskId, deliveryId, "bad");
+    // Which wait it is, by which nobody is told the same twice: the line gives it out again and they say that they have it, and it is still that one.
+    const wait = async () => (await workflow.improvementWatch(projectId))?.chase.find(chase => chase.taskId === taskId), before = await wait(), given = (await workflow.getTaskAssignment(lead, projectId, taskId))!.version;
+    assert.equal(before?.stage, state ? "undo" : undefined);
     for (let i = 0; i < 3; i++) await pump.tick();
     const { content } = (await pool.query("SELECT content FROM session_message WHERE project_id=$1 AND content LIKE '%'||$2||'%' ORDER BY created_at DESC LIMIT 1", [projectId, taskId])).rows[0];
     assert.match(content, words);
+    await confirm(taskId);
+    assert.ok((await workflow.getTaskAssignment(lead, projectId, taskId))!.version > given); assert.deepEqual(await wait(), before);
     await clear(taskId);
   }
   settings = async () => on;

@@ -615,17 +615,6 @@ test("accepted by a paragraph beside the text: the user sees that too, and anoth
   assert.equal(again!.to, "user"); assert.match(again!.text, /随便写一行就行/);
 });
 
-test("found bad, and whoever takes it out says only then that they have it: they are not told the same a second time", async () => {
-  const taskId = await create();
-  await apply(await start(taskId)); await assign(taskId, "night"); await handIn(taskId); await check(taskId);
-  pass(9 * DAY); await told(); await conclude(taskId, "bad");
-  pass(DAY); assert.deepEqual(names(await told()), ["night"]);
-  const assignment = (await uow.read(projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId)))!;
-  await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: (await task(taskId)).version, evidence: "读过了" }, night);
-  assert.deepEqual(await told(), []);
-  pass(DAY); assert.deepEqual(names(await told()), ["lead"], "and it goes on from there");
-});
-
 test("a name that goes on for ever does not keep the user from being asked", async () => {
   const taskId = await create(text({ who: "没有这个人".repeat(120), kind: "规矩" })), [asked] = await told();
   assert.equal((await request(asked!.id)).task_id, taskId); assert.ok(asked!.text.length < 4300);
