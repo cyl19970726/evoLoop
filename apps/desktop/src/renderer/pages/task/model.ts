@@ -231,13 +231,13 @@ export function recordOf(result: "good" | "bad", typed: string, human: boolean, 
 export const ownWords = (words: string): string => words === pressedGood ? "" : words;
 
 /** Real use the person agreed to: until the service says its day has come they are told the day and the place, not that it waits for them. */
-export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pick<GoalMapTask, "forYou"> | null, zone?: Zone): string {
+export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pick<GoalMapTask, "forYou"> | null, zone: Zone): string {
   if (!plan.where) return "等你用";
-  return standing?.forYou || !plan.dueAt ? `到${plan.where}用一次` : `约了 ${shortDay(plan.dueAt, zone)} 去${plan.where}用一次`;
+  return standing?.forYou || !plan.dueAt || !zone ? `到${plan.where}用一次` : `约了 ${shortDay(plan.dueAt, zone)} 去${plan.where}用一次`;
 }
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null, zone?: Zone): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
