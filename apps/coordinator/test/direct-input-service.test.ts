@@ -345,7 +345,9 @@ test("attachments: images reach the runtime as image input, a runtime without it
   let reserved = 0;
   const store = {
     get: async () => null, hasPrimary: async () => false,
-    reserve: async (_p: string, _s: string, _a: string, value: DirectInputCommand) => { reserved++; return { record: record(value, "start"), created: true }; },
+    // What it carries is saved with it, in the store's own transaction.
+    reserve: async (_p: string, _s: string, _a: string, value: DirectInputCommand) => { reserved++; calls.push("reserve");
+      recorded.set(value.inputId, [...value.attachmentIds ?? []].sort()); return { record: record(value, "start"), created: true }; },
     accept: async (_p: string, id: string) => ({ ...record(first, "start"), inputId: id, state: "accepted" as const }),
   } as never;
   const withImages = (imageInput: boolean) => {
@@ -369,7 +371,6 @@ test("attachments: images reach the runtime as image input, a runtime without it
       return { ids: ids ?? [] };
     },
     place: async (_p: string, _s: string, ids: string[]) => { calls.push("place"); return { imagePaths: ["/media/a.png"], note: "\n\n[附件 n.txt 已放在 /work/n.txt]", ids }; },
-    record: async (_p: string, inputId: string, ids: string[]) => { calls.push("record"); recorded.set(inputId, [...ids].sort()); },
     idsOf: async (_p: string, inputId: string) => recorded.get(inputId) ?? [],
     consumed: async (_p: string, ids: string[]) => { consumed.push(ids); },
   };
@@ -383,8 +384,8 @@ test("attachments: images reach the runtime as image input, a runtime without it
   assert.deepEqual(seen[0]!.extra, { images: ["/media/a.png"] });
   assert.ok(seen[0]!.input.endsWith("[附件 n.txt 已放在 /work/n.txt]"));
   assert.deepEqual(consumed, [first.attachmentIds]);
-  // Nothing is copied before the input is reserved and authorized: check first, then record, then place.
-  assert.deepEqual(calls.slice(-3), ["check", "record", "place"]);
+  // Nothing is copied before the input is reserved and authorized: check first, then reserve, then place.
+  assert.deepEqual(calls.slice(-3), ["check", "reserve", "place"]);
   // Naming other attachments under the same input id is a conflict, not a silent difference.
   const stored = record(first, "start");
   const again = new DirectInputService({ store: { get: async () => ({ ...stored, state: "accepted" as const }) } as never, runtime: () => runtimeFor(true), canWrite: () => true,
@@ -397,29 +398,27 @@ test("attachments: images reach the runtime as image input, a runtime without it
     (e: unknown) => e instanceof DomainError && e.code === "INPUT_ID_CONFLICT");
 });
 
-test("a steer that the runtime refuses is not turned into a queued message when it carries attachments: it is refused and says so", async () => {
+test("a steer that the runtime refuses is queued under its own ID when it carries attachments too: the queue sends both together", async () => {
   const value = { ...command(), expectedTurnId: turnId, attachmentIds: [randomUUID()] };
   const calls: string[] = [];
-  let reason = "";
   const stored = { ...record(value, "steer") };
   const store = {
     get: async () => null, hasPrimary: async () => true,
     reserve: async () => ({ record: stored, created: true }),
-    reject: async (_p: string, _i: string, why: string) => { calls.push("reject"); reason = why; return { ...stored, state: "rejected" as const, reason: why }; },
+    reject: async (_p: string, _i: string, why: string) => { calls.push("reject"); return { ...stored, state: "rejected" as const, reason: why }; },
     rejectSteerAndQueue: async () => { calls.push("queue"); return { ...stored, state: "rejected" as const, queuedMessageId: value.inputId }; },
     unknown: async () => { calls.push("unknown"); return { ...stored, state: "unknown" as const }; },
   } as never;
   const attachments = { check: async (_p: string, _s: string, ids: string[] | undefined) => ({ ids: ids ?? [] }),
-    place: async (_p: string, _s: string, ids: string[]) => ({ imagePaths: [], note: "", ids }), record: async () => {}, idsOf: async () => [], consumed: async () => {} };
+    place: async (_p: string, _s: string, ids: string[]) => ({ imagePaths: [], note: "", ids }), idsOf: async () => [], consumed: async () => {} };
   for (const thrown of [new RuntimeServerError("turn/steer", 9, -32600, "no active turn to steer"),
     new RuntimeServerError("turn/steer", 22, -32602, "cannot steer a review turn", undefined, { codexErrorInfo: { activeTurnNotSteerable: { turnKind: "review" } } })]) {
     calls.length = 0;
     const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {}, steerTurn: async () => { throw thrown; } } as never;
     const service = new DirectInputService({ store, runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding, attachments });
     const receipt = await service.submit(principal, projectId, sessionId, value);
-    assert.deepEqual(calls, ["reject"], "refused, not queued");
-    assert.equal(receipt.state, "rejected");
-    assert.match(reason, /attachments/);
+    assert.deepEqual(calls, ["queue"]);
+    assert.deepEqual([receipt.state, receipt.queuedMessageId], ["rejected", value.inputId]);
   }
 });
 
@@ -430,7 +429,7 @@ test("when authorization changed or the input was a repeat, no attachment is cop
   const store = { get: async () => null, hasPrimary: async () => false,
     reserve: async () => ({ record: stored, created: true }), reject: async () => ({ ...stored, state: "rejected" as const }) } as never;
   const attachments = { check: async (_p: string, _s: string, ids: string[] | undefined) => ({ ids: ids ?? [] }),
-    place: async () => { placed.push("place"); return { imagePaths: [], note: "", ids: [] }; }, record: async () => {}, idsOf: async () => [], consumed: async () => {} };
+    place: async () => { placed.push("place"); return { imagePaths: [], note: "", ids: [] }; }, idsOf: async () => [], consumed: async () => {} };
   const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {},
     qualifyConversationThread: async () => ({ available: true, reason: "ready", fingerprint: "a".repeat(64) }) } as never;
   let calls = 0;

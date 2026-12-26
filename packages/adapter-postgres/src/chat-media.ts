@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Pool, QueryResultRow } from "pg";
 import type { MediaKind, MediaOrigin, MediaState, SessionMediaRecord } from "@evoloop/contracts/session-media";
 import type { TurnDiff, TurnDiffFile, TurnDiffSummary } from "@evoloop/contracts/turn-diffs";
@@ -8,7 +9,7 @@ const iso = (v: string | Date): string => v instanceof Date ? v.toISOString() : 
 const num = (v: unknown): number | null => v === null || v === undefined ? null : Number(v);
 
 export interface MediaRow extends SessionMediaRecord { storageKey: string | null; thumbKey: string | null; contentHash: string | null }
-const mediaOf = (r: QueryResultRow): MediaRow => ({
+export const mediaOf = (r: QueryResultRow): MediaRow => ({
   projectId: r.project_id, id: r.media_id, sessionId: r.session_id, origin: r.origin, kind: r.kind, state: r.state,
   name: r.name, mediaType: r.media_type, byteSize: num(r.byte_size), width: r.width, height: r.height,
   hasThumbnail: !!r.thumb_key, reason: r.reason, turnId: r.turn_id, itemId: r.item_id, actorId: r.actor_id,
@@ -20,6 +21,43 @@ export interface NewMedia {
   storageKey: string | null; thumbKey: string | null; thumbByteSize: number | null; reason: string | null;
   turnId: string | null; itemId: string | null; sourceKey: string; actorId: string | null;
 }
+
+type Queryable = { query(sql: string, values: unknown[]): Promise<{ rows: QueryResultRow[] }> };
+/**
+ * What goes with words, in the caller's transaction. `wordsId` is the ID the words have where they are now: of an interjection, of a
+ * queued message, or of words a seat keeps; one row names one picture or file. The order is that of the upload, wherever it is read.
+ */
+export async function attachMedia(db: Queryable, projectId: string, wordsId: string, mediaIds: readonly string[]): Promise<void> {
+  if (!mediaIds.length) return;
+  await db.query("INSERT INTO direct_input_attachment (project_id,input_id,media_id) SELECT $1,$2,unnest($3::uuid[]) ON CONFLICT DO NOTHING", [projectId, wordsId, mediaIds]);
+}
+export async function attachedMedia(db: Queryable, projectId: string, wordsIds: readonly string[]): Promise<Map<string, MediaRow[]>> {
+  const out = new Map<string, MediaRow[]>();
+  if (!wordsIds.length) return out;
+  const r = await db.query(`SELECT a.input_id, m.* FROM direct_input_attachment a JOIN session_media m ON m.project_id=a.project_id AND m.media_id=a.media_id
+    WHERE a.project_id=$1 AND a.input_id=ANY($2::uuid[]) ORDER BY m.created_at, m.media_id`, [projectId, wordsIds]);
+  for (const row of r.rows) out.set(row.input_id, [...out.get(row.input_id) ?? [], mediaOf(row)]);
+  return out;
+}
+/** A medium belongs to one Session: words that go to another one take rows of that Session along, which name the same stored bytes. */
+export async function carryMedia(db: Queryable, projectId: string, fromId: string, toId: string, sessionId: string): Promise<void> {
+  const ids: string[] = [];
+  for (const row of (await attachedMedia(db, projectId, [fromId])).get(fromId) ?? []) {
+    if (row.sessionId === sessionId) { ids.push(row.id); continue; }
+    const id = randomUUID();
+    await db.query(`INSERT INTO session_media (project_id,media_id,session_id,origin,kind,state,name,media_type,byte_size,width,height,content_hash,
+        storage_key,thumb_key,thumb_byte_size,reason,actor_id,created_at)
+      SELECT project_id,$3,$4,'upload',kind,state,name,media_type,byte_size,width,height,content_hash,storage_key,thumb_key,thumb_byte_size,reason,actor_id,created_at
+      FROM session_media WHERE project_id=$1 AND media_id=$2`, [projectId, row.id, id, sessionId]);
+    ids.push(id);
+  }
+  await attachMedia(db, projectId, toId, ids);
+}
+/** SQL text: words that have not reached an engine for certain still carry the medium `m`, so its file must stay. */
+const CARRIED_SQL = `EXISTS (SELECT 1 FROM direct_input_attachment a WHERE a.project_id=m.project_id AND a.media_id=m.media_id AND (
+    EXISTS (SELECT 1 FROM agent_seat_message w WHERE w.project_id=a.project_id AND w.state='held' AND coalesce(w.session_message_id,w.message_id)=a.input_id)
+    OR EXISTS (SELECT 1 FROM session_message q WHERE q.project_id=a.project_id AND q.message_id=a.input_id AND q.state IN ('queued','processing','unknown'))
+    OR EXISTS (SELECT 1 FROM session_direct_input d WHERE d.project_id=a.project_id AND d.input_id=a.input_id AND d.state IN ('pending','attempted','unknown'))))`;
 
 /** Metadata of session media. Bytes are files named by `storageKey`; this store never touches the file system. */
 export class PgSessionMedia {
@@ -45,7 +83,7 @@ export class PgSessionMedia {
   }
   async getMany(projectId: string, sessionId: string, ids: string[]): Promise<MediaRow[]> {
     if (!ids.length) return [];
-    const r = await this.pool.query("SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=ANY($3::uuid[])", [projectId, sessionId, ids]);
+    const r = await this.pool.query("SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=ANY($3::uuid[]) ORDER BY created_at, media_id", [projectId, sessionId, ids]);
     return r.rows.map(mediaOf);
   }
   async list(projectId: string, sessionId: string, limit: number): Promise<MediaRow[]> {
@@ -94,16 +132,17 @@ export class PgSessionMedia {
   async projectIds(): Promise<string[]> {
     return (await this.pool.query("SELECT DISTINCT project_id FROM session_media")).rows.map(x => x.project_id);
   }
-  async recordInputAttachments(projectId: string, inputId: string, mediaIds: string[]): Promise<void> {
-    if (!mediaIds.length) return;
-    await this.pool.query("INSERT INTO direct_input_attachment (project_id,input_id,media_id) SELECT $1,$2,unnest($3::uuid[]) ON CONFLICT DO NOTHING", [projectId, inputId, mediaIds]);
+  /** What goes with each of these words, by their ID; only what belongs to this Session. */
+  async attached(projectId: string, sessionId: string, wordsIds: string[]): Promise<Map<string, MediaRow[]>> {
+    const all = await attachedMedia(this.pool, projectId, wordsIds);
+    return new Map([...all].map(([id, rows]) => [id, rows.filter(row => row.sessionId === sessionId)] as const).filter(([, rows]) => rows.length));
   }
   async inputAttachments(projectId: string, inputId: string): Promise<string[]> {
     return (await this.pool.query("SELECT media_id FROM direct_input_attachment WHERE project_id=$1 AND input_id=$2 ORDER BY media_id", [projectId, inputId])).rows.map(x => x.media_id);
   }
   /**
    * Retention: stored media of Sessions closed longer than `closedDays` ago, and uploads never used by an input for `unusedDays`, become
-   * skipped rows (reason says why) and their files are returned for deletion.
+   * skipped rows (reason says why) and their files are returned for deletion. What words not sent yet carry stays, however long they wait.
    */
   async expire(closedDays: number, unusedDays: number): Promise<{ keys: string[]; rows: number }> {
     const r = await this.pool.query(
@@ -111,7 +150,7 @@ export class PgSessionMedia {
          SELECT m.project_id, m.media_id, m.storage_key AS sk, m.thumb_key AS tk,
            (m.origin='upload' AND m.consumed_input_id IS NULL AND m.created_at < now() - make_interval(days => $2::int)) AS unused
          FROM session_media m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
-         WHERE m.state='stored' AND (
+         WHERE m.state='stored' AND NOT ${CARRIED_SQL} AND (
            (s.state='closed' AND s.updated_at < now() - make_interval(days => $1::int)) OR
            (m.origin='upload' AND m.consumed_input_id IS NULL AND m.created_at < now() - make_interval(days => $2::int)))
          FOR UPDATE OF m
