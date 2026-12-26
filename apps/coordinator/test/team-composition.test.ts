@@ -127,6 +127,7 @@ test("a project whose team cannot be read keeps the private file, and lets nobod
   assert.deepEqual([out.sessionMessages, out.directInputs, out.leaderResultNotices, out.residentQueue],
     [config().sessionMessages, config().directInputs, config().leaderResultNotices, config().residentQueue]);
   assert.deepEqual([...out.teamTaskChannels].map(([id, pairs]) => [id, [...pairs]]), [[P, []]], "no pair, which is not the same as no team");
+  assert.deepEqual([out, composeTeams(config(), [composition])].map(value => [...value.teamGrants]), [[], [P]], "what is missing is to be put right in the private file, where the grants stand now");
   assert.equal(composeTeams(config(), []).teamTaskChannels.size, 0, "a project without a team stays as it was");
   assert.deepEqual([...composeTeams(config(), [composition], new Set([Q])).teamTaskChannels.get(P)!].sort(),
     [...composeTeams(config(), [composition]).teamTaskChannels.get(P)!].sort(), "one that can be read loses nothing");

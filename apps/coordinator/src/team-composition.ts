@@ -59,8 +59,8 @@ export function compositionReport(teams: readonly TeamComposition[]): Compositio
  * team narrowed is not known, so inside a shared Task no pair of members is let through, instead of every one.
  */
 export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[],
-  unreadable: ReadonlySet<string> = new Set()): C & { teamTaskChannels: TaskChannels } {
-  const taskChannels = new Map([...unreadable].map(projectId => [projectId, new Set<string>()]));
+  unreadable: ReadonlySet<string> = new Set()): C & { teamTaskChannels: TaskChannels; teamGrants: ReadonlySet<string> } {
+  const taskChannels = new Map([...unreadable].map(projectId => [projectId, new Set<string>()])), teamGrants = new Set<string>();
   let messages = config.sessionMessages?.grants, inputs = config.directInputs?.grants;
   let targets = config.leaderResultNotices?.targets, roleActors = config.residentQueue?.roleActors;
   for (const { projectId, team, sessions } of teams.filter(t => composes(t.team))) {
@@ -99,7 +99,7 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
       // The Flow check sender reaches every member's Session: it is how a check item arrives.
       const flowSender = config.flowCheckSenders.find(s => s.projectId === projectId)?.sender;
       if (flowSender) for (const m of team.members) grant(flowSender, m.name);
-      taskChannels.set(projectId, pairs);
+      taskChannels.set(projectId, pairs); teamGrants.add(projectId);
       if (messages) messages = [...messages.filter(g => g.projectId !== projectId), ...grants.values()];
       if (inputs) inputs = [...inputs.filter(g => g.projectId !== projectId), ...steering];
     }
@@ -122,6 +122,8 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
     ...(config.leaderResultNotices && targets ? { leaderResultNotices: { ...config.leaderResultNotices, targets } } : {}),
     ...(config.residentQueue && roleActors ? { residentQueue: { ...config.residentQueue, roleActors } } : {}),
     teamTaskChannels: taskChannels,
+    /** The projects whose message grants stand in the team, not in the private file. */
+    teamGrants,
   };
 }
 

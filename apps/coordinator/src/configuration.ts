@@ -438,7 +438,7 @@ let teamCompositions: () => readonly TeamComposition[] = () => [];
 let unreadableTeams: () => readonly { projectId: string }[] = () => [];
 let roleCompositions: () => readonly RoleComposition[] = () => [];
 /** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
-export function useTeamCompositions(source: () => readonly TeamComposition[], unreadable: () => readonly { projectId: string }[] = () => []): void {
+export function useTeamCompositions(source: () => readonly TeamComposition[], unreadable: () => readonly { projectId: string }[]): void {
   teamCompositions = source; unreadableTeams = unreadable; }
 let ownSessionRecords: () => readonly OwnSessionRecord[] = () => [];
 /** The coordinator's snapshot of own Sessions; every load adds their exact authorizations (./own-sessions/composition.ts). */
@@ -535,7 +535,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
-    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
+    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, teamGrants: configuration.teamGrants, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
     getDelegationTemplate,
     /** Which sections are wrong, and what became of them. A closed one throws `ConfigurationSectionClosed` at whoever reads it. */
     problems: problems as readonly SectionProblem[] };

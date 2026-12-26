@@ -137,14 +137,16 @@ test("Leader result notices require one explicit managed target per project and 
 
 test("a team that cannot be read closes what it narrowed: task messages between members and the grants of whose Role is unknown", async t => {
   const dir = await mkdtemp(join(tmpdir(), "evoloop-unreadable-team-")), path = join(dir, "integrations.json");
-  t.after(async () => { useTeamCompositions(() => []); useRoleCompositions(() => []); await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { useTeamCompositions(() => [], () => []); useRoleCompositions(() => []); await rm(dir, { recursive: true, force: true }); });
   const projectId = "00000000-0000-4000-8000-000000000001", roleId = "00000000-0000-4000-8000-000000000002";
   const grant = (actorId: string) => ({ projectId, actorId, actionType: "pr.create", repository: "example", worktree: "/example",
     inputHash: "a".repeat(64), expiresAt: "2030-01-01T00:00:00Z", paths: ["src"] });
   await writeFile(path, JSON.stringify({ projectOwners: [{ projectId, actorId: "owner" }], sessionMessages: { enabled: true, grants: [] },
+    scheduling: { enabled: true, grants: [], taskTimingGrants: [{ projectId, actorId: "clock", roleId }] },
+    leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId: roleId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notice" }] },
     residentQueue: { enabled: true, roleActors: [{ projectId, roleId, actorId: "known" }], actionGrants: [grant("known"), grant("unknown")] } }));
   useRoleCompositions(() => [{ projectId, roleId, settings: { can: ["pr.create"] } }]);
-  const actors = ["owner", "maker", "checker", "other"];
+  const actors = ["owner", "lead", "clock", "maker", "checker", "other"];
   const flow = { maker: "author", checker: "checker" } as Record<string, string>;
   const reader = { openTaskCommunicationParticipants: async () => actors.map(actorId => ({ actorId, sessionId: null, flowRole: flow[actorId] })) } as never;
   const authority = createCommunicationAuthority(() => loadIntegrations(path), async () => actors.map(actorId => ({ token: "unused", actorId, projectIds: [projectId],
@@ -154,9 +156,9 @@ test("a team that cannot be read closes what it narrowed: task messages between 
     catch (error) { assert.match(String(error), /规则三/); return false; }
   };
   const now = async () => ({ others: await says("maker", "other"), pair: [await says("maker", "checker"), await says("checker", "maker")],
-    owner: [await says("owner", "other"), await says("other", "owner")],
+    central: [await says("owner", "other"), await says("other", "owner"), await says("lead", "other"), await says("other", "lead"), await says("clock", "other")],
     can: (await loadIntegrations(path)).residentQueue!.actionGrants.map(g => g.actorId) });
-  const before = { others: true, pair: [true, true], owner: [true, true], can: ["known", "unknown"] };
+  const before = { others: true, pair: [true, true], central: [true, true, true, true, true], can: ["known", "unknown"] };
   assert.deepEqual(await now(), before, "without a team file");
   let unreadable: { projectId: string }[] = [{ projectId }];
   useTeamCompositions(() => [], () => unreadable);

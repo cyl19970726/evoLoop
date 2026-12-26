@@ -258,7 +258,8 @@ const refreshTeams = async () => {
   teamSourcesLogged = line;
   for (const u of unreadable) console.warn(`Team composition for project ${u.projectId}: revision ${u.version} has a part this version cannot read (${u.part}); ` +
     "its messages, notices and Role actors come from the private file until a revision it can read is applied. Until then members do not message each other " +
-    "inside a shared Task (a checker and the author it checks still do), and where a Role declares `can`, whoever has no Role in the private file has no action grants.");
+    "inside a shared Task (a checker and the author it checks still do; a Leader named in team.yml only counts as a member), and where a Role declares `can`, " +
+    "whoever has no Role in the private file has no action grants.");
   if (!report.length) console.info("Team composition: every project uses the private integrations file for grants, notices and Role actors.");
   for (const r of report) console.info(`Team composition for project ${r.projectId}: messages and steering from ${r.messages === "team" ? "team.yml channels" : "the private file"}, ` +
     `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors ` +
@@ -1622,7 +1623,7 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     // Read when it comes to them: a seat is shown, and keeps what is said to it, while one of the sections is wrong.
     return { get sessionMessages() { return current.sessionMessages; }, get directInputs() { return current.directInputs; }, get leaderResultNotices() { return current.leaderResultNotices; },
-      fromTeam: !!current.teamTaskChannels?.has(projectId), messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
+      fromTeam: current.teamGrants.has(projectId), messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
       hubGrant: (actorId, sessionId) => !!current.sessionMessages?.grants.some(grant => grant.enabled && grant.senderKind === "hub" &&
         grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
   } });
