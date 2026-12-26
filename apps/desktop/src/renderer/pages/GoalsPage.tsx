@@ -105,7 +105,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
           <button type="button" aria-pressed={!list} onClick={() => change({ list: false })} className={toggle}>画布</button>
           <button type="button" aria-pressed={list} onClick={() => change({ list: true, only: null })} className={toggle}>列表</button>
         </div>}
-        {until ? <span role="status" className="whitespace-nowrap text-caption text-warning">内容截至 {readTime(until, zone)}</span> : <Age read={read} />}
+        {until ? <span role="status" className="whitespace-nowrap text-caption text-warning">{zone ? `内容截至 ${readTime(until, zone)}` : "没读到最新的"}</span> : <Age read={read} />}
       </PageHead>
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">

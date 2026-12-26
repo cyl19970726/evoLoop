@@ -15,6 +15,8 @@ import { realPathInsideRoots } from "./hub/roots.js";
 import { ownSessionsConfigurationSchema } from "./own-sessions/config.js";
 import { ownerConflict } from "./own-sessions/owner.js";
 import { ownSessionEntries } from "./own-sessions/composition.js";
+import { readProjectTimeZones } from "./project-time-zone.js";
+import { closeSection, ConfigurationRefused, ConfigurationSectionClosed, orWithout, readSections, rules, type LastGood, type SectionProblem } from "./configuration-sections.js";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -72,6 +74,13 @@ export async function runtimeThreadConfigForSession(grants: RuntimeGrant[], spec
   }
   return runtimeThreadConfig(grants,spec);
 }
+/** The same from the configuration as it is now. While `runtime.grants` is wrong a working-tree Session of the team gets no answer: with none the engine's own setting would hold, which may be wider. */
+export async function currentThreadConfig(current: { runtime: { readonly grants: RuntimeGrant[] }; ownRuntimeGrants: RuntimeGrant[] }, spec: RuntimeSessionSpec,
+  dynamic: Parameters<typeof runtimeThreadConfigForSession>[2]) {
+  const grants = orWithout(() => current.runtime.grants, null), config = await runtimeThreadConfigForSession(grants ?? current.ownRuntimeGrants, spec, dynamic);
+  if (!grants && !config && spec.sandbox === "workspace-write") throw new ConfigurationSectionClosed("runtime.grants");
+  return config;
+}
 const integrationSchema = z.strictObject({
   sessionStallMinutes: z.number().int().min(1).max(10080).default(10),
   directInputs: directInputConfigurationSchema.optional(),
@@ -91,6 +100,8 @@ const integrationSchema = z.strictObject({
   }).optional(),
   projectOwners: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(100) }))
     .refine(entries => new Set(entries.map(e => e.projectId)).size === entries.length, "One owner per project").default([]),
+  /** The time zone a project lives by. Read apart (./project-time-zone.ts): a mistake in it counts as nothing written, and the rest of the file stands. */
+  projectTimeZones: z.unknown().optional(),
   scheduling: z.strictObject({
     enabled: z.boolean(), grants: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().min(1).max(100), scopeId: z.string().min(1).max(4000).refine(value => value !== "task-timing:*"), roleId: z.string().min(1).max(4000) })).max(200),
     /** Create and continue ordinary daily Task series for this exact project, actor and Role. */
@@ -423,32 +434,55 @@ export function useOwnSessions(source: () => readonly OwnSessionRecord[]): void 
 /** The same for the settings of role.yml (./role-composition.ts). */
 export function useRoleCompositions(source: () => readonly RoleComposition[]): void { roleCompositions = source; }
 
+/** The templates as the service read them at its start, and none while their section is wrong: one that is being taken away must not go on because of a slip. */
+export const templatesAtStart = (start: Awaited<ReturnType<typeof loadIntegrations>>, current: () => Promise<Awaited<ReturnType<typeof loadIntegrations>>>) =>
+  async (projectId: string, templateId: string) => { void (await current()).runtime?.delegationTemplates; return start.getDelegationTemplate(projectId, templateId); };
+/** Per file, the numbers and switches as they last were right (./configuration-sections.ts). */
+const lastGood = new Map<string, LastGood>();
 export async function loadIntegrations(path?: string, options: { allowedRoots?: readonly string[] | null } = {}) {
-  let parsed: z.infer<typeof integrationSchema>;
-  try { parsed = integrationSchema.parse(path ? JSON.parse(await readFile(path, "utf8")) : {}); }
-  catch { throw new Error("Invalid integration configuration: check the external file and schema; values are not logged."); }
+  let raw: unknown = {};
+  try { if (path) raw = JSON.parse(await readFile(path, "utf8")); } catch { throw new ConfigurationRefused(); }
+  const last = lastGood.get(path ?? "") ?? new Map<string, unknown>();
+  if (path) lastGood.set(path, last);
+  // The sections that are wrong are empty in `parsed` until the end, where they are closed: nothing that is put together here comes out of them.
+  const { value: parsed, problems } = readSections(integrationSchema, raw, last);
+  const wrong = (section: string, issues: readonly z.core.$ZodIssue[]) => {
+    const detail = rules(issues);
+    problems.push({ section, state: "closed", detail });
+    return detail;
+  };
   const harness = parsed.groupHarness === undefined ? null : groupHarnessConfigurationSchema.safeParse(parsed.groupHarness);
   const groupHarness = harness?.success ? harness.data : undefined;
   /** Where groupHarness is wrong (paths and rules, never values); the harness then runs for no project. */
-  const groupHarnessError = harness && !harness.success
-    ? `Invalid groupHarness configuration, the harness is off: ${harness.error.issues.slice(0, 5).map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`.slice(0, 1000) : null;
+  const groupHarnessError = harness && !harness.success ? `Invalid groupHarness configuration, the harness is off: ${wrong("groupHarness", harness.error.issues)}`.slice(0, 1000) : null;
   const teams = teamCompositions();
-  const configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
+  let configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
     teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
   if (roots) {
-    const bound = [...(configuration.runtime?.enabled ? configuration.runtime.grants.map(g => g.cwd) : []), ...(configuration.runtime?.enabled ? configuration.runtime.delegationTemplates.map(t => t.cwd) : []), ...configuration.repositories.map(r => r.root)];
-    for (const directory of bound) {
-      if (!await realPathInsideRoots(roots, directory))
-        throw new Error("Invalid integration configuration: a project directory is outside the roots this machine allowed when it joined the Hub.");
+    const { runtime, repositories } = configuration;
+    for (const [section, directories] of [["runtime.grants", runtime?.enabled ? runtime.grants.map(g => g.cwd) : []],
+      ["runtime.delegationTemplates", runtime?.enabled ? runtime.delegationTemplates.map(t => t.cwd) : []], ["repositories", repositories.map(r => r.root)]] as const) {
+      if ((await Promise.all(directories.map(directory => realPathInsideRoots(roots, directory)))).every(inside => inside)) continue;
+      problems.push({ section, state: "closed", detail: "a project directory is outside the roots this machine allowed when it joined the Hub" });
+      configuration = section === "repositories" ? { ...configuration, repositories: [] }
+        : { ...configuration, runtime: { ...configuration.runtime!, [section.slice("runtime.".length)]: [] } };
     }
   }
   const offered = parsed.ownSessions === undefined ? null : ownSessionsConfigurationSchema.safeParse(parsed.ownSessions);
   const conflict = offered?.success ? ownerConflict(offered.data, configuration.projectOwners) : null;
   const ownSessions = offered?.success && !conflict ? offered.data : undefined;
+  if (conflict) problems.push({ section: "ownSessions", state: "closed", detail: conflict });
   const ownSessionsError = conflict ? conflict : offered && !offered.success
-    ? `Invalid ownSessions configuration, own Sessions are off: ${offered.error.issues.slice(0, 5).map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`.slice(0, 1000) : null;
+    ? `Invalid ownSessions configuration, own Sessions are off: ${wrong("ownSessions", offered.error.issues)}`.slice(0, 1000) : null;
   const own = await ownSessionEntries({ config: ownSessions, projectOwners: configuration.projectOwners, sessions: ownSessionRecords(), roots });
+  const closed = new Set(problems.filter(problem => problem.state === "closed").map(problem => problem.section));
+  /** What is not found stays unknown, and is not refused, as long as the section that would have it is wrong. */
+  const known = <T>(found: T, ...sections: string[]): T => {
+    const unread = found ? undefined : sections.find(section => closed.has(section));
+    if (runtime?.enabled && unread) throw new ConfigurationSectionClosed(unread);
+    return found;
+  };
   const runtime = configuration.runtime?.enabled && own.runtime.length ? { ...configuration.runtime,
     grants: [...configuration.runtime.grants, ...own.runtime],
     nativeUserInputRoles: [...configuration.runtime.nativeUserInputRoles, ...own.roles] } : configuration.runtime;
@@ -458,33 +492,43 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
   const directInputs = configuration.directInputs && own.inputs.length
     ? { ...configuration.directInputs, grants: [...configuration.directInputs.grants, ...own.inputs] } : configuration.directInputs;
   const allowedRuntimeCwds = (projectId: string): string[] => [...new Set(grants.filter(g => g.projectId === projectId).map(g => g.cwd))];
-  const hasRuntimeGrant = (scope: RuntimeGrant): boolean => grants.some(g =>
+  const hasRuntimeGrant = (scope: RuntimeGrant): boolean => known(grants.some(g =>
     g.projectId === scope.projectId && g.actorId === scope.actorId && g.roleId === scope.roleId &&
     g.authorizationScope === scope.authorizationScope && g.cwd === scope.cwd && g.sandbox === scope.sandbox &&
     (scope.model === undefined || grantAllowsModel(g,scope.model)) &&
-    (scope.approvalPolicy === undefined || (g.approvalPolicy ?? (g.sandbox === "danger-full-access" ? "never" : "on-request")) === scope.approvalPolicy));
+    (scope.approvalPolicy === undefined || (g.approvalPolicy ?? (g.sandbox === "danger-full-access" ? "never" : "on-request")) === scope.approvalPolicy)), "runtime.grants");
   const allowedRuntimeCwd = async (projectId: string, cwd: string): Promise<boolean> => {
-    if (!allowedRuntimeCwds(projectId).includes(cwd) &&
-      !(runtime?.enabled && runtime.delegationTemplates.some(t => t.projectId === projectId && t.cwd === cwd))) return false;
+    if (!known(allowedRuntimeCwds(projectId).includes(cwd) || !!runtime?.enabled && runtime.delegationTemplates.some(t => t.projectId === projectId && t.cwd === cwd),
+      "runtime.grants", "runtime.delegationTemplates")) return false;
     try { if (await realpath(cwd) !== cwd) return false; } catch { return false; }
     // Every start and resume asks again: a directory outside the machine's allowed roots is never used, whatever the configuration says.
     return roots ? await realPathInsideRoots(roots, cwd) !== null : true;
   };
   const getDelegationTemplate = async (projectId: string, templateId: string) => {
-    const template = runtime?.enabled ? runtime.delegationTemplates.find(value => value.projectId === projectId && value.id === templateId) : undefined;
+    const template = known(runtime?.enabled ? runtime.delegationTemplates.find(value => value.projectId === projectId && value.id === templateId) : undefined, "runtime.delegationTemplates");
     if (!template) return null;
     try { if (await realpath(template.cwd) !== template.cwd) return null; } catch { return null; }
     if (roots && await realPathInsideRoots(roots, template.cwd) === null) return null;
     return { template, hash: delegationTemplateHash(template) };
   };
-  return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
+  const zones = readProjectTimeZones(parsed.projectTimeZones);
+  if (zones.projectTimeZonesError) problems.push({ section: "projectTimeZones", state: "partly", detail: zones.projectTimeZonesError });
+  const loaded = { runtime: runtime && { ...runtime }, projectOwners: configuration.projectOwners, ...zones, sessionStallMinutes: configuration.sessionStallMinutes,
     sessionMessages, directInputs, ownSessions, ownSessionsError, ownSessionActors: own.actors,
+    /** The runtime grants of own Sessions alone. They are in `runtime.grants` too, and still known when that section is closed. */
+    ownRuntimeGrants: own.runtime,
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
-    team: { runtime: configuration.runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
+    team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
-    getDelegationTemplate };
+    getDelegationTemplate,
+    /** Which sections are wrong, and what became of them. A closed one throws `ConfigurationSectionClosed` at whoever reads it. */
+    problems: problems as readonly SectionProblem[] };
+  for (const section of closed) for (const target of section.startsWith("runtime.") ? [loaded.runtime, loaded.team.runtime] : section in loaded.team ? [loaded, loaded.team] : [loaded])
+    // These two are judged on their own: their readers have the reason beside them, and nothing written turns them off.
+    if (target && section !== "groupHarness" && section !== "ownSessions") closeSection(target, section.replace(/^runtime\./, ""), section);
+  return loaded;
 }

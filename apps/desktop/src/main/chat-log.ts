@@ -6,6 +6,11 @@ export const entryKey = (entry: WorkspaceEntry): string => entry.nativeItemId &&
 const ended = (state: WorkspaceState): boolean => state === "completed" || state === "failed" || state === "interrupted" || state === "declined";
 /** An input of the native record whose sender the service has not established. */
 const unresolved = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "userMessage" && !entry.inputBindingIssue;
+/**
+ * A figure the service drew goes with whatever time it was drawn at, and can come long before the words around it: that it is here says nothing of
+ * where a page goes.
+ */
+export const figure = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "publishedPage";
 /** The saved message or direct input an entry shows, if any. */
 export const inputIdOf = (entry: WorkspaceEntry): string | null =>
   entry.kind !== "message" || entry.role !== "input" ? null : entry.clientId ?? (entry.origin?.kind === "message" ? entry.origin.id : null);
@@ -96,7 +101,7 @@ export class ChatLog {
    */
   dropGivenUp(asked: ReadonlySet<string>, record: WorkspaceEntry[], live: SessionTimelinePage["live"], whole: boolean): void {
     if (!asked.size) return;
-    const read = new Set(record.map(entryKey)), known = new Set(live.entries.map(entryKey)), at = this.native.flatMap((entry, index) => read.has(entryKey(entry)) ? [index] : []);
+    const read = new Set(record.filter(entry => !figure(entry)).map(entryKey)), known = new Set(live.entries.map(entryKey)), at = this.native.flatMap((entry, index) => read.has(entryKey(entry)) ? [index] : []);
     const first = whole ? 0 : at[0] ?? this.native.length, last = at.at(-1) ?? -1, gone = new Set<WorkspaceEntry>();
     for (let index = first; index < this.native.length; index += 1) {
       const entry = this.native[index]!, key = entryKey(entry);
@@ -126,7 +131,7 @@ export class ChatLog {
   }
 
   /** Whether a page touches what is here, so there is no hole between them. */
-  touches(entries: WorkspaceEntry[]): boolean { return entries.some(entry => this.byKey.has(entryKey(entry))); }
+  touches(entries: WorkspaceEntry[]): boolean { return entries.some(entry => !figure(entry) && this.byKey.has(entryKey(entry))); }
   /** Merges a page, oldest first. What is not known goes where the page has it: beside the known ones, or above everything, or at the end. */
   merge(entries: WorkspaceEntry[], place: "above" | "end"): void {
     const isResponse = (entry: WorkspaceEntry) => entry.id.startsWith("message-response:");
@@ -138,6 +143,9 @@ export class ChatLog {
       const known = this.byKey.get(entryKey(entry));
       if (!known) { if (at < 0) waiting.push(entry); else { this.insert(at, [entry]); at += 1; } continue; }
       let index = this.indexOf(known);
+      // Read again where it stands; what else the page holds goes by the words. One that stands just where the reading has got to, with at most
+      // other figures between, is passed, or what the page says after it would go before it.
+      if (figure(entry)) { this.replace(index, newer(known, entry)); if (at >= 0 && index >= at && this.native.slice(at, index).every(figure)) at = index + 1; continue; }
       if (waiting.length) { this.insert(index, waiting); index += waiting.length; waiting = []; }
       this.replace(index, newer(known, this.honest(entry)));
       at = Math.max(at, index + 1);

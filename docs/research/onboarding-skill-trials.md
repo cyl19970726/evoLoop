@@ -1,5 +1,7 @@
 # 接入 skill 的试跑记录
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[开发流程审阅与改进](development-workflow-review-20261021.md) ｜ 下一页：[Codex App Server 调查](codex-app-server-20261019.md)
+
 2026-11-14 起。本页记录项目 skill `evoloop-onboarding` 每次试跑的设置、结果和据此做的修改。评价方法与判据在 skill 的 `.agents/skills/evoloop-onboarding/references/evaluation.md`；原始会话、令牌、本机路径和试用数据库不随仓库发布。
 
 ## 问题与决定

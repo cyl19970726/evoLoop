@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 import type { SceneCheck, SceneService } from "./scene.js";
+import type { SessionTrouble } from "./session-observation.js";
 import type { SessionKey } from "./session-work.js";
 
 /**
@@ -54,6 +55,8 @@ export interface OwnSession {
   /** The first words while they are not yet in the Session, so the page can show them as said. */
   firstMessage: { messageId: string; text: string } | null;
   activity: ProjectSessionState; waitingYou: boolean;
+  /** Absent when there is none. */
+  troubles?: SessionTrouble[];
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;

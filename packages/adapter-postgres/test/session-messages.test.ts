@@ -12,7 +12,7 @@ import { SessionMessageService,applySessionMessage } from '@evoloop/core/session
 import { SessionSteerLock } from '../../../apps/coordinator/src/runtime/session-steer-lock.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { acquireCoordinatorLease,leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
-import { RuntimeServerError,CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
+import { RuntimeLocalBusyError,RuntimeServerError,CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
 import { NativeObservationService } from '@evoloop/core/native-observation';
 import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
 import { bindingOf } from '../../../apps/coordinator/src/runtime/runner.ts';
@@ -72,6 +72,45 @@ before(async()=>{
     state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
     VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,'receiver',$8,$8)`,
     [projectId,sessionId,roleId,grant.cwd,'thread-'+sessionId,'native-'+sessionId,randomUUID(),now]);
+});
+
+test('a Turn just sent that cannot be read yet is read again; two minutes after it was sent the gate closes, also across restarts',async()=>{
+  for(const seen of [true,false]){
+    const target=randomUUID();
+    await seedFullSession(target);
+    const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+    await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+    let time=Date.now(),sends=0,busy=true;
+    const turn=(status:'inProgress'|'completed')=>({id:'turn-'+target,status,completedAtUtc:status==='completed'?new Date(time).toISOString():null});
+    let history:ReturnType<typeof turn>[]=[];
+    const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},grantFor:async()=>({...grant,sessionId:target})});
+    const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+      inspect:async()=>({thread:{status:{type:'idle'}}}),
+      startConversationTurn:async()=>{if(busy)throw new RuntimeLocalBusyError('turn/start','another send');sends++;return turn('inProgress');},
+      listTurns:async()=>({data:history,nextCursor:null}),
+      listItems:async()=>({data:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'Done'}],nextCursor:null})};
+    // Every look is by a pump that knows nothing of the one before: the service may have come up again in between.
+    const tick=async()=>{
+      await new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],canStart:async m=>m.id===msg.id,
+        canWrite:()=>true,now:()=>time,pollIntervalMs:1000,onError:(e,m)=>{if(!m||m.id===msg.id)throw e;}}).tick();
+      const {message,processing}=await scoped.detail(projectId,msg.id);
+      return [message.state,processing!.state,(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target)))?.phase??'open'];
+    };
+    assert.deepEqual(await tick(),['processing','dispatching','open']);
+    // Reserved now, sent only when the other send was over: the two minutes are counted from then.
+    time+=180_000;busy=false;
+    assert.deepEqual(await tick(),['processing','running','open']);
+    const sent=time;
+    for(const after of [0,1000,119_999]){time=sent+after;assert.deepEqual(await tick(),['processing','running','open'],`${after} ms after it was sent`);}
+    if(seen){history=[turn('completed')];assert.deepEqual(await tick(),['replied','completed','open']);}
+    else{
+      time=sent+120_000;assert.deepEqual(await tick(),['unknown','unknown','blocked']);
+      assert.equal((await scoped.processing(projectId,msg.id))!.failure,'Bound native Turn is not currently readable');
+      time++;assert.deepEqual(await tick(),['unknown','unknown','blocked']);
+      history=[turn('completed')];assert.deepEqual(await tick(),['replied','completed','blocked'],'read later: the answer is kept, and this look does not open the gate');
+    }
+    assert.equal(sends,1,'it is never sent again');
+  }
 });
 
 test('first dispatch refusal persists its backoff across pump restarts, then fails and closes the gate',async()=>{
@@ -961,7 +1000,7 @@ test('ordinary message recovery verifies which Turn owns live thread activity be
         verifyBinding:async candidate=>candidate.projectId===projectId&&candidate.sessionId===targetSessionId&&
           candidate.nativeThreadId===threadId});
       const bridge=new NativeObservationBridge({service:new NativeObservationService({uow,clock}),
-        canWrite:()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
+        canWrite:()=>true,whenWritable:async()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
       t.after(async()=>{bridge.detach();await runtime.close();await bridge.drain();});
       await runtime.open();
       bridge.attach(runtime);
@@ -1020,7 +1059,10 @@ test('ordinary message recovery verifies which Turn owns live thread activity be
       }
       await pump.tick();
       assert.deepEqual(await local.detail(projectId,message.id),result);
-      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      // Nobody touched the gate; one read back as done is no longer called unknown.
+      assert.equal(gateBefore?.causeState,'unknown');
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),
+        scenario==='duplicate'?gateBefore:{...gateBefore,causeState:'completed'});
       assert.equal((await runtime.inspect(binding) as {turnStarts:number}).turnStarts,0);
       assert.deepEqual(errors,[]);
     });

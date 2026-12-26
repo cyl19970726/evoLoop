@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { ServiceError, type Api } from "../src/main/api";
 import { maxEventPages, maxWorkPages, readClosings, readOpenWork } from "../src/main/today";
-import { dayOf, midnightOf } from "../src/shared/day";
+import { computerZone, dayOf, midnightOf } from "../src/shared/day";
 
 const projectId = randomUUID();
 /** A service that pages as the real one does, and remembers what it was asked. */
@@ -64,8 +64,8 @@ test("today's finished Tasks: by the day of this computer, each once, by where i
   ]));
   const closings = await readClosings(service.api, projectId, null, now);
   assert.deepEqual(closings.tasks.map(item => item.title), ["刚办完", "退回又交", "零点刚过办完"]);
-  assert.deepEqual([closings.day, closings.more, service.asked.length], [dayOf(now), false, 3]);
-  assert.equal(service.asked[0]!.searchParams.get("from"), midnightOf(now).toISOString());
+  assert.deepEqual([closings.day, closings.more, service.asked.length], [dayOf(now, computerZone()), false, 3]);
+  assert.equal(service.asked[0]!.searchParams.get("from"), midnightOf(now, computerZone()).toISOString());
 });
 
 test("a day with more events than are read is said to be only a part", async () => {

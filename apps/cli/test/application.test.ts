@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { test, mock } from "node:test";
+import { fileURLToPath } from "node:url";
 import { commandSchema } from "@evoloop/contracts";
 import { runCli } from "../src/application.ts";
 
@@ -443,7 +444,7 @@ test("the CLI entry point reads resident queue attempts and preserves ordinary r
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const entry = new URL("../src/main.ts", import.meta.url).pathname;
+  const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
   const invoke = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", entry, ...args], {
       env: { ...process.env, EVOLOOP_API_URL: `http://127.0.0.1:${address.port}`, EVOLOOP_TOKEN: "local-fixture", EVOLOOP_PROJECT: project },
@@ -736,6 +737,14 @@ test('session input CLI inserts into the running Turn, queues, names a missing g
     const refused = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'Hello'], env);
     assert.notEqual(refused.code, 0); assert.equal(submitted, null, 'nothing was sent');
     assert.match(refused.stderr, /missing: direct input grant/); assert.match(refused.stderr, /--mode queue/);
+    // the private configuration is wrong: the service says where, and that is passed on
+    capability = { ...capability, reasonCode: 'CONFIGURATION_SECTION_CLOSED', detail: '“directInputs”这一段写错了' };
+    const wrong = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'Hello'], env);
+    assert.match(wrong.stderr, /CONFIGURATION_SECTION_CLOSED: “directInputs”这一段写错了/); assert.equal(submitted, null);
+    // not so where the service's words are about a client that keeps what was written: nothing is kept here
+    capability = { ...capability, reasonCode: 'TURN_STOPPING', detail: '它正在停，这句先存着，停好就送。' };
+    const stopping = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'Hello'], env);
+    assert.match(stopping.stderr, /Cannot insert into this Session: TURN_STOPPING: see reasonCode\. Use --mode queue/);
     // usage errors
     assert.equal((await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'later', '--content', 'x'], env)).code, 2);
     assert.equal((await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'queue'], env)).code, 2);

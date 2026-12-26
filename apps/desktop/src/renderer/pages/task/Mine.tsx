@@ -136,10 +136,12 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
   );
 }
 
-export function Close({ situation, detail, deliveryId, accepted, online, current, may, run }: {
+export function Close({ situation, detail, deliveryId, accepted, unseen, online, current, may, run }: {
   situation: Situation; detail: TaskDetail; deliveryId: string;
   /** What the one asked to accept wrote of it. */
-  accepted: string; online: boolean; current: Current;
+  accepted: string;
+  /** Conditions nobody could look at once it was out. */
+  unseen: number; online: boolean; current: Current;
   /** The service lets this identity close a Task. */
   may: boolean; run: Run;
 }) {
@@ -149,7 +151,7 @@ export function Close({ situation, detail, deliveryId, accepted, online, current
     expectedVersion: task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" })));
   return (
     <Box label="等你收尾">
-      <h2 className="text-heading">验收过了，等你收尾</h2>
+      <h2 className="text-heading">{unseen ? `${unseen} 条没看成` : "验收过了"}，等你收尾</h2>
       {may ? <>
         <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why || hold.holding}
           onClick={() => hold.press(accepted)}>关掉这件任务</button></span>

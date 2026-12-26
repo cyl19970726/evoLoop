@@ -64,6 +64,9 @@ test("browser reader must be a single current same-project read-only identity",(
   assert.equal(readerTokenForScope(scope,[{...reader,permissions:["task","document","session"]}]),null);
   assert.equal(readerTokenForScope(scope,[reader,{...reader,token:"another"}]),null);
   assert.equal(readerTokenForScope(scope,[{...reader,actorId:"owner"}]),null);
+  const kept={...reader,token:undefined,tokenFingerprint:"f".repeat(64)};
+  assert.equal(readerTokenForScope(scope,[kept]),null,"a fingerprint is no token to log in with");
+  assert.equal(readerTokenForScope(scope,[reader,kept]),null,"two entries are two, as before");
 });
 
 test("snapshot text redacts the host token and common credential shapes",()=>{

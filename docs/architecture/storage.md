@@ -1,5 +1,7 @@
 # 存储逻辑：主数据、固定依据与外部引用
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[接口合同](contracts.md) ｜ 下一页：[包架构](packages.md)
+
 这一页回答写迁移、查库或排查数据问题时要先知道的事：数据实际存在哪些表里，表之间怎样关联，哪些键是所有表共用的，一次命令怎样在一个事务里保持一致并且可以安全重试，较大的原件文件放在哪里，删除和恢复的边界在哪。读完应该能找到任何一类记录所在的表和它所属的迁移，判断一次写入会改动哪些行，并知道哪些问题不能只靠恢复数据库解决。
 
 依据是 `packages/adapter-postgres/schema/` 下的迁移文件和 `packages/adapter-postgres/src/` 里的读写代码；本页和代码不一致时以代码为准。对象的语义和状态合同见[领域合同](contracts.md)，对象关系的概念模型和文档怎样沉淀见[项目数据](project-data.md)，部署、发布前备份和换主机见[部署与迁移](deployment.md)。
@@ -111,7 +113,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
 | `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
 | `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
-| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行；没有行就是未登记 |
+| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行。现在没有页面读它，新的关联记在 `stage_milestone.ladder_keys` |
 | `stage_milestone` / `_history` | 118 | 阶段作为里程碑的四个字段：简称、截止日、怎样核对、为哪些验证层级提供证据 |
 | `task_stage` / `_history` | 118 | Task 归属哪个阶段，或不归属的理由；与 Task 修订链分开存 |
 | `task_work_plan` | 042 | 可选的计划开始、截止和优先级，不替代 Task 状态 |
@@ -157,7 +159,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `task_session_assignment` / `_revision` | 032 | Task 指派到哪个 Session：`assigned`、`accepted`、`released`，带确认方式和证据 |
 | `task_assignment_confirmation` | 087 | 按分派版本记录执行确认：`verdict`、`plan`、`missing`、`expectedRevisionId`，不可变；`confirm` 必须有 plan，`return` 必须有 missing |
 | `session_recovery_gate` / `session_recovery_decision` | 034、039、083 | 每个 Session 一道恢复门；决定是 `retry_failed` 或 `resume`，每个门版本至多一个。预检失败（`requested` → `failed`，没有原生 Turn、没有队伍占用）不再关门；派发后的原生拒绝、未知或中断结果和真实失败仍然关门 |
-| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，或协调器据原生历史证实未启动时写的 `never_started`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
+| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，协调器据原生历史证实未启动时写的 `never_started`，或引擎在开始前就拒绝时写的 `refused_at_start`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
 | `session_message_review_nomination` | 181、186 | 统筹或需求点名架构审核的凭据，和那条消息在同一事务里写入，不可改：点名人的身份类别、收件会话、固定 Task 修订、消息全文；`review_ref`（186，由全文里的点名行算出）是所点的 `仓库#PR`，合并闸门和流转都读它 |
 | `session_message_rate_limited_attempt` | 190 | 模型服务没有容量时被拒的那次处理，整行保存、只追加；有了这一行，原处理才能移走，消息才能带着 `retry_at` 回到队列 |
 | `session_message_manual_stop_evidence` / `_preflight` | 049、050 | 外部核实停止原消息 Turn 的证据，只追加；新停止必须指向停止前抓取的身份锚点 |
@@ -236,7 +238,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 
 | 表 | 迁移 | 记录什么，关键约束 |
 | --- | --- | --- |
-| `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格 |
+| `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格；重新拿到锁以后，这一行还是自己的 nonce 才接着写 |
 | `native_execution_environment` | 035、036 | 单行：显式采用的 App Server 环境；036 起不再用于新启动，行和原操作 epoch 作为历史保留 |
 | `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
 | `runtime_provider_hold` | 085、133、190 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
@@ -245,7 +247,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `child_loss_recoverable_gate`（视图） | 214 | Codex 子进程断开打断了在途的那一轮、系统会自己打开的恢复门：只认断开时正在跑的那一次处理（消息的处理开始、Run 的派发都不晚于断开），断开原因可恢复（不是 `protocol_error`），原生读回是没人叫停的中断，没有队伍认领、模型设置已确认、提供方没暂停，30 分钟内系统没为它放行过。执行中断关注 `session_attention.loss_reason`、`loss_start_id`（214 起）记断开原因和哪个子进程，更早的没有，不在这里。`ops_alert` 的 `kind` 214 起多两种：`child_loss_block`、`child_loss` |
 | `active_execution_loss_attention`（视图） | 152、214 | 还在核对或门还被它关着的执行中断关注。214 重定义：只认断开时正在跑的那一次处理，以原编号重发的消息后来的那一次不算 |
 | `leader_recipient_alert_delivery` | 192 | 按项目、告警和需求会话固定原消息、操作与正文，记录送达或拒绝，用于重试对账。 |
-| `ops_alert` | 110、120、192、211、214 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、额度挡住的会话按会话和失败的那个 Turn（每个会话至多一条打开的）、Codex 子进程断开后没接回的会话按会话、被打断的那一轮和段（关门时刻或 `in-flight`，键 `child-loss:<会话>:<原轮次>:<段>`）、断开的子进程按 startId（只是记录，写入即结束）、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。结果通知泵按项目登记及解除统筹接收人并存告警，告警泵投递，工作台读当前状态。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
+| `ops_alert` | 110、120、192、211、214、217 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、额度挡住的会话按会话和失败的那个 Turn（每个会话至多一条打开的）、Codex 子进程断开后没接回的会话按会话、被打断的那一轮和段（关门时刻或 `in-flight`，键 `child-loss:<会话>:<原轮次>:<段>`）、断开的子进程按 startId（只是记录，写入即结束）、引擎跑歪了的会话按种类和会话（每种每个会话至多一条打开的）、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。结果通知泵按项目登记及解除统筹接收人并存告警，告警泵投递，工作台读当前状态。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
 | `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
 | `session_media` | 173 | 对话里的图片与附件：来源（Agent 看过、回复引用、上传、文件读取）、种类、`stored`/`skipped`、类型、大小、宽高、内容 hash、字节文件的键（缩略图另有键）、没存的原因、所属 Turn 与 Item、被哪条输入使用。`stored` 行必有文件键，`skipped` 行必有原因；字节在媒体根目录下，不在表里。详见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md) |
 | `turn_diffs` / `turn_diff_files` | 173 | 每个 Turn 自己的改动：文件数、增删行数、是否截断与完成；每个文件一行（路径、改动类型、增删行数、补丁，补丁过大时为空并标注） |
@@ -284,7 +286,7 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 1. **事务外。** 校验命令结构和调用者的授权；身份或结构不合格直接拒绝，不写操作记录。算出命令 hash（actor 与命令的规范化 JSON）。
 2. **开事务。** `PostgresUnitOfWork.transaction` 借出一个连接，`BEGIN` 后按项目取事务级咨询锁，同一项目的命令依次执行。一次事务只用这一个连接，不能用独立的 `pool.query` 拼事务。
 3. **幂等键检查。** 按 `(project_id, operation_id)` 读 `operation_journal`。已有记录时：命令 hash 和 actor 都一致就原样返回首次结果；不一致就拒绝 `OPERATION_REUSED`，不能把旧结果当作新命令的成功。
-4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
+4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。文档导入也一样；拿用过的 `revisionId`、`payloadRef` 或 `blobId` 再导一次，记作 `ALREADY_EXISTS`，写明编号用过、要换新的；这次拒绝记了账，`operationId` 也要换。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
 5. **记账并提交。** 写一条 `operation_journal`（结果是成功结果或拒绝），成功时为每个效果写一条 `outbox_event`，然后 `COMMIT`。拒绝的命令不留对象变更，也不产生 outbox。
 6. **提交回执丢失。** 连接、事务状态或 `COMMIT` 回执不明时，是未知结果，不伪造 `rejected`；按 operation ID 回读。
 7. **事务外的副作用。** 提交之后才向运行时或外部系统发请求。回执丢失时记 `unknown`，按操作 ID、外部绑定和远端回读对账，不盲目重发。
@@ -341,8 +343,9 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 | --- | --- |
 | 位置 | `packages/adapter-postgres/schema/NNN_*.sql` 是 SQL；`packages/adapter-postgres/migrations/NNN_*.mjs` 是 node-pg-migrate 的包装，读入同号 SQL。`053_ordinary_submission_work_change` 只有 `.mjs`，SQL 写在包装里 |
 | 执行 | `npm run db:migrate`（`apps/coordinator/src/migrate.ts`），所有待执行迁移在一个事务里按编号顺序执行，记录在 `pgmigrations` 表；发布脚本在停写备份之后执行这一步，协调服务启动时不自动改 schema |
-| 编号 | 当前最大是 135。没有使用的编号：060、061、071–077、080、082、086、088、091–093、098、100、123、125、129、130。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
+| 编号 | 现在的最大号看 `schema/` 目录里编号最大的那个文件。中间有没用上的空号。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
 | 不回退 | 迁移不提供自动回退（`down = false` 或不定义 `down`）。要撤销就写一个新的向前迁移；`packages/adapter-postgres/rollback/` 放事先写好的撤销语句（例如 118），用时复制到下一个编号 |
+| 旧代码能不能跑 | 名字以 `_older_code_runs` 结尾的，是说上一版代码在它跑过的库上照样能读能写；别的迁移跑过以后，切回去的旧版本只能看（[部署 · 发布脚本的边界](deployment.md#发布脚本的边界)） |
 | 已执行的不改 | 已经执行过的迁移文件不编辑，变更追加新文件；数据不可逆时用向前修复或备份恢复 |
 | 就地打补丁的函数 | 部分触发器函数由后来的迁移读出现行定义、替换片段再执行（例如 078、079、083、128 改恢复门和消息保护函数）。要知道现在实际运行的是什么，用 `pg_get_functiondef` 读库里的定义，不要只读最初那个文件 |
 | 验证 | 约束和迁移用真实 PostgreSQL 测试（CI 的 `.github/actions/test-postgres`），不用 SQLite 等替身；空库建立、旧版升级都要能跑通 |

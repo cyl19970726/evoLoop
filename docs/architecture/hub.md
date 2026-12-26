@@ -1,5 +1,7 @@
 # Hub 账号、邀请与项目成员
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[群助手 harness](group-assistant-harness.md) ｜ 下一页：[Session 运行时](session-runtime.md)
+
 这一页回答：Hub 是什么、为什么单独做；它和协调服务（coordinator）各管什么；账号、邀请、登录、令牌和服务身份怎样工作；一台机器怎样加入 Hub，请求怎样经 Hub 按项目转发到机器上；工作台怎样经 Hub 登录。读者是要改 Hub、接入一台新机器，或排查登录与转发问题的开发者和 Agent。读完应该能说出一个请求从浏览器或 CLI 出发，经过哪几道检查、在哪一步被谁拒绝、拒绝原因记在哪里。
 
 本页落实 [DEC-048](../decisions.md)（[issue #219](https://github.com/cyl19970726/evoLoop/issues/219) 的第一期 H1）。代码在 `apps/hub`（Hub）和 `apps/coordinator/src/hub/`（机器一侧的连接器与验签），共用的格式在 `packages/contracts/src/machine.ts`。Hub 的表见[存储逻辑 · Hub 的数据库](storage.md#5-hub-的数据库)，协调服务里的三类权限和 `Principal` 见[领域合同 · 身份与对象权限](contracts.md#身份与对象权限)，部署形态见[部署与迁移](deployment.md)，本机起 Hub 和加入机器的命令见[本机运行](../development/local-run.md)。各项能力在正式实例上部署、用到哪一步，不在本页维护，见[阶段路线](../roadmap.md)。
@@ -256,7 +258,7 @@ Hub 只转发两类请求：`/api/projects/{projectId}/…`（成员管理 `memb
 
 机器上的 Agent 团队继续用本机令牌文件里的身份，走 `127.0.0.1`，**不经过 Hub**：协调服务的执行、Run、队列、泵都不读 Hub，Hub 停止、断网或机器被移除时它们照常运行，只是暂时不能远程查看。机器加入后协调服务的监听地址不变（仍只听 `127.0.0.1`），没有新增任何监听端口。
 
-目录：机器加入时确认的根目录（真实路径）是这台机器给 Hub 设的上限。协调服务加载本机配置时，每一处目录绑定——运行授权的 `cwd`、委派模板的 `cwd`、仓库 `root`——都必须按真实路径（先解析符号链接）落在某个允许根里，按路径段比较（`/work-evil` 不在 `/work` 内），否则整份配置被拒绝；每次启动与恢复的 `allowedRuntimeCwd`、`getDelegationTemplate` 还会再问一次。原有的“真实路径等于配置路径”与“精确工作目录”规则没有放松，只是多了一层。没有加入 Hub 的机器没有根目录，行为与以前完全相同。
+目录：机器加入时确认的根目录（真实路径）是这台机器给 Hub 设的上限。协调服务加载本机配置时，每一处目录绑定——运行授权的 `cwd`、委派模板的 `cwd`、仓库 `root`——都必须按真实路径（先解析符号链接）落在某个允许根里，按路径段比较（`/work-evil` 不在 `/work` 内），否则写了它的那一段关着，别的照常（[私有配置写错时](../development/runtime-operations.md#私有配置写错时)）；每次启动与恢复的 `allowedRuntimeCwd`、`getDelegationTemplate` 还会再问一次。原有的“真实路径等于配置路径”与“精确工作目录”规则没有放松，只是多了一层。没有加入 Hub 的机器没有根目录，行为与以前完全相同。
 
 ## 7. 工作台经 Hub 登录
 

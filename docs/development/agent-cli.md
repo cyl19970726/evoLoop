@@ -1,5 +1,7 @@
 # Agent CLI：按固定依据工作与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[组织复盘观察期修复](organization-review-period-repair.md) ｜ 下一页：[调度质量指标](scheduling-metrics.md)
+
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
 ## 把算出来的结果画成页面（预览与发布）
@@ -40,6 +42,23 @@ node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，
 ```
 
 它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录：档案不能放在 `~/Library/Application Support`、`~/Library/Containers`、`~/.config` 下，也不能是链接（大小写、链接绕不过去）。只开本机地址，页面往外发的请求也会失败（本机地址以外一律走一个不通的代理，Chrome 默认对链路本地地址的直连也关掉了）。闲置 30 分钟自己关，状态文件丢了也会关；关的时候先核对进程的命令行确是这份档案的 Chrome，进程号已被别的程序用了就只清记录、不动它。登录工作台用 `login --token-file`，令牌只输进页面，不打印。`attach <端口>` 改为看本机一个开着调试端口的桌面客户端，只连桌面应用、不连浏览器，`close` 只放开它（怎么开见 [local-run.md](local-run.md)“看一个 PR 那一版的网页”）。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
+
+## 画给人看（画布）
+
+要把一件事画出来、并排几个方案、做能点的界面原型，用画布。它是独立的程序，在 `apps/canvas`，画法和命令写在 `apps/canvas/SKILL.md`；席位从项目技能 `evoloop-canvas` 用它，那里另写了放在哪、怎么存成文档、怎么挂任务。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
+
+```bash
+C=apps/canvas/bin/canvas.mjs    # 人和智能体都用这一条
+D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
+node $C new $D --title "退款改版"
+node $C add $D Main.dc.html --title "退款要走三步"
+node $C open $D           # 打印本机地址；进程开在画布目录里，客户端的网页预览会列出它
+node $C check $D          # 裁掉、叠住、太小、看不清、被盖住的线
+node $C list $D 退款      # 有哪几片、哪几块；给了字，就说在哪几块里
+node $C said $D           # 人在墙上说的话
+```
+
+它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome（`CANVAS_CHROME` 可指定）。定稿用技能里的 `pack.mjs` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
 
 ## 先发现能力，再读任务
 
@@ -119,7 +138,7 @@ npm run --silent cli -- command schema task.create
 
 当前 todo Task 尚无 basis 时，`context` 另列 `observedPlanningCandidates`：关联过程文档当时已发布、已采纳的修订、hash、来源 Task 修订与固定原件路径。`planningObservedAtUtc` 记录观察时间；这些指针尚未封存，也不表示本次命令读过候选正文。按指针读取精确 `original`；采纳版改变后旧候选可能失效，应重新观察并说明变化。未发布、归档、超限或不可发现的关联材料会明确列为 partial。历史 `--revision` 与已封存 context 沿用自己的依据，不混入当前候选。此只读发现不启动 Task，也不要求启用自动执行；受管 worker 中仅认知职责可在已授权 Goal/Stage 范围查询。
 
-创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 只能写 `method-prototype-ui`：创建时、把任务改成界面任务时、改方法时都会检查，没写或写别的返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
+创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 写 `method-prototype-ui`；写别的方法，`parts` 里要有画稿（`method-change-software` 会自动带上，由流转接走的任务除外，那种只能写 `method-prototype-ui`）。创建时、把任务改成界面任务时、改方法或 `parts` 时都会检查，两样都没有返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
 
 ## 试一试会不会
 
@@ -291,7 +310,7 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 **验证阶梯。** 读回用 HTTP 的 `GET /api/projects/PROJECT/ladder`（项目读权限）：`{ available, source:{commit}, levels:[{ key, name, status, evidenceStages:[{id, shortName}] }] }`。路线图读的是**该项目登记的仓库**，不是协调器部署目录：对登记仓库用只读 `git`（不联网、不 fetch）读 `refs/remotes/origin/main`，没有就取 `refs/heads/main`，上面的 `docs/roadmap.md`，`source.commit` 写读到的提交；登记了多个仓库时按登记顺序取第一个读得到且有“阶段／要交付什么”表头的。每级的 `status` 是路线图“各阶段现在在哪”表里同级“现在的状态”的第一句；`evidenceStages` 是 `ladder_keys` 含这一级的阶段，按到期日排（没有到期日的在后），没有短名的写 deliverable 首行。没有登记仓库、仓库里没有这份文件、或没有表头，返回 `available:false, levels:[]`，这是“没有”，不是错误；仓库没有 main 分支引用或读文件出错回 409 `LADDER_UNREADABLE`（“阶梯读不到”）。路线图提交到仓库后下一次读就跟上，不用重启；裸仓库由同步更新，所以到页面的延迟等于仓库同步间隔。旧的 `/milestones` 不变。
 
-**阶段的里程碑投影。** 读回用 HTTP 的 `GET /api/projects/PROJECT/stages/milestones`，可加 `?timeZone=Asia/Tashkent`（IANA 名，缺省 UTC，未知名字回 400 INVALID_INPUT）；返回 `stages`（每个阶段的 `status`、`statusLabel`、`dueOn`、`tasks` 个数、`latestReview`、`inMainTable`）、`tasksNoStage`（`unowned`、`declared`）、`currentStageId` 与 `currentNote`。这是只读接口，改阶段仍用 `stage.*` 命令；旧的 `/milestones` 不变。
+**阶段的里程碑投影。** 读回用 HTTP 的 `GET /api/projects/PROJECT/stages/milestones`，可加 `?timeZone=Asia/Tashkent`（IANA 名；不带就用[项目的时区](runtime-operations.md#项目的时区)，项目没写用 UTC；未知名字回 400 INVALID_INPUT）；返回 `stages`（每个阶段的 `status`、`statusLabel`、`dueOn`、`tasks` 个数、`latestReview`、`inMainTable`）、`tasksNoStage`（`unowned`、`declared`）、`currentStageId` 与 `currentNote`。这是只读接口，改阶段仍用 `stage.*` 命令；旧的 `/milestones` 不变。
 
 原 Task 关联的阶段已经回看时，`task.start` 会明确拒绝。需要同一任务承接新一轮工作，先读取 Task/阶段与 `command schema task.update`，核对正文、验收和权限，再以当前 expectedVersion、完整任务字段和理由提交 `task.update`：省略 `stageId` 保留原关联，显式 `stageId: null` 解除关联，或指定本项目的 active 阶段。显式调整要求 write＋review；实际变更限 todo，无在途或结果未知运行，新非空关联须有 consumer/evidence/stopCondition。旧阶段与旧关联保留。已确认 rejected 的启动记录不改写；范围或关联调整后的新启动是新意图，使用新 operationId，不能把它当作未知结果重试。
 
@@ -444,7 +463,7 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 
 先从 snapshot 区分 `session.capabilities.send` 与 `ordinaryExecution`：前者表示身份可保存对话；后者是运行观察，不是消息专用工具或只读资格门。新 Session 固定 full/never/联网。只有原生 `thread/start` 或 `thread/resume` 明确确认 full/never 权限才标 active；`thread/read` 没有权限字段时仍是 `unverified`／`unknown`，不能把历史可读当作 active，也不能判成权限回执丢失。snapshot 查询本身不启动原生进程、不派发 Task 或消息，实际处理仍以消息详情的 native Turn 和结果为准。
 
-新写入沿用 `command schema TYPE` 和 `command run FILE` 的幂等回执入口。`session.profile.set` 维护项目展示名与用途；`task.assignment.set` 指定同 Role 的实际会话，建议先 start 固定 Task 再分派。派给 owned 会话时系统自动发一条分派通知，派完不用再另发消息；回执的 `notices` 写通知了哪条消息，没通知到时写原因和下一步。对方确认后就在那一轮里做，不开 Run；要按 Run 做，改用 `line.append`。没有 Run 的交付被退回时要重新派。通知没送到前改了任务（`task.update`、`task.start`、`task.reopen`、`task.reviewBasis`），回执会说那条通知已作废、要重新派。已结束的任务不能再派（`TASK_NOT_OPEN`）。对方知不知道，看 `evoloop task TASK` 返回的 `assignment.notice`（`work assignment`、`work leader` 里也有）：`undelivered` 是还没送到，`none` 是没人告诉过，`reason` 写原因；`delivered` 是送到了、等确认，`confirmed` 是确认了。指定 actor 用 `task.assignment.acknowledge` 接手；Lead 的实际人工沟通记录另用 `observeAcceptance`，不能冒用执行者。新队列／直接 Run 不得绕过已有的具体分派；旧输入变更后明确重确认。
+新写入沿用 `command schema TYPE` 和 `command run FILE` 的幂等回执入口。`session.profile.set` 维护项目展示名与用途；`task.assignment.set` 指定同 Role 的实际会话，建议先 start 固定 Task 再分派。派给 owned 会话时系统自动发一条分派通知，派完不用再另发消息；回执的 `notices` 写通知了哪条消息，没通知到时写原因和下一步。对方确认后就在那一轮里做，不开 Run；要按 Run 做，改用 `line.append`。没有 Run 的交付被退回时要重新派。通知没送到前改了任务（`task.update`、`task.start`、`task.reopen`、`task.reviewBasis`），回执会说那条通知已作废、要重新派。已结束的任务不能再派（`TASK_NOT_OPEN`）。对方知不知道，看 `evoloop task TASK` 返回的 `assignment.notice`（`work assignment`、`work leader` 里也有）：`undelivered` 是没确定送到，`none` 是没人告诉过，`reason` 写原因；`delivered` 是送到了、这一版分派还没记下确认（Run 已经开了的不用催），`confirmed` 是确认了。旁边的 `words` 是给人看的中文。指定 actor 用 `task.assignment.acknowledge` 接手；Lead 的实际人工沟通记录另用 `observeAcceptance`，不能冒用执行者。新队列／直接 Run 不得绕过已有的具体分派；旧输入变更后明确重确认。
 
 `session.message.post` 的 `applied` 只证明真实发送者、target、正文及可选固定 Task 上下文已保存。普通 Session 消息用 `work message MESSAGE_ID` 核原消息及处理；Task 问题、答复和结果用该 Run 的 Task discussion 与固定 Document，不拿 discussion 事件证明普通消息已处理。普通对话无需新 Task；新的独立工作仍须正式 Task 与 Lead 排序。保存、原生接受、处理结束、完整回复和显式 read 是不同事实；实际收件人按 `command schema session.message.receipt` 对原消息签 read，发送者看到回复不能代签。 原消息已在精确 Session 绑定真实 Turn 且正在处理时即可签 read，无需为补已读再启动一轮；排队、未绑定和 unknown 仍不可签。已读不改变消息处理状态、队列占用或交付验收，失败或超时仍先按原 operation ID 回读，不能把旧的 rejected 意图换内容重试。撤回只适用于未派发的 queued／manual_pending；unknown 保留原 ID 回查。普通消息与业务 Run 使用相同 Session、Thread、adapter、full/never 配置和常规工具；服务按项目通信规则核对发送人与目标；缺省不限累计消息次数，显式 `maxTurns` 正整数才限定该发送者和 Session 的处理次数。业务对象仍按各自项目和固定修订授权读取。external 继续人工转交。
 
@@ -719,7 +738,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ## 待我决定
 
-需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失；对方在命令行里用 `work inbox` 的 `decisionRequests` 读到它（同一份数据，`GET /api/projects/PROJECT/decisions-for-me`）。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；都不是的普通事项标 `routine`，只有它能在群里答。花钱、放宽一条规则、对外许下的承诺、做了就收不回的事，都不能标 `routine`；标了 `routine` 又写了金额（PHP 1,234、USD 77、66元这样货币挨着数字）会被拒（`ROUTINE_MENTIONS_MONEY`），改标 `spend`；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
+需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失；对方在命令行里用 `work inbox` 的 `decisionRequests` 读到它（同一份数据，`GET /api/projects/PROJECT/decisions-for-me`）。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。普通事项（`category` 标 `routine`）要在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。**别的事没人答就不能办：** 花钱、对外、收不回的，还有没标类别的，带了这两项会被拒（`DEFAULT_ONLY_FOR_ROUTINE`），去掉再提，等对方答。以前带着默认提的这类请求，到期后告诉你“没人答，不要做；还要办就重新问”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；都不是的普通事项标 `routine`，只有它能在群里答。花钱、放宽一条规则、对外许下的承诺、做了就收不回的事，都不能标 `routine`；标了 `routine` 又写了金额（PHP 1,234、USD 77、66元这样货币挨着数字）会被拒（`ROUTINE_MENTIONS_MONEY`），改标 `spend`；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 

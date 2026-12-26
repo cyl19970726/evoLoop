@@ -84,6 +84,20 @@
       ]
     },
     {
+      "id": "canvas",
+      "type": "frontend",
+      "label": "apps/canvas",
+      "sublabel": "没有依赖 · 单独能用",
+      "pos": [
+        40,
+        400
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
       "id": "core",
       "type": "backend",
       "label": "packages/core",
@@ -237,7 +251,7 @@
       "title": "图里没画的边",
       "items": [
         "其他六个边界包：adapter-codex-app-server、adapter-claude-agent-sdk、adapter-git-documents、adapter-local-blobs、adapter-wiki-openviking、connector-feishu。",
-        "coordinator 也直接依赖 contracts；hub 不依赖任何工作区包。"
+        "coordinator 也直接依赖 contracts；hub 和 canvas 不依赖任何工作区包，也没有包依赖它们。"
       ]
     }
   ]

@@ -1,5 +1,7 @@
 # 组织复盘观察期的一次性修复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[运行本机首片](local-run.md) ｜ 下一页：[Agent skill 与 CLI](agent-cli.md)
+
 这页说明怎样修复“选择性迁移后，组织复盘修订的 `organizationReview` 为空”这一数据缺口。它不是 schema 迁移，也不是长期业务命令；只在确认源归档与目标库对应修订仍然一致后执行一次。
 
 ## 适用范围与安全边界

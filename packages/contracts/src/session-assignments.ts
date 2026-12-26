@@ -37,6 +37,8 @@ export interface SessionProfileRecord {
 export interface AssignmentNotice {
   /** none: nobody was told. undelivered: what tells them still waits, failed, or may never have begun. delivered: the Turn that tells them began; not confirmed yet. confirmed: they took it on. A Delivery sent back since is to be told anew. */
   state: "none" | "undelivered" | "delivered" | "confirmed";
+  /** The state in words, for whoever reads the answer as it is. Not to be compared: that is what `state` is for. */
+  words: string;
   /** What tells them: the notice of a direct assignment, the Session line's request for confirmation, or a Run. */
   by: "message" | "line" | "run" | null;
   messageId: string | null;

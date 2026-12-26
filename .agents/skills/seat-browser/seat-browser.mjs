@@ -128,6 +128,8 @@ export function parseKey(spec) {
 }
 
 export class UsageError extends Error {}
+/** Something was done, and what came of it is not known. Closing and trying again, as after other errors, would do it once more. */
+class UnsureError extends Error {}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Where things live
@@ -887,7 +889,9 @@ async function cmdLogin(paths, { words, flags }) {
     await session.evaluate("document.activeElement && document.activeElement.select && document.activeElement.select()");
     await session.send("Input.insertText", { text: token });
     token = null;
-    await pressKey(session, parseKey("Enter"));
+    // From here on the token is handed over: what breaks off before the page has said what came of it leaves that unknown.
+    const unknown = (error, seen = "") => { throw new UnsureError(`cannot tell whether it is signed in: ${seen}the page does not answer any more (${error.message})`); };
+    await pressKey(session, parseKey("Enter")).catch(unknown);
     const until = Date.now() + 15_000;
     const there = () => session.evaluate(`(${pageResolve})(${JSON.stringify(field)})`, { timeout: 5000 });
     while (Date.now() < until) {
@@ -897,11 +901,11 @@ async function cmdLogin(paths, { words, flags }) {
     }
     await session.settle();
     // Asked again now that it is quiet: a page that says nothing has not signed anybody in, it or all of the app may be gone.
-    let left = null, silent = "";
-    for (let tries = 0; !left && tries < 3; tries += 1) left = await there().catch(async error => { silent = error.message; await sleep(300); return null; });
-    if (!left) throw new Error(`cannot tell whether it is signed in: the page does not answer any more (${silent})`);
+    let left = null, silent;
+    for (let tries = 0; !left && tries < 3; tries += 1) left = await there().catch(async error => { silent = error; await sleep(300); return null; });
+    if (!left) unknown(silent);
     if (!left.error) {
-      const alert = await session.evaluate("[...document.querySelectorAll('[role=alert]')].map(el => el.innerText).join(' / ')");
+      const alert = await session.evaluate("[...document.querySelectorAll('[role=alert]')].map(el => el.innerText).join(' / ')").catch(error => unknown(error, "it was still on the sign-in page just before, and now "));
       throw new Error(`still on the sign-in page${alert ? `: ${alert}` : ""}`);
     }
     out(session.attached ? "signed in (the app keeps it)" : "signed in (the token stays only in this tab's memory: do not reload the page or open the address again, move by clicking)");
@@ -1044,7 +1048,7 @@ const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url))
 if (isMain()) {
   main().then(() => process.exit(0), error => {
     process.stderr.write(`error: ${error.message}\n`);
-    if (!(error instanceof UsageError)) process.stderr.write("hint: `status` shows whether the browser runs; `close` then retry if it is stuck\n");
+    if (!(error instanceof UsageError || error instanceof UnsureError)) process.stderr.write("hint: `status` shows whether the browser runs; `close` then retry if it is stuck\n");
     process.exit(1);
   });
 }

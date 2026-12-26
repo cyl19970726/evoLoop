@@ -74,7 +74,9 @@ import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type Read
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
-type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; listTop: number; pageScroll: number; follow: boolean };
+type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; listTop: number; pageScroll: number; follow: boolean;
+  /** The entries under it, in case it is not there when the list is put back: earlier entries that join its row take its name with them. */
+  after: { id: string; pageTop: number }[] };
 const readingPositions = new Map<string, ReadingPosition>();
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
@@ -96,10 +98,16 @@ function pageTopOf(node: HTMLElement, item: Element) {
 }
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   const top = node.getBoundingClientRect().top;
-  const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().bottom > top);
+  const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")], at = entries.findIndex(item => item.getBoundingClientRect().bottom > top);
+  const entry = entries[at];
+  // The rows under it, in case it is gone when put back; and the first one outside the block of the list it is in: a group drawn anew loses its lines.
+  let block: Element | null = entry ?? null;
+  while (block && block.parentElement !== node) block = block.parentElement;
+  const under = entries.slice(at + 1), beyond = under.find(item => !block?.contains(item));
   return { top: node.scrollTop, height: node.scrollHeight, id: entry?.dataset.workspaceEntry ?? null,
     offset: entry ? entry.getBoundingClientRect().top - top : 0,
-    pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow };
+    pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow,
+    after: entry ? [...under.slice(0, 5), ...beyond ? [beyond] : []].map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [] };
 }
 /** Keeps the reading place of an agent, for the two opened last. */
 function keepPlace(scope: string, node: HTMLElement, follow: boolean) {
@@ -129,12 +137,16 @@ function landOnLastReply(node: HTMLElement) {
  * runs out of room and scrolls back by itself: that part of the move is taken off, so the text stays where the eye is instead of jumping down by it.
  */
 function restorePosition(node: HTMLElement, prior: ReadingPosition) {
-  const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === prior.id);
   if (prior.follow) { node.scrollTop = node.scrollHeight; return; }
-  if (!entry) { node.scrollTop = prior.top; return; }
+  const entries = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")];
+  const [kept] = [{ id: prior.id, pageTop: prior.pageTop }, ...prior.after].flatMap(noted => {
+    const entry = entries.find(item => item.dataset.workspaceEntry === noted.id);
+    return entry ? [{ entry, pageTop: noted.pageTop! }] : [];
+  });
+  if (!kept) { node.scrollTop = prior.top; return; }
   const listMoved = pageTopOf(node, node) - prior.listTop, pageMoved = (agentPage(node)?.scrollTop ?? 0) - prior.pageScroll;
   const carried = listMoved * pageMoved > 0 ? Math.sign(pageMoved) * Math.min(Math.abs(listMoved), Math.abs(pageMoved)) : 0;
-  node.scrollTop += pageTopOf(node, entry) - (prior.pageTop! + carried);
+  node.scrollTop += pageTopOf(node, kept.entry) - (kept.pageTop + carried);
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
 const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
@@ -1120,9 +1132,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges} prNumbers={prLatest.get(entry.id)}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
     // 你上次看到这里 sits right above the first message that came after it, inside its round when the round went on.
-    return entry.id === lineBefore ? <Fragment key={key}><p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
+    return <Fragment key={key}>{entry.id === lineBefore ? <p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
       className="flex items-center gap-3 text-caption text-warning before:h-px before:flex-1 before:bg-warning/50 after:h-px after:flex-1 after:bg-warning/50 animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
-      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p>{view}</Fragment> : view;
+      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p> : null}{view}</Fragment>;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
   // ended keep the order the records give (their steps where they happened).
@@ -1132,14 +1144,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const groups = workspaceReadingGroups(round.body);
     // What the agent said on the way, before it did something more, is process; only its last words in the round are the conclusion (item 34).
     const lastSaid = [...round.body].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id;
-    return groups.map((group, index) => group.kind === "reasoning"
+    return groups.map((group, index) => <Fragment key={group.kind === "entry" ? group.entry.id : group.id}>{group.kind === "reasoning"
       ? [thoughtView(group, round.body.find((_, at) => round.body[at - 1] === group.entries.at(-1))), summaryFor(group.entries.at(-1)!.id)]
       : group.kind === "tools"
         ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} thoughts={group.thoughts} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} onAsk={fillComposer} />, summaryFor(group.entries.at(-1)!.id)]
         : group.kind === "images"
           ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} projectId={context.projectId} sessionId={ownedSessionId} />, summaryFor(group.entries.at(-1)!.id)]
           : [entryView(round, group.entry, group.entry.id, group.entry.kind === "message" && group.entry.role === "assistant" && group.entry.id !== lastSaid && groups.slice(index + 1).some(later => later.kind !== "images"),
-            group.entry.id === lastSaid ? changesOf(round) : null), summaryFor(group.entry.id)]);
+            group.entry.id === lastSaid ? changesOf(round) : null), summaryFor(group.entry.id)]}</Fragment>);
   };
   const thoughtView = (group: Extract<ReturnType<typeof workspaceReadingGroups>[number], { kind: "reasoning" }>, next: WorkspaceEntry | undefined) => {
     const thought = lonelyThought(group.entries, next);
@@ -1200,10 +1212,13 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
       // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
       follow.current = left < 4; setNearBottom(near);
+      // The earlier part is still on its way and the reader has moved on: where they are now is what is kept when it comes, or fails to.
+      if (anchor.current) anchor.current = readingPosition(node, anchor.current.follow && follow.current);
       if (near) saveIfAtEnd.current();
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
-      if (!userScroll.current) scrollMemory.current.run = 0;
+      // Those include bringing an opened step into sight, which often follows a key or the wheel closely enough to look like the reader's.
+      if (!userScroll.current || node.dataset.revealing !== undefined) scrollMemory.current.run = 0;
       // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
       else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
       else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
@@ -1221,7 +1236,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
           : row.kind === "coordination-group"
             ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
             : renderRound(row.round);
-        return day && day !== before ? <Fragment key={`day:${day}:${index}`}><p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p>{view}</Fragment> : view;
+        return <Fragment key={row.kind === "round" ? row.round.key : row.id}>{day && day !== before ? <p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p> : null}{view}</Fragment>;
       })}
       {!timeline.denied && localShown.map(send => <LocalSendBubble key={send.id} send={send} projectId={context.projectId} actions={sendActions.current} now={now} />)}
       {activeTurn && (live

@@ -1,5 +1,7 @@
 # 对话里的图片、附件、文件、改动、PR 与页面
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[桌面客户端的数据层](desktop-data-layer.md) ｜ 下一页：[会话现场：改动、目录、进程和检查](session-scene.md)
+
 这一页回答“在和 Agent 对话时，页面怎样看到它看过的图、传给它图和文件、读它工作目录里的文件、看每一轮改了什么、看 PR 与检查、看它画出来的页面”：数据存在哪、谁能读、有多大、删除时怎样清理，以及这些读取为什么不会变成越权通道。
 
 依据是 `apps/coordinator/src/chat-media/`（`media.ts` 图片、附件与文件读取，`diffs.ts` 每轮改动，`pull-requests.ts`，`pages.ts`，`enrich.ts` 把这些并进时间线，`routes.ts`），合同在 `packages/contracts/src/session-media.ts`、`turn-diffs.ts`、`pull-requests.ts`、`published-pages.ts`，存取在 `packages/adapter-postgres/src/chat-media.ts`，表在迁移 173、174。时间线合同见[接口与协作合同](contracts.md)，运行时差异见 [Session 运行时](session-runtime.md)。
@@ -83,7 +85,7 @@ PullRequestSource.read(repoRoot, number) → PullRequestSnapshot
 
 真实实现 `GhPullRequestSource` 在项目登记的仓库目录里运行 `gh pr view` 与 `gh run view --log-failed`（只由协调服务运行，Agent 不经手 token）；测试用内存替身。`PullRequestSnapshot`：`number, title, url, state(open|merged|closed), headBranch, baseBranch, headSha, commitCount, checks[{name,status(pending|success|failure|skipped|cancelled),detailsUrl,logTail?}]`。失败检查给日志最后 40 行（每行 ≤ 300 字符，≤ 8 KB）。
 
-**表 `pull_request_status`**（迁移 174）：`project_id, pr_number, snapshot jsonb, fetched_at, error`。读取时快照超过 15 秒就重读一次（同一 PR 同时的读取合并成一次），所以变化在十几秒内可见；`gh` 失败时返回上一份快照并带 `stale:true` 与错误原因，没有快照则明说“读不到”。已合并或已关闭的 PR 快照超过 10 分钟才重读。
+**表 `pull_request_status`**（迁移 174）：`project_id, pr_number, snapshot jsonb, fetched_at, error`。读取时快照超过 15 秒就重读一次（同一 PR 同时的读取合并成一次），所以变化在十几秒内可见；`gh` 失败时返回上一份快照并带 `stale:true` 与错误原因，没有快照则明说“读不到”。服务启动时 `repositories` 这一段就写错的，写明是配置写错、改好要重启，不说成“没有登记仓库”。已合并或已关闭的 PR 快照超过 10 分钟才重读。
 
 **读取**：`GET /api/projects/:projectId/tasks/:taskId/pull-requests`（取任务各交付的 PR 号）、`GET …/sessions/:sessionId/pull-requests`（取该 Session 参与的任务的 PR 号）、`GET …/pull-requests/:number`。权限是能读相应任务或 Session 的人；按编号读要有 Task 权限，且编号必须是本项目某条交付里写明的 PR 号，否则直接 404，不去问主机、也不存行。同时运行的 `gh` 读取最多 2 个，排队最多 20 个，再多的请求返回上一份快照并带“稍后再试”。**没有对真实 GitHub 验证过**，见 PR 说明。
 
@@ -106,6 +108,8 @@ Cache-Control: private, no-store
 ```
 
 `sandbox allow-scripts` 让页面落在不透明来源里：脚本能运行，但读不到工作台的 cookie、localStorage，也不能请求工作台 API（`connect-src 'none'`，并且该监听端口上没有 API 路由）。页面只接受 GET；没有令牌或令牌不对一律 404。
+
+**滚动**：样式表后面还有一小段脚本。页面在框里时，读的人在页面上滚轮或滑动，它只告诉外层“有人在滚”（`{type:"evoloop-scrolling"}`，不带别的，最多每 100 毫秒一次），对话据此知道是人在滚。页面单独打开时不发。两样都只放在文档开头：开头没有 `<head>`、`<html>` 就放在注释和 doctype 之后，页面里别处写的 `<head>` 不算。
 
 **主题**：服务端在页面 `<head>` 最前注入变量样式表，页面用这些变量就能随明暗主题变化：
 

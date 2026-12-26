@@ -77,7 +77,11 @@ export const taskKindSchema = z.enum(["implementation", "research", "validation"
 export const taskMethodSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const NEW_TASK_METHOD = "new";
 /** What the service knows about one method skill at the source commit it reads. */
-export interface TaskMethodInfo { name: string; title: string; maturity: "trial" | "approved" }
+export interface TaskMethodInfo { name: string; title: string; maturity: "trial" | "approved";
+  /** What a Task of this kind hands in unless it says otherwise. Absent: the page names nothing. */
+  parts?: import("./task-parts.js").PartKind[];
+  /** Words in the page's `parts` line that name no kind of piece; no Task can be registered with the page until they are put right. */
+  unknownParts?: string[] }
 export const documentKindSchema = z.enum(["task", "issue", "spec", "discussion", "report", "organization_review", "brief"]);
 export const documentStatusSchema = z.enum(["draft", "published", "archived"]);
 export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: idSchema.optional() });
@@ -134,6 +138,8 @@ export type Command = z.infer<typeof commandSchema> | import("./manifests.js").M
 export type CommandInput = z.input<typeof commandSchema> | import("./manifests.js").ManifestCommandInput;
 export type LeaderWorkRequestType = "work.plan.set" | "work.dependencies.set" | "work.review.set";
 export interface Project { id: string; title: string; createdAt: string }
+/** `GET /api/projects/:projectId`. `timeZone`: the IANA name the project lives by, from the service's private configuration; null when none is written. */
+export interface ProjectReading extends Project { timeZone: string | null }
 export interface Document {
   projectId: string; id: string; title: string; version: number;
   currentRevisionId: string; adoptedRevisionId: string | null; kind: DocumentKind | null; status: DocumentStatus;

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>钱怎么走</title>
+<style>
+  body { margin: 0 }
+  .stop { position: absolute; top: 500px; width: 202px; height: 288px; box-sizing: border-box; padding: 28px 20px 0; background: #ffffff; color: #12151c; font-size: 22px; font-weight: 700; line-height: 1.35 }
+  .stop svg { display: block; margin-bottom: 24px }
+  .word { position: absolute; font-size: 22px; font-weight: 700; line-height: 1.2; white-space: nowrap }
+</style></head>
+<body>
+<div style="position:relative;width:1280px;height:844px;box-sizing:border-box;background:#0b3b8c;color:#ffffff;font:18px/1.5 Inter,'PingFang SC','Noto Sans SC',sans-serif;overflow:hidden">
+  <h1 style="position:absolute;left:56px;top:52px;margin:0;font-size:48px;line-height:1.22;font-weight:800">钱原路回到付款的卡，超过 ¥500 的先让人看一眼</h1>
+
+  <!-- 细线：下一步。粗的那条：钱 -->
+  <svg style="position:absolute;left:0;top:0" width="1280" height="844" viewBox="0 0 1280 844" aria-hidden="true">
+    <g fill="none" stroke="#ffffff" stroke-width="4">
+      <path d="M260 660 H368"/>
+      <path d="M582 660 H674"/>
+      <path d="M481 500 V418"/>
+      <path d="M787 406 V488"/>
+    </g>
+    <g fill="#ffffff">
+      <path d="M380 660 l-18 -11 v22 z"/>
+      <path d="M686 660 l-18 -11 v22 z"/>
+      <path d="M481 406 l-11 18 h22 z"/>
+      <path d="M787 500 l-11 -18 h22 z"/>
+    </g>
+    <path d="M888 632 H972 V606 L1020 660 L972 714 V688 H888 Z" fill="#8fb2ee"/>
+  </svg>
+
+  <!-- 从手机上点一下开始 -->
+  <svg style="position:absolute;left:56px;top:176px" width="260" height="612" viewBox="0 0 260 612" role="img" aria-label="手机上点退款">
+    <rect x="4" y="4" width="252" height="604" rx="36" fill="#ffffff" stroke="#12151c" stroke-width="8"/>
+    <rect x="96" y="22" width="68" height="14" rx="7" fill="#12151c"/>
+    <text x="32" y="112" font-size="22" font-weight="700" fill="#12151c">能退</text>
+    <text x="32" y="174" font-size="58" font-weight="800" fill="#12151c">¥108</text>
+    <text x="32" y="250" font-size="22" font-weight="700" fill="#12151c">为什么退？</text>
+    <circle cx="43" cy="290" r="9" fill="#ffffff" stroke="#0b3b8c" stroke-width="4"/><circle cx="43" cy="290" r="4" fill="#0b3b8c"/>
+    <g fill="#ffffff" stroke="#b9c4d6" stroke-width="4"><circle cx="43" cy="332" r="9"/><circle cx="43" cy="374" r="9"/></g>
+    <g font-size="20" fill="#12151c"><text x="64" y="297" font-weight="700">买错了</text><text x="64" y="339">用不了</text><text x="64" y="381">别的原因</text></g>
+    <rect x="32" y="448" width="196" height="72" rx="10" fill="#0b3b8c"/>
+    <text x="118" y="493" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">退款</text>
+    <path d="M166 484 V544 L181 531 L192 555 L205 549 L194 526 H214 Z" fill="#12151c" stroke="#ffffff" stroke-width="3"/>
+  </svg>
+
+  <!-- 岔路：上个月 2 笔，就画 2 张单子 -->
+  <div style="position:absolute;left:380px;top:176px;width:844px;height:230px;background:#ffd23f"></div>
+  <svg style="position:absolute;left:420px;top:206px" width="300" height="170" viewBox="0 0 300 170" role="img" aria-label="一个人看两张单子">
+    <circle cx="44" cy="34" r="26" fill="#12151c"/>
+    <path d="M4 170 V112 a40 40 0 0 1 80 0 V170 Z" fill="#12151c"/>
+    <g fill="#ffffff" stroke="#12151c" stroke-width="4">
+      <path d="M112 12 H192 V158 l-13 -10 l-13 10 l-14 -10 l-14 10 l-13 -10 l-13 10 Z"/>
+      <path d="M212 12 H292 V158 l-13 -10 l-13 10 l-14 -10 l-14 10 l-13 -10 l-13 10 Z"/>
+    </g>
+    <path d="M128 42 H176 M128 62 H160 M228 42 H276 M228 62 H260" stroke="#b9c4d6" stroke-width="7"/>
+    <path d="M128 104 H176 M228 104 H276" stroke="#0b3b8c" stroke-width="16"/>
+  </svg>
+  <b style="position:absolute;left:764px;top:262px;font-size:40px;line-height:1.4;color:#12151c">人看一眼</b>
+  <div style="position:absolute;left:1010px;top:206px;color:#12151c"><b style="display:block;font-size:22px;line-height:1.4">上个月</b><b style="display:block;font-size:92px;line-height:1.3;font-weight:800">2 笔</b></div>
+  <span class="word" style="left:500px;top:442px">超过 ¥500</span>
+  <span class="word" style="left:806px;top:442px">看过了，退</span>
+
+  <!-- 大路 -->
+  <span class="word" style="left:594px;top:616px">不超过</span>
+  <div class="stop" style="left:380px">
+    <svg width="162" height="126" viewBox="0 0 162 126" role="img" aria-label="付了 ¥120，用了 3 天，退 ¥108"><rect y="28" width="162" height="26" fill="#ccd5e4"/><rect y="94" width="146" height="26" fill="#0b3b8c"/><g font-size="18" font-weight="700" fill="#12151c"><text y="18">付了 ¥120</text><text y="84">退 ¥108</text></g></svg>
+    用了 3 天，<br>按天算
+  </div>
+  <div class="stop" style="left:686px">
+    <svg width="162" height="126" viewBox="0 0 162 126" aria-hidden="true"><path d="M16 60 V122 H146 V60" fill="none" stroke="#12151c" stroke-width="4"/><path d="M20 8 H142 L160 52 H2 Z" fill="#0b3b8c"/><path d="M62 8 L54 52 M100 8 L108 52" stroke="#ffffff" stroke-width="4"/><rect x="34" y="74" width="40" height="48" fill="#12151c"/><rect x="90" y="74" width="40" height="28" fill="#ccd5e4"/></svg>
+    店里的<br>收款账户
+  </div>
+  <span class="word" style="left:902px;top:570px">1 到 3 天</span>
+  <span class="word" style="left:906px;top:647px;color:#12151c">¥108</span>
+  <div class="stop" style="left:1020px;width:204px">
+    <svg width="164" height="126" viewBox="0 0 164 126" aria-hidden="true"><rect y="12" width="164" height="104" rx="10" fill="#0b3b8c"/><rect y="34" width="164" height="20" fill="#12151c"/><rect x="16" y="78" width="58" height="16" fill="#ffffff"/></svg>
+    付款的<br>那张卡
+  </div>
+</div>
+</body>
+</html>

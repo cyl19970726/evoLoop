@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { conformance } from "./codex-conformance.mjs";
 
 const run = promisify(execFile);
 const surface = await import(new URL("../packages/adapter-codex-app-server/dist/index.js", import.meta.url).href);
-const script = new URL("./codex-conformance.mjs", import.meta.url).pathname;
+const script = fileURLToPath(new URL("./codex-conformance.mjs", import.meta.url));
 
 async function fakeCodex(t, version, schema) {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-conformance-test-"));

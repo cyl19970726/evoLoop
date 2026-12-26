@@ -1,5 +1,7 @@
 # 第一阶段任务表后端：飞书多维表格 / Notion（2026-10-18）
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[工作台原型覆盖审阅](workbench-prototype-review.md) ｜ 下一页：[多角度设计审阅与首片实测](design-review-20261020.md)
+
 后续方向变更：[DEC-018](../decisions.md)已确定由 evoLoop 管理主数据，飞书改为 connector 和协作入口。本文保留当时的后端调查；API/权限证据仍可供接入研究使用，早期权威建议不再代表当前架构。
 
 

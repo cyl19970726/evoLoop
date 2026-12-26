@@ -1,8 +1,19 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { authConfigSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
-  principalFromAuthEntry, type AuthConfig, type Permission, type Principal } from "@evoloop/contracts";
-export { authConfigSchema, legacyAuthConfigSchema, migrateLegacyAuthConfig, parseAuthConfig,
+import { authConfigSchema as writtenIdentities, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
+  parseAuthConfig, principalFromAuthEntry, tokenFingerprintPrefix, type AuthConfig, type Permission, type Principal } from "@evoloop/contracts";
+export { legacyAuthConfigSchema, migrateLegacyAuthConfig, parseAuthConfig,
   type AuthConfig, type LegacyAuthConfig } from "@evoloop/contracts";
+
+const fingerprintOf = (token: string | Buffer) => createHash("sha256").update(tokenFingerprintPrefix).update(token).digest("hex");
+const fingerprint = (entry: AuthConfig[number]) => entry.tokenFingerprint ?? fingerprintOf(entry.token ?? "");
+/** One token is one identity, also where one entry has the token and another its fingerprint. */
+export const authConfigSchema = writtenIdentities.refine(items => new Set(items.map(fingerprint)).size === items.length, "Tokens must be unique");
+/** Reads what stands in the identity file. What a JSON error quotes may be a token, so it is not repeated. */
+export function readIdentities(text: string): AuthConfig {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new Error("The identity file is not valid JSON."); }
+  return authConfigSchema.parse(parseAuthConfig(value));
+}
 
 /** A study declaration keeps authority only while its actual reviewer credential remains configured. */
 export function hasCurrentStudyReviewer(credentials: AuthConfig, projectId: string, actorId: string): boolean {
@@ -59,19 +70,18 @@ export function credentialMayReadSession(credentials: AuthConfig, projectId: str
 
 export function localDecisionPrincipal(entry: AuthConfig[number]): Principal {
   const principal = principalFromAuthEntry(entry);
-  const credential = createHash("sha256").update("decision-recipient-v1\0").update(entry.token).digest("hex");
   // Keep credential-derived identifiers out of serialized session and audit responses.
   return Object.defineProperty(principal, "decisionSubject", {
-    value: JSON.stringify(["local", principal.identityKind, credential]),
+    value: JSON.stringify(["local", principal.identityKind, fingerprint(entry)]),
   });
 }
 
 export function authenticate(header: string | undefined, credentials: AuthConfig): Principal | null {
   if (!header?.startsWith("Bearer ")) return null;
-  const token = Buffer.from(header.slice(7));
+  const token = Buffer.from(header.slice(7)), print = Buffer.from(fingerprintOf(token));
   for (const entry of credentials) {
-    const expected = Buffer.from(entry.token);
-    if (token.length === expected.length && timingSafeEqual(token, expected)) return localDecisionPrincipal(entry);
+    const [given, expected] = entry.token === undefined ? [print, Buffer.from(fingerprint(entry))] : [token, Buffer.from(entry.token)];
+    if (given.length === expected.length && timingSafeEqual(given, expected)) return localDecisionPrincipal(entry);
   }
   return null;
 }

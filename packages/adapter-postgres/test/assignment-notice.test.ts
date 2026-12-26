@@ -319,11 +319,14 @@ test("the notice in work was given again to the same Session, then the provider 
 });
 
 const observation = new SessionObservationService({ uow });
+const words = { none: "没有通知到", undelivered: "没确定送到", delivered: "已送到", confirmed: "对方确认接手了" };
 /** What every reading of the assignment says about the notice; all of them must say the same. */
 async function told(taskId: string) {
   const detail = (await workflow.getTask(lead, p, taskId)).assignment, work = await readLeaderWorkTask(pool, p, taskId), session = await observation.assignment(lead, p, taskId);
   assert.deepEqual(work?.assignment?.notice, detail?.notice, "the work index and the Task"); assert.deepEqual(session?.notice, detail?.notice, "the Session page and the Task");
-  return { notice: detail?.notice, nextAction: work!.nextAction };
+  // Each state is said in words as well, the same ones every time.
+  const { words: said, ...notice } = detail?.notice ?? {}; assert.equal(said, detail?.notice && words[detail.notice.state]);
+  return { notice: detail?.notice && notice as Omit<typeof detail.notice, "words">, nextAction: work!.nextAction };
 }
 const set = (messageId: string, state: string, reason: string | null = null) =>
   pool.query("UPDATE session_message SET state=$3,blocked_reason=$4,version=version+1 WHERE project_id=$1 AND message_id=$2", [p, messageId, state, reason]);
@@ -357,6 +360,19 @@ test("reading: waiting, stopped, in work, answered, put into a running Turn, wit
   await messages.beginDispatch(p, id, randomUUID(), randomUUID(), "b".repeat(64)); await messages.bindTurn(p, id, { id: `turn-${id}`, status: "inProgress" } as never);
   await messages.settle(p, id, { id: `turn-${id}`, status: "completed", completedAtUtc: new Date().toISOString() } as Parameters<SessionMessageService["settle"]>[2], "看到了");
   assert.deepEqual((await told(answered)).notice, { state: "delivered", by, messageId: id, reason: null }, "it answered without confirming");
+  await drain(s1);
+});
+
+test("reading: a service that only reads its database opens no Session, and what was saved about the wait does not say that it will", async () => {
+  const taskId = await newTask(); await apply(await assign(taskId)); const messageId = (await notices(taskId))[0].message_id;
+  await messages.noteBlocked(p, messageId, "RECOVERY_BLOCKED: 模型服务一时没有容量，会话暂停着，会自动恢复。恢复后，话会按先后顺序自动送过去。");
+  assert.match((await told(taskId)).nextAction, /，会自动恢复/);
+  const reading = new pg.Pool({ connectionString: url, options: `-c search_path=${schema} -c default_transaction_read_only=on` });
+  try {
+    const work = await readLeaderWorkTask(reading, p, taskId), detail = await new WorkflowService({ ...deps, uow: new PostgresUnitOfWork(reading) }).getTask(lead, p, taskId);
+    const now = "RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。";
+    assert.deepEqual([work!.nextAction, work!.assignment!.notice!.reason, detail.assignment!.notice!.reason], [`还没通知到：${now}`, now, now]);
+  } finally { await reading.end(); }
   await drain(s1);
 });
 

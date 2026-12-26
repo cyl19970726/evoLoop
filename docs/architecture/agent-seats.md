@@ -1,5 +1,7 @@
 # 席位和聊天
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[目标与任务的汇总读取](goal-map.md) ｜ 下一页：[自己开的会话](own-sessions.md)
+
 这一页回答：使用者跟“一个智能体”聊天时，服务记什么、给哪些接口；换了主会话，聊天怎样连着。读者是做客户端这一页和改这部分服务的开发者。
 
 **状态：服务端和 CLI 已实现，桌面客户端的智能体页已接上**（[DEC-072](../decisions.md#用户已确定的方向)）。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
@@ -35,7 +37,7 @@
 
 | 方法与路径 | 做什么 | 返回 | CLI |
 | --- | --- | --- | --- |
-| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句 | `SeatSummary[]` | `seat list` |
+| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句；现任会话的引擎跑歪了时多一个 `troubles`（[什么时候有](codex-integration.md#引擎跑歪了)） | `SeatSummary[]` | `seat list` |
 | `GET /seats/:seatId?beforeSeq=&limit=` | 一个席位和它的分段 | `SeatDetail` | `seat show` |
 | `POST /seats` | 登记席位 | `SeatDetail` | `seat register` |
 | `GET /seats/:seatId/succession?sessionId=` | 换主会话前预览：哪些话会转、缺哪些授权 | `SeatSuccessionPreview` | `seat preview` |
@@ -84,7 +86,7 @@
 
 **自动补送。** 留着的话按当时说的方式送：当时要插话的，会话放行后正在跑恢复轮时照样插进去；当时要排队的照样排队。同一发送者前一句只能排队时，后面的也排队，不插到它前面。已经插过的话不自动重发。
 
-**限流等着重发。** 会话里有消息因模型服务没有容量在等自动重发时，排在后面的话（和那一条自己）`waiting.code` 是 `RATE_LIMITED`，写明没有容量、会自动再试，`canRelease` 为 false。
+**限流等着重发。** 会话里有消息因模型服务没有容量在等自动重发时，排在后面的话（和那一条自己）`waiting.code` 是 `RATE_LIMITED`，写明没有容量、会自动再试，`canRelease` 为 false。服务因为库比它新[只能看](deployment.md#发布脚本的边界)时没有人再试，这句话改成要等装上新版才会再试。
 
 **前一句还在送。** 同一发送者对同一席位的下一句等前一句送完再送（最多等 10 秒），所以赶在插话途中说的话照样插进当前轮。别人的输入短暂占着会话时，插话稍等重试（约 2 秒），不马上转排队。
 

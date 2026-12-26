@@ -1,5 +1,7 @@
 # 里程碑改读本项目的阶段：设计（第二版，待需求 Session 再读）
 
+位置：[全图第七层“模型、电脑、渠道”里的网页工作台](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[历史依据 · 总览顶部重做设计](overview-top-design.md) ｜ 下一页：[设计基础](foundations.md)
+
 > **历史依据。** 这是当时的设计提案，记那一次怎样定的；代码注释引用它作为当时的依据，所以留在原处。现行规则见[工作台是怎么设计出来的](design.md)和[前端文档入口](README.md#历史依据)列出的各篇，两边不一样时以那几篇为准（[DEC-069](../decisions.md#用户已确定的方向)）。
 
 Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session 的核对记录（Document `91fe9562`@`737a6105`）修订，条目 A 到 J 与第三节的结论已并入正文；数字读自生产库 11-22 20:40（需求 Session 提供，我没有重读）。依据：决定文档 `2c668825` 修订 `bc0c2913` 的“里程碑就是阶段”一节（与下文冲突时以它为准）；甲线报告 `1f2364cd`@`3d21cc20`、`30be9870`@`2b45da66` §4.4，乙线报告 `e8938c31`@`cbc80f19`、`e9e043d7`@`944df843` §4.4（其中“本期在上、M0 到 M4 各一行”已被取代）；现有 [总览顶部设计](overview-top-design.md)、[总览页](pages/overview.md)、[目标与阶段页](pages/journey.md)。读到的现状：`packages/contracts/src/milestones.ts`、`apps/coordinator/src/milestones/index.ts`（读随部署的 `docs/roadmap.md`，不分项目）、迁移 101（`stage_phase_key`）、`project_stage`/`stage_revision`/`stage_review`/`task_proposal.stage_id`、`stage.propose`/`stage.accept`/`stage.review`/`task.create`/`task.update` 命令。
@@ -31,7 +33,7 @@ Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session
 
 ## 二、读：阶段只读投影
 
-新接口 `GET /api/projects/:projectId/stages/milestones?timeZone=Asia/Tashkent`（项目读权限；`timeZone` 为 IANA 名，缺省 UTC；旧 `/api/projects/:id/milestones` 在新页面上线并验过之前不删）：
+新接口 `GET /api/projects/:projectId/stages/milestones?timeZone=Asia/Tashkent`（项目读权限；`timeZone` 为 IANA 名，不带就用[项目的时区](../development/runtime-operations.md#项目的时区)，项目没写用 UTC；旧 `/api/projects/:id/milestones` 在新页面上线并验过之前不删）：
 
 ```
 { asOf, today, timeZone,
@@ -51,7 +53,7 @@ Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session
 | 最新回看 | `stage_review` 取该阶段最新一条未被更正取代的记录 |
 | 任务个数 | 第六节的归属旁表 `task_stage`（一任务一行）；按任务当前状态分：进行中（已开始、未被阻塞）、卡住（任务页“受阻”同一判定）、未开始（待办）、已关闭；个数与任务页按阶段过滤的行数同源 |
 | 未归属 / 不属于阶段 | `task_stage` 里没有行且任务未关闭 → 未归属；有行且 `stage_id IS NULL`（明确“不属于阶段”）→ 单独计数 `declared`，页面单独写，不混进“未归属”；已关闭的不数 |
-| 今天 | 由请求的 `timeZone` 算出，随响应返回 `today` 与 `timeZone`；页面传浏览器时区（建任务表单已经这样取），并在“已到期待回看”旁写明按哪个时区算。**不写死城市**：库里没有项目时区，`runtime.dailyBudget.timeZone` 现在没配（按 UTC），本设计不新增配置 |
+| 今天 | 由请求的 `timeZone` 算出，随响应返回 `today` 与 `timeZone`；页面传浏览器时区（建任务表单已经这样取），并在“已到期待回看”旁写明按哪个时区算。**不写死城市**：库里没有项目时区，`runtime.dailyBudget.timeZone` 现在没配（按 UTC），本设计不新增配置（2026-12-26 起项目可以写明时区，请求不带时用它；页面照旧传浏览器的） |
 | 当前阶段 | 服务端给：已接受（`state='active'`）、没有回看、`dueOn` 最早的那一个；到期日相同取创建更早的；全部没有到期日时不给（`currentNote:"当前阶段未登记"`）。**不依赖今天的日期**：已过期没回看的仍是“当前”，状态写“已到期待回看”；未接受（`proposed`）的阶段不参与。不要求“恰有一个进行中” |
 
 **哪些阶段进主表**：按“短名有没有登记”判断，不按有没有行。登记了短名的 `proposed`、`active` 阶段进主表，登记了短名且最近一次回看在 14 天内的 `reviewed` 也进主表；其余（含没有短名的旧 M0 到 M4 五个阶段和 S5，它们 11-22 刚回看也一样）进“已回看的阶段”折叠区，名称回落为正文首行。
@@ -129,7 +131,7 @@ Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session
 | --- | --- |
 | 已接受还没有任务 | `state='active'`，没有回看，且 `task_stage` 里挂在它名下的任务数（所有状态）为 0；**只在一项任务都没有时出现** |
 | 进行中 | `state='active'`，没有回看，任务数 ≥ 1，且 `today` ≤ `dueOn`（或无到期日） |
-| 已到期待回看 | `state='active'`，没有回看，`dueOn` < `today`（`today` 按请求的 `timeZone`，缺省 UTC）；它仍可是“当前” |
+| 已到期待回看 | `state='active'`，没有回看，`dueOn` < `today`（`today` 按请求的 `timeZone`；不带就用项目的时区，项目没写用 UTC）；它仍可是“当前” |
 | 达成 | `state='reviewed'`，最新回看 `adopted` 有内容、`rejected` 与 `gap` 都按 `isNoneMarker` 算空 |
 | 部分达成 | 最新回看 `adopted` 有内容且 `rejected` 或 `gap` 有内容 |
 | 未达成 | 最新回看 `adopted` 按 `isNoneMarker` 算空 |

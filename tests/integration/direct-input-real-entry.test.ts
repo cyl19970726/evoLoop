@@ -3,6 +3,7 @@ import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
@@ -228,7 +229,7 @@ for (const mode of ["start", "steer"] as const) {
  *   EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE=/path/to/playwright-core/index.js (and apps/workbench built, or EVOLOOP_BROWSER_TEST_DIST)
  */
 const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
-const dist = process.env.EVOLOOP_BROWSER_TEST_DIST ?? new URL("../../apps/workbench/dist", import.meta.url).pathname;
+const dist = process.env.EVOLOOP_BROWSER_TEST_DIST ?? fileURLToPath(new URL("../../apps/workbench/dist", import.meta.url));
 test("in a real browser: an idle direct send starts one native Turn and reads back the matching Item after the Turn ends", {
   skip: !playwrightModule && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE and build apps/workbench",
 }, async t => {

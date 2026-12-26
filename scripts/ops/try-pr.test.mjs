@@ -1,7 +1,7 @@
 // The command is run for real against a small repository of the test's own: real git, npm and processes; `gh`, the build and the stand are made up.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ const still = one => !!one.started && startedAt(one.pid) === one.started;
 const endOurs = list => { for (const one of list) if (still(one)) try { process.kill(one.pid, "SIGKILL"); } catch { /* it ended meanwhile */ } };
 const written = file => existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 after(async () => { process.env.PATH = path; for (const f of made) endOurs(f.processes()); rmSync(base, { recursive: true, force: true }); });
-const until = async (what, look) => { for (let tries = 0; tries < 200; tries += 1) { if (await look()) return; await wait(50); } assert.fail(`waited too long: ${what}`); };
+const until = async (what, look, seen = () => "") => { for (let tries = 0; tries < 200; tries += 1) { if (await look()) return; await wait(50); } assert.fail(`waited too long: ${what}${seen()}`); };
 
 // In the build, the stand and the client below: writes a process down, in the given files, with when it started.
 const NOTE = `import { startedAt } from ${JSON.stringify(new URL("./try-pr.mjs", import.meta.url).href)};
@@ -97,6 +97,8 @@ async function nothingLeft(f, but = []) {
   assert.deepEqual(readdirSync(f.at("w")).filter(name => !/^try-pr-last\./.test(name) && !but.includes(name)), []);
   assert.equal(f.git(f.at("repo"), "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
   assert.equal(existsSync(f.config.lock), false, "the place is free");
+  // One written down without it would be neither ended nor missed.
+  assert.ok(f.processes().every(one => one.started), "when each process it started began is known");
   await until("every process it started is gone", () => !f.processes().some(still));
 }
 
@@ -347,8 +349,11 @@ test("the one that watches is handed the way to its tools and nothing else of th
   const f = fixture(), file = f.at("config.json"); writeFileSync(file, JSON.stringify(f.config)); process.env.GH_TOKEN = "a-login-of-this-machine"; process.env.EVOLOOP_TRY_PR_CONFIG = file;
   try { await f.up({ watcher: undefined }); const { pid } = f.record().processes.find(one => one.why === WATCHING), env = execFileSync("ps", process.platform === "darwin" ? ["-Eww", "-o", "command=", "-p", String(pid)] : ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
     assert.match(env, /EVOLOOP_TRY_PR_CONFIG=/); assert.doesNotMatch(env, /a-login-of-this-machine/); assert.ok(alive(pid));
-    // And that is enough for it to clear up.
-    writeFileSync(f.at("w/try-pr.json"), JSON.stringify({ ...f.record(), openedAt: new Date(Date.now() - LIMITS.openForMs).toISOString() })); await until("it cleared by itself", () => !existsSync(f.at("w/try-pr.json"))); assert.match(f.status(), /开了两小时/); await until("it ended", () => !alive(pid)); }
+    // Given up on one of these, it says how things are: one that is gone, one that is stuck and one that is slow all look the same from here.
+    const seen = () => { let said; try { said = f.status(); } catch (error) { said = error.message; } return `. The one that watches is ${alive(pid) ? "alive" : "gone"}. ${said}`; };
+    // And that is enough for it to clear up. It takes its first look about now, and one that reads half a record is gone: the new one takes the place of the old one whole, as `up` does it.
+    writeFileSync(f.at("due.json"), JSON.stringify({ ...f.record(), openedAt: new Date(Date.now() - LIMITS.openForMs).toISOString() })); renameSync(f.at("due.json"), f.at("w/try-pr.json"));
+    await until("it cleared by itself", () => !existsSync(f.at("w/try-pr.json")), seen); assert.match(f.status(), /开了两小时/); await until("it ended", () => !alive(pid), seen); }
   finally { delete process.env.GH_TOKEN; delete process.env.EVOLOOP_TRY_PR_CONFIG; }
   await nothingLeft(f);
 });

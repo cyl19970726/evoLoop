@@ -8,6 +8,7 @@ import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, Runtim
 import type { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
 import { senderPreamble, type SenderClass } from "../session-messages/sender.js";
 import { SessionSteerLock } from "../runtime/session-steer-lock.js";
+import { configurationWrong } from "../configuration-sections.js";
 
 /** Image files to send as image input with the text (absolute paths of stored attachments). */
 export type TurnExtra={images?:string[]};
@@ -102,6 +103,9 @@ export class DirectInputService {
         if(known&&!known.delivery.midTurnInput&&(await this.deps.store.inspect(projectId,sessionId,principal.actorId)).state==="running")
           return result(false,null,null,"NATIVE_STEER_UNAVAILABLE");
       }catch{/* the runtime facts are unknown: the grant is what the page can say */}
+      // Nobody can say who may while the configuration is wrong: that is the reason, not an authorization that is missing.
+      const wrong=configurationWrong(error);
+      if(wrong)return result(false,null,null,wrong.code,wrong.words);
       // The refusal's own message names what is missing (main): it travels with the reason.
       return result(false,null,null,"DIRECT_GRANT_MISSING",error instanceof DomainError?error.message:undefined);
     }
@@ -211,10 +215,13 @@ export class DirectInputService {
         input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${input}`;
       }
       // A grant for the other action does not authorize the action already reserved on this input.
-      const current=await this.deps.admission(principal,projectId,sessionId,record.context).catch(()=>null);
-      const allowed=record.mode==="start"?current?.grant.canStart:current?.grant.canSteer;
+      const current=await this.deps.admission(principal,projectId,sessionId,record.context)
+        .catch((error:unknown)=>({grant:null,wrong:configurationWrong(error)}));
+      const allowed=record.mode==="start"?current.grant?.canStart:current.grant?.canSteer, wrong="wrong" in current?current.wrong:null;
+      // Without the code: the desktop app shows the reason of a message that was not sent as it is written.
       if(!allowed)
-        return this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send").then(publicDirectInput);
+        return this.deps.store.reject(projectId,record.inputId,wrong?`${record.fromMessageId?"这次没有提前送到，原来那句还排着。":"这句话没有送出去。"}${wrong.words}`
+          :"Authorization changed before native send").then(publicDirectInput);
       // Reserved and authorized: only now are files copied. A refused or repeated input leaves nothing behind.
       let prepared:{imagePaths:string[];note:string;ids:string[]}={imagePaths:[],note:"",ids:[]};
       if(this.deps.attachments&&checked.ids.length){

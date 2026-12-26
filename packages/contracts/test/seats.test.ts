@@ -1,4 +1,4 @@
-import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN } from "@evoloop/contracts/session-messages";
+import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -62,9 +62,40 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
   assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
   assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  // Clear by now, so the service opens it: said although the gate still carries the outcome it was closed with, and with no code of ours in it.
+  const done = say({ phase: "blocked", causeState: "unknown", settled: "completed" })![1]!, never = say({ phase: "blocked", causeState: "failed", failureCategory: "never_started", settled: "never_began" })![1]!;
+  assert.match(done, /做完了.*自动恢复/); assert.match(never, /没有跑起来.*自动恢复.*不会重发/s);
+  for (const words of [done, never]) assert.doesNotMatch(words, /放行|不明|[a-z]_[a-z]/);
+  assert.equal(say({ phase: "blocked", settled: "never_began", providerHold: "quota_exhausted" })![0], "PROVIDER_HELD", "a spent account comes first");
   assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
   for (const phase of ["retrying", "reworking", "message_pending"])
     assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
+});
+
+test("where the service can only be read nothing goes on by itself, and nobody is told that it will", () => {
+  const later = "这个服务现在只能看，要等装上新版才会";
+  for (const phase of ["retrying", "reworking", "message_pending"])
+    assert.equal(recoveryHold({ phase, readOnly: true })!.reason, `已经让它接着做了，还没恢复好。${later}接着恢复。`);
+  for (const [note, words] of [["原轮次已失败，没有完成时间", "上一轮出错停了"], ["原轮次已中断，没有完成时间", "上一轮中断了"], ["原生线程仍在活动", "上一轮中断了"]] as const)
+    assert.equal(whileReadOnly(unsettledTurn(`等待原生终态核对：${note}`)!.reason, true), `${words}，还没核对完。${later}接着核对。`);
+  // As a seat says it of words that are queued (apps/coordinator, seats/blocks.ts), and of words it kept.
+  assert.equal(whileReadOnly("上一轮中断了，正在核对；话已经排队。", true), `上一轮中断了，还没核对完；话已经排队。${later}接着核对。`);
+  assert.equal(whileReadOnly("上一轮中断了，正在核对。", true), `上一轮中断了，还没核对完。${later}接着核对。`);
+  for (const wait of ["30 秒", "5 分钟"])
+    assert.equal(whileReadOnly(`RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次），${wait}后自动重发，不用处理。`, true), `RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次）。${later}重发。`);
+  const cases = [{ settled: "completed" }, { settled: "never_began" }, { selfReleasing: true }, { childLossReleasing: true }] as const;
+  for (const one of cases) {
+    const soon = recoveryHold({ phase: "blocked", ...one })!, now = recoveryHold({ phase: "blocked", ...one, readOnly: true })!;
+    assert.match(soon.reason, /会自动恢复/); assert.doesNotMatch(now.reason, /自动恢复/); assert.match(now.reason, /只能看，要等装上新版才会恢复。/);
+    assert.doesNotMatch(now.reason, /会话|放行|插话/, "the desktop app would show only that it stopped");
+    // Only that is said otherwise: what came of the last Turn, and that its words are not sent again.
+    assert.equal(now.reason.slice(0, 9), soon.reason.slice(0, 9)); assert.equal(/再说一次/.test(now.reason), /再说一次/.test(soon.reason)); assert.deepEqual({ ...now, reason: "" }, { ...soon, reason: "" });
+  }
+  assert.deepEqual(recoveryHold({ phase: "blocked", readOnly: true }), recoveryHold({ phase: "blocked" }));
+  // Also where the words were saved, with a code before them and what follows after them; and only there.
+  const saved = `RECOVERY_BLOCKED: ${recoveryHold({ phase: "blocked", selfReleasing: true })!.reason}恢复后，话会按先后顺序自动送过去。`;
+  assert.equal(whileReadOnly(saved, false), saved); assert.equal(whileReadOnly(null, true), null); assert.equal(whileReadOnly("MESSAGE_GRANT_MISSING: x", true), "MESSAGE_GRANT_MISSING: x");
+  assert.equal(whileReadOnly(saved, true), "RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。");
 });
 
 test("a release is offered only when it would do something", () => {
@@ -74,6 +105,7 @@ test("a release is offered only when it would do something", () => {
   assert.equal(can({ phase: "blocked", providerHold: "quota_exhausted" }), false);
   assert.equal(can({ phase: "blocked", providerHold: "authentication_failed" }), false);
   assert.equal(can({ phase: "blocked", selfReleasing: true }), false);
+  for (const settled of ["completed", "never_began"] as const) assert.equal(can({ phase: "blocked", settled }), false);
   assert.equal(can({ phase: "blocked", causeState: "unknown" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);

@@ -4,6 +4,7 @@
 import type { Principal } from "@evoloop/contracts";
 import type { WaitingGroupNoticeDelivery } from "@evoloop/adapter-postgres/group-notice";
 import { noticeUuid } from "@evoloop/adapter-postgres/group-notice";
+import { configurationUnknown } from "../configuration-sections.js";
 import { thrownRefusal } from "../leader-word.js";
 
 export interface GroupNoticeStore {
@@ -84,6 +85,7 @@ export class GroupNoticePump {
    * Post each waiting delivery of the project to its group's Session now, as the notice's author. A Session that is not ready is not posted to;
    * one refused as not ready is posted again later under a new operation (the refused one stays on record); a retired group, a refusal for good
    * and a gone author are kept as the reason; an unexpected error is this delivery's own (given up after five) and never holds back the others.
+   * While the private configuration is wrong it waits, and nothing is counted.
    */
   async deliver(projectId: string): Promise<void> {
     const store = this.deps.store(projectId);
@@ -109,6 +111,7 @@ export class GroupNoticePump {
         else await store.countFailure(delivery.noticeId, delivery.groupId, posted.reason ?? "NOT_POSTED", now);
       } catch (error) {
         this.deps.onError(error, `group notice ${delivery.noticeId} ${delivery.groupId}`);
+        if (configurationUnknown(error)) continue;
         await store.countFailure(delivery.noticeId, delivery.groupId, `ERROR:${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown"}`, now);
       }
     }

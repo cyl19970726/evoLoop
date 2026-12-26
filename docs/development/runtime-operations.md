@@ -1,5 +1,7 @@
 # 运行接线手册
 
+位置：[全图“一直活着”](../product/core-model.md#一直活着) ｜ 上一页：[部署与迁移](../architecture/deployment.md) ｜ 下一页：[阶段路线](../roadmap.md)
+
 本页写给负责打开、核对和关闭运行机制的维护者，覆盖五项：Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注。它们都已合入 main。Leader 结果通知、即时输入和每日复制要在私有配置里打开或授权后才生效；托管压缩默认开着，但只在特定 Codex 协议版本下可用；阶段关注没有开关，随服务运行。新实例当前打开了哪几项，看[阶段路线](../roadmap.md#已实现但新实例未用)。规则和设计理由在架构页：[接口与协作合同](../architecture/contracts.md)、[Session 运行时](../architecture/session-runtime.md)。服务的启动、身份、备份见[本机运行](local-run.md)，CLI 的通用用法见 [Agent CLI](agent-cli.md)。
 
 **发布时怎样核对会话读到的技能。** 本次 `wait-idle` 和 `stop` 成功后，发布脚本在启动前同步符合条件的工作区。发布记录里的 `acceptance.skillSync.workspaces` 给出每个工作区前后的提交和移动方式或跳过原因。重启后的 `post-check` 通过后，`acceptance.skillVerification.workspaces` 逐文件列出剩余差异。有工作区没同步上时发布以退出码 3 结束（新版本已在运行，不要回滚；记录里是 `skillSyncFailed`），之后用 `release.mjs skills --id 发布号 --execute` 不停服补同步。多出的技能文件只列出不删除。回滚以旧发布提交为目标，在 `rollbacks` 里读对应结果。配置和工作区保护条件见[发布脚本](local-run.md#发布脚本)。
@@ -23,6 +25,26 @@
 | [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
+
+### 私有配置写错时
+
+一处写错，只停它那一段，别的照常。哪一段停了，看 `GET /health` 的 `configuration`（不用登录，只有段名和状态）；错在哪一项，看服务日志，只写位置和规则，不写值。
+
+| 写错的是 | 会怎样 |
+| --- | --- |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
+| `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`）。`alerts` 写成关的，或者 `outlet` 跟上一份不一样，一律当没写：不再往旧地址发 |
+| `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`）。`materialCli`、`dailyBudget`、`contextBudget`、`blockedVersions` 自己写对了的用新的，文件里找不到的照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
+| `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
+| `groupHarness`、`ownSessions`、`projectTimeZones` | 各有各的规矩：前两个只关自己，时区只去掉写错的那条 |
+
+`runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
+
+**开着的时候写错，有几处照启动那份。** `runtime.grants`：看型号名单、恢复执行服务、重新核对一个 Run；`scheduling`：建新定时。它们本来就只认启动那份，`/health` 照样写 `closed`。开会话、派活、发消息每次都读现在这份。
+
+**停着的时候，有三样要知道。** 发给群的通知和“这件事后来怎样”的通知一直等着，不算失败，改对以后自己发出去。点名架构审核的消息，`leaderResultNotices` 或 `sessionMessages` 写错时不发，回 503；不带点名那一行的照发。启动时 `repositories` 就写错的，绑了 PR 的任务照样能打开，合没合并写“读不到”，这时关不了，要改对并重启。
+
+**改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。`runtime.grants` 或 `runtime.delegationTemplates` 启动时就写错的，受管编排整个不跑，它名下的活等着，不会换个身份开。
 
 ## 1. Leader 结果通知
 
@@ -196,7 +218,7 @@ Leader 读到交付后，按 Task 声明的验收方式，用 `acceptance.assign
 
 **运行时限制。** Codex 的 `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 和 `0.170.0` 支持运行中补入；所有现代 Codex 协议支持空闲直启。Claude 不支持即时输入。`thread/settings/update` 只属于执行配置切换：原生改强度目前只在 alpha.6 启用，只换模型在各版本的已加载 Thread 上都用它；不要再把补入与配置切换绑成一个开关。
 
-**发送给 Leader 的两条路与 `TURN_CHANGED`。** 工作台和 CLI 都可以选“插入当前这一轮”或“排队”。插入时若人看到的那一轮已经换了、主回合还没绑定 Turn，或人以为空闲而 Session 已在运行，输入自动转为一条排队消息（原输入 ID 和操作 ID，只有一条），回执 `state=rejected`、`queuedMessageId` 非空、原因以 `TURN_CHANGED:` 或 `NOT_BOUND:` 开头；重复提交同一输入 ID 返回同一份回执，仍只有一条；`session.message.post` 不接受已是即时输入的消息 ID。迁移 096 放宽 `session_direct_input` 的检查约束，允许“被转排队的直启”这一行。缺授权时能力查询在 `detail` 里写出缺哪一项，提交的 `DIRECT_GRANT_MISSING` 也一样（只写项目名称，不回显授权内容）。CLI：`session input send SESSION --project P --mode insert|queue --content TEXT`、`session input show SESSION INPUT --project P`，说明见 [CLI 指南](agent-cli.md)。
+**发送给 Leader 的两条路与 `TURN_CHANGED`。** 工作台和 CLI 都可以选“插入当前这一轮”或“排队”。插入时若人看到的那一轮已经换了、主回合还没绑定 Turn，或人以为空闲而 Session 已在运行，输入自动转为一条排队消息（原输入 ID 和操作 ID，只有一条），回执 `state=rejected`、`queuedMessageId` 非空、原因以 `TURN_CHANGED:` 或 `NOT_BOUND:` 开头；重复提交同一输入 ID 返回同一份回执，仍只有一条；`session.message.post` 不接受已是即时输入的消息 ID。迁移 096 放宽 `session_direct_input` 的检查约束，允许“被转排队的直启”这一行。缺授权时能力查询在 `detail` 里写出缺哪一项，提交的 `DIRECT_GRANT_MISSING` 也一样（只写项目名称，不回显授权内容）。私有配置写错、说不出有没有授权时，能力查询不答缺授权，答 `CONFIGURATION_SECTION_CLOSED`（`detail` 写出是哪一段）或 `CONFIGURATION_REFUSED`（整份读不了）。CLI：`session input send SESSION --project P --mode insert|queue --content TEXT`、`session input show SESSION INPUT --project P`，说明见 [CLI 指南](agent-cli.md)。
 
 **并发与不可补入回合。** 业务 Run 或普通消息开新一轮、用户即时输入和后续通知包送入共用每 Session 一把短锁。锁前撞车返回 409 `SESSION_INPUT_BUSY`，没有预占输入；适配器在途检查在已持久化意图后拒绝时，也证明没有写入原生传输，服务保留同一输入编号与操作编号供重试。两种情况都不关闭恢复门；业务 Run 保持 `requested` 等下一轮，普通消息留下待处理原因后下一轮重试同一操作，工作台保留草稿和原输入编号。只有结构化 `codexErrorInfo.activeTurnNotSteerable`（`turnKind` 为 `review` 或 `compact`）或 0.167 的精确文字才把 direct input 记为 `rejected`，并把同一内容写成一条普通排队消息；`TurnError.misalignment.steer` 是失败回合的继续指令，不是补入拒绝。补入已被接受、回合随后失败且没有对应输入 Item 时，该输入保持未读，不因送达回执算作已读。
 
@@ -205,7 +227,7 @@ Leader 读到交付后，按 Task 声明的验收方式，用 `acceptance.assign
 - **一个 Session 同时只有一个槽位。** 直启在 PostgreSQL 事务里锁定原 Session，并检查业务 Run、消息处理和排队消息。处于 `requested`、`dispatching`、`running` 或 `unknown` 的占用，都不会因为“原生看起来空闲”而被越过；重复点击也只会得到一条处理记录。
 - **先存意图，再调用运行时。** 回执丢失、数据库提交结果不明或历史尚未物化时，记为 `unknown` 并保留槽位，不换 ID 重发。
 - **对账只读原输入。** 恢复只读取原 `inputId` 的原生 Turn 和 Item 历史，或由现有 owner 泵对账原 operation 标记。零 Turn、方法不可用、多个候选或读取不完整，都继续保持 `unknown`；“查不到”不等于被拒绝。
-- **什么才算拒绝。** 只有明确的原生拒绝，或发送前授权发生变化，才记为 `rejected`。终态按原处理记录、operation、原生 Turn 和版本做 CAS 释放；迟到的旧终态不能清掉后来建立的槽位。
+- **什么才算拒绝。** 只有明确的原生拒绝，或发送前授权发生变化、私有配置读不到，才记为 `rejected`；读不到配置的，原因写明这句话没有送出去，是配置里哪一段写错了。终态按原处理记录、operation、原生 Turn 和版本做 CAS 释放；迟到的旧终态不能清掉后来建立的槽位。
 - **撤权之后。** sender 撤权后不能再建立新补充；受信的 owner 仍可完成原 Turn 和原处理记录的对账与结算。
 
 预占之前的明确拒绝不是 `unknown`。例如提交得到 409 `DIRECT_GRANT_MISSING`，再读原输入得到 404：工作台按可信回执显示“明确未接收”，清除待决状态，只保留可展开的 input 和 operation ID 作审计，不把它恢复成未知草稿，用户修正后可以重新发送。
@@ -378,6 +400,13 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 **提供方暂停只解释它自己的 Session（Task 70da6d67）。** 上面“停摆”条件里的“没有提供方暂停”改为：暂停只解释**只有被暂停提供方的 Session 才能做的活**——就绪未派的 Task（其负责 Role 有 Session 且全在被暂停的提供方上）、排在被暂停 Session 名下的队伍项、等验收且验收人的 Session 全在被暂停提供方上的交付，这些不计入。其余提供方的 Session 有活在等、又超过阈值没有新 Run 时照常发停摆，文字里写“另有 N 个 Session 因 <提供方> 暂停”。跟着 Flow 走的交付有几个检查席，验收人只是第一个，还没有人答过的一律计入。验收人若查不到对应 Session，按未被解释计。这两种都可能多报。**已开的停摆**只在停摆开始后有新 Run、或已经没有任何活在等时结束；停摆期间新开的提供方暂停不结束它（结束判断计入被暂停 Session 的活）。
 
+**引擎跑歪了（迁移 217）。** 团队会话的引擎认不出型号（`model_unknown`）、在一轮里原地打转（`compacting_in_circles`），各发一条，好了再发一条；什么算、什么时候算好，见[引擎跑歪了](../architecture/codex-integration.md#引擎跑歪了)。键是 `engine:<种类>:<会话>:<开始的毫秒>`，同一会话同一种同时至多一条打开的。只报，不替人停，只给运营值守。
+- 这两样只记在服务的内存里。引擎断开过、服务重新开过，以前的那条就到此结束，消息里写明“以前的不算了”，不说成好了，也不等于引擎已经接上；还有的话，听到了另发一条。
+- 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
+- 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：客户端在它那一页和侧栏写着。
+
+**不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
+
 **不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
 
 **出口。** 只有一种通用出口，由需求 Session 在私有集成配置（`EVOLOOP_INTEGRATIONS_FILE`）的 `alerts` 里接到使用者实际收得到的通道，用哪个通道不在这里决定：
@@ -389,7 +418,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 或 `"outlet": { "kind": "command", "argv": ["/绝对路径/notify", "…"], "timeoutMs": 10000 }`。webhook 把告警作为 JSON `POST` 出去（只接受 http/https，不跟随重定向，不读取也不保存对方的回答）；command 不经 shell，告警 JSON 写到它的标准输入，环境只有 `PATH`（要别的环境变量请在脚本里自己设）。没有 `alerts` 或 `enabled` 为 false 就一条也不发。
 
-**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
+**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
 
 **结果通知找不到唯一统筹。** 从第二席实际就绪与通知泵启用或重启的较晚时点起算五分钟。泵按绑定和关闭事件还原连续并存时段，即使稍后才轮询到双席也按原时点计时。首次开启前，重启或重新取得写入权后重新计时。告警已开启且双席阻塞持续时，重启沿用原告警和投递回执。两轮之间恢复过单席时，从下一席实际就绪重新计时。确有待送结果时记录 `leader_session_ambiguous`，今天页和团队页从项目的 `runtime/leader-recipient-alert` 读取同一事件与完整会话编号。通知按现有需求身份绑定发送，同时由已配置的外部告警出口发送开始和解除消息。需求会话的投递独立于外部出口；排查送达时可按项目与告警键核对 `leader_recipient_alert_delivery` 的原消息、操作、投递时间和拒绝原因。
 
@@ -566,11 +595,11 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 - 第一页里没有这一轮；
 - 第一页每一轮都已结束，且按运行时的精度能确认每一轮都早于这条 processing 的开始时间。Codex 只报完成所在的整秒，完成和派发落在同一秒时仍需查证；
 - 开始时间已超过 10 分钟。
-失败原因写成 `Bound native Turn … never appeared in native history … Treated as never started; not resent.`，并带上作证据的最新一轮 ID 和时间；服务在事务里按存下的 processing 再核一遍。消息不自动重发；之后照常由有决定权的身份 resume 恢复门，被挡住的通知包由 Leader 用 `leader.notice.recover` 恢复。
+失败原因写成 `Bound native Turn … never appeared in native history … Treated as never started; not resent.`，并带上作证据的最新一轮 ID 和时间；服务在事务里按存下的 processing 再核一遍。消息不自动重发。恢复门从第一次关门算起满 5 分钟自己开，[结果清楚了，门自己开](../architecture/session-runtime.md#结果清楚了门自己开)写明的几种仍由有决定权的身份 resume；被挡住的通知包由 Leader 用 `leader.notice.recover` 恢复。
 
-以下情况仍记 `unknown`，等人核对：列表为空、最新一轮还在进行、有一轮无法确认在派发前结束、列表读取出错，或还在宽限期内。
+以下情况仍记 `unknown`，等人核对（这一轮送出去不到两分钟的先不记，等下一次再读）：列表为空、最新一轮还在进行、有一轮无法确认在派发前结束、列表读取出错，或还在宽限期内。
 
-**启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。泵在 10 分钟宽限期后检查最新回合。如果每轮都能确认在派发前结束，泵还须读到该线程当前空闲，重读最新一页，并核对当前连接的原生观察。活动回合、状态读不到，或近期终态回合尚未出现在历史里时，保留 `unknown`。空闲检查开始后到达的 `notLoaded` 或 `systemError` 会撤销本轮空闲证据。即使这次历史读取结束前收到了空闲通知，下一轮也须重新核对同线程状态和历史。证据齐备后，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发，恢复门照旧由有决定权的身份 resume。
+**启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。泵在 10 分钟宽限期后检查最新回合。如果每轮都能确认在派发前结束，泵还须读到该线程当前空闲，重读最新一页，并核对当前连接的原生观察。活动回合、状态读不到，或近期终态回合尚未出现在历史里时，保留 `unknown`。空闲检查开始后到达的 `notLoaded` 或 `systemError` 会撤销本轮空闲证据。即使这次历史读取结束前收到了空闲通知，下一轮也须重新核对同线程状态和历史。证据齐备后，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发。恢复门从第一次关门算起满 5 分钟自己开，[结果清楚了，门自己开](../architecture/session-runtime.md#结果清楚了门自己开)写明的几种仍由有决定权的身份 resume。
 
 已有轮次可能对应这次派发时，包括 Codex 只报同秒完成的情况，泵最多读取两页回合列表，检查其中 20 个可能匹配的回合，每个回合最多读取 50 页条目。列表读到末尾，或一整页都能确认早于派发，才能排除未读的旧回合。绑定前再核同线程的实时观察。线程报告活跃时，实时观察与回合列表都须把带唯一标记的回合确认为同一个在途回合。若观察仍停留在上一已完成回合、活动归属不明，或另一个可能匹配的回合还未读到，保留未绑定的 `unknown`。候选读不全或出现多个标记时也保留 `unknown`。只有归属唯一才沿原回合绑定并结算。若已确认原轮结束但回复超出有界读取范围，仍沿原轮结算，并标明没有读到完整回复。有待复核或接续的 writer 拒绝凭据时，自动结算保留原处理状态，按[精确的原生 writer 拒绝后接续](agent-cli.md#精确的原生-writer-拒绝后接续)办理。
 
@@ -600,6 +629,20 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 **受阻的包。** 读到包的那一轮失败而恢复门关闭时包为 `blocked`，出现在 Leader 工作索引的 `blockedNoticePackets`。先恢复恢复门，再 `request leader.notice.recover --id 包编号 --file BODY.json --receipt UUID`（body `{"reason":"..."}`）恢复这一包。
 
+
+### 项目的时区
+
+“今天”是哪一天，按项目自己的时区算，不看日程，也不看服务在哪台电脑上。网页工作台的阶段页自己带浏览器的时区，照旧。写在私有 integrations 里，和 `projectOwners` 并排，一个项目一条：
+
+```json
+"projectTimeZones": [{ "projectId": "PROJECT_ID", "timeZone": "Asia/Shanghai" }]
+```
+
+- **读在哪。** `GET /api/projects/PROJECT_ID` 的 `timeZone`，没写就是 `null`；经过 Hub 时由 Hub 自己答，没有这一项。目标图和阶段这两个接口，请求不带 `timeZone` 时先用它，没有再用 UTC；请求带了，照请求的。
+- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错到[整份不收](#私有配置写错时)，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
+- **写错了只当没写。** 名字要是认得的 IANA 时区。写错的那条不算；同一个项目写了两条，两条都不算。别的项目、别的配置照旧。日志里说一次是第几条（从 0 数）、错在哪，不写值。
+- **装和退的先后。** 不认得这一项的旧版，会把整份配置当成坏的。所以**先装新版，起来以后再加这一段；要退回旧版，先把这一段去掉**。
+- **别的时区各管各的。** `runtime.dailyBudget.timeZone` 管额度按哪天分，`groupHarness` 里的管群里的时刻，日程的时区管那一条日程。
 
 ### 会话长时间卡住时
 

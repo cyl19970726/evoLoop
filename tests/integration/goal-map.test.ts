@@ -10,6 +10,7 @@ import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
+import { dayIn } from "@evoloop/contracts/stage-projection";
 import type { GoalMap, TaskPlace } from "@evoloop/contracts/goal-map";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
@@ -450,6 +451,14 @@ test("past the limit the reading says it is not all of them", async () => {
   const cut = await readGoalMap(pool, projectId, person, "UTC", 10);
   assert.equal(cut.tasks.length, 10);
   assert.equal(cut.truncated, true);
+});
+
+test("without a time zone in the request the day is the project's own; one in the request still counts; with neither it is UTC", async t => {
+  const goal = Fastify(); goal.decorateRequest("principal", null); goal.addHook("onRequest", async request => { request.principal = person; });
+  let own: string | null = "Pacific/Kiritimati"; registerGoalMapRoutes(goal, workflow, pool, undefined, async id => id === projectId ? own : null); t.after(() => goal.close());
+  const map = async (query = "") => { const reply = await goal.inject({ url: `/api/projects/${projectId}/goal-map${query}` }); assert.equal(reply.statusCode, 200, reply.body); const { asOf, today, timeZone } = reply.json() as GoalMap; assert.equal(today, dayIn(asOf, timeZone)); return timeZone; };
+  assert.deepEqual([await map(), await map("?timeZone=Asia/Shanghai")], ["Pacific/Kiritimati", "Asia/Shanghai"]);
+  own = null; assert.equal(await map(), "UTC");
 });
 
 test("no sign-in, another project and a bad query are refused", async () => {

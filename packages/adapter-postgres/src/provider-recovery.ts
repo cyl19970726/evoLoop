@@ -1,8 +1,10 @@
 import type { Pool, PoolClient } from "pg";
-import { nextProbeAt } from "@evoloop/contracts/provider-hold";
+import { NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, nextProbeAt } from "@evoloop/contracts/provider-hold";
+import { NEVER_STARTED_FAILURE_CATEGORY, REFUSED_AT_START_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
+import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
 
-// What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates a rate limit closed.
+// What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates that open by themselves.
 // Releasing a hold and opening a gate are not done here; they go through the same commands a person uses.
 
 type Queryable = Pick<Pool | PoolClient, "query">;
@@ -42,8 +44,7 @@ export async function settleProbe(db: Queryable, projectId: string, probe: DuePr
       [projectId, probe.holdId, probe.attempt, nextProbeAt(probe.attempt, now, resetAt)]);
 }
 
-export interface RateLimitedGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null }
-export interface ChildLossGate extends RateLimitedGate { causeKind: "run" | "message"; lossReason: string; lostAt: string }
+export interface ChildLossGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null; causeKind: "run" | "message"; lossReason: string; lostAt: string }
 
 /**
  * Sessions whose gate was closed, long enough ago, by a Turn that a lost Codex child cut off (view child_loss_recoverable_gate,
@@ -56,21 +57,71 @@ export async function listChildLossGates(db: Queryable, projectId: string, block
     resumeMessageId: row.resume_message_id, lossReason: row.loss_reason, lostAt: new Date(row.lost_at).toISOString() }));
 }
 
+/** Categories of a failed message that say its Turn never began. */
+const NEVER_BEGAN_SQL = `('${NEVER_STARTED_FAILURE_CATEGORY}','${REFUSED_AT_START_FAILURE_CATEGORY}')`;
+
+/** Why a gate opens by itself: the provider had no room; the message that closed it was done after all; it never began. */
+export type SelfOpeningKind = "no_room" | "completed" | "never_began";
 /**
- * Sessions whose gate was closed, long enough ago, by a Turn that the provider had no room for. Its outcome is known and nothing about
- * the Session is in doubt. A gate inside a queue claim stays with the queue's own retry decision, and one closed before this existed
- * (migration 190) stays with the person it was left to.
+ * SQL text: the closed gates the service opens by itself, `kind` why, and `opens_at` when. The pump that opens them (listSelfOpeningGates)
+ * and what a Session says while its gate is closed (readRecoveryHold) both read this one text, so they cannot differ. `now`: a SQL expression.
+ *
+ * Nobody else decides these: not a gate inside a queue claim (the queue's own retry decision), nor one of a paused provider or with
+ * unconfirmed model settings, and for a message's outcome not one a person stopped. `no_room`, of a message or a Run, begins with migration
+ * 190; a gate closed before it stays with the person it was left to. The other two are about messages only, and only for a day. A completed
+ * message leaves `cause_state` as it was, so its processing is asked. What never began waits from when the gate first closed, and only
+ * NEVER_BEGAN_OPENINGS_AN_HOUR times in the hour before that, counted from the decisions on record.
  */
-export async function listRateLimitedGates(db: Queryable, projectId: string, blockedBefore: string): Promise<RateLimitedGate[]> {
-  const rows = (await db.query(`SELECT g.session_id,g.version,g.cause_id,g.resume_message_id FROM session_recovery_gate g
-    JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id AND s.state='ready'
-    WHERE g.project_id=$1 AND g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL AND g.blocked_since<=$2
-      AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
-      AND (g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
-          AND p.state='failed' AND p.failure_category IN ('rate_limited','provider_unavailable'))
-        OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id
-          AND r.state='failed' AND r.failure_category IN ('rate_limited','provider_unavailable')))
-      AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=g.project_id AND h.provider=s.runtime_provider AND h.state='held')
-    ORDER BY g.blocked_since,g.session_id LIMIT 50`, [projectId, blockedBefore])).rows;
-  return rows.map(row => ({ sessionId: row.session_id, version: row.version, causeId: row.cause_id, resumeMessageId: row.resume_message_id }));
+export const selfOpeningGateSql = (now: string): string => `SELECT g.project_id,g.session_id,g.version,g.cause_id,g.resume_message_id,k.kind,k.opens_at
+  FROM session_recovery_gate g
+  JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id AND s.state='ready'
+  CROSS JOIN LATERAL (
+    SELECT 'no_room' AS kind, g.blocked_since + interval '${RATE_LIMITED_GATE_WAIT_MS} milliseconds' AS opens_at
+      WHERE g.cause_state='failed' AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
+        AND (g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
+            AND p.state='failed' AND p.failure_category IN ('rate_limited','provider_unavailable'))
+          OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id
+            AND r.state='failed' AND r.failure_category IN ('rate_limited','provider_unavailable')))
+    UNION ALL
+    SELECT CASE p.state WHEN 'completed' THEN 'completed' ELSE 'never_began' END,
+        -- Known only now: it is not late until this is known.
+        GREATEST(p.updated_at, g.blocked_since + CASE p.state WHEN 'completed' THEN interval '0' ELSE interval '${NEVER_BEGAN_GATE_WAIT_MS} milliseconds' END)
+      FROM session_message_processing p
+      WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id AND p.session_id=g.session_id
+        AND p.interrupt_operation_id IS NULL AND g.blocked_since > ${now} - interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds'
+        AND (p.state='completed' OR p.state='failed' AND p.failure_category IN ${NEVER_BEGAN_SQL}
+          AND ${NEVER_BEGAN_OPENINGS_AN_HOUR} > (SELECT count(*) FROM session_recovery_decision d
+            JOIN session_message_processing dp ON dp.project_id=d.project_id AND dp.message_id=d.cause_id AND dp.state='failed' AND dp.failure_category IN ${NEVER_BEGAN_SQL}
+            WHERE d.project_id=g.project_id AND d.session_id=g.session_id AND d.actor_id='${PROVIDER_RECOVERY_ACTOR}' AND d.created_at > g.blocked_since - interval '1 hour'))
+  ) k
+  WHERE g.phase='blocked' AND g.queue_id IS NULL AND g.claim_id IS NULL
+    AND NOT EXISTS(SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id AND e.activation_state<>'active')
+    AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=g.project_id AND h.provider=s.runtime_provider AND h.state='held')`;
+
+export interface SelfOpeningGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null; kind: SelfOpeningKind }
+/** The gates of selfOpeningGateSql whose time has come. */
+export async function listSelfOpeningGates(db: Queryable, projectId: string, now: string): Promise<SelfOpeningGate[]> {
+  const rows = (await db.query(`SELECT * FROM (${selfOpeningGateSql("$2::timestamptz")}) o WHERE o.project_id=$1 AND o.opens_at<=$2::timestamptz
+    ORDER BY o.opens_at,o.session_id LIMIT 50`, [projectId, now])).rows;
+  return rows.map(row => ({ sessionId: row.session_id, version: row.version, causeId: row.cause_id, resumeMessageId: row.resume_message_id, kind: row.kind }));
+}
+
+export interface NeverBeganSenderNotice { messageId: string; sessionId: string; senderSessionId: string; noticeMessageId: string; noticeOperationId: string; /** When it was sent, not when it was its turn. */ at: string }
+/**
+ * Messages of the last day that never began and whose sending Session has not been told so yet, whether or not a gate opened since. Told
+ * once: the notice's ids are derived from the message. `skip`: messages given up on or waiting a retry.
+ */
+export async function listNeverBeganSenderNotices(db: Queryable, projectId: string, now: string, skip: readonly string[] = []): Promise<NeverBeganSenderNotice[]> {
+  const noticeId = derivedUuidSql("never-began-sender-message", "m.message_id::text");
+  const rows = (await db.query(`SELECT m.message_id,m.session_id,sender.session_id AS sender_session_id,m.created_at,${noticeId} AS notice_message_id,
+      ${derivedUuidSql("never-began-sender-operation", "m.message_id::text")} AS notice_operation_id
+    FROM session_message_processing p
+    JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id AND m.state='failed'
+    ${MESSAGE_SENDER_SESSION_SQL}
+    WHERE p.project_id=$1 AND p.state='failed' AND p.failure_category IN ${NEVER_BEGAN_SQL}
+      AND p.updated_at > $2::timestamptz - interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds' AND NOT (m.message_id = ANY($3::uuid[]))
+      AND NOT EXISTS (SELECT 1 FROM session_message n WHERE n.project_id=m.project_id AND n.message_id=${noticeId})
+    ORDER BY p.updated_at LIMIT 20`, [projectId, now, skip])).rows;
+  return rows.map(row => ({ messageId: String(row.message_id), sessionId: String(row.session_id), senderSessionId: String(row.sender_session_id),
+    noticeMessageId: String(row.notice_message_id), noticeOperationId: String(row.notice_operation_id), at: new Date(row.created_at).toISOString() }));
 }

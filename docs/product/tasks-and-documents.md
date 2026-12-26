@@ -1,5 +1,7 @@
 # 任务与过程文档：把工作交代清楚
 
+位置：[全图第三层“一件任务怎么走完”](core-model.md#三-一件任务怎么走完) ｜ 上一页：[核心场景](core-scenarios.md) ｜ 下一页：[角色与分工](division-core-flow.md)
+
 **一项任务，是替某个人做成一件事。同一类事做过一次，就该留下一份方法：怎么做、怎么验。**
 
 本页按一项任务从登记到关闭的顺序讲，每一站说清谁做什么、留下什么、有哪些规则。规则分三种，各节开头或条目里标明：
@@ -187,7 +189,7 @@ Task 回答“谁要完成什么工作、现在到哪、怎样算完成”；Doc
 
 - **做过。** `task.create` 的 `method` 写方法 skill 的名字，例如 `method-prototype-ui`。派单时执行会话收到这份方法的固定版本，验收交接时验收者收到同一份。
 - **没做过。** `method` 写 `new`。执行者动手前先答三问并写进交付，验收者按三问验：结果给谁用？用完他能做到什么？验收者怎样照做一遍？
-- **方法是什么。** `.agents/skills/` 下的一份项目 skill，头部写 `metadata.kind: task-method`、读得懂的 `title` 和阶段 `maturity`（`trial` 试行、`approved` 已认可）。`get /api/projects/PROJECT/task-methods` 列出现有的。
+- **方法是什么。** `.agents/skills/` 下的一份项目 skill，头部写 `metadata.kind: task-method`、读得懂的 `title` 和阶段 `maturity`（`trial` 试行、`approved` 已认可）。`get /api/projects/PROJECT/task-methods` 列出现有的。头部还可以写 `parts`，说这一类活默认交哪几样，登记时自动带上，见[一件任务交几样](../architecture/contracts.md#一件任务交几样)。
 - **规则。** 写了读不到的名字会被拒绝；方法只在待处理时能改；没写方法的旧任务一切照旧。重复任务的每一份带着同一个方法。
 
 字段和接口见[接口合同](../architecture/contracts.md#taskstore行动状态的唯一权威)，写法见项目 skill `evoloop-workflow` 的任务写法。第一份方法和它的来历见[这一类事怎样越做越好](#这一类事怎样越做越好)。
@@ -525,7 +527,7 @@ Task 详情把正文和验收之外的组织事实直接标在当前页：计划
 | --- | --- |
 | 先写目的 | 写任务的 skill 要求第一段写目的；服务不检查 |
 | 任务记方法 | 已实现：`method` 字段，随任务修订保存 |
-| 一类的方法 | 有第一份：`method-prototype-ui`（照原型改界面，试行） |
+| 一类的方法 | 三份，都在试行：`method-prototype-ui`（照原型改界面）、`method-daily-use`（当天独立亲用）、`method-change-software`（改软件，默认交一个 PR） |
 | 执行者、验收者同一份方法 | 已实现：派单和验收交接都带同一份的固定版本 |
 | 使用者看头几项 | 已实现：关闭时发“看一眼结果”；要先配置由谁来看 |
 | 教训写回这一类 | 写进了复盘 skill，由人执行；还没有跑过一轮 |

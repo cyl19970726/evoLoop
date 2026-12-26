@@ -1,0 +1,20 @@
+{
+  "v": 3,
+  "title": "退款改版",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 844, "title": "退款不用再找客服，自己就能退" },
+    "Refund.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 844, "radius": 20, "title": "打开就看见能退 ¥108" },
+    "Phone.dc.html": { "x": 2720, "y": 0, "w": 390, "h": 844, "radius": 56, "title": "手机上一屏就能退" },
+    "Flow.dc.html": { "x": 0, "y": 1130, "w": 1280, "h": 844, "title": "钱原路回到付款的卡，超过 ¥500 的先让人看一眼" },
+    "Done.dc.html": { "x": 1360, "y": 1130, "w": 390, "h": 844, "radius": 56, "title": "短信写明几天到账" },
+    "Why.dc.html": { "x": 1830, "y": 1130, "w": 1280, "h": 844, "title": "只问一句为什么退，买错的最多" }
+  },
+  "order": ["Main.dc.html", "Refund.dc.html", "Phone.dc.html", "Flow.dc.html", "Done.dc.html", "Why.dc.html"],
+  "notes": {
+    "r1": { "kind": "title1", "x": 0, "y": -160, "text": "退款，改成自己点一下", "size": 68 },
+    "r2": { "kind": "title1", "x": 0, "y": 970, "text": "点完以后，钱原路回去", "size": 68 },
+    "s1": { "x": 1360, "y": -170, "w": 550, "text": "问过 5 个人：最想先知道“能退多少”", "fill": "orange", "size": 30 }
+  }
+}
