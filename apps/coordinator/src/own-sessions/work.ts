@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
-import { ownSessionIsDoingIt, ownSessionIsStuck, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { SessionMessageRecord, SessionMessageState } from "@evoloop/contracts/session-messages";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -503,8 +503,10 @@ export class PullRequestWork {
       const last = task.round.at(-1);
       if (last?.answer === "right" && pr.headRefOid) await this.sameWork(look, last.head, pr.headRefOid);
       const why = untried(last, pr, look.seen.same);
-      // It is not looked at again once it is written that it was merged, so the Leader hears of it first.
-      return !why || await this.toLeader(look, `own-pr-merged:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）的 PR ${url}：${why}任务还开着，请定怎么收。`) !== "later";
+      if (!why) return true;
+      // It is not looked at again once it is written that it was merged, so the Leader hears of it first, and then nobody is said to be at it.
+      return await this.toLeader(look, `own-pr-merged:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）的 PR ${url}：${why}任务还开着，请定怎么收。`) !== "later"
+        && await this.sayWhoHasIt(leader, record.projectId, task, ownSessionWasMerged);
     }
     const done = await this.act(look, leader, task, { type: "task.cancel", taskId: task.id, expectedVersion: task.version, reason: CLOSED_REASON });
     // Refused: the Leader was told, and the pull request is closed all the same.
@@ -514,20 +516,24 @@ export class PullRequestWork {
   /**
    * Until it is handed in, the Task reads as one that waits to be given to somebody, and the Leader is reminded of it: say on it that
    * somebody has it, or that the Session is stuck and the Leader was told. It stands for this revision of the Task only, and handing in makes
-   * another. What anybody else wrote on it stays.
+   * another. What anybody else wrote on it stays. That it was merged only takes the place of one of the other two: where neither stands,
+   * nobody is said to be at it. False when another writer was first, and it is to be said at the next look.
    */
-  private async sayWhoHasIt(leader: Principal, projectId: string, task: TaskNow, words: typeof ownSessionIsDoingIt | typeof ownSessionIsStuck): Promise<void> {
-    const done = `${task.revisionId}:${words}`, stuck = words === ownSessionIsStuck;
-    if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return;
+  private async sayWhoHasIt(leader: Principal, projectId: string, task: TaskNow, words: typeof ownSessionIsDoingIt | typeof ownSessionIsStuck | typeof ownSessionWasMerged): Promise<boolean> {
+    const done = `${task.revisionId}:${words}`, leaders = words !== ownSessionIsDoingIt;
+    if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return true;
     const now = await this.deps.uow.transaction(projectId, async tx => tx.attention?.getFollowUp(task.id)), version = now?.version ?? 0;
-    const theirs = now?.taskRevisionId === task.revisionId && (now.actionTaken === words || ![ownSessionIsDoingIt, ownSessionIsStuck].includes(now.actionTaken ?? ""));
-    const result = theirs ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
+    const stands = now?.taskRevisionId === task.revisionId ? now.actionTaken : null;
+    const stays = stands === null ? words === ownSessionWasMerged : stands === words || ![ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged].includes(stands);
+    const result = stays ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
       operationId: fixedId("own-pr-doing", this.start, task.id, done, String(version)), taskId: task.id, expectedTaskVersion: task.version, expectedTaskRevisionId: task.revisionId,
-      expectedVersion: version, waitingOn: { kind: stuck ? "leader" : "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null,
-      nextCheckAt: new Date(this.clock() + (stuck ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: "服务照 PR 登记的任务，服务记的。" })
-      // Only words on the work list: nothing waits for them, and the next look says them again.
-      .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const }; throw error; });
-    if (result?.status !== "rejected") this.doing.set(task.id, done);
+      expectedVersion: version, waitingOn: { kind: leaders ? "leader" : "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null,
+      nextCheckAt: new Date(this.clock() + (leaders ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: "服务照 PR 登记的任务，服务记的。" })
+      // Only words on the work list: no step waits for them, and the next look says them again.
+      .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const, code: error.code }; throw error; });
+    if (result?.status === "rejected") return !PASSING.has(result.code);
+    this.doing.set(task.id, done);
+    return true;
   }
 
   // ---- the rest ----
