@@ -13,6 +13,8 @@
  *   听开关的  goes on until told otherwise, and says what it used as it begins and at each new word in <stand>/switch/turn: `用` and it goes
  *           on, `完` and it ends, `断` and this program ends without another word.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
+ *   认不出型号  the engine says it does not know the model, before the Turn begins; the next Turn is without it. Goes with the others.
+ *   原地打转    compacts again and again with the window 91% full after each, until it is stopped.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -81,6 +83,12 @@ const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd,
 const settings = thread => ({ thread: shown(thread), model: thread.model, modelProvider: "openai", cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
+const tokens = total => ({ inputTokens: total, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: total });
+/** One request to the model used this much; zero is what Codex says right after it has compacted. */
+const spend = (thread, turnId, last, modelContextWindow = null) => {
+  if (last) keep({ kind: "used", threadId: thread.id, used: (thread.used ?? 0) + last });
+  send({ method: "thread/tokenUsage/updated", params: { threadId: thread.id, turnId, tokenUsage: { total: tokens(thread.used ?? 0), last: tokens(last), modelContextWindow } } });
+};
 
 /** A made-up sign-in screen of a phone, its button off the screen or on it, as a PNG. */
 const screen = cut => {
@@ -134,16 +142,21 @@ async function special(thread, turnId, text, item) {
     say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
   } else if (text.includes("听开关的")) {
     const { active } = thread, file = join(dirname(state), "switch", "turn"), word = () => existsSync(file) ? readFileSync(file, "utf8").trim() : "";
-    const tokens = total => ({ inputTokens: total, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: total });
-    const uses = () => {
-      keep({ kind: "used", threadId: thread.id, used: (thread.used ?? 0) + 1000 });
-      send({ method: "thread/tokenUsage/updated", params: { threadId: thread.id, turnId, tokenUsage: { total: tokens(thread.used), last: tokens(1000), modelContextWindow: null } } });
-    };
+    const uses = () => spend(thread, turnId, 1000);
     let heard = word(); uses();
     while (!active.stop) {
       const now = word();
       if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("断")) process.exit(1); }
       await pause(50);
+    }
+  } else if (text.includes("原地打转")) {
+    const { active } = thread, size = 258_400;
+    for (let n = 0; !active.stop; n += 1) {
+      await step(`cat docs/part-${n % 4}.md`, [{ type: "read", path: join(thread.cwd, "docs", `part-${n % 4}.md`) }], 800);
+      const value = { type: "contextCompaction", id: `compact-${randomUUID()}` };
+      item("item/started", value); spend(thread, turnId, Math.round(size * 0.97), size); spend(thread, turnId, 0, size); item("item/completed", value);
+      spend(thread, turnId, Math.round(size * 0.91), size);
+      for (let waited = 0; waited < (n < 2 ? 200 : 3000) && !active.stop; waited += 100) await pause(100);
     }
   } else if (text.includes("让我选")) {
     say("搜索框的位置会影响页头高度，需要你定：", "commentary");
@@ -213,6 +226,8 @@ const methods = {
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };
+    // Codex says it before it answers, and long before the Turn begins.
+    if (input.some(part => part.text?.includes("认不出型号"))) send({ method: "warning", params: { threadId, message: `Model metadata for \`${thread.model}\` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.` } });
     setImmediate(() => void run(thread, id, input, clientUserMessageId ?? null));
     return { turn: { id, status: "inProgress", items: [], itemsView: "notLoaded", startedAt: Math.floor(Date.now() / 1000), completedAt: null } };
   },

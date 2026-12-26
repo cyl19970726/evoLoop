@@ -42,6 +42,8 @@ for await (const line of lines) {
   const message = JSON.parse(line);
   if (message.method === "initialized") {
     initialized = true;
+    if (mode === "warnings") for (const threadId of [null, "a-thread-nobody-registered"]) for (const method of ["warning", "turn/started"])
+      send({ method, params: { threadId, message: `about ${threadId}`, turn: { id: "turn-1" } } });
     if(mode==='exit-private-stderr'){
       process.stderr.write('private fixture credential and user body\n');
       process.exit(23);

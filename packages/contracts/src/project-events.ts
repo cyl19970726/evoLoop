@@ -59,6 +59,7 @@ export interface DecisionChangedEvent extends StoredFrame {
  * working: a Run or a message Turn is active. idle: ready with nothing running. Checked in this order; the first that holds is the state.
  */
 export type ProjectSessionState = "closed" | "starting" | "unknown" | "blocked" | "working" | "idle";
+/** Also sent with the state it already had, when something else its readers show has changed (`troubles`, session-observation.ts). */
 export interface SessionStateEvent extends StoredFrame {
   kind: "session.state";
   sessionId: string;
