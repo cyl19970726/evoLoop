@@ -1078,8 +1078,9 @@ test("today: in a list narrowed by the goals beside it the name stands over what
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), tester = uuid(101), owner = uuid(100);
   const items = [{ how: "打开", expect: "打得开" }, { how: "导出", expect: "导得出" }, { how: "搜索", expect: "搜得到" }], acceptance = renderAcceptance(items, undefined), lines = acceptanceConditions(acceptance);
-  // A name long enough to take its whole half wherever the two stand side by side, a reason of 46 characters, and the longest words ever put before one.
-  const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，财务对账时不用再开两张表来回对", [uuid(412)]: "结算页金额换行" };
+  // A name long enough to take its whole half wherever the two stand side by side, in narrower fonts than this machine's too, a reason of 46
+  // characters, and the longest words ever put before one.
+  const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，财务对账时不用再开两张表来回对，导出的文件按门店和日期分开放，重名的门店带上城市，超过一万行的时候分成几个文件打包下载", [uuid(412)]: "结算页金额换行" };
   const reason = "苹果手机上没看成：手边没有苹果手机，只在电脑的模拟窗口里看过，字号调大以后会不会换行还不知道";
   assert.equal(reason.length, 46);
   const detail = (id: string, unchecked?: string) => read({
