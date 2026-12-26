@@ -32,15 +32,24 @@ test("reading an unknown result back releases its receipt, so what follows it is
   });
   // The page keeps one receipt per project: nothing else is sent while it stands (app/App.tsx beginAttempt, finishKnown).
   let receipt: string | null = null;
+  let sameCommand = false;
   const context = () => contextWith({ blocked: receipt !== null,
     onAttempt: command => { if (receipt) return false; receipt = command.operationId; return true; },
-    onKnown: operationId => { if (receipt === operationId) receipt = null; } });
+    onKnown: operationId => { if (receipt === operationId) receipt = null; },
+    // As the page does it: released only when the record read back is the command the receipt was kept for.
+    onReadBack: async operation => { if (sameCommand && receipt === operation.id) receipt = null; return sameCommand; } });
   const render = hookRunner(() => ({ change: useCommand(context()), then: useCommand(context()) }));
   const first = render(undefined);
   await first.change.submit(() => ({ type: "task.cancel", taskId, expectedVersion: 1, reason: "先改" }),
     () => void first.then.submit(() => ({ type: "task.cancel", taskId, expectedVersion: 2, reason: "跟着发" })));
   assert.equal(sent.length, 1);
-  // 核对原操作, pressed in place.
+  // 核对原操作, pressed in place: a record that does not match the command keeps the receipt and sends nothing.
+  await render(undefined).change.readBack();
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.notEqual(receipt, null);
+  assert.match(render(undefined).change.outcome!.message, /结果仍未核清/);
+  sameCommand = true;
   await render(undefined).change.readBack();
   await settle();
   assert.equal(sent.length, 2, "the command that follows was sent");
