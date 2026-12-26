@@ -32,8 +32,7 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { token, projectId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
-  const { agentKey } = await import(pathToFileURL(`${frontend}/fixture/agents.mjs`).href) as Record<string, any>;
+  const { token, projectId, agentKey } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 390, height: 840 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
