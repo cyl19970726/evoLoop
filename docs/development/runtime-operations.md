@@ -601,6 +601,20 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 **受阻的包。** 读到包的那一轮失败而恢复门关闭时包为 `blocked`，出现在 Leader 工作索引的 `blockedNoticePackets`。先恢复恢复门，再 `request leader.notice.recover --id 包编号 --file BODY.json --receipt UUID`（body `{"reason":"..."}`）恢复这一包。
 
 
+### 项目的时区
+
+“今天”是哪一天，按项目自己的时区算，不看日程，也不看服务或客户端在哪台电脑上。写在私有 integrations 里，和 `projectOwners` 并排，一个项目一条：
+
+```json
+"projectTimeZones": [{ "projectId": "PROJECT_ID", "timeZone": "Asia/Shanghai" }]
+```
+
+- **读在哪。** `GET /api/projects/PROJECT_ID` 的 `timeZone`，没写就是 `null`。目标图和阶段这两个接口，请求不带 `timeZone` 时先用它，没有再用 UTC；请求带了，照请求的。
+- **改了不用重启。** 下一次读就是新的。那一刻文件正好读不了，先用上次读到的。
+- **写错了只当没写。** 名字要是认得的 IANA 时区。写错的那条不算；同一个项目写了两条，两条都不算。别的项目、别的配置照旧。日志里说一次是第几条、错在哪，不写值。
+- **装和退的先后。** 不认得这一项的旧版，会把整份配置当成坏的。所以**先装新版，起来以后再加这一段；要退回旧版，先把这一段去掉**。
+- **别的时区各管各的。** `runtime.dailyBudget.timeZone` 管额度按哪天分，`groupHarness` 里的管群里的时刻，日程的时区管那一条日程。
+
 ### 会话长时间卡住时
 
 协调服务按私有 integrations 配置的 `sessionStallMinutes`（默认 10 分钟，1 至 10080 的整数）检查会话。恢复闸门持续被挡、消息持续为 unknown，或最早的待派发消息超过阈值时，需求会话各收到一条普通消息。排队时若同时观察到原生连接不可用，提醒会注明；开始时间取排队记录。多个信号同时出现时，同一个会话只开一条注意项。
