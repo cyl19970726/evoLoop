@@ -224,7 +224,7 @@ test("daily copies nobody started are still closed while a revision of the Role 
   // Proposed to become a Lead, whose daily copies are left alone: not before it is accepted.
   await run({ type: "role.revise", roleId, expectedVersion: 3, proposal: proposal(first, { title: "Proposed", templateKey: "lead", roleClass: "system" }), reason: "make it the Lead" });
   assert.deepEqual(await seen(), ["Accepted", 1], "a revision waits to be accepted");
-  // The older copy waits in its Session's queue, where no newer one gets until the revision is decided: it is the one to run.
+  // The newest copy is on its way to the Role's Session all the while, so an older one is closed though it waits in the queue.
   const sessionId = randomUUID();
   await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
     VALUES($1,$2,$3,'/work','project','danger-full-access','never','ready',1,$4,$5,$6,'seat',now(),now())`, [projectId, sessionId, roleId, `thread-${sessionId}`, `native-${sessionId}`, randomUUID()]);
@@ -232,10 +232,13 @@ test("daily copies nobody started are still closed while a revision of the Role 
   const [older] = await store.staleUnstartedCopies(projectId, "reviewer", roleId, taskTimingScopeId(taskId), "2026-11-13T00:00:00.000Z");
   await pool.query(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,source,source_actor_id,version,appended_at,updated_at)
     VALUES($1,$2,$3,$4,1,'queued','task_timing','reviewer',1,now(),now())`, [projectId, randomUUID(), sessionId, older!.taskId]);
-  assert.deepEqual(await seen(), ["Accepted", 0], "it waits in the queue");
-  await decide(4, "defer"); assert.deepEqual(await seen(), ["Accepted", 0], "the revision was put off");
+  const [newest] = await rows<{ task_id: string }>("SELECT b.task_id FROM task_timing b JOIN task_timing_series s USING (project_id,series_id) WHERE b.project_id=$1 AND s.root_task_id=$2 ORDER BY b.planned_at_utc DESC LIMIT 1", [projectId, taskId]);
+  const goes = async () => (await store.pendingDispatches(projectId, "reviewer", roleId, taskTimingScopeId(taskId), "2026-11-13T00:00:00.000Z")).filter(item => item.taskId === newest!.task_id).map(item => item.sessionId);
+  assert.deepEqual([await seen(), await goes()], [["Accepted", 1], [sessionId]], "while it waits to be accepted");
+  await decide(4, "defer"); assert.deepEqual([await seen(), await goes()], [["Accepted", 1], [sessionId]], "the revision was put off");
   await decide(5, "reject"); assert.deepEqual(await seen(), ["Accepted", 1], "and turned down");
-  await review(6, "retire"); assert.deepEqual(await seen(), [null, 0], "on its way out");
+  assert.deepEqual(await goes(), [sessionId]);
+  await review(6, "retire"); assert.deepEqual([await seen(), await goes()], [[null, 0], []], "on its way out");
 });
 
 test("rejecting a revision of an accepted Role returns it to its last accepted text; deferring keeps the revision pending", async () => {

@@ -226,12 +226,11 @@ async function validateTemplate(client: PoolClient, projectId: string, template:
 }
 async function loadSeries(client: PoolClient, projectId: string, seriesId: string, lock = false): Promise<SeriesRow | null> {
   const result = await client.query(`SELECT s.*,r.timezone,r.repeat,r.execute_at_utc,r.template,
-      COALESCE(role_rev.proposal->>'templateKey'='lead',false) AS leader_role
+      COALESCE(standing.proposal->>'templateKey'='lead',false) AS leader_role
     FROM task_timing_series s JOIN task_timing_series_revision r
       ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
     JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
-    JOIN role_revision role_rev ON role_rev.project_id=role.project_id AND role_rev.role_id=role.role_id
-      AND role_rev.revision_id=role.current_revision_id
+    LEFT ${standingRevisionSql("role", "standing")}
     WHERE s.project_id=$1 AND s.series_id=$2 ${lock ? "FOR UPDATE OF s" : ""}`, [projectId, seriesId]);
   return result.rows[0] ?? null;
 }
@@ -591,8 +590,7 @@ export class PgTaskTimingStore {
   /**
    * A pause or a busy Session lets daily copies pile up unstarted. Only the newest copy that is already due is worth running; every
    * older copy of the same series that has no Run yet is returned here so the caller can close it (never one that started).
-   * Leader-Role series wait for their previous Task by rule and are not touched. While a revision of the Role is pending, no newer copy
-   * gets into a Session's queue (task_timing_dispatch_target): the one that already waits there is left to run.
+   * Leader-Role series wait for their previous Task by rule and are not touched.
    */
   async staleUnstartedCopies(projectId: string, actorId: string, roleId: string, scopeId: string, now: string, limit = 50) {
     return (await this.pool.query<{ taskId: string; version: number; seriesId: string; plannedAtUtc: Date; newestAtUtc: Date; timezone: string }>(
@@ -612,8 +610,6 @@ export class PgTaskTimingStore {
          AND standing.proposal->>'templateKey' IS DISTINCT FROM 'lead'
          AND b.task_id<>s.root_task_id
          AND t.state='todo' AND NOT EXISTS (SELECT 1 FROM runtime_run rr WHERE rr.project_id=t.project_id AND rr.task_id=t.task_id)
-         AND (role.state IN ('trial','active') OR NOT EXISTS (SELECT 1 FROM session_line_entry e
-           WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','suspended','starting')))
        ORDER BY b.planned_at_utc, b.task_id LIMIT $6`, [projectId, actorId, roleId, scopeId, now, limit])).rows;
   }
 
