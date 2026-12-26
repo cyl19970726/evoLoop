@@ -5,7 +5,7 @@
  */
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { z } from "zod";
-import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord } from "@evoloop/contracts";
+import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord, TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
@@ -60,6 +60,8 @@ export interface ResourceTypes {
   taskHandoffs: { items: Handoff[] };
   /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
   taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader" | "delivery">;
+  /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
+  taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> | null };
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
@@ -107,7 +109,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

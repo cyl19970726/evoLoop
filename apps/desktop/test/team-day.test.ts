@@ -5,7 +5,7 @@ import test from "node:test";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import { ServiceError, UnreachableError, type Api } from "../src/main/api";
 import { maxDayPages, readTeamDay } from "../src/main/team-day";
-import { axisOf, hoursOf, stretchesOf, tasksOf, withEvents, type DayTurn, type Standing } from "../src/shared/team-day";
+import { axisOf, hoursOf, lastTaskOf, seenTo, stretchesOf, tasksOf, withEvents, type DayTurn, type Standing } from "../src/shared/team-day";
 import { vendorOf } from "../src/shared/team";
 
 const zone = "Asia/Shanghai", projectId = randomUUID();
@@ -85,6 +85,19 @@ test("waiting for the person and standing still are drawn from when they began",
   assert.deepEqual(drawn(done, standing("12:00", { asks: { since: ms("11:00"), holds: false } })), ["09:00-11:30 done t", "11:30-12:00 waits -"]);
   assert.deepEqual(drawn(turnsOf(...run("a", "9:00", "11:00", "t", {}, "failed")), standing("12:00", { works: () => false, stopped: { since: ms("11:00") } })), ["09:00-11:00 done t", "11:00-12:00 stopped -"]);
   assert.deepEqual(drawn([], standing("12:00", { works: () => false, stopped: { since: Date.parse(at("20:00", 14)) } })), ["00:00-12:00 stopped -"], "stopped yesterday: since the day began");
+});
+
+test("what is being done about a stop is what was written on its Task since it stopped", () => {
+  const turn = (id: string, from: string, taskId: string | null, sessionId = "s1"): DayTurn => ({ id, sessionId, from: at(from), to: at(from), last: at(from), taskId, title: null });
+  assert.equal(lastTaskOf([turn("b", "11:00", "t2"), turn("a", "9:00", "t1"), turn("c", "12:00", "t3", "s2")], "s1"), "t2");
+  assert.equal(lastTaskOf([turn("a", "9:00", "t1"), turn("b", "11:00", null)], "s1"), null, "it was answering somebody");
+  assert.equal(lastTaskOf([], "s1"), null);
+  const wrote = { actionTaken: "已让它先清旧的测试库。清完再起。\n细节另写。", nextCheckAt: at("15:00"), publication: null, actorId: "lead", updatedAt: at("12:40") };
+  assert.deepEqual(seenTo(wrote, at("12:36")), { by: "lead", what: "已让它先清旧的测试库", again: at("15:00") });
+  assert.equal(seenTo({ ...wrote, updatedAt: at("12:30") }, at("12:36")), null, "written before it stopped");
+  assert.equal(seenTo(wrote, null), null, "it is not known when it stopped");
+  assert.equal(seenTo({ ...wrote, publication: { publishedAt: at("12:39"), publicationRef: "x" } }, at("12:36")), null, "the words are from before the publication");
+  assert.equal(seenTo(null, at("12:36")), null); assert.equal(seenTo(undefined, at("12:36")), null);
 });
 
 test("the hours begin with the one in which the first was at something, and are as many as fit", () => {

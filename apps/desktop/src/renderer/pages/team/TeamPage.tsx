@@ -6,13 +6,14 @@
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
-import { axisOf, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
-import { everyMinute, midnightOf, turned } from "../../../shared/day";
-import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { axisOf, lastTaskOf, seenTo, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
+import { everyMinute, midnightOf, readTime, turned } from "../../../shared/day";
+import { ask, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { memberNow, waitingForYou } from "../../shell/state";
 import { Age, NothingYet } from "../ReadState";
 import { since, waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
+import { knownName } from "../task/side";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Bars, Hours, useTrack } from "./Track";
@@ -39,13 +40,15 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 }
 
 /** One line for each that stands still, before everything else. */
-function Standing({ stop, lead, now, onOpenAgent }: { stop: Stop; lead: TeamMember | undefined; now: number; onOpenAgent: (id: string) => void }) {
-  // What is being done about it, and when it is looked at next, no service says.
-  const { member } = stop, why = stop.why ?? stop.cause;
+function Standing({ stop, taskId, members, zone, now, onOpenAgent }: { stop: Stop; taskId: string | null; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
+  const { actorId } = useSpace(), { member } = stop, why = (stop.why ?? stop.cause)?.replace(/[。.]$/u, ""), lead = members.find(each => each.lead);
+  // Who sees to it, how, and when it is looked at again: only what was written down since it stopped.
+  const seen = seenTo(useResourceIf("taskFollowUp", taskId).data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
+  const again = seen?.again && zone ? `${readTime(seen.again, zone, now)} ` : null;
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
-      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b>{why && <span className="text-text-secondary">，{why}</span>}</p>
+      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen && `${by ? `${by}：` : ""}${seen.what}。`}{again && (Date.parse(seen!.again!) > now ? `${again}再看。` : `说好 ${again}再看，还没有新的。`)}</span></p>
       <button type="button" onClick={() => onOpenAgent((lead ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
         看它怎么处理
       </button>
@@ -82,7 +85,7 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
     return { member, turns: theirs, stop, asked: one, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, works,
       asks: one && { since: Date.parse(waitingSince(one)), holds: one.kind === "turn" }, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
   });
-  const axis = axisOf(rows.map(row => row.bars), start, now), lead = team.members.find(member => member.lead);
+  const axis = axisOf(rows.map(row => row.bars), start, now);
   const missed = !day && (dayRead.freshness === "failed" || dayRead.freshness === "saved") ? "今天各段没读到" : day && !day.whole ? "没读全，正在接着读" : null;
 
   return (
@@ -94,7 +97,7 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
       )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{missed && <span role="status" className="text-caption text-warning">{missed}</span>}</PageHead>
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-7 py-4">
-          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} lead={lead} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
+          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} taskId={lastTaskOf(day?.turns ?? [], stop.sessionId)} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
           <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
             <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
               <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone && <Hours axis={axis} width={room} fits={fits} zone={zone} />}</div><span>现在</span><span className="text-right">件数</span>

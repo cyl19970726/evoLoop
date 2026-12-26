@@ -4,6 +4,7 @@
  */
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import { clockTime } from "./day";
+import type { ResourceTypes } from "./resources";
 
 export interface DayTurn {
   /** Of the Run, or of the message that began the Turn. */
@@ -117,4 +118,18 @@ export function hoursOf({ from, to }: { from: number; to: number }, width: numbe
   // The first stands at the edge; the others over their hour, and none past the end.
   for (let at = from; at === from || x(at) + room / 2 <= width; at += step * hourMs) hours.push({ at, text: clockTime(at, zone) });
   return hours;
+}
+
+/** The Task whose Turn a Session was last in. Null: none today, or it was only answering somebody. */
+export const lastTaskOf = (turns: readonly DayTurn[], sessionId: string): string | null =>
+  turns.filter(turn => turn.sessionId === sessionId && !turn.waits).reduce<DayTurn | null>((last, turn) => last && last.from > turn.from ? last : turn, null)?.taskId ?? null;
+
+/**
+ * What is being done about a stop: what was written on the Task it stopped in, once it had stopped. What was written before is about
+ * something else, and a note of the publication carries the words from before it.
+ */
+export function seenTo(followUp: ResourceTypes["taskFollowUp"]["followUp"] | undefined, since: string | null): { by: string; what: string; again: string | null } | null {
+  if (!followUp || followUp.publication || !since || Date.parse(followUp.updatedAt) < Date.parse(since)) return null;
+  const line = followUp.actionTaken.trim().split(/\r?\n/, 1)[0]!, what = line.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "");
+  return what ? { by: followUp.actorId, what, again: followUp.nextCheckAt } : null;
 }

@@ -33,5 +33,6 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
   const day: TeamDay = { day: "2026-01-01", zone: "Asia/Shanghai", turns, owners: { [uuid(290)]: uuid(107), [uuid(291)]: null }, after: { task: 900, message: 900 }, whole: true };
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
     resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
+      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
       [`resource:recovery:${of(6)}`]: read({ gate: { phase: "blocked", causeId: uuid(600), causeState: "failed", blockedSince: at("12:36"), failureCategory: null }, hold: { code: "RECOVERY_BLOCKED", reason: "磁盘只剩 9 GB，测试库起不来。", canRelease: true } }) } };
 }

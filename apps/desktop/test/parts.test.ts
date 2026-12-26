@@ -35,7 +35,7 @@ test("every kind of object the service reports makes something stale that a page
   const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`];
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
-    task: [`task:${uuid(1)}`, `taskAssignment:${uuid(1)}`, `taskLine:${uuid(1)}`, `taskPullRequests:${uuid(1)}`, `taskRevisions:${uuid(1)}`, `taskHandoffs:${uuid(1)}`, `taskWork:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
+    task: [`task:${uuid(1)}`, `taskAssignment:${uuid(1)}`, `taskLine:${uuid(1)}`, `taskPullRequests:${uuid(1)}`, `taskRevisions:${uuid(1)}`, `taskHandoffs:${uuid(1)}`, `taskWork:${uuid(1)}`, `taskFollowUp:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:", "goalMap:"], discussion: [`discussion:${uuid(1)}`, "decisions:", "goalMap:"], session: [...of(1), "team:"],
     message: [...of(2), "teamDay:"], direct_input: [...of(2), "teamDay:"], run: [...of(2), "teamDay:"], seat: ["ownSessions:", `seat:${uuid(1)}`, "team:"],
   });
