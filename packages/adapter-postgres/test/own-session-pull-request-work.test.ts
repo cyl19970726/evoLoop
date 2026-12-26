@@ -62,8 +62,10 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
-const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
+const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: "told" as "told" | "never" | "later", readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
 const told: Array<{ about: string; words: string }> = [], asks: Array<{ words: string }> = [], said: string[] = [], ran: string[] = [];
+/** What he was told, or had been told before, at the last look. */
+const toldNow: string[] = [];
 const onlyMain = new Set<string>();
 const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) => principalOf(actorId), leader: async () => state.leader, owner: async () => state.owner, speaker: async () => state.speaker,
   execute: (principal, command) => { ran.push(command.type); return workflow.execute(principal, command as unknown as Command); },
@@ -75,7 +77,7 @@ const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) 
     const answer = await postAttentionMessage(workflow, principalOf(state.asker), project, state.testerSession, words, messageId, operationId);
     if (answer.ok) asks.push({ words }); return answer; },
   // As onceToLeader does.
-  tellLeader: async (_, about, words) => { if (state.hears && !told.some(value => value.about === about)) told.push({ about, words }); return state.hears; },
+  tellLeader: async (_, about, words) => { if (state.hears === "told" && !told.some(value => value.about === about)) told.push({ about, words }); if (state.hears === "told") toldNow.push(words); return state.hears; },
   onlyMainAdded: async (path, branch, number, from, to, merged) => { assert.deepEqual([path, branch], [repository, "main"]); assert.ok(number > 0); return onlyMain.has(`${from}>${to}${merged ? `@${merged}` : ""}`); } };
 
 const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
@@ -148,8 +150,11 @@ type Opened = Awaited<ReturnType<typeof opened>>;
 /** `gh` says this from now on, and it is asked: once for each look, a minute apart as for an open Session. */
 async function look(one: Opened, over: Partial<PullRequestDetails> = {}, times = 1, apart = MINUTE): Promise<OwnSessionWork> {
   says.set(one.number, { ...says.get(one.number)!, ...over });
-  for (let n = 0; n < times; n++) { moved += apart + 1; await service.followPullRequests(); }
-  return shown(one);
+  for (let n = 0; n < times; n++) { moved += apart + 1; toldNow.length = 0; await service.followPullRequests(); }
+  const at = await shown(one);
+  // Wherever it waits for the Leader, that he was told is said when he was, and only then.
+  assert.equal(at.why?.endsWith("已经告诉组长。") ?? false, at.step === "leader" && toldNow.some(words => words.includes(`/pull/${one.number}`)), `${at.step}: ${at.why}`);
+  return at;
 }
 const shown = async (one: Opened) => (await service.get(owner, projectId, one.id)).work!;
 const recordedState = async (one: Opened) => (await service.get(owner, projectId, one.id)).pullRequest!.state;
@@ -666,6 +671,40 @@ test("a failed check or a conflict that was heard and nothing pushed for it: sai
   }
 });
 
+test("it waits for the Leader: that he was told is said once he was, not when there is nobody to tell, and since when it waits stays", async () => {
+  const one = await opened(), pages = { files: ["apps/x/A.tsx"] }; await look(one);
+  try {
+    state.hears = "never"; const nobody = await look(one, pages, 2); assert.equal(nobody.step, "leader"); assert.match(nobody.why!, /后来动了/); assert.ok(nobody.since);
+    state.hears = "later"; assert.deepEqual(await look(one, {}, 2), nobody);
+    state.hears = "told"; assert.deepEqual(await look(one, {}, 2), { ...nobody, why: `${nobody.why}已经告诉组长。` });
+  } finally { state.hears = "told"; }
+  // Cancelled by the Leader himself, or none of the service's identities can be used: nobody was told.
+  await apply("lead", { type: "task.cancel", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "不做了" });
+  let at = await shown(one); assert.match(at.why!, /后来动了/); at = await look(one); assert.deepEqual([at.step, at.why], ["leader", "任务取消了，要接着做得由组长重开。"]);
+  const other = await opened(); await look(other); state.speaker = "owner"; try { at = await look(other); assert.equal(at.step, "leader"); assert.match(at.why!, /发话身份/); } finally { state.speaker = "notices"; }
+});
+
+test("nothing was pushed for what was said twice, but the Session is at something else by then: the Leader is told once that is over too, and only of what is so then", async () => {
+  // A failed check, what did not hold when it was tried, and the Leader's new way of doing it.
+  for (const about of ["checks", "back", "approach"] as const) {
+    const one = await opened(about === "checks" ? { checks: [check("unit", "failure")] } : {});
+    if (about !== "checks") { await look(one, {}, 3); await answer(one, "failed"); }
+    if (about === "approach") await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "用现成的函数" });
+    await look(one, {}, 2); await turnsOver(one); await look(one, {}, 4); assert.equal((await heard(one)).length, 2, about); await turnsOver(one);
+    let over = await atSomethingElse(one), at = await look(one, {}, 4, 20 * MINUTE); assert.notEqual(at.step, "leader", about); assert.equal(told.length, 0, about); assert.match(await nextAction(one), about === "back" ? /会话在改/ : /一个会话在做/);
+    // What it pushed as that ended may not have been read at the look that sees it over.
+    await over(); at = await look(one); assert.notEqual(at.step, "leader", about); assert.equal(told.length, 0, about);
+    at = await look(one); assert.deepEqual([at.step, told.length], ["leader", 1], about); assert.match(at.why!, /说了两次，没有推新的提交/);
+    // He knows by now: what it is at after that takes nothing back.
+    const before = await written(one); over = await atSomethingElse(one); assert.deepEqual([await look(one, {}, 3), await written(one)], [at, before], about);
+    // It does push while it is at something else, and nobody is told.
+    await over(); at = await look(one, { checks: green, headRefOid: sha() }, 3); assert.deepEqual([at.step, told.length], ["trying", 1], about);
+  }
+  // Nobody knows whether it is at anything: not waited for.
+  const lost = await opened({ checks: [check("unit", "failure")] }); await look(lost, {}, 2); await turnsOver(lost); await look(lost, {}, 3); await turnsOver(lost); await atSomethingElse(lost, "unknown");
+  assert.deepEqual([(await look(lost, {}, 2)).step, told.length], ["leader", 1]);
+});
+
 test("five commits on end whose checks fail: the Session is not told of the fifth, the Leader is; one that passes, or his new way, begins the count anew", async () => {
   const bad = (name: string) => ({ headRefOid: sha(), mergeable: true, checks: [check(name, "failure")] }), one = await opened(bad("first"));
   await look(one, {}, 2); for (const name of ["second", "third"]) await look(one, bad(name), 2);
@@ -748,11 +787,11 @@ test("closed without being merged: the Task is cancelled before that is written,
   // Cancelling is refused: it is looked at until the Leader has heard of it, for afterwards nobody looks.
   const stuck = await opened(), held = workDeps.execute; await look(stuck);
   workDeps.execute = async (principal, command) => command.type === "task.cancel" ? { status: "rejected", operationId: command.operationId, code: "FORBIDDEN", message: "不许" } as CommandResult : held(principal, command);
-  state.hears = false;
+  state.hears = "later";
   try {
     await look(stuck, { state: "closed" }, 2); assert.deepEqual([await recordedState(stuck), told.length], ["open", 0]);
-    state.hears = true; await look(stuck); assert.deepEqual([await recordedState(stuck), told.length], ["closed", 1]); assert.match(told[0]!.words, /取消被拒[^]*请你来取消/);
-  } finally { workDeps.execute = held; state.hears = true; }
+    state.hears = "told"; await look(stuck); assert.deepEqual([await recordedState(stuck), told.length], ["closed", 1]); assert.match(told[0]!.words, /取消被拒[^]*请你来取消/);
+  } finally { workDeps.execute = held; state.hears = "told"; }
   // Closed before it was ever registered.
   const early = await opened({ state: "closed" }); ran.length = 0;
   at = await look(early); assert.deepEqual([at.step, at.taskId, ran, await recordedState(early)], ["closed", null, [], "closed"]);
@@ -778,8 +817,8 @@ test("merged before it was tried through: the Leader is told once, and the Task 
     assert.deepEqual([(await look(three, { state: "merged", mergedAt: now(), mergeCommit })).why, told.length], ["试过以后又推了新的，新的没试就合了。", 1]);
   }
   // The Leader cannot be told yet: it is not written that it was merged, and so it is looked at again.
-  const late = await opened(); await look(late, {}, 3); state.hears = false;
-  try { await look(late, { state: "merged", mergedAt: now() }); assert.deepEqual([await recordedState(late), told.length], ["open", 0]); } finally { state.hears = true; }
+  const late = await opened(); await look(late, {}, 3); state.hears = "later";
+  try { await look(late, { state: "merged", mergedAt: now() }); assert.deepEqual([await recordedState(late), told.length], ["open", 0]); } finally { state.hears = "told"; }
   await look(late); assert.deepEqual([await recordedState(late), told.length], ["merged", 1]);
   const never = await opened({ state: "merged", mergedAt: now() });
   // Nothing is left to be said of it: it is shown as the pull request it is, like every one from before who tries was named.
