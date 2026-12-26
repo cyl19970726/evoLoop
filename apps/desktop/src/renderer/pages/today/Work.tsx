@@ -54,7 +54,7 @@ export function Doing({ tasks, details, map, others, offline, now, memberOfRole,
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
             <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
               <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
-              <span className={`flex min-w-36 flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
+              <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
                 {status && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${status.dot}`} />}
                 <span className="truncate">{[member?.name, status?.words].filter(Boolean).join(" · ")}</span>
               </span>
