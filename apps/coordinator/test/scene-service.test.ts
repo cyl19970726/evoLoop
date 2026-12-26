@@ -107,6 +107,25 @@ test("undo and take it back over HTTP; asked twice it happens once; the next Tur
   assert.deepEqual([refused.status, refused.body.code], [409, "UNDO_UNAVAILABLE"]);
   assert.equal(w.theirs(), theirs, "their repository is as it was"); assert.deepEqual(w.notes, []);
 });
+test("an undo can still be taken back after Turns that changed no file, until a file is another one", async t => {
+  const w = await world(t), turnId = await w.turn(() => { w.put("a.txt", "agent\n"); w.put("new.txt", "agent\n"); }), look = async () => (await w.get<SceneChanges>("changes")).body;
+  const { body: done } = await w.post<{ undoId: string }>("undo", { operationId: randomUUID(), turnId, expectedTree: (await look()).tree }), first = (await look()).undo;
+  assert.ok(!first.available && first.restore?.undoId === done.undoId && first.restore.files === 2);
+  const offer = first.restore;
+  for (const cut of [false, false, true]) {
+    await w.turn(() => {}); if (cut) w.restart();
+    const { undo, files } = await look(); assert.deepEqual([undo.available, !undo.available && undo.restore, files], [false, offer, []]);
+  }
+  // While one runs it is not said: it could not be done then.
+  w.busy.now = "working"; const during = (await look()).undo; assert.equal(!during.available && during.restore, null); w.busy.now = null;
+  // The owner's own change as well: what is offered puts back exactly what the undo took away, and nothing else has come in between.
+  w.put("mine.txt", "the owner's\n"); const changed = (await look()).undo; assert.equal(!changed.available && changed.restore, null);
+  rmSync(join(w.wt, "mine.txt"));
+  const now = await look(); assert.deepEqual(!now.undo.available && now.undo.restore, offer);
+  assert.equal((await w.post(`undo/${done.undoId}/restore`, { operationId: randomUUID(), expectedTree: now.tree })).status, 200);
+  assert.deepEqual([w.read("a.txt"), w.read("new.txt")], ["agent\n", "agent\n"]);
+  const back = (await look()).undo; assert.equal(!back.available && back.restore, null, "it was taken back: that is over");
+});
 test("an undo holds the admission for a Turn's start from the first look to the last file", async t => {
   const w = await world(t); let during: unknown = "not asked", checked = false;
   const turnId = await w.turn(() => w.put("a.txt", "agent\n")), { tree } = (await w.get<SceneChanges>("changes")).body, request = { operationId: randomUUID(), turnId, expectedTree: tree };

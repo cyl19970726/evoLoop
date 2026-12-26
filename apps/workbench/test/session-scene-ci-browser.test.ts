@@ -364,7 +364,7 @@ test("changes: 撤销本轮 names what goes back before it does, also when nothi
   assert.deepEqual(await calls(page, "undo"), [[{ turnId: "turn-1", expectedTree: "tree-1", include: [] }]]);
   // The files change again after the undo: 恢复 is sent with what is read now, not with what the undo left.
   await changed(page, putBack, { tree: "tree-12" });
-  await page.getByRole("status").filter({ hasText: "已撤销本轮的 2 个文件" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "已撤销 2 个文件" }).waitFor();
   await page.getByRole("button", { name: "恢复" }).click();
   await until(async () => (await calls(page, "restore")).length === 1, "not restored");
   assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u9", expectedTree: "tree-12" }]);
