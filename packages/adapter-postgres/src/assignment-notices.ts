@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
-import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
+import { NEVER_STARTED_FAILURE_CATEGORY, whileReadOnly } from "@evoloop/contracts/session-messages";
+import { ONLY_READS_SQL } from "./leader-result-notices.js";
 
 /**
  * An assignment notice is the Session message a `task.assignment.set` wrote under its own operation id, so the journal entry of
@@ -44,7 +45,7 @@ interface NoticeRow {
   line_state: "queued" | "suspended" | "starting" | null; suspend_reason: string | null; resumed: boolean | null;
   run_state: string | null; run_started: boolean | null; run_summary: string | null;
   message_id: string | null; message_by: "message" | "line"; message_state: string | null; blocked_reason: string | null; turn_id: string | null; failure: string | null;
-  failure_category: string | null;
+  failure_category: string | null; only_reads: boolean;
 }
 
 /** A message told its Session once the Turn that carries it began, even if its outcome is in doubt, or when it was put into one that already ran. */
@@ -163,7 +164,7 @@ export async function readAssignmentNotices(db: Pick<Pool | PoolClient, "query">
       CASE WHEN line.state='suspended' THEN (SELECT e.kind FROM session_line_event e WHERE e.project_id=line.project_id AND e.session_id=line.session_id
         AND e.entry_id=line.entry_id AND e.kind IN ('entry.starting','entry.resumed') ORDER BY e.event_seq DESC LIMIT 1)='entry.resumed' END AS resumed,
       run.state AS run_state,run.started AS run_started,run.result_summary AS run_summary,
-      m.message_id,m.by AS message_by,m.state AS message_state,m.blocked_reason,p.native_turn_id AS turn_id,p.failure,p.failure_category
+      m.message_id,m.by AS message_by,m.state AS message_state,m.blocked_reason,${ONLY_READS_SQL} AS only_reads,p.native_turn_id AS turn_id,p.failure,p.failure_category
     FROM task_session_assignment a JOIN task t ON t.project_id=a.project_id AND t.task_id=a.task_id
     LEFT JOIN session_line_entry line ON line.project_id=a.project_id AND line.task_id=a.task_id AND line.state IN ('queued','suspended','starting')
     ${schema.liveUse ? BACK_SQL : "LEFT JOIN LATERAL (SELECT NULL::timestamptz AS at) back ON true"}
@@ -185,5 +186,5 @@ ${schema.liveUse ? REWORK_REQUEST_SQL : ""}
       WHERE x.project_id=a.project_id AND x.message_id=m.message_id ORDER BY x.started_at DESC LIMIT 1) p ON true
     WHERE a.project_id=$1 AND a.task_id=ANY($2::uuid[]) AND a.state<>'released' AND NOT (a.state='assigned' AND t.state IN ('done','cancelled'))`,
   [projectId, taskIds])).rows;
-  return new Map(rows.map(row => [row.task_id, noticeOf(row)]));
+  return new Map(rows.map(row => [row.task_id, noticeOf({ ...row, blocked_reason: whileReadOnly(row.blocked_reason, row.only_reads) })]));
 }

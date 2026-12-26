@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import pg from "pg";
 import { unknownMigrations } from "@evoloop/adapter-postgres";
+import { ONLY_READS_SQL } from "@evoloop/adapter-postgres/leader-result-notices";
 import { readOnlyUrl } from "../src/lease.ts";
 import { connect, mine, ok, origin, projectId, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.ts";
 
@@ -109,5 +110,8 @@ test("which migrations are not known: by name, in the order they were applied, a
   try {
     assert.equal((await reads.query("SELECT count(*)::int AS n FROM pgmigrations")).rows[0].n, 5);
     await assert.rejects(reads.query("DELETE FROM pgmigrations"), /read-only transaction/);
+    // And whoever reads through it can tell, which is how what was saved about a wait is not told as it stands (whileReadOnly).
+    const onlyReads = async (from: pg.Client) => (await from.query(`SELECT ${ONLY_READS_SQL} AS only`)).rows[0].only;
+    assert.deepEqual([await onlyReads(reads), await onlyReads(client)], [true, false]);
   } finally { await reads.end(); }
 });

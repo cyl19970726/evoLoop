@@ -33,7 +33,8 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
 /**
  * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets. `readOnly`: nothing opens until another version is
- * installed (its database is newer), however long that takes, and then what is due opens by itself.
+ * installed (its database is newer), and that one opens what is due by itself, also when it is well past it. (Not what never began or was done after all
+ * once a day is over: selfOpeningGateSql leaves that to a person.)
  */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS,readOnly=false):Promise<RecoveryHold|null>{
   // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.

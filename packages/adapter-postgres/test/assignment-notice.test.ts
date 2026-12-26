@@ -363,6 +363,19 @@ test("reading: waiting, stopped, in work, answered, put into a running Turn, wit
   await drain(s1);
 });
 
+test("reading: a service that only reads its database opens no Session, and what was saved about the wait does not say that it will", async () => {
+  const taskId = await newTask(); await apply(await assign(taskId)); const messageId = (await notices(taskId))[0].message_id;
+  await messages.noteBlocked(p, messageId, "RECOVERY_BLOCKED: 模型服务一时没有容量，会话暂停着，会自动恢复。恢复后，话会按先后顺序自动送过去。");
+  assert.match((await told(taskId)).nextAction, /，会自动恢复/);
+  const reading = new pg.Pool({ connectionString: url, options: `-c search_path=${schema} -c default_transaction_read_only=on` });
+  try {
+    const work = await readLeaderWorkTask(reading, p, taskId), detail = await new WorkflowService({ ...deps, uow: new PostgresUnitOfWork(reading) }).getTask(lead, p, taskId);
+    const now = "RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。";
+    assert.deepEqual([work!.nextAction, work!.assignment!.notice!.reason, detail.assignment!.notice!.reason], [`还没通知到：${now}`, now, now]);
+  } finally { await reading.end(); }
+  await drain(s1);
+});
+
 test("reading: nobody was told, and why", async () => {
   for (const [target, recipient, reason] of [[{ kind: "owned", sessionId: s1 }, "lead", "派给自己"], [{ kind: "external", linkId: link }, "outside", "接手方在外部"],
     [{ kind: "owned", sessionId: s1 }, null, "没写接手人"]] as const) {

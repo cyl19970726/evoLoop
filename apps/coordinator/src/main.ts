@@ -128,7 +128,7 @@ import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
 import { groupSpeakersOf, settleGroupAnswers, type GroupAnswerDeps } from "./group-harness/decision-answers.js";
 import { PgDecisionGroupAnswers } from "@evoloop/adapter-postgres/decision-group-answers";
-import { whileReadOnly, type SessionMessageRecord } from "@evoloop/contracts/session-messages";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
 import type { BrowserReadScope } from "./runtime/browser-read.js";
@@ -943,7 +943,7 @@ const declaredAcceptanceRoutes = async () => {
 };
 const acceptanceRoutes = async () => (await declaredAcceptanceRoutes()).routes;
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
-  principals:currentIdentity,canWrite:lease.canWrite,readOnly:databaseIsNewer,
+  principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
     .find(x=>x.projectId===projectId)?.sessionId??null,
   qualify:async input => (await acceptanceCapabilityProblems(input))[0]??null,
@@ -1552,8 +1552,6 @@ const mediaSweep = setInterval(() => {
   void turnDiffs.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90")).catch(error => console.warn(`diff sweep failed: ${error instanceof Error ? error.message : String(error)}`));
 }, 60 * 60 * 1000);
 mediaSweep.unref();
-/** A notice whose message waits, for the reason that holds where the service can only be read. */
-const waitingNow = <T extends { messageBlockedReason: string | null }>(notice: T): T => ({ ...notice, messageBlockedReason: whileReadOnly(notice.messageBlockedReason, databaseIsNewer) });
 const sessionTimeline = new SessionTimelineService({uow,observation:sessionWork,
   directInputs:new PgDirectInputs(pool),...(runner?{runner}:{}),readOnly:databaseIsNewer,
   enrich:new TimelineEnricher({media:sessionMedia,diffs:turnDiffs,pages:publishedPages})});
@@ -1808,9 +1806,9 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
       if (result.status === "rejected") throw new DomainError(result.code, result.message);
       return { status: "recorded" as const, packetId, state: "recovered" as const };
     },
-    list: async (projectId, query) => { const page = await listLeaderNotices(pool, projectId, query); return { ...page, items: page.items.map(waitingNow) }; },
+    list: (projectId, query) => listLeaderNotices(pool, projectId, query),
     records: (projectId, query) => listLeaderEventRecords(pool, projectId, query),
-    get: async (projectId, noticeId) => { const found = await getLeaderNotice(pool, projectId, noticeId); return found && waitingNow(found); },
+    get: (projectId, noticeId) => getLeaderNotice(pool, projectId, noticeId),
     recover: async (projectId, noticeId, input, actorId) => {
       const recovered=await recoverRejectedLeaderNotice(pool, projectId, noticeId,
         input.expectedOperationId, input.newNoticeId, input.newMessageId, input.newOperationId,
