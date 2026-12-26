@@ -557,6 +557,9 @@ test("nobody to tell first: the Leader hears why", async () => {
   await assign(assigned, "night"); toMorning(2);
   const [waits] = await told();
   assert.equal(waits!.to, "lead"); assert.match(waits!.text, /分派了，还没有开工.*手上有它的人点不了/s); assert.doesNotMatch(waits!.text, /派出去/);
+  await assign(assigned, "early");
+  pass(DAY - MINUTE); assert.deepEqual(await told(), [], "given to another one: the usual wait, from now");
+  pass(MINUTE); assert.deepEqual(names(await told()), ["lead"]);
   await cancel(assigned);
 
   const unchecked = await create(text(), { consumer: undefined });
