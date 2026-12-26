@@ -7,12 +7,14 @@ import { join } from "node:path";
 import { INDEX, nameOf, numbers } from "../board/format.mjs";
 import { joinIndex, tellPlaces, withNames } from "../board/places.mjs";
 import { differences, tellDifference, tellDifferences } from "../board/differ.mjs";
-import { merge } from "../board/merge.mjs";
+import { merge, tokens } from "../board/merge.mjs";
 import { parse, walk, words } from "../board/parse.mjs";
 import { hash, parsed, readText, writeWhole } from "./files.mjs";
 
 /** `lost`: for the page. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string }> }} All */
 
+/** So many of the person's earlier writings of one board are known again. */
+const STEPS = 24;
 /** A file that was written this lately may still be being written. */
 const SETTLES = 120;
 /** @param {string} path */
@@ -28,10 +30,10 @@ export class Hand {
   async all() { return { files: {}, said: [], lost: [], ...parsed(await readText(join(this.dir, "list.json")), {}) }; }
   /** @param {All} all */
   put(all) { return writeWhole(join(this.dir, "list.json"), `${JSON.stringify(all)}\n`); }
-  /** @param {string} path @param {"base" | "mine"} which */
+  /** @param {string} path @param {"base" | "mine" | "steps"} which */
   file(path, which) { return join(this.dir, `${hash(path)}.${which}`); }
   /** @param {All} all @param {string} path */
-  async drop(all, path) { delete all.files[path]; await Promise.all([rm(this.file(path, "base"), { force: true }), rm(this.file(path, "mine"), { force: true })]); }
+  async drop(all, path) { delete all.files[path]; await Promise.all((/** @type {const} */ (["base", "mine", "steps"])).map(which => rm(this.file(path, which), { force: true }))); }
 
   /** The page wrote this over that. @param {string} path @param {string | null} was @param {string | null} now */
   async wrote(path, was, now) {
@@ -40,7 +42,12 @@ export class Hand {
     if (was === null || now === null) { if (!all.files[path]) return; await this.drop(all, path); return this.put(all); }
     if (!all.files[path]) await writeWhole(this.file(path, "base"), was);
     if (await readText(this.file(path, "base")) === now) await this.drop(all, path);
-    else { await writeWhole(this.file(path, "mine"), now); all.files[path] = { told: false }; }
+    else {
+      // An agent may have read it at any moment between: what the person had then is how its copy is known again.
+      const before = all.files[path] ? await readText(this.file(path, "mine")) : null;
+      if (before !== null && before !== now) await writeWhole(this.file(path, "steps"), JSON.stringify([...parsed(await readText(this.file(path, "steps")), []), before].slice(-STEPS)));
+      await writeWhole(this.file(path, "mine"), now); all.files[path] = { told: false };
+    }
     await this.put(all);
   }
   /** Puts back what somebody else's writing has taken away. */
@@ -54,7 +61,8 @@ export class Hand {
       if (now === mine && now !== null || path === INDEX && now !== null && !parsed(now, null)) continue;
       any = true;
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
-      const { text, back, lost } = path === INDEX ? joinIndex(base, mine, now) : putBack(base, mine, now), name = path === INDEX ? "" : await this.name(path);
+      const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
+      const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
       if (lost.length) {
         const n = await this.folder.keepAs(`智能体重画${name}之前，里面有使用者改的`, "使用者", { [path]: mine });
         all.lost = [...all.lost, { file: path, words: lost[0], version: n, at: new Date().toISOString() }].slice(-6);
@@ -65,7 +73,7 @@ export class Hand {
       if (back.length) all.said.push(`你写${name}用的是旧稿，盖掉了使用者自己改的，已经替你放回去：${(path === INDEX ? back.map(one => withNames(one, places)) : back).join("；")}。${told ? "是他让你换掉的，就再写一次，这回算数。" : "接着改之前，先读现在的文件。"}`);
       await writeWhole(this.folder.at(path), text);
       // Knowing of it and writing it away again is meant: the next time it stands.
-      if (told) await this.drop(all, path); else await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text)]);
+      if (told) await this.drop(all, path); else await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
     }
     if (any) await this.put(all);
   }
@@ -95,15 +103,22 @@ export class Hand {
   }
 }
 
-/** The person's changes in a text the agent wrote without them. @param {string} base @param {string} mine @param {string} now @returns {{ text: string, back: string[], lost: string[] }} */
-export function putBack(base, mine, now) {
+/** Which of these the agent wrote its own from: the one that has most in common with it, the oldest of those that have as much. @param {string[]} all @param {string} now @param {boolean} index */
+export function nearest(all, now, index = false) {
+  const count = (/** @type {string} */ text) => { const out = /** @type {Map<string, number>} */ (new Map()); for (const one of index ? text.split(/[\s,{}[\]:]+/) : tokens(text)) out.set(one, (out.get(one) ?? 0) + 1); return out; };
+  const there = count(now); let best = all[0], least = Infinity;
+  for (const text of all) { const here = count(text); let far = 0; for (const [one, n] of here) far += Math.abs(n - (there.get(one) ?? 0)); for (const [one, n] of there) if (!here.has(one)) far += n; if (far < least) { best = text; least = far; } }
+  return best;
+}
+/** The person's changes in a text the agent wrote without them. `knew`: it wrote from what the person had left; words it then changed to others are changed knowingly. @param {string} base @param {string} mine @param {string} now @returns {{ text: string, back: string[], lost: string[] }} */
+export function putBack(base, mine, now, knew = false) {
   const all = differences(base, mine), whole = merge(base, mine, now);
   if (whole !== null) return { text: whole, back: whole === now ? [] : all.map(tellDifference).filter(Boolean).slice(0, 8), lost: [] };
-  let text = now; const back = /** @type {string[]} */ ([]), lost = /** @type {string[]} */ ([]);
+  let text = now; const back = /** @type {string[]} */ ([]), lost = /** @type {string[]} */ ([]), again = new Set(knew ? differences(mine, now).filter(one => one.was && one.now).map(one => one.was?.start) : []);
   for (const one of all) {
     // This one change alone, in the text both began from.
     const only = one.was && one.now ? base.slice(0, one.was.start) + mine.slice(one.now.start, one.now.end) + base.slice(one.was.end) : null, next = (only === null ? null : merge(base, only, text)) ?? byWords(one, text, mine);
-    if (next === null) lost.push(tellDifference(one)); else if (next !== text) { text = next; back.push(tellDifference(one)); }
+    if (next === null) { if (!one.now || !again.has(one.now.start)) lost.push(tellDifference(one)); } else if (next !== text) { text = next; back.push(tellDifference(one)); }
   }
   return { text, back, lost };
 }

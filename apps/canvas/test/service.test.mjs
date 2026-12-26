@@ -106,3 +106,13 @@ test("asked to close while somebody looks, it waits until they have gone", { tim
     look.abort(); for (let i = 0; i < 120 && !over; i++) await pause(50); assert.equal(over, true, "gone once nobody looks");
   } finally { look.abort(); await made.close(); }
 });
+
+test("an agent's copy from between two of the person's writings takes neither away; words it changed knowing them stand", { timeout: 20_000 }, async () => {
+  const dir = await fresh(), at = join(dir, "a.dc.html"), text = () => readFile(at, "utf8"), html = (title, line) => `<!doctype html>\n<html><body>\n<div>\n<h1>${title}</h1>\n<p>${line}</p>\n<ul><li>一</li><li>二</li></ul>\n</div>\n</body></html>\n`;
+  await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(at, html("标题", "一行")); const folder = await Folder.open(dir);
+  const person = async next => { const now = await text(); assert.equal((await folder.save({ files: [{ path: "a.dc.html", text: next(now), base: hash(now), from: now }] })).ok, true); };
+  await person(now => now.replace("标题", "人写的一")); await person(now => now.replace("人写的一", "人写的二")); const copy = await text(); await person(now => now.replace("人写的二", "人写的三"));
+  await writeFile(at, copy.replace("一行", "智能体写的")); await folder.guard(); assert.equal(await text(), html("人写的三", "智能体写的")); assert.deepEqual(await folder.lost(), []);
+  await person(now => now.replace("人写的三", "人写的四")); await writeFile(at, (await text()).replace("人写的四", "照他说的改").replace("<li>二</li>", "<li>二</li><li>三</li>")); await folder.guard();
+  assert.match(await text(), /照他说的改[\s\S]*<li>三<\/li>/);
+});
