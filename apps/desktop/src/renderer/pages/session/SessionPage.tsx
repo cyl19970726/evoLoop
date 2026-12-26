@@ -13,7 +13,7 @@ import { Bubble } from "../agent/RowView";
 import { OpenFile } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
-import { prButton } from "../scene/asked";
+import { committedToEnd, prButton } from "../scene/asked";
 import { Scene } from "../scene/Scene";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
@@ -82,10 +82,12 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
     {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
-      <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
-      {/* A pull request that was not made is asked for again; anything else was said while ending it, which is looked at again. */}
-      {prButton(session, false, undefined).again ? session.state === "open" && <PrAgain session={session} />
-        : mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
+      <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>
+      {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
+          removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
+      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>
+        : session.state !== "open" ? null : !committedToEnd.has(session.sessionId) ? <PrAgain session={session} />
+          : !ending && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>接着结束</Button>}
     </div>}
     {left && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">上一次已经建成了，这就是它。新改的字还没发，{left === "box" ? "在下面的框里" : "还在新会话页的框里"}。</p>

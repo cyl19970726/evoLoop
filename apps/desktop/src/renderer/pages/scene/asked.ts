@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 
+/** The Sessions whose commit was last asked for in order to end them: what did not get through is then gone on with from the box, not said again. */
+export const committedToEnd = new Set<string>();
 /** When it was pressed, or a Turn that may be the one doing it was last seen. */
 const asked = new Map<string, number>();
 /** What the Session was at when it was pressed: a failure read at that version is from before the press. */
@@ -48,5 +50,5 @@ export function useAskedForPr(sessionId: string, working: boolean): [boolean, (v
     const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
     return () => clearTimeout(timer);
   }, [at, working]);
-  return [at !== undefined, version => { asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)];
+  return [at !== undefined, version => { committedToEnd.delete(sessionId); asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)];
 }

@@ -88,8 +88,8 @@ export async function previewPage(prepared: PreparedPage, options: { out?: strin
   const dir = await mkdtemp(join(tmpdir(), "evoloop-preview-"));
   // The preview applies the policy a <meta> can carry, so network and external loads fail here as they will when published.
   const csp = `<meta http-equiv="Content-Security-Policy" content="${PAGE_CSP.join("; ")}">`;
-  const withPolicy = withTheme(prepared.html).replace(/<head[^>]*>/i, m => m + csp);
-  const doc = /<head/i.test(withTheme(prepared.html)) ? withPolicy : csp + withTheme(prepared.html);
+  // Ahead of everything else that is added, so it holds for that too.
+  const doc = withTheme(prepared.html, csp);
   const htmlPath = join(dir, "page.html");
   await writeFile(htmlPath, doc);
   const child = spawn(chromePath(options.env), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--no-first-run", "--no-default-browser-check",
