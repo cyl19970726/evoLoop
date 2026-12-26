@@ -6,13 +6,13 @@
 //
 //   node scripts/release-drain.mjs start --reason "release 0dd0baa" [--timeout-minutes 120]
 //        starts the drain and waits until the instance reports it is drained; exits 0 only then, or at once where the service
-//        can only be read because its database is newer than it is
+//        can only be read because its database is newer than it is; it then says whether the drain is on
 //   node scripts/release-drain.mjs status
 //   node scripts/release-drain.mjs wait-stopped [--timeout-seconds 120]
 //        after stopping the coordinator: waits until its database lock is really released (then back up)
 //   node scripts/release-drain.mjs release --reason "release done"
 import { setTimeout as sleep } from "node:timers/promises";
-import { coordinatorLockQuery, readOnlyForGood, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
+import { coordinatorLockQuery, describe, readOnlyForGood, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
 
 const [command, ...rest] = process.argv.slice(2);
 const option = name => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
@@ -33,10 +33,14 @@ try {
   else if (command === "start") {
     const reason = option("reason");
     if (!reason?.trim()) throw new Error("start requires --reason TEXT");
-    const newer = readOnlyForGood(await fetch(`${origin}/health`).then(reply => reply.json(), () => null));
+    const newer = readOnlyForGood(await fetch(`${origin}/health`).then(reply => reply.json()).catch(() => null));
     if (newer) {
-      log(`nothing to drain: the running service is older than its database (${newer.join(", ")}), writes nothing and runs no engine`);
-      process.stdout.write(`${JSON.stringify({ drained: true, safeToStop: true, readOnly: newer }, null, 2)}\n`);
+      // Not waited for, but whoever goes on is asked for the same as whoever starts a drain: anybody can answer /health, and it may be another service than the one meant.
+      const now = await status();
+      if (now.maintainer !== true) throw new Error("Only an instance maintainer may go on with a release here.");
+      log(`not waiting: the running service is older than its database (${newer.join(", ")}), writes nothing and runs no engine. ${describe(now)}`);
+      if (!now.holding) log("WARNING: the drain is NOT on, and this service cannot turn it on. The new version takes up work as soon as it starts; stopping it again after a failed check would break that work off.");
+      process.stdout.write(`${JSON.stringify({ drained: now.state === "drained", holding: now.holding, safeToStop: true, readOnly: newer }, null, 2)}\n`);
     } else {
       const started = await call("POST", "/api/instance/drain", { action: "start", reason });
       log(started.changed ? "drain started" : "already draining");

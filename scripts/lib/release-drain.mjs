@@ -7,7 +7,7 @@ export const coordinatorLockKey = 731209842;
 /** pg_advisory_lock(bigint) shows in pg_locks as classid = high 32 bits, objid = low 32 bits, objsubid = 1. */
 export const coordinatorLockQuery = `SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=${Math.floor(coordinatorLockKey / 2 ** 32)} AND objid=${coordinatorLockKey % 2 ** 32} AND objsubid=1 AND granted`;
 
-const describe = status => `${status.state}: ${status.inFlight.counts.runs} Run(s), ${status.inFlight.counts.messageTurns} message Turn(s) in flight; ${status.queued.messages} message(s) and ${status.queued.runs} Run(s) queued`;
+export const describe = status => `${status.state}: ${status.inFlight.counts.runs} Run(s), ${status.inFlight.counts.messageTurns} message Turn(s) in flight; ${status.queued.messages} message(s) and ${status.queued.runs} Run(s) queued`;
 
 /**
  * Poll the drain status until it is drained. Never releases the drain itself: on a timeout the instance stays drained-or-

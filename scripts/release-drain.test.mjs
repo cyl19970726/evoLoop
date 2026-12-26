@@ -31,23 +31,37 @@ test("after the stop, the backup waits for the coordinator's database lock to be
   assert.match(coordinatorLockQuery, /classid=0 AND objid=731209842 AND objsubid=1/, "the same key the coordinator takes in lease.ts");
 });
 
-test("a service that is older than its database has nothing to drain, and one that cannot write for another reason is still asked", async t => {
-  let health = { status: "unavailable", readOnly: { reason: "database_is_newer", migrations: ["218_new"] } }, asked = [];
+test("a service that is older than its database is not waited for, but a maintainer is still asked for, and it is said whether the drain is on", async t => {
+  const newer = { status: "unavailable", readOnly: { reason: "database_is_newer", migrations: ["218_new"] } };
+  let health = newer, drain = { ...status("drained", 0, 0), holding: true, maintainer: true }, asked = [];
   const server = createServer((request, reply) => {
     asked.push(`${request.method} ${request.url}`);
-    reply.writeHead(503, { "content-type": "application/json" });
-    reply.end(JSON.stringify(request.url === "/health" ? health : { message: "it may not write" }));
+    const answer = request.url === "/health" ? health : request.method === "GET" && request.headers.authorization === "Bearer stand-in" ? drain : null;
+    reply.writeHead(request.url === "/health" || !answer ? 503 : 200, { "content-type": "application/json" });
+    reply.end(typeof answer === "string" ? answer : JSON.stringify(answer ?? { message: "it may not write" }));
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
-  const start = () => new Promise(done => {
+  const start = (token = "stand-in") => new Promise(done => {
+    asked = [];
     const child = spawn(process.execPath, [fileURLToPath(new URL("./release-drain.mjs", import.meta.url)), "start", "--reason", "a release"],
-      { env: { PATH: process.env.PATH, EVOLOOP_API_URL: `http://127.0.0.1:${server.address().port}`, EVOLOOP_TOKEN: "stand-in" } });
+      { env: { PATH: process.env.PATH, EVOLOOP_API_URL: `http://127.0.0.1:${server.address().port}`, ...(token ? { EVOLOOP_TOKEN: token } : {}) } });
     let out = "", said = ""; child.stdout.on("data", chunk => { out += chunk; }); child.stderr.on("data", chunk => { said += chunk; });
     child.on("close", code => done({ code, out, said }));
   });
-  const newer = await start();
-  assert.deepEqual([newer.code, JSON.parse(newer.out), asked], [0, { drained: true, safeToStop: true, readOnly: ["218_new"] }, ["GET /health"]]); assert.match(newer.said, /218_new/);
-  health = { status: "unavailable" }; asked = [];
-  const lost = await start();
-  assert.deepEqual([lost.code, lost.out, asked], [1, "", ["GET /health", "POST /api/instance/drain"]]); assert.match(lost.said, /it may not write/);
+  const kept = await start();
+  assert.deepEqual([kept.code, JSON.parse(kept.out), asked], [0, { drained: true, holding: true, safeToStop: true, readOnly: ["218_new"] }, ["GET /health", "GET /api/instance/drain"]]);
+  assert.match(kept.said, /218_new/); assert.doesNotMatch(kept.said, /NOT on/);
+  // After a drain that was released the new version starts work at once: that is not called drained, and it is said.
+  drain = { ...status("active", 1, 2), holding: false, maintainer: true };
+  const open = await start();
+  assert.deepEqual([open.code, JSON.parse(open.out)], [0, { drained: false, holding: false, safeToStop: true, readOnly: ["218_new"] }]);
+  assert.match(open.said, /active: 1 Run\(s\), 2 message Turn\(s\)/); assert.match(open.said, /the drain is NOT on/);
+  // Whoever could not start a drain does not get past it here either.
+  drain = { ...drain, maintainer: false };
+  for (const refused of [await start(), await start("another"), await start("")]) assert.deepEqual([refused.code, refused.out], [1, ""]);
+  // One that cannot write for another reason may take up work again, and one that says nothing that can be read is not known: both are asked as ever.
+  for (health of [{ status: "unavailable" }, "<html>"]) {
+    const lost = await start();
+    assert.deepEqual([lost.code, lost.out, asked], [1, "", ["GET /health", "POST /api/instance/drain"]]); assert.match(lost.said, /it may not write/);
+  }
 });
