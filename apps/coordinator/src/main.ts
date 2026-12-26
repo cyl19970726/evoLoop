@@ -1646,6 +1646,7 @@ const ownSessions = new OwnSessionService({ uow, work: pullRequestWork, canWrite
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
   say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
   troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
+  ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId) } : {}),
   unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
   refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
   providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],

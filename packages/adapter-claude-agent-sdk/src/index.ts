@@ -31,6 +31,15 @@ const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
  */
 export const DEFAULT_DISALLOWED_TOOLS = ["AskUserQuestion", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup",
   "RemoteTrigger", "PushNotification", "SendMessage", "ListAgents"] as const;
+/** The one place a Claude Code process is started: what is handed over is what was written. Whatever starts one later starts it here too. */
+const startClaude = (prompt: Parameters<typeof query>[0]["prompt"], options: Options): Query => query({ prompt, options: { ...options, verbatimPrompts: true } });
+/** The oldest Claude Code a process is started on: the one this adapter was tried with. */
+const OLDEST_CLAUDE_CODE = [2, 1, 319] as const;
+const tooOld = (version: string): boolean => {
+  const parts = /(\d+)\.(\d+)\.(\d+)/.exec(version)!.slice(1).map(Number), at = parts.findIndex((part, index) => part !== OLDEST_CLAUDE_CODE[index]);
+  return at >= 0 && parts[at]! < OLDEST_CLAUDE_CODE[at]!;
+};
+
 /**
  * Flag-layer settings for every child. The CLI binds a local messaging socket per process and, when
  * `crossSessionInbound` is unset, delivers a peer message that claims the same (bypass) permission class
@@ -489,6 +498,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const profile = binding.resumeProfile;
     if (!profile || !fullProfile(profile)) return unavailable("Owned Session has no active full execution profile");
     try { this.profileEffort(binding); } catch { return unavailable("Owned Session profile is not supported by Claude"); }
+    const unfit = await this.unfit();
+    if (unfit) return unavailable(unfit);
     let view: LedgerView;
     try { view = await this.view(binding); } catch { return unavailable("Claude Session ledger could not be read"); }
     if (view.archived) return unavailable("Claude Session is archived");
@@ -596,6 +607,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         throw new RuntimeProtocolError("this Turn operation was already attempted; reconcile its original result");
       if (view.turns.some(turn => !turn.withdrawn && !turn.settled && turn.turnId !== live.turnId))
         throw new RuntimeNotSentError("turn/start", "an earlier Turn process is still running");
+      const unfit = await this.unfit();
+      if (unfit) throw new RuntimeNotSentError("turn/start", unfit);
       live.context = await this.turnContext(binding);
       const prior = view.turns.filter(turn => !turn.withdrawn);
       // Resume only when the native transcript exists: Claude answered an earlier Turn, or an earlier prompt reached
@@ -620,10 +633,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       const prompt = async function* (): AsyncGenerator<SDKUserMessage> { yield message; await released; };
       let started = true;
       try {
-        live.query = query({ prompt: prompt(), options: this.turnOptions(binding, live, resume, effort) });
+        live.query = startClaude(prompt(), this.turnOptions(binding, live, resume, effort));
         live.done = this.drive(binding, live);
       } catch {
-        // query() spawns synchronously; the prompt is only written later by its input stream, so a synchronous
+        // startClaude() spawns synchronously; the prompt is only written later by its input stream, so a synchronous
         // failure here (spawn refused, bad executable) cannot have delivered it.
         started = false;
         live.blocked = true;
@@ -920,11 +933,11 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const hold = new Promise<void>(resolveHold => { release = resolveHold; });
     const idle = async function* (): AsyncGenerator<SDKUserMessage> { await hold; };
     const spawned: { child: ChildProcess | null } = { child: null };
-    const listing = query({ prompt: idle(), options: {
+    const listing = startClaude(idle(), {
       abortController: controller, cwd: this.configDir, env: { ...this.childEnv }, persistSession: false, settingSources: [], settings: { ...CHILD_SETTINGS },
       ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
       spawnClaudeCodeProcess: spawnOptions => (spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => false })),
-    } });
+    });
     try {
       const reported = await withTimeout(listing.supportedModels(), this.options.startTimeoutMs ?? 60_000);
       const options = reported.flatMap(info => {
@@ -951,18 +964,20 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   /** One smallest request to the provider, to learn whether it answers. Its own process, not persisted, no tools, no Session. */
   async probeModel(spec: { model: string | null; cwd: string }, timeoutMs = 120_000): Promise<ProviderProbeResult> {
     if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready" };
+    const unfit = await this.unfit();
+    if (unfit) return { outcome: "error", detail: unfit };
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     let assistantError: string | null = null;
     try {
-      const probe = query({ prompt: "Reply with OK and nothing else.", options: {
+      const probe = startClaude("Reply with OK and nothing else.", {
         abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [], settings: { ...CHILD_SETTINGS },
         tools: [], maxTurns: 1, ...(spec.model ? { model: spec.model } : {}),
         ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
         spawnClaudeCodeProcess: spawnOptions => (spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true })),
-      } });
+      });
       for await (const message of probe) {
         if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
         if (message.type !== "result") continue;
@@ -981,7 +996,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     }
   }
 
-  private engine: { of: string; version: string } | null = null;
+  private engine: { of: string; version: string | null; at: number } | null = null;
   /** The Claude Code version the next Turn runs on; asked again when the configured executable was replaced. */
   async engineVersion(): Promise<string> {
     const executable = this.options.executable;
@@ -992,15 +1007,39 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       return `claude ${claudeCodeVersion}`;
     }
     const file = await stat(executable), of = `${file.ino}:${file.size}:${file.mtimeMs}`;
-    if (this.engine?.of === of) return this.engine.version;
+    const known = this.engine?.of === of ? this.engine : null;
+    // One that will not do is asked again after a while: the file may only hand on to another one, which was replaced. Not each time, as every poll
+    // comes here while something waits for it.
+    if (known && (known.version && !tooOld(known.version) || Date.now() - known.at < 60_000)) {
+      if (!known.version) throw new RuntimeProtocolError("Claude Code did not report its version");
+      return known.version;
+    }
     // Like the SDK: a script is run with Node, anything else by itself.
     const [command, ...args] = /\.[cm]?js$/.test(executable) ? [process.execPath, executable, "--version"] : [executable, "--version"];
-    const said = await new Promise<string>((done, fail) => execFile(command!, args, { env: { ...this.childEnv }, timeout: 15_000 },
-      (error, stdout) => error ? fail(new RuntimeProtocolError("Claude Code did not report its version")) : done(stdout)));
-    const version = /\d+\.\d+\.\d+[A-Za-z0-9.+-]*/.exec(said)?.[0];
+    const said = await new Promise<string>(done => {
+      const child = execFile(command!, args, { env: { ...this.childEnv } }, (error, stdout) => { clearTimeout(late); done(error ? "" : stdout); });
+      // Not waited for any longer, whether or not it goes: whoever asks drives other engines too.
+      const late = setTimeout(() => { child.kill("SIGKILL"); child.stdout?.destroy(); child.stderr?.destroy(); done(""); }, 15_000);
+    });
+    const found = /\d+\.\d+\.\d+[A-Za-z0-9.+-]*/.exec(said)?.[0], version = found ? `claude ${found}` : null;
+    this.engine = { of, version, at: Date.now() };
     if (!version) throw new RuntimeProtocolError("Claude Code did not report its version");
-    this.engine = { of, version: `claude ${version}` };
-    return this.engine.version;
+    return version;
+  }
+
+  /** What keeps the configured Claude Code from being started on, for whoever asks before writing anything down; null when nothing does. */
+  async unfitEngine(): Promise<{ name: string; version: string | null; needs: string } | null> {
+    const unfit = { name: "Claude Code", version: null, needs: OLDEST_CLAUDE_CODE.join(".") };
+    let version: string;
+    try { version = (await this.engineVersion()).replace(/^claude /, ""); } catch { return unfit; }
+    return tooOld(version) ? { ...unfit, version } : null;
+  }
+  /** Why no process is started now; null when one may be. */
+  private async unfit(): Promise<string | null> {
+    const unfit = await this.unfitEngine();
+    // Looked at last: it may have been closed while the version was read.
+    if (!this.isReady()) return "Claude runtime is not ready";
+    return !unfit ? null : unfit.version ? `Claude Code ${unfit.version} is too old; evoLoop needs ${unfit.needs} or later` : "Claude Code did not report its version";
   }
 
   /**
@@ -1010,6 +1049,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
    */
   async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
+    const unfit = await this.unfit();
+    if (unfit) return { outcome: "error", detail: unfit, usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
@@ -1024,7 +1065,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     // The SDK ends its stream only once the process is gone; one that does not go must not keep the trial, or the service's stop, for good.
     const cut = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("the trial was cut off")), { once: true }));
     const read = async (): Promise<CapabilityTrialTurnResult> => {
-      const trial = query({ prompt: spec.prompt, options: {
+      const trial = startClaude(spec.prompt, {
         abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
         settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
         ...(plan?.plugins.length ? { plugins: plan.plugins.map(plugin => ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
@@ -1038,7 +1079,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
           if (controller.signal.aborted) throw new Error("the trial was cut off");
           return spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true });
         },
-      } });
+      });
       for await (const message of trial) {
         if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
         if (message.type !== "result") continue;
