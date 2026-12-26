@@ -3,7 +3,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, truncateSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -551,9 +551,9 @@ test("6b ignored files in a new directory are named too, and the same ones after
     writeFileSync(join(tree, "tool", "local", "more", "a.env"), "只有被忽略的\n");
     writeFileSync(join(tree, "only", "b.env"), "只有被忽略的\n");
     inner(tree, "tool/repo");
-    inner(tree, "tool/deep/bare", false);
+    inner(tree, "only/bare", false);
     mkdirSync(join(tree, "tool", "secrets"));
-    const names = ["only/", "tool/.env", "tool/deep/pkg/配置.env", "tool/local/", "tool/node_modules/"];
+    const names = ["only/b.env", "tool/.env", "tool/deep/pkg/配置.env", "tool/local/", "tool/node_modules/"];
     const seen = await service.ending(owner, projectId, view.id);
     assert.deepEqual(seen.ignored, { names, more: 0, partial: [] });
     writeFileSync(join(tree, "tool", ".env"), "又改了\n");
@@ -581,6 +581,16 @@ test("6c an empty ignored directory is nothing to lose, and what is left beside 
     git(tree, "add", "--all");
     git(tree, "commit", "-m", "删了包");
     assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, left);
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+  });
+});
+
+test("6d a file nobody may read, left by prepare, does not keep the Session from being made", async () => {
+  await preparing("echo a > made.env; echo b > locked.txt; chmod 000 locked.txt", async () => {
+    const { view, tree } = await started("读不了的文件");
+    chmodSync(join(tree, "locked.txt"), 0o600);
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: ["made.env"], more: 0, partial: [] });
     await finishWith(view.id, "discard");
     assert.equal((await drive(view.id)).state, "ended");
   });

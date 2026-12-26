@@ -191,7 +191,7 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     }
     // Listed as if everything were committed: beside files that are not in the index git names none of the ignored ones of a directory, so
     // from the worktree's own index a `.env` in a new directory shows up only after the commit. The repositories left out above are in too.
-    for (const path of bare) await git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},${path}`], { env });
+    for (const path of bare) await git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${head},${path}`], { env });
     const ignored = (await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"], { env })).split("\0").filter(Boolean);
     return { tree, files, added, removed, head, ignored };
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -382,7 +382,9 @@ async function withTimes(cwd: string, ignored: readonly string[]): Promise<Recor
 }
 /** What `prepare` left, kept in the worktree's own git directory, which goes when the worktree goes. */
 export async function rememberIgnored(cwd: string): Promise<void> {
-  await writeFile(await baseline(cwd), JSON.stringify(await withTimes(cwd, (await workingState(cwd)).ignored)));
+  // What git cannot take in, such as a file nobody may read, must not keep the Session from being made: then all that is ignored counts as new at the end.
+  const { ignored } = await workingState(cwd).catch((error: Error) => { console.warn(`Ignored files of an own Session were not noted: ${error.message}`); return { ignored: [] }; });
+  await writeFile(await baseline(cwd), JSON.stringify(await withTimes(cwd, ignored)));
 }
 /**
  * The files of one directory written, or put there, since `since`. `all` is false when there may be more than those named.
