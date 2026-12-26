@@ -13,6 +13,8 @@ import type { WorkflowService } from "@evoloop/core";
 import { migrate } from "@evoloop/adapter-postgres";
 import { buildServer } from "../../apps/coordinator/src/server.ts";
 import { DrainControl, isInstanceMaintainer } from "../../apps/coordinator/src/drain/service.ts";
+// @ts-expect-error a script without types
+import { turnDrainOnInDatabase } from "../../scripts/lib/release-drain.mjs";
 
 const base = process.env.TEST_DATABASE_URL!;
 const name = `evoloop_drain_${randomBytes(6).toString("hex")}`, at = (database: string) => { const url = new URL(base); url.pathname = `/${database}`; return url.href; };
@@ -55,7 +57,7 @@ const drain = async (url = own) => (await query(url, "SELECT (SELECT to_jsonb(d)
 /** It stops, with a word that says why, and the drain is in both databases as it was. */
 const stops = async (word: RegExp, database?: string | null, token?: string) => {
   const before = [await drain(), await drain(copy)], run = await start(database, token);
-  assert.ok(run.code !== 0 && run.code !== null, run.said); assert.equal(run.out, null); assert.match(run.said, word); assert.doesNotMatch(run.said, /postgres:\/\//);
+  assert.ok(run.code !== 0 && run.code !== null, run.said); assert.equal(run.out, null); assert.match(run.said, word); assert.doesNotMatch(run.said, /postgres(ql)?:\/\/|not-to-be-said/);
   assert.deepEqual([await drain(), await drain(copy)], before, "the drain was changed");
   return run;
 };
@@ -64,12 +66,22 @@ test("the drain is off: it does not go on without the database, for somebody els
   assert.equal((await drain()).now.state, "active");
   await stops(/EVOLOOP_DATABASE_URL/, null);
   await stops(/Only an instance maintainer/, own, tokens.business);
+  await stops(/ECONNREFUSED/, "postgresql://somebody:not-to-be-said@127.0.0.1:1/evoloop_test");
   // The version is another one; then the version is the same, and the moment another.
   await query(copy, "UPDATE instance_drain SET version=version+1"); await stops(/not the one the service reads/, copy);
   await query(copy, "UPDATE instance_drain SET version=version-1,changed_at=changed_at+interval '1 second'"); await stops(/not the one the service reads/, copy);
   await query(copy, "UPDATE instance_drain SET changed_at=changed_at-interval '1 second'");
   const writer = new pg.Client({ connectionString: own }); await writer.connect();
-  try { await writer.query("SELECT pg_advisory_lock(731209842)"); await stops(/a service that may write is running/); } finally { await writer.end(); }
+  try { await writer.query("SELECT pg_advisory_lock(731209842)"); await stops(/something else that may write is at work/); } finally { await writer.end(); }
+});
+
+test("the drain and its record are written together or not at all", async () => {
+  const before = await drain(), client = new pg.Client({ connectionString: own }); await client.connect();
+  try {
+    await assert.rejects(turnDrainOnInDatabase({ client, said: await new DrainControl(pool).status(), actorId: "maintainer", reason: "the way on", status: async () => assert.fail("it went on"),
+      record: async (db: pg.Client) => { await db.query("UPDATE instance_drain SET state='draining',version=version+1"); throw new Error("the record was not written"); } }), /the record was not written/);
+  } finally { await client.end(); }
+  assert.deepEqual(await drain(), before);
 });
 
 test("a copy of the database has the same version and moment: turned on there, the service does not see it, and the release stops", async () => {

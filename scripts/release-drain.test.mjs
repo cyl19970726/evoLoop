@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { coordinatorLockQuery, listInFlight, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
+import { coordinatorLockQuery, listInFlight, turnDrainOnInDatabase, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
 
 const status = (state, runs, turns) => ({ state, safeToStop: state === "drained", inFlight: { counts: { runs, messageTurns: turns, total: runs + turns } }, queued: { messages: 8, runs: 0 } });
 
@@ -38,7 +38,15 @@ test("what is in flight is named as far as the maintainer is told, and what is n
   assert.equal(listInFlight({ inFlight: { counts: { runs: 0, messageTurns: 1, total: 1 }, runs: [], messageTurns: [turn] } }), "  message m (unknown): project p, Session s");
 });
 
-// Where the drain is off it is turned on in the database: tests/integration/release-drain-older-service.test.ts.
+// Against real databases: tests/integration/release-drain-older-service.test.ts.
+test("turned on in the database, and the service gone when it is asked whether it sees it: it stops, and says the drain is on there", async () => {
+  const asked = [], said = { version: 4, changedAt: "2026-12-26T00:00:00.000Z" };
+  const client = { query: async sql => { asked.push(sql.split(" ")[0]); return { rows: [{ held: true, state: "active", version: "4", changed_at: new Date(said.changedAt) }] }; } };
+  await assert.rejects(turnDrainOnInDatabase({ client, said, actorId: "maintainer", reason: "a release", record: async () => { asked.push("record"); }, status: async () => { throw new Error("connection refused"); } }),
+    /version 5\) and is on there now, but the service could not be asked[^]*connection refused/);
+  assert.deepEqual(asked, ["SELECT", "BEGIN", "SELECT", "record", "COMMIT"]);
+});
+
 test("a service that is older than its database is not waited for: the release goes on for a maintainer, with the drain on and nothing in flight", async t => {
   const newer = { status: "unavailable", readOnly: { reason: "database_is_newer", migrations: ["218_new"] } };
   const drained = { ...status("drained", 0, 0), holding: true, maintainer: true };

@@ -30,6 +30,7 @@ const status = () => call("GET", "/api/instance/drain");
 const connect = async (url, options) => {
   const { default: pg } = await import("pg");
   const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000, ...options });
+  client.on("error", () => undefined); // a connection lost between two queries: the next one says so
   await client.connect();
   return client;
 };

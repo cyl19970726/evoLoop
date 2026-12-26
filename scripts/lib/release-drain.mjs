@@ -49,7 +49,7 @@ export const readOnlyForGood = health => health?.status === "unavailable" && hea
  */
 export async function turnDrainOnInDatabase({ client, said, actorId, reason, record, status }) {
   if ((await client.query("SELECT pg_try_advisory_lock($1) AS held", [coordinatorLockKey])).rows[0].held !== true)
-    throw new Error("Stopped: a service that may write is running on this database (it holds the coordinator lock). Start the drain there, or stop it first. Nothing was changed.");
+    throw new Error("Stopped: something else that may write is at work on this database (it holds the coordinator lock): another service, a backup or a restore. Start the drain on that service or stop it, or wait for the other to end. Nothing was changed.");
   await client.query("BEGIN");
   try {
     const row = (await client.query("SELECT state,version,changed_at FROM instance_drain WHERE singleton FOR UPDATE")).rows[0];
@@ -57,8 +57,8 @@ export async function turnDrainOnInDatabase({ client, said, actorId, reason, rec
       throw new Error("Stopped: the drain in EVOLOOP_DATABASE_URL is not the one the service reads. Either that is another database, or it was changed just now. Nothing was changed.");
     await record(client, { state: "draining", version: said.version + 1, action: "start", actorId, reason: reason.trim(), eventId: randomUUID() });
     await client.query("COMMIT");
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
-  const now = await status();
+  } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+  const now = await status().catch(error => { throw new Error(`Stopped: the drain was turned on in EVOLOOP_DATABASE_URL (version ${said.version + 1}) and is on there now, but the service could not be asked whether it sees it: ${error.message}`); });
   if (now.holding !== true || now.version !== said.version + 1 || now.actorId !== actorId)
     throw Object.assign(new Error(`Stopped: the drain was turned on in EVOLOOP_DATABASE_URL (version ${said.version + 1}), but the service does not see it (${now.state}, version ${now.version}). That is another database, a copy of its own perhaps; it is on there now, and not here.`), { status: now });
   return now;
