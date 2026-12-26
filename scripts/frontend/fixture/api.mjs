@@ -90,6 +90,8 @@ export function answer(path, params) {
     return { status: 503, value: { message: "演示的智能体目录读取失败" } };
   const exact = projectRoutes(params);
   if (Object.hasOwn(exact, rest)) return ok(exact[rest]);
+  // No message is kept here by id: answered as the service answers one it does not have.
+  if (rest.startsWith("/session-messages/")) return missing("没有这条消息");
 
   let match;
   if ((match = /^\/tasks\/([^/]+)(?:\/(.+))?$/.exec(rest))) {

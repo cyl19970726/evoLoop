@@ -632,6 +632,14 @@ for(const expectedVersion of modernVersions){
   });
 }
 
+test('a Thread with a Turn running on it is refused as busy: that is over by itself',async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-active'],
+    expectedVersion:modernVersions.at(-1)!});
+  t.after(()=>adapter.close());await adapter.open();const binding=await adapter.create(fullSpec);
+  assert.deepEqual(await adapter.qualifyConversationThread(binding),
+    {available:false,reason:'Owned native Thread is active',fingerprint:null,busy:true});
+});
+
 // On a loaded host the message pump's own steps between admission and start can take over five seconds. An age check there failed
 // messages that were never sent and blocked their Sessions' gates. The readback under the start lock is the fresh check.
 test('an admission older than five seconds still starts the ordinary Turn after an exact readback',async t=>{
