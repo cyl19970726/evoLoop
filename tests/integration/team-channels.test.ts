@@ -39,11 +39,11 @@ test("an applied team.yml with channels and notices decides that project's grant
     leaderResultNotices: { enabled: true, targets: [{ projectId: p.projectId, sessionId: p.sessions.impl, receiverRoleId: p.roleId,
       receiverActorId: "x", senderActorId: "y" }] },
   }));
-  t.after(() => useTeamCompositions(() => []));
+  t.after(() => useTeamCompositions(() => [], () => []));
   const before = await loadIntegrations(file, { allowedRoots: null });
   assert.deepEqual(before.sessionMessages!.grants.map(g => g.senderActorId), ["someone"], "without the snapshot the private file stands");
 
-  useTeamCompositions(() => compositions);
+  useTeamCompositions(() => compositions, () => []);
   const after = await loadIntegrations(file, { allowedRoots: null });
   const grants = after.sessionMessages!.grants.filter(g => g.projectId === p.projectId);
   assert.ok(!grants.some(g => g.senderActorId === "someone"));
