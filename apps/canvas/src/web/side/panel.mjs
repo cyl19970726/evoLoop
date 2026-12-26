@@ -7,7 +7,7 @@ import { S, commit, emit, lastDone, on, pageId, select, shownBoards, takeBack } 
 import { fit, fitBoard } from "../wall/camera.mjs";
 import { boxOf, callIt, docOf, elOf, isGround, items, markOf, owner, wordsOf } from "../wall/frames.mjs";
 import { INKS, KINDS, areaOf, kindOf, noteEl } from "../wall/notes.mjs";
-import { align, attribute, cellAt, changeTable, flip, group, leadTo, linkOf, putInto, style, textOf, ungroup, workedOut } from "../edit/edit.mjs";
+import { align, attribute, cellAt, changeTable, flip, group, leadTo, linkOf, putInto, style, textOf, ungroup, workedOut, tallBy } from "../edit/edit.mjs";
 import { crop } from "../edit/crop.mjs";
 import { chosen, setHover } from "../wall/overlay.mjs";
 import { threadList } from "./comments.mjs";
@@ -83,7 +83,7 @@ const seg = (choices, now, put) => h("div.seg", { role: "group" }, choices.map((
 const pick = (/** @type {Array<[string, string]>} */ choices, /** @type {string} */ now, /** @type {(value: string) => void} */ put, /** @type {string} */ label) => h("select", { "aria-label": label, onchange: (/** @type {Event} */ event) => put(/** @type {HTMLSelectElement} */ (event.currentTarget).value) }, choices.some(([value]) => value === now) ? null : h("option", { value: now }, now || "—"), choices.map(([value, shown]) => h("option", { value, selected: value === now }, shown)));
 /** A colour that is picked or written. @param {string} now @param {string} label @param {(value: string) => void} put */
 function color(now, label, put) {
-  const hex = toHex(now), clear = !now || now === "transparent" || /rgba?\([^)]*,\s*0\)$/.test(now) || /\/\s*0\)/.test(now);
+  const hex = toHex(now), clear = !now || now === "transparent" || /^rgba\([^)]*,\s*0\)$/.test(now) || /\/\s*0\)/.test(now);
   return [h("div.swatch", null, h("i", { style: { background: clear ? "" : now } }), h("input", { type: "color", value: hex, "aria-label": label, oninput: (/** @type {Event} */ event) => put(/** @type {HTMLInputElement} */ (event.currentTarget).value) })), words(clear ? "" : /^rgb\(/.test(now) ? hex : now, label, value => put(value)), clear ? null : iconButton("x", `去掉${label}`, () => put(""), { size: 14, style: { width: "24px", height: "28px" } })];
 }
 function toHex(/** @type {string} */ said) { const found = /rgba?\((\d+)[, ]+(\d+)[, ]+(\d+)/.exec(said); return found ? `#${found.slice(1, 4).map(n => Number(n).toString(16).padStart(2, "0")).join("")}` : /^#[0-9a-f]{6}$/i.test(said) ? said : /^#[0-9a-f]{3}$/i.test(said) ? `#${[...said.slice(1)].map(c => c + c).join("")}` : "#ffffff"; }
@@ -151,6 +151,8 @@ function elLook(/** @type {number} */ count) {
   if (!el) return [h("p.empty", null, "这一件已经不在了。")];
   const now = getComputedStyle(el), own = el.style, put = (/** @type {Record<string, string | null>} */ given) => style(given), only = count === 1, svg = !!el.closest("svg"), texts = !svg && !!wordsOf(el), free = /absolute|fixed/.test(now.position), kids = !svg && el.children.length > 0, flex = /flex/.test(now.display), grid = /grid/.test(now.display);
   const turned = /rotate\((-?[\d.]+)deg\)/.exec(own.transform)?.[1] ?? "0", border = px(now.borderTopWidth), blur = /blur\(([\d.]+)px\)/.exec(own.filter)?.[1] ?? "0", gradient = /linear-gradient\((-?[\d.]+)deg,\s*(.+?\)?|#\w+)(?:\s+[\d.]+%)?,\s*(rgb[^)]+\)|#\w+)/.exec(own.backgroundImage || own.background || "");
+  // The size is that of the box one sees, its padding and its line too.
+  const sized = (/** @type {"width" | "height"} */ side, /** @type {string} */ value) => ({ [side]: value || null, ...value && !svg && now.boxSizing !== "border-box" ? { "box-sizing": "border-box" } : {} });
   const lead = only ? linkOf(file, S.sel.els[0]) : null, cell = cellAt();
   return [
     h("p.what-is", null, only ? callIt(el) : `${count} 件`),
@@ -162,7 +164,7 @@ function elLook(/** @type {number} */ count) {
       field("样式", seg([["left", icon("alignLeft", 15), "靠左"], ["center", icon("alignCenter", 15), "居中"], ["right", icon("alignRight", 15), "靠右"]], now.textAlign.replace("start", "left").replace("end", "right"), value => put({ "text-align": value })), h("div.seg", { style: { flex: "none", width: "66px" } }, h("button", { type: "button", title: "斜体", class: now.fontStyle === "italic" ? "on" : "", onclick: () => put({ "font-style": now.fontStyle === "italic" ? null : "italic" }) }, icon("italic", 15)), h("button", { type: "button", title: "下划线", class: now.textDecorationLine.includes("underline") ? "on" : "", onclick: () => put({ "text-decoration": now.textDecorationLine.includes("underline") ? "none" : "underline" }) }, icon("underline", 15)))),
       two("间距", number(now.lineHeight === "normal" ? "" : Math.round(parseFloat(now.lineHeight) / parseFloat(now.fontSize) * 100) / 100, "行距", value => put({ "line-height": value || null }), { unit: "", min: 0.6, step: 0.05, sign: "行" }), number(px(now.letterSpacing) || 0, "字距", value => put({ "letter-spacing": value || null }), { step: 0.5, sign: "字" }))] : null,
     h("h3", null, "位置和大小"),
-    two("大小", number(px(now.width), "宽", value => put({ width: value || null }), { min: 0, sign: "宽" }), number(px(now.height), "高", value => put({ height: value || null }), { min: 0, sign: "高" })),
+    two("大小", number(svg ? px(now.width) : /** @type {HTMLElement} */ (el).offsetWidth, "宽", value => put(sized("width", value)), { min: 0, sign: "宽" }), number(svg ? px(now.height) : /** @type {HTMLElement} */ (el).offsetHeight, "高", value => put(value ? tallBy(/** @type {HTMLElement} */ (el), parseFloat(value)) : sized("height", "")), { min: 0, sign: "高" })),
     svg && el.localName !== "svg" ? null : field("放法", seg([["flow", "跟着排", "跟着前后的东西排"], ["free", "自由放", "想放哪放哪"]], free ? "free" : "flow", value => { if (value === "flow") put({ position: null, left: null, top: null, right: null, bottom: null }); else if (!free) { const box = /** @type {HTMLElement} */ (el), holder = /** @type {HTMLElement | null} */ (el.offsetParent); void holder; put({ position: "absolute", left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, "box-sizing": "border-box" }); } })),
     free ? two("位置", number(px(now.left), "离左边", value => put({ left: value || null, right: null }), { sign: "横" }), number(px(now.top), "离上边", value => put({ top: value || null, bottom: null }), { sign: "竖" })) : null,
     two("转", number(turned, "转多少度", value => put({ transform: `${own.transform.replace(/\s*rotate\([^)]*\)/, "")} ${parseFloat(value) ? `rotate(${parseFloat(value)}deg)` : ""}`.trim() || null }), { unit: "" }), seg([["x", icon("flipV", 15), "左右翻"], ["y", icon("flipH", 15), "上下翻"]], "", value => flip(/** @type {any} */ (value)))),
