@@ -350,7 +350,7 @@ export class SessionMessagePump {
         if(!(error instanceof DomainError))throw error;
         // The queue lets the words behind such a message pass (see listPendingSessionMessages); its sender withdraws it or sends it anew.
         const code=error.code==='IMAGE_INPUT_UNSUPPORTED'?error.code:'MEDIA_NOT_STORED';
-        // One already reserved for a retry keeps its retry reason readable: it never went, and it ends here.
+        // One already reserved for a retry cannot go back to waiting: it never went, and it fails with what is missing.
         if(localBusyRetry)await this.deps.service.failBeforeStart(message.projectId,message.id,error.message,undefined,undefined,REFUSED_AT_START_FAILURE_CATEGORY);
         else await this.note(message,`${code}: ${error.message}`);
         return;

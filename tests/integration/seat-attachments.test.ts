@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import { RuntimeServerError } from "@evoloop/adapter-codex-app-server";
+import { RuntimeLocalBusyError, RuntimeServerError } from "@evoloop/adapter-codex-app-server";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgSessionMedia } from "@evoloop/adapter-postgres/chat-media";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
@@ -40,7 +40,7 @@ let root = "";
 
 type Handed = { how: "start" | "steer"; sessionId: string; text: string; images: string[]; extras: number };
 const engine = {
-  handed: [] as Handed[], blind: new Set<string>(), refuseSteer: false,
+  handed: [] as Handed[], blind: new Set<string>(), refuseSteer: false, busyStarts: 0,
   turns: new Map<string, Array<{ id: string; status: string; completedAtUtc: string | null }>>(),
   of: (sessionId: string) => engine.handed.filter(value => value.sessionId === sessionId),
 };
@@ -50,6 +50,7 @@ const runtime = {
     delivery: { midTurnInput: true, idleTurnStart: true, imageInput: !engine.blind.has(binding.sessionId) } }),
   qualifyConversationThread: async () => ({ available: true, reason: "ready", fingerprint: "a".repeat(64) }),
   startConversationTurn: async (binding: RuntimeBinding, text: string, _operationId: string, ...extra: Array<{ images?: string[] }>) => {
+    if (engine.busyStarts > 0) { engine.busyStarts--; throw new RuntimeLocalBusyError("turn/start", "another send is under way"); }
     const turn = { id: `turn-${randomUUID()}`, status: "inProgress", completedAtUtc: null };
     engine.turns.set(binding.sessionId, [turn, ...engine.turns.get(binding.sessionId) ?? []]);
     engine.handed.push({ how: "start", sessionId: binding.sessionId, text, images: extra[0]?.images ?? [], extras: extra.length });
@@ -202,6 +203,15 @@ test("words to an idle Session start its Turn with their picture; words without 
   assert.match(engine.of(b)[0]!.text, /no picture$/);
 });
 
+test("a start the adapter had no room for is made again with its picture", async () => {
+  const a = await session(), seatId = await seatWith(a), picture = await upload(a, "again.png");
+  engine.busyStarts = 1;
+  await send(seatId, words("one moment", [picture.id]));
+  await service.deliver();
+  assert.deepEqual([engine.busyStarts, engine.of(a).length], [0, 1]);
+  assert.deepEqual(await seen(engine.of(a)[0]!.images), hex(picture));
+});
+
 test("words that wait their turn still have their picture then, also after a restart", async () => {
   const a = await session(), seatId = await seatWith(a), busy = await running(a);
   const picture = await upload(a, "later.png");
@@ -307,6 +317,14 @@ test("a picture that is gone stops its words, says which one, and holds up nobod
   assert.equal(waiting?.code, "MEDIA_NOT_STORED");
   assert.match(waiting!.reason, /gone\.png/);
   assert.doesNotMatch(waiting!.reason, /here\.png|MEDIA_NOT_STORED/);
+  // Said into a running Turn, and found out before the engine has it: the words wait and say the same.
+  const b = await session(), other = await seatWith(b), inTurn = await running(b), lost = await upload(b, "lost.png"), said = words("into the Turn", [lost.id]);
+  await rm(join(root, projectId, lost.id));
+  await send(other, said);
+  await inTurn.end();
+  await service.deliver();
+  assert.equal(engine.of(b).length, 0);
+  assert.match((await reading(other, said.messageId)).waiting!.reason, /lost\.png/);
   // Before anything is saved it is simply refused.
   const elsewhere = await upload(await session(), "elsewhere.png"), count = async () => (await pool.query("SELECT count(*)::int AS n FROM agent_seat_message")).rows[0].n;
   const before = await count();
