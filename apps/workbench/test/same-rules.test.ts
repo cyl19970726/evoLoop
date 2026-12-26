@@ -7,7 +7,7 @@ import { todayActor, todayText } from "../src/shared/readerText.ts";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
+import { stageAwaitsReview, type StageProjection, type StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
 import {
@@ -45,6 +45,10 @@ test("A: 今天 and the goal page put a milestone in the same group with the sam
     assert.deepEqual([row.group, row.shortStatus, row.gap], [other.group, other.shortStatus, other.gap], row.stage.id);
     assert.equal(row.awaitingReview, other.group === "review");
   }
+  // The client is told by the service (the goal map's `reviewForYou`), which goes by this one.
+  const some = [...stages, stage("all-cancelled", { status: "in_progress", tasks: { ...zero, closed: 2, total: 2, cancelled: 2 } }),
+    stage("closed-and-cancelled", { status: "in_progress", tasks: { ...zero, closed: 3, total: 3, cancelled: 1 } }), stage("one-open", { status: "in_progress", tasks: { ...zero, inProgress: 1, closed: 2, total: 3, cancelled: 1 } })];
+  for (const row of journeyMilestones(projection(some), new Map())) assert.equal(stageAwaitsReview(some.find(item => item.id === row.stage.id)!), row.group === "review", row.stage.id);
   // The counterexamples the review found: 今天 said 没人接, 做完，等回看 and 没人接 where the goal page said 在做, 在做 and 等你回看.
   assert.deepEqual(today.slice(0, 4).map(row => row.shortStatus), ["在做", "在做", "等你回看", "等你回看"]);
 });

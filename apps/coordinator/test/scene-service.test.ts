@@ -276,3 +276,10 @@ test("closed: no look at services is set again, not even by one under way when i
   (w.state.scene as unknown as { soonNext(l: unknown): void }).soonNext(look);          // a look that was under way finishes
   assert.equal(look.soonTimer, null, "and sets nothing");
 });
+
+test("a working tree that is gone has nothing running in it, also after a restart", async t => {
+  const w = await world(t);
+  await w.turn(() => w.put("a.txt", "changed\n"));
+  w.restart(); rmSync(w.wt, { recursive: true, force: true });
+  assert.deepEqual(await w.state.scene.leftRunning(projectId, own), []);
+});

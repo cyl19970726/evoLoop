@@ -7,6 +7,7 @@ import type {
   KnowledgeRevision, KnowledgeSummary, KnowledgeValidity, PublishResult,
 } from "@evoloop/contracts/knowledge";
 import type { StatusTone } from "@evoloop/ui";
+import { operationNotFoundText } from "../../shared/submissionOutcome";
 
 export const pageTypeLabel: Record<KnowledgePageType, string> = { topic: "专题", concept: "概念", analysis: "分析", decision: "决定" };
 export const epistemicLabel: Record<EpistemicStatus, string> = {
@@ -171,7 +172,7 @@ export function publishOutcome(result: PublishResult): Outcome {
  * reconciled through the same record as a publish, so its answer is said without naming a publish.
  */
 export function reconcileOutcome(result: PublishResult | null, kind: "publish" | "retract" = "publish"): Outcome & { settled: boolean } {
-  if (!result) return { settled: false, tone: "waiting", title: "外部记录里还没有这次操作", detail: "保留回执，稍后再核对。" };
+  if (!result) return { settled: false, tone: "waiting", title: "核对过了", detail: operationNotFoundText };
   if (result.status === "unknown") return { settled: false, tone: "waiting", title: "结果仍未知", detail: "保留回执，稍后再核对。", diagnostic: result.reason };
   if (kind === "retract") return result.status === "published"
     ? { settled: true, tone: "info", title: "已核到这次操作的记录", detail: "外部记录已经写入，正在读回当前状态。" }

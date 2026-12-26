@@ -66,6 +66,10 @@ export function childLossWhyText(why:string|null|undefined):string{
     default:return '';
   }
 }
+/** A provider paused this long is told to the Leader Session: most pauses are over sooner, and nothing is suspended for them any more. */
+export const HOLD_TOLD_AFTER_MS=60*MINUTE;
+/** That it goes on again is told only this long after the release: real work may stop it at once. */
+export const HOLD_OVER_AFTER_MS=5*MINUTE;
 /** The system tries a spent quota by itself at most this often per hold; after that only a person releases it. */
 export const PROVIDER_PROBE_MAX_ATTEMPTS=12;
 /** After a try that did not pass: the wait before the next one, unless the provider named a later reset. */
