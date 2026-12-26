@@ -1113,11 +1113,11 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     await tab(page, "验收 2/3").waitFor({ timeout: 5_000 });
     const found = await table(page);
     assert.deepEqual(await found.getByRole("columnheader").allInnerTexts(), ["要做到", "第 1 次", "第 2 次", "第 3 次"]);
-    assert.deepEqual(await marks(found), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "untried"]]);
+    assert.deepEqual(await marks(found), [["passed", "passed", "passed"], ["failed", "failed", "passed"], ["passed", "passed", "unseen"]]);
     await found.getByText("第 3 次才对", { exact: false }).waitFor({ timeout: 5_000 });
     await found.getByText("还没换上", { exact: false }).waitFor({ timeout: 5_000 });
-    // What was not tried was not seen either: it is not headed as though it had been.
-    assert.deepEqual(await found.getByRole("row").evaluateAll((rows: Element[]) => rows.slice(1).map(row => row.querySelector('[role="cell"].col-span-full span')?.textContent ?? null)), [null, "实际看到", "没试成"]);
+    // What could not be looked at was not seen: it is not headed as though it had been.
+    assert.deepEqual(await found.getByRole("row").evaluateAll((rows: Element[]) => rows.slice(1).map(row => row.querySelector('[role="cell"].col-span-full span')?.textContent ?? null)), [null, "实际看到", "没看成"]);
     // Not a word of what stands around the conditions is lost.
     const region = page.getByRole("region", { name: "说明和验收" });
     await region.getByText("由没参与改的人来试。").waitFor({ timeout: 5_000 });

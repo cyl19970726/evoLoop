@@ -1,7 +1,8 @@
 // What could not be looked at once it was out is said the same on 今天 and on the Task's page. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptanceConditions, renderAcceptance } from "@evoloop/contracts";
+import { acceptanceConditions } from "@evoloop/contracts";
+import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday } from "./desktop-pages-harness";
 import { waitingMap } from "./desktop-task-kit";
 
