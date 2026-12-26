@@ -78,6 +78,9 @@ test("where the service can only be read nothing goes on by itself, and nobody i
     assert.equal(recoveryHold({ phase, readOnly: true })!.reason, `已经让它接着做了，还没恢复好。${later}接着恢复。`);
   for (const [note, words] of [["原轮次已失败，没有完成时间", "上一轮出错停了"], ["原轮次已中断，没有完成时间", "上一轮中断了"], ["原生线程仍在活动", "上一轮中断了"]] as const)
     assert.equal(whileReadOnly(unsettledTurn(`等待原生终态核对：${note}`)!.reason, true), `${words}，还没核对完。${later}接着核对。`);
+  // As a seat says it of words that are queued (apps/coordinator, seats/blocks.ts), and of words it kept.
+  assert.equal(whileReadOnly("上一轮中断了，正在核对；话已经排队。", true), `上一轮中断了，还没核对完；话已经排队。${later}接着核对。`);
+  assert.equal(whileReadOnly("上一轮中断了，正在核对。", true), `上一轮中断了，还没核对完。${later}接着核对。`);
   for (const wait of ["30 秒", "5 分钟"])
     assert.equal(whileReadOnly(`RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次），${wait}后自动重发，不用处理。`, true), `RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次）。${later}重发。`);
   const cases = [{ settled: "completed" }, { settled: "never_began" }, { selfReleasing: true }, { childLossReleasing: true }] as const;

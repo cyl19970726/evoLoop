@@ -251,6 +251,9 @@ export function whileReadOnly<T extends string | null | undefined>(words: T, rea
   if (readOnly && words) for (const [said, now, then] of [
     [/会话暂停着，会自动恢复。/, "先停着。", "恢复"], [/(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, "", "恢复"],
     [/会话已经放行，正在恢复。/, "已经让它接着做了，还没恢复好。", "接着恢复"], [/正在核对.*?要你放行。/, "还没核对完。", "接着核对"],
+    [/正在核对；话已经排队。/, "还没核对完；话已经排队。", "接着核对"], [/正在核对。/, "还没核对完。", "接着核对"],
+    // With its code: a client has its own words for that one, and they say that the message is sent soon.
+    [/^DRAINING: 实例正在收尾，暂不开始新的消息轮次；收尾结束后按顺序送达。/, "服务停下以前没来得及送。", "按顺序送达"],
     [/，[^，]+后自动重发，不用处理。/, "。", "重发"], [/，会自动再试。/, "。", "再试"],
   ] as const) if (said.test(words)) return words.replace(said, `${now}这个服务现在只能看，要等装上新版才会${then}。`) as T;
   return words;
