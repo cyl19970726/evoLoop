@@ -126,8 +126,6 @@ async function special(thread, turnId, text, item) {
     item("item/started", value); await pause(60);
     item("item/completed", { ...value, status: exitCode ? "failed" : "completed", aggregatedOutput, exitCode, durationMs });
   };
-  // Asked only to confirm a Task, whose title may hold a keyword: that is for its Run to play.
-  if (text.includes("请先做执行确认")) return false;
   if (text.includes("读几个文件")) {
     for (const file of ["login.tsx", "login.css", "shell.tsx", "settings.tsx", "settings.css", "breakpoints.css"]) await step(`cat web/${file}`, [{ type: "read", path: join(thread.cwd, "web", file) }], 800);
     await step("npm run check:layout", [], 41_000, "390  ok\n360  ok\n");
@@ -178,14 +176,15 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/started", params: { threadId, turn: turn({}) } });
   active.say(input, clientId);
   const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
-  const scene = sceneOf(text), root = dirname(state);
+  // Asked only to confirm a Task, whose title may hold a keyword: that is for its Run to play.
+  const confirming = text.includes("请先做执行确认"), scene = confirming ? null : sceneOf(text), root = dirname(state);
   // Only a stand made for this has the switches and the programs the scenes use.
   const made = scene && existsSync(join(root, "switch"))
     ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, refuseStop: () => { active.refuses = true; }, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
       say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
       // A scene that goes wrong ends its Turn saying why, and the program stays.
       .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
-    : await special(thread, turnId, text, item);
+    : !confirming && await special(thread, turnId, text, item);
   if (made) {
     thread.active = null;
     const ended = made.error ? { status: "failed", error: made.error } : { status: active.stop ? "interrupted" : "completed" };
