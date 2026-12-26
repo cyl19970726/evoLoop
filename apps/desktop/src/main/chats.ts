@@ -5,7 +5,7 @@ import type { ChatPatch, ChatPush, ChatView, Failure, Freshness, LinkView, Outgo
 import { entryPatches } from "../shared/chat";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import { Again } from "./again";
-import { ChatLog, entryKey } from "./chat-log";
+import { ChatLog, entryKey, figure } from "./chat-log";
 import type { Store, StoredEntry } from "./store";
 
 /** The most the timeline gives at once. */
@@ -251,7 +251,8 @@ class Room {
     const { log } = this, last = pages.at(-1)!, wasEmpty = !log.native.length;
     let cut = false;
     this.title = page.sessionTitle;
-    if (native && !wasEmpty && page.entries.length && !log.touches(last.entries)) {
+    // Words were read and none of them are here. A page of nothing but figures says neither.
+    if (native && !wasEmpty && pages.some(item => item.entries.some(entry => !figure(entry))) && !log.touches(last.entries)) {
       // More was said meanwhile than is read at once: what is here would leave a hole. It can be read again from above.
       cut = true;
       // Said into a running Turn from here: the service keeps no message of it that could be read again.
