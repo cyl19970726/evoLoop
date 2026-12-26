@@ -25,8 +25,9 @@ const hash = (body: string) => createHash("sha256").update(body).digest("hex");
 const deps: WorkflowDependencies = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
   hasher: { hash },
   sessionLineBusinessActor: async (_project, sessionId) => ({ [deskA]: "night-a-actor", [deskB]: "night-b-actor" })[sessionId] ?? null,
-  taskMethods: { describe: async name => name === METHOD ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : null, resultReviewer: () => null },
-  improvementTasks: async () => { reads++; return settings(); } };
+  taskMethods: { describe: async name => name === METHOD ? { name, title: "改进任务", maturity: "trial", parts: ["document"] }
+    : name === "method-other" ? { name, title: "别的", maturity: "trial" } : null, resultReviewer: () => null },
+  memberRegistered: async () => true, improvementTasks: async () => { reads++; return settings(); } };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const all: Principal["permissions"] = ["task", "document", "session"];
 const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: [...all, "management"], decisions: true, ...more });
@@ -160,11 +161,16 @@ test("off, it is a Task like any other: nothing is asked of it, whoever gives it
   }
 });
 
-test("on, a Task of another method is not looked at, and the settings are not even read", async () => {
-  const before = reads, taskId = await create({ method: null, content: "什么都没写。", liveUsePlan: undefined });
-  await apply(await start(taskId), night);
+test("on, a Task of another method is not looked at, the settings are not even read, and it takes no place", async () => {
+  const before = reads, others: string[] = [];
+  for (const method of [null, "method-other"]) {
+    others.push(await create({ method, content: "什么都没写。", liveUsePlan: undefined }));
+    await apply(await start(others.at(-1)!), night);
+  }
   assert.equal(reads, before);
-  await cancel(taskId);
+  const taskId = await create();
+  await apply(await start(taskId));
+  for (const id of [...others, taskId]) await cancel(id);
 });
 
 test("it registers with parts missing; every way of giving it out names all of them at once, and nothing has moved", async () => {
@@ -225,9 +231,19 @@ test("the user assigned it to a Session, and that is not yet the word to start: 
   await cancel(taskId);
 });
 
+test("whoever the Leader's notices go to is the Leader, whatever its Role was made from", async () => {
+  const taskId = await create();
+  try {
+    settings = async () => ({ ...on, leaderRoleId: deskRole });
+    assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /改到统筹自己头上/);
+  } finally { settings = async () => on; }
+  await cancel(taskId);
+});
+
 test("what is the user's to agree to is given out by the user alone, and the refusal says why", async () => {
+  await apply({ type: "project.member.name.set", memberId: "leader-actor", displayName: "Big Boss", expectedVersion: 0, reason: "登记" }, user);
   for (const [more, why] of [[{ who: "leader" }, /改到统筹自己头上/], [{ who: "night-a、retro" }, /改到复盘自己头上/], [{ who: "nobody" }, /没有「nobody」/], [{ kind: "规矩" }, /改的是规矩/],
-    [{ asks: "新页面" }, /新页面/], [{ by: "统筹" }, /统筹自己提的/], [{ by: "leader-actor" }, /统筹自己提的/]] as const) {
+    [{ asks: "新页面" }, /新页面/], [{ by: "统筹" }, /统筹自己提的/], [{ by: "leader-actor" }, /统筹自己提的/], [{ by: "Big Boss" }, /统筹自己提的/]] as const) {
     const taskId = await create({ content: text(more) });
     const message = await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
     assert.match(message, why); assert.match(message, /使用者/);
@@ -280,9 +296,14 @@ test("the place is free once it was found good or was cancelled, and not while i
   await apply(await start(next));
   const last = await create({}, "最后一件");
   await refused("IMPROVEMENT_ON_TRIAL", await start(last));
-  await used(next, await installed(next), "good");
+  const nextDelivery = await installed(next);
+  await used(next, nextDelivery, "good");
   await apply(await start(last));
-  await cancel(next); await cancel(last);
+  await cancel(last);
+  await used(next, nextDelivery, "bad"); // It was good, and then it was not: it is on trial again.
+  const after = await create({}, "再下一件");
+  await refused("IMPROVEMENT_ON_TRIAL", await start(after));
+  await cancel(next); await cancel(after);
 });
 
 test("through a line: the entry keeps who gave it out, and the Task starts on that", async () => {
