@@ -34,7 +34,7 @@ export const decisionRequestCommands = [
     sessionId: id.optional(),
     /** The native Turn it was raised in, for opening the conversation at that place. Omitted: the Session's running Turn, when there is one. */
     turnId: text.optional(),
-    /** An ISO date-time with offset (checked by the service, not here, to keep the schema out of the first page load). Both or neither. When the time passes unanswered the request becomes `expired` and the default is applied and delivered. */
+    /** An ISO date-time with offset (checked by the service, not here, to keep the schema out of the first page load). Both or neither, and only with `routine`: any other request is refused with them. When the time passes unanswered the request becomes `expired` and the default is applied and delivered. */
     expiresAt: text.optional(), defaultAnswer: text.optional(),
     category: z.enum(decisionCategories).optional() }),
   z.strictObject({ ...base, type: z.literal("decision.request.brief.set"), requestId: id, expectedVersion: z.number().int().positive(), readerBrief: decisionReaderBriefSchema }),
@@ -167,7 +167,7 @@ export interface SessionQuestion {
   taskId?: string | null;
   questions: { id: string; header: string; question: string; options: { label: string; description: string }[] | null; isOther: boolean }[];
 }
-/** A request that closed in the last day: answered by the owner, or expired and settled by its default. Not counted among what waits. */
+/** A request that closed in the last day: answered by the owner, or expired: a routine one by its default, any other with no answer. Not counted among what waits. */
 export interface ClosedDecision {
   id: string; title: string; question: string; state: "answered" | "expired"; proposedBy: string; taskId: string | null; sessionId: string | null; turnId: string | null;
   answer: string | null; reason: string | null; answeredBy: string | null; at: string; expiresAt: string | null; defaultAnswer: string | null; expiryNote: string | null;

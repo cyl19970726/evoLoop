@@ -1,5 +1,7 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionTurn, OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
+import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
@@ -93,6 +95,11 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
     return r ? { operationId: r.operation_id, ownSessionId: r.own_session_id, action: r.action, requestHash: r.request_hash, createdAt: iso(r.created_at) } : null;
   }
+  async deliveredBy(value: OwnSessionPullRequest) {
+    const r = await this.client.query("SELECT task_id,artifact_ref FROM delivery WHERE project_id=$1 AND artifact_ref ~* ('/pull/' || $2::text || '([/?#].*)?$') ORDER BY created_at DESC,delivery_id DESC",
+      [this.projectId, value.number]);
+    return r.rows.find(row => pullRequestUrl(row.artifact_ref) === pullRequestUrl(value.url))?.task_id ?? null;
+  }
   async roleFor(runtime: RuntimeProvider) {
     const r = await this.client.query("SELECT role_id FROM own_session_role WHERE project_id=$1 AND runtime_provider=$2", [this.projectId, runtime]);
     return (r.rows[0]?.role_id as string | undefined) ?? null;
@@ -168,6 +175,10 @@ export class PgOwnSessions implements OwnSessionStore {
         v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null, v.pullRequest?.state ?? null, v.attempts,
         v.version, v.lastAt, v.endTree, v.removing]);
     return r.rowCount === 1;
+  }
+  async announce(id: string) {
+    // The row's trigger tells the clients (209); nothing in it changes, so nobody who holds its version loses it.
+    await this.client.query("UPDATE own_session SET version=version WHERE project_id=$1 AND own_session_id=$2", [this.projectId, id]);
   }
   async addOperation(v: OwnSessionOperation) {
     await this.client.query(`INSERT INTO own_session_operation(project_id,operation_id,own_session_id,action,request_hash,created_at)
