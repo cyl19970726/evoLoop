@@ -76,6 +76,17 @@ test("organization reviews are ordinary fixed Documents with native type, period
   const reclassified = await importDocumentPayload(deps, principal, { projectId, operationId: randomUUID(), documentId: plainId, revisionId: randomUUID(), mode: "revise", expectedVersion: 1,
     kind: "organization_review", organizationReview: period, author: principal.actorId, reason: "把早期报告归为组织复盘", format: "markdown", mediaType: "text/markdown", originalName: "legacy.md", source: { storage: "inline", body: "# 普通报告" } });
   assert.equal(reclassified.status, "applied");
+  // A daily report keeps its day through an imported revision, and becomes a review only after the day is taken away.
+  const dailyId = randomUUID();
+  await workflow.execute(principal, { type: "document.create", projectId, operationId: randomUUID(), documentId: dailyId, title: "日报", kind: "report", reportDay: "2026-10-30", body: "# 日报" });
+  const imported = (kind: "report" | "organization_review", expectedVersion: number) => importDocumentPayload(deps, principal, { projectId, operationId: randomUUID(), documentId: dailyId, revisionId: randomUUID(), mode: "revise", expectedVersion,
+    ...(kind === "report" ? {} : { kind, organizationReview: period }), author: principal.actorId, reason: "改正文", format: "markdown", mediaType: "text/markdown", originalName: "daily.md", source: { storage: "inline", body: `# 日报 ${expectedVersion}` } });
+  assert.equal((await imported("report", 1)).status, "applied");
+  assert.equal((await workflow.getDocument(principal, projectId, dailyId)).document.reportDay, "2026-10-30");
+  const held = await imported("organization_review", 2) as { status: string; code?: string; message?: string };
+  assert.deepEqual([held.status, held.code], ["rejected", "INVALID_DOCUMENT_KIND"]); assert.match(held.message!, /先去掉这一天/);
+  await workflow.execute(principal, { type: "document.reportDay.set", projectId, operationId: randomUUID(), documentId: dailyId, expectedVersion: 2, reportDay: null, reason: "要改成复盘" } as never);
+  assert.equal((await imported("organization_review", 3)).status, "applied");
   const upgraded = await workflow.getDocument(principal, projectId, plainId);
   assert.equal(upgraded.document.id, plainId);
   assert.equal(upgraded.document.kind, "organization_review");
