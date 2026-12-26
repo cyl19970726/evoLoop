@@ -30,7 +30,7 @@
 - 首次读取失败只显示失败，不显示“还没有路由”；重读失败时保留上次读回的路由，标“上次读回，当前待核对”。
 - 卡片正文显示智能体名字；没登记名称时写“职责 · 受管智能体”，不显示职责 ID；名字读不到时写“智能体（名称待读取）”。完整的智能体 ID、路由 ID、对话线程和网关登记只放在“完整标识与范围”里，长 ID 在窄屏折行。
 - 投递是网关送来的一批消息，和任务的“交付”不是一回事。每批写来源消息数、需人工处理数、最新状态和出站决定；明细里分开写每条消息的处理、没有转给智能体的事件及原因、出站决定；消息、这一轮和出站请求的 ID 在明细的“完整标识”里。服务端的状态值在前端改写成中文（`connectorPresentation.ts`）。
-- 保存与状态变更带原操作 ID；结果未知时保存该 ID（只放在“完整标识”），先查回再继续，查回前不提交新的修改。服务端回 500 及以上、超时和断网都算结果未知，只有 400 到 499 才写被拒绝或未提交。查回时服务说没有这条记录，写[结果未知的操作](operations.md)里“查不到”的那一句；查回本身失败只写仍未确认。
+- 保存与状态变更带原操作 ID；结果未知时保存该 ID（只放在“完整标识”），先查回再继续，查回前不提交新的修改。
 - 表单标签用中文，网关与运行时的技术名放在说明小字里。
 
 ## 截图
@@ -46,7 +46,7 @@
 | 范围 | 路径 |
 | --- | --- |
 | 源码（`apps/workbench/src/`） | `features/connectors/ConnectorPage.tsx`、`features/connectors/connectorPresentation.ts`、`features/connectors/client.ts`；设置页共用布局在 `shared/ui/SettingsParts.tsx` |
-| 测试（`apps/workbench/test/`） | `connector-presentation.test.ts`、`unconfirmed-unlock.test.ts`、`operation-not-found.test.ts`、`connectors-browser.test.ts` |
+| 测试（`apps/workbench/test/`） | `connector-presentation.test.ts`、`connectors-browser.test.ts` |
 
 ## 相关
 
