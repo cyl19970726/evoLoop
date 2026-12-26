@@ -161,8 +161,10 @@ test("nobody has looked: nothing is told, whatever happens in the Session", asyn
 });
 /** An engine as a process of its own, as it is in the service: the agent's commands are its children, not this program's. */
 async function hands(t: TestContext) {
-  const engine = spawn(process.execPath, ["-e", `const { spawn } = require("child_process"), all = [];
-    process.on("message", ({ args, cwd }) => { const child = spawn(args[0], args.slice(1), { cwd, stdio: "ignore", detached: true }); all.push(child); process.send(child.pid); });
+  const engine = spawn(process.execPath, ["-e", `const { spawn } = require("child_process"), all = new Set();
+    process.on("message", ({ args, cwd }) => { const child = spawn(args[0], args.slice(1), { cwd, stdio: "ignore", detached: true }); all.add(child); process.send(child.pid);
+      // Nobody is left in its group either: from now on that number may be somebody else's group.
+      child.on("exit", () => { try { process.kill(-child.pid, 0); } catch (error) { if (error.code === "ESRCH") all.delete(child); } }); });
     // One that ended and whose id is in use again: that is somebody else. While anybody is left in its group, the id is not given out.
     const another = child => { if (child.exitCode === null && child.signalCode === null) return false; try { process.kill(child.pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
     process.on("disconnect", () => { for (const child of all) if (!another(child)) try { process.kill(-child.pid, "SIGKILL"); } catch {} process.exit(); })`], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
