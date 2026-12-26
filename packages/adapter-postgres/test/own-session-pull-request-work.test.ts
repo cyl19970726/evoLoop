@@ -149,6 +149,8 @@ async function look(one: Opened, over: Partial<PullRequestDetails> = {}, times =
   says.set(one.number, { ...says.get(one.number)!, ...over });
   for (let n = 0; n < times; n++) { moved += apart + 1; toldNow.length = 0; await service.followPullRequests(); }
   const at = await shown(one);
+  // One with nobody to try it, or merged without ever being registered, shows none.
+  if (!at) return at;
   // Wherever it waits for the Leader, that he was told is said when he was, and only then.
   assert.equal(at.why?.endsWith("已经告诉组长。") ?? false, at.step === "leader" && toldNow.some(words => words.includes(`/pull/${one.number}`)), `${at.step}: ${at.why}`);
   return at;
