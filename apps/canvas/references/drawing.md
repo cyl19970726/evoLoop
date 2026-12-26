@@ -12,7 +12,7 @@
 
 - **Show how it works, not what it is called.** A box labelled "cache" says less than a sentence does. The path something takes, what it passes, and the line that disappears without it say what words cannot.
 - **Structures and flows have a page of their own.** Who is connected to whom, layers, how one thing goes from start to end: read [diagrams.md](diagrams.md) before you write any of it.
-- **Options are drawn as their difference.** The same drawing twice with one thing changed, so that a person can point at what they are choosing. Two to four options, each differing in something you can name; they keep their names from then on.
+- **Options are drawn as their difference.** The same drawing twice with one thing changed, so that a person can point at what they are choosing. Two to four options, each differing in something you can name; they keep their names from then on. For ways of doing one thing, draw how one piece of work goes through each. Then help with the choice: if the material gives grounds, say which one you would take and why, in one line marked as your view; if it does not, say which figure is missing to decide.
 - **Things alike stand in rows and columns**, so that one can compare across and down, and a missing one is seen.
 - **Marks have one meaning on a wall**: in use, built but not used, not there. Never by colour alone; the shape or a word differs too.
 - **Figures are real.** Say where and when they were counted. What you do not know is written as not known, `[price?]`, never filled in to look good. One person, one order, one time is the same on every board; "3 items" has three items under it. Made-up examples add up too.
