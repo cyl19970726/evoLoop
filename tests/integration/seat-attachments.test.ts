@@ -337,7 +337,7 @@ test("a picture that is gone stops its words, says which one, and holds up nobod
 
 test("an engine that takes no pictures: refused at once with nothing saved, a file still goes, and the seat says so", async () => {
   const a = await session(true), b = await session(), c = await session(true), seatId = await seatWith(a);
-  assert.equal((await service.seats.detail(owner, projectId, seatId, { limit: 1 }) as { takesImages?: boolean }).takesImages, false);
+  assert.equal((await service.seats.detail(owner, projectId, seatId, { limit: 1 })).seat.takesImages, false);
   const picture = await upload(a, "unseen.png"), note = await upload(a, "note.txt", Buffer.from("plain"));
   const refused = words("can you see it", [picture.id, note.id]);
   await assert.rejects(send(seatId, refused), { code: "IMAGE_INPUT_UNSUPPORTED" });
@@ -349,7 +349,7 @@ test("an engine that takes no pictures: refused at once with nothing saved, a fi
 
   // Said to one that sees, then the seat goes to one that does not: they wait there and say why, and go on with the next that sees.
   const other = await seatWith(b), busy = await running(b);
-  assert.equal((await service.seats.detail(owner, projectId, other, { limit: 1 }) as { takesImages?: boolean }).takesImages, true);
+  assert.equal((await service.seats.detail(owner, projectId, other, { limit: 1 })).seat.takesImages, true);
   const moving = await upload(b, "moving.png"), value = words("take it with you", [moving.id], "queue");
   await send(other, value);
   await change(other, c);
