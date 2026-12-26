@@ -376,6 +376,14 @@ git diff --check
 
 管不到三种，要等 CI 的 15 分钟总时限：同步的死循环；文件最外层一直在等，一条测试都没登记上；作业跑过 500 秒以后才开始的文件里，一条测试一直不答，到不了 400 秒作业就停了。
 
+**CI 上单测和集成测试各分 2 份并行跑。** 工作流的 `unit-shard`、`integration-shard` 各开两台机器，用 `EVOLOOP_TEST_GROUP=1/2`、`2/2` 说跑哪一份；不设就跑全部，本机照旧。
+
+- 单测：交给 Node 自带的 `--test-shard`，文件排好以后轮着分。集成：按库轮着分，用同一个库的文件总在同一份里（`scripts/lib/integration-groups.mjs`）。每个文件恰好在一份里。
+- 不按用时分，所以没有用时表要维护。两份不会一样长：按一趟 CI 的用时推算，集成差一成，单测差两成；加了测试文件，单测的分法会变。
+- 想在本机只跑一份，把它写在那一条命令前面，不要 `export`：留在终端里，后面的 `npm test` 和发布前的测试也只跑一半，还显示通过。
+- 汇总的 `unit`、`integration` 要自己那几份全绿才绿，合并等的还是这两个名字。写错的分组（`3/2`、`x`）会红，不会少跑。
+- 要加份数，改 `matrix` 里的 `group: [1, 2]`。`scripts/lib/test-groups.test.mjs` 核它从 1 数起、不缺号。
+
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业

@@ -31,6 +31,11 @@ const project = z.strictObject({
   root: absolute,
   repositories: z.array(repository).max(50).refine(values => unique(values, v => v.id), "repository ids must be unique"),
   models: z.array(model).min(1).max(40).refine(values => unique(values, v => v.model), "models must be unique"),
+  /**
+   * Who tries what the pull requests of these Sessions change: an agent identity of the project that signs for itself, not the one
+   * above. Left out, a pull request is only shown: no Task is registered, nobody is asked anything, nothing is said to the Session.
+   */
+  acceptorActorId: z.string().trim().min(1).max(100).optional(),
   terminal: z.boolean().default(false),
   maxOpen: z.number().int().min(1).max(50).default(8),
 }).superRefine((value, context) => {

@@ -7,6 +7,10 @@ import type { RuntimeProvider } from "./runtime.js";
  * work, or lists the team's Sessions, leaves those with this scope out.
  */
 export const ownSessionScope = (id: string) => `own-session:${id}`;
+/** What the service writes on a Task that such a Session is doing. The work list knows its own words by them: anybody else's stay as they are. */
+export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
+/** The same once the Session does not go on: the Leader is told why. */
+export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给组长，等组长定。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");
 
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */
@@ -60,6 +64,8 @@ export interface OwnSessionReader {
   /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
   openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
+  /** The Task that handed this pull request in last, whoever registered it. */
+  deliveredBy(value: OwnSessionPullRequest): Promise<string | null>;
   roleFor(runtime: RuntimeProvider): Promise<string | null>;
   roleIds(): Promise<string[]>;
   /** What the Session is doing, by the same rule the event stream uses; `starting` while it has not been reserved. */
@@ -79,6 +85,8 @@ export interface OwnSessionStore extends OwnSessionReader {
   insert(value: OwnSessionRecord): Promise<void>;
   /** Writes `value` over the row at `value.version - 1`; false when someone else wrote it first. */
   update(value: OwnSessionRecord): Promise<boolean>;
+  /** Tells the clients to read it again: something they are shown beside the row changed, and the row itself did not. */
+  announce(id: string): Promise<void>;
   addOperation(value: OwnSessionOperation): Promise<void>;
   addRole(runtime: RuntimeProvider, roleId: string, createdAt: string): Promise<void>;
 }
