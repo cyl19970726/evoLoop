@@ -8,6 +8,8 @@ import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { DayLine, useMinute } from "./Days";
+import { Sentence } from "./Hover";
+import { readPointed } from "../../../shared/pointed";
 import { Elapsed, RunningCommand, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
@@ -24,7 +26,19 @@ const column = "mx-auto w-full max-w-[1192px] px-7";
 
 /** `hold`: given to the card of the latest stop only, while the stop holds the Session. */
 export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
-  return <div className={column}><Content row={row} latestFailure={latestFailure} hold={hold} /></div>;
+  const content = <Content row={row} latestFailure={latestFailure} hold={hold} />;
+  return <div className={column}>{row.kind === "input" || row.kind === "answer" ? <Spoken row={row}>{content}</Spoken> : content}</div>;
+}
+
+/** What somebody said can be asked about and copied: the person's words plain, what is drawn from Markdown as it is drawn. A line that only says
+ * what a button or the queue sent is not a sentence of anybody's. */
+function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
+  const { me, agentName } = useChatActions(), { entry, at } = row;
+  const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
+  const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body));
+  if (!entry.body.trim() || sent) return children;
+  const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
 }
 
 function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
@@ -132,7 +146,8 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
   const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
-      <Markdown source={entry.body} pictures={pictures} />
+      {/* What "复制" reads: the words, without what is drawn under them. */}
+      <div data-words=""><Markdown source={entry.body} pictures={pictures} /></div>
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
       {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
       {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
