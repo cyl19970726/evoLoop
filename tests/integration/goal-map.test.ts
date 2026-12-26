@@ -329,7 +329,7 @@ test("who is waited for, since when, and the stages of each goal", async () => {
   assert.equal(of("blocked")[0]!.waitingTaskId, [...expected].find(([, value]) => value.kind === "not_started")![0]);
   assert.match(of("blocked")[0]!.waitingOn!, /^not_started /);
   assert.equal(of("doing")[0]!.sessionId, sessionId);
-  assert.deepEqual([of("doing")[0]!.working, of("doing")[0]!.lastSessionId, of("not_started")[0]!.lastSessionId], [false, sessionId, null]);
+  assert.deepEqual([of("doing")[0]!.working, of("doing")[0]!.workSessionId, of("not_started")[0]!.workSessionId], [false, sessionId, null]);
   assert.equal(of("cancelled")[0]!.since, null);
   // The list's timeline cannot say since when a dependency holds a Task; the reading says nothing then, not a guess.
   for (const task of map.tasks.filter(item => item.place !== "cancelled")) assert.equal(task.since === null, expected.get(task.id)!.kind === "blocked",
@@ -449,13 +449,13 @@ async function sameAsTheOtherLists() {
   }
 }
 
-test("whether anybody is at work on a Task, whom it was last given to, and who looked at its delivery last", async () => {
-  const one = async (taskId: string) => { const { place, working, sessionId: now, lastSessionId: last, checkedBy } = (await read("person")).tasks.find(task => task.id === taskId)!; return { place, working, now, last, checkedBy: checkedBy?.id ?? null }; };
+test("whether anybody is at work on a Task, whose work it was, and who looked at its delivery last", async () => {
+  const one = async (taskId: string) => { const { place, working, sessionId: now, workSessionId: of, checkedBy } = (await read("person")).tasks.find(task => task.id === taskId)!; return { place, working, now, of, checkedBy: checkedBy?.id ?? null }; };
   const at = await session(randomUUID()), taskId = await create("working", "doing", "doing", { completionBoundary: "delivered" });
-  assert.deepEqual(await one(taskId), { place: "not_started", working: false, now: null, last: null, checkedBy: null });
+  assert.deepEqual(await one(taskId), { place: "not_started", working: false, now: null, of: null, checkedBy: null });
   await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: 1, target: { kind: "owned", sessionId: at }, recipientActorId: worker.actorId, expectedVersion: 0, reason: "Assign" });
   await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
-  const nobody = { place: "doing", working: false, now: at, last: at, checkedBy: null };
+  const nobody = { place: "doing", working: false, now: at, of: at, checkedBy: null };
   assert.deepEqual(await one(taskId), nobody, "given, and not taken");
 
   // A Turn about it, of the Session it is given to; of another Session, or about something else, it is not work on this Task.
@@ -477,14 +477,14 @@ test("whether anybody is at work on a Task, whom it was last given to, and who l
   const task = await current(taskId), says = (words: string, expectedVersion: number) => apply({ type: "task.attention.followUp.set", taskId, expectedTaskVersion: task.version, expectedTaskRevisionId: task.currentRevisionId,
     expectedVersion, waitingOn: { kind: "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null, nextCheckAt: new Date(Date.now() + 864e5).toISOString(), releaseHandoff: null, reason: "Say who has it" });
   await says(ownSessionIsDoingIt, 0); await apply({ type: "task.assignment.release", taskId, expectedVersion: 1, reason: "Hand back" });
-  assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null }, "taken back: who had it last stays");
+  assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null, of: null }, "given back: not theirs any more");
   await says("等那个会话回话再派", 1); assert.equal((await one(taskId)).working, false);
 
-  // Handed in, looked at, closed: who had it and who looked last both stay.
+  // Run and handed in by another than the one who gave it back, looked at, closed: it is the other's, and that and who looked last both stay.
   const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, checker, "used");
   assert.deepEqual([(await one(taskId)).working, (await one(taskId)).checkedBy], [false, checker.actorId]);
   await apply({ type: "task.close", taskId, deliveryId, expectedVersion: await version(taskId), acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
-  assert.deepEqual(await one(taskId), { place: "handed_over", working: false, now: null, last: at, checkedBy: checker.actorId });
+  assert.deepEqual(await one(taskId), { place: "handed_over", working: false, now: null, of: sessionId, checkedBy: checker.actorId });
   assert.deepEqual((await read("person")).tasks.find(item => item.id === taskId)!.checkedBy!.name, null, "nobody gave them a name");
 });
 

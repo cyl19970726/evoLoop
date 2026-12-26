@@ -105,7 +105,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,
     sessionId: !open ? null : task.sessionLine?.sessionId ??
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
-    lastSessionId: task.assignment?.targetKind === "owned" ? task.assignment.targetId : null,
+    workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
     ...atWork || !outside ? { working: atWork } : {},
     checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,

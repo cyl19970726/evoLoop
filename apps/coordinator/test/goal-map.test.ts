@@ -17,7 +17,7 @@ function facts(change: Partial<LeaderWorkTask> = {}, rest: Partial<GoalMapTaskFa
     delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "passed", consumer, useRequired: true, observationResult: null, observationActorId: null, observationKind: null },
     timing: { current: { startedAt: "2026-12-01T00:00:00.000Z" } }, dates: { completedAt: null }, ...change,
   } as unknown as LeaderWorkTask;
-  return { task, usedForReal: false, usedAt: null, handedAt: null, useBy: null, useDueAt: null, artifactRef: null, myResult: null, ask: null, hasTurn: false, ownSessionHasIt: false, checkedAt: null, ...rest };
+  return { task, usedForReal: false, usedAt: null, handedAt: null, useBy: null, useDueAt: null, artifactRef: null, myResult: null, ask: null, hasTurn: false, ownSessionHasIt: false, ranBy: null, checkedAt: null, ...rest };
 }
 const read = (item: GoalMapTaskFacts, actorId: string) => goalMapTask(item, reader(actorId), lookup, "2026-12-02T00:00:00.000Z");
 
@@ -162,16 +162,28 @@ test("somebody outside has taken it: whether they are at it is not known here, s
   const over = doing("closed", { taskState: "done", assignment: assigned("accepted", { targetKind: "external", targetId: "elsewhere" }) }); assert.equal(over.working, false);
 });
 
-test("the Session it was last given to stays when the Task is over or was taken back; one never given to a Session has none", () => {
-  const over = doing("closed", { taskState: "done", assignment: assigned("accepted") });
-  assert.deepEqual([over.sessionId, over.lastSessionId], [null, "s1"]);
-  assert.equal(doing("cancelled", { taskState: "cancelled", assignment: assigned("accepted") }).lastSessionId, "s1");
-  assert.deepEqual([doing("ready", { assignment: assigned("released") }).sessionId, doing("ready", { assignment: assigned("released") }).lastSessionId], [null, "s1"]);
-  assert.equal(doing("ready").lastSessionId, null);
-  assert.equal(doing("ready", { assignment: assigned("accepted", { targetKind: "external", targetId: "elsewhere" }) }).lastSessionId, null);
+test("whose work it was: the Session that ran it, else the one it is given to; given back it is nobody's, whoever did it by hand afterwards", () => {
+  const delivered = { deliveryId: "d", taskRevisionId: "r", technicalResult: "passed" } as never, done = { taskState: "done" as const, delivery: delivered };
+  // Given to one, given back, run and handed in by another: the other's. By hand: whose cannot be told.
+  assert.equal(doing("closed", { ...done, assignment: assigned("released") }, { ranBy: "s2" }).workSessionId, "s2");
+  assert.equal(doing("closed", { ...done, assignment: assigned("released") }).workSessionId, null);
+  // Done by the one it was given to: still theirs when the Task is over, though nobody has it now.
+  const over = doing("closed", { ...done, assignment: assigned("accepted") }, { ranBy: "s1" });
+  assert.deepEqual([over.sessionId, over.workSessionId], [null, "s1"]);
+  assert.equal(doing("closed", { ...done, assignment: assigned("accepted") }).workSessionId, "s1", "handed in without a Run");
+  // Run by somebody else than the one it is given to: who ran it counts.
+  assert.equal(doing("awaiting_acceptance", { delivery: delivered, assignment: assigned("accepted") }, { ranBy: "s2" }).workSessionId, "s2");
+});
+
+test("nothing handed in yet: the work is of the one it is given to, and of nobody once that one gave it back", () => {
+  assert.equal(doing("ready", { assignment: assigned("accepted") }).workSessionId, "s1");
+  assert.equal(doing("cancelled", { taskState: "cancelled", assignment: assigned("accepted") }).workSessionId, "s1");
+  assert.equal(doing("ready", { assignment: assigned("released") }).workSessionId, null);
+  assert.equal(doing("ready").workSessionId, null);
+  assert.equal(doing("ready", { assignment: assigned("accepted", { targetKind: "external", targetId: "elsewhere" }) }).workSessionId, null);
   // Waiting in a line is not being given it: who has it next is said by `sessionId`.
-  assert.deepEqual([doing("ready", { assignment: assigned("released"), sessionLine: { sessionId: "s2", state: "queued" } }).sessionId,
-    doing("ready", { assignment: assigned("released"), sessionLine: { sessionId: "s2", state: "queued" } }).lastSessionId], ["s2", "s1"]);
+  const queued = doing("ready", { assignment: assigned("released"), sessionLine: { sessionId: "s2", state: "queued" } });
+  assert.deepEqual([queued.sessionId, queued.workSessionId], ["s2", null]);
 });
 
 test("who looked at the current delivery last, whatever they said, and nobody when there is no delivery or nobody looked", () => {
