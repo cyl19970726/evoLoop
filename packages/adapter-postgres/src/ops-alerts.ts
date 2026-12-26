@@ -164,6 +164,12 @@ export const quotaOnCallSql = (g: string, now: string) => {
     AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND ${onCallAloneSql("qa", now)})`;
 };
 
+/** SQL: the on-call was told of the provider pause `h`: its alert (key `hold:<hold id>`) got through the outlet. */
+export const holdAlertDeliveredSql = (h: string) => {
+  if (!/^[a-z_]+$/.test(h)) throw new Error("hold alias must be a plain identifier");
+  return `EXISTS(SELECT 1 FROM ops_alert ha WHERE ha.project_id=${h}.project_id AND ha.alert_key='hold:'||${h}.hold_id::text AND ha.open_delivered_at IS NOT NULL)`;
+};
+
 export type EngineTroubleKind = "model_unknown" | "compacting_in_circles";
 
 /** Of these Sessions, the team's that are not closed or closing, with the title of their Role. The owner's own Sessions are the owner's to see. */

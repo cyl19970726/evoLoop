@@ -1,4 +1,4 @@
-import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
+import { leaderAttentionRecipient, requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
@@ -58,7 +58,7 @@ import { SchedulingPump } from "./scheduling/pump.js";
 import { readDocumentOriginal } from "./documents/read-original.js";
 import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
 import { ProviderRoutedRuntime } from "./runtime/routed.js";
-import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import { sessionProvider, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { CompactionMaintenance } from "./runtime/compaction.js";
 import { supportsFixedHandoff, supportsMaterialCli } from "./runtime/material-cli-capability.js";
 import { PreflightError } from "./runtime/preflight-report.js";
@@ -1416,6 +1416,13 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
     const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
     return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
+  leader: async projectId => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
+    return uow.read(projectId, async reader => {
+      const recipient = await leaderAttentionRecipient(reader, config, identities, projectId), session = recipient && await reader.getRuntimeSession(recipient.sessionId);
+      return session ? { sessionId: session.id, provider: sessionProvider(session) } : null;
+    });
   },
   onNote: line => console.log(line),
   onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;
