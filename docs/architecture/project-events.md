@@ -63,6 +63,7 @@ Accept: text/event-stream
 | `chat.reset` | 这个会话标“正在核对”，重读它的时间线 |
 | `scene.changed` | 正开着这个会话的现场，就重读 `what` 里说的：`changes` 改动、`files` 目录、`processes` 进程。每次收到 `ready` 也重读一次。见[会话现场](session-scene.md#6-推送) |
 | `reset` | 存 `head`；本机这个项目的内容全部标过期，按读接口重取。不弹错误，不断开 |
+| `ready`、`beat` 里的 `writable` | `false` 表示服务现在只能看、不能写，正在自己恢复：库还连得上时读照常，写请求会回 503。变成 `false` 和变回 `true` 时各立刻来一拍 `beat`，不等间隔。没有这个字段的是旧版本服务，按能写算 |
 | `beat` | 存 `head`，记下“还连着” |
 | `closed` | 见第 6 节 |
 

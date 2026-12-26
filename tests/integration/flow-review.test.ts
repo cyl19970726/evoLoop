@@ -201,7 +201,7 @@ test("the same commit delivered again after 要改 is not reviewed again: it goe
   assert.deepEqual(reworks.sort(), [first.deliveryId, again.deliveryId].sort(), "the 要改 goes back to the author for the new Delivery too");
   await p.observe("check", taskId, again.deliveryId, "used");
   // Its author confirmed the rework before this Delivery; that it came back again waits in the line.
-  assert.deepEqual((await readLeaderWorkTask(p.pool, p.projectId, taskId))?.assignment?.notice, { state: "none", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
+  assert.deepEqual((await readLeaderWorkTask(p.pool, p.projectId, taskId))?.assignment?.notice, { state: "none", words: "没有通知到", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
   assert.match(((await p.close(taskId, again.deliveryId)) as { message: string }).message, /review \(要改/);
   // A new commit is reviewed again.
   const fixed = await p.reworkDelivery(taskId, "impl");
@@ -212,10 +212,10 @@ test("the same commit delivered again after 要改 is not reviewed again: it goe
   assert.equal((await notice())?.state, "confirmed", "delivered anew");
   await p.verdict(taskId, fixed.deliveryId, "changes");
   await p.observe("check", taskId, fixed.deliveryId, "used");
-  assert.deepEqual(await notice(), { state: "none", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
+  assert.deepEqual(await notice(), { state: "none", words: "没有通知到", by: "line", messageId: null, reason: "排在队伍里，轮到时会通知" });
   const entry = (await p.uow.read(p.projectId, reader => reader.sessionLines!.getLiveSessionLineEntryForTask(taskId)))!;
   await p.apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Not now" }, p.lineDispatcher);
-  assert.deepEqual(await notice(), { state: "none", by: null, messageId: null, reason: "交付被退回了，没有自动通知的记录，可能有人手工说过" });
+  assert.deepEqual(await notice(), { state: "none", words: "没有通知到", by: null, messageId: null, reason: "交付被退回了，没有自动通知的记录，可能有人手工说过" });
 
   // Taken on again since. The same step saying so once more is not a new sending back; after a pass it is, and so is another step's.
   const takeOn = async () => {

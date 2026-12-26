@@ -5,6 +5,7 @@ import type { RuntimeEvent, RuntimePort, RuntimeSessionRecord } from "@evoloop/c
 import type { NativeObservationRecord, NativeObservationProjection } from "@evoloop/contracts/native-observation";
 import { NativeObservationService } from "@evoloop/core/native-observation";
 import { NativeObservationBridge } from "../src/runtime/native-observation.js";
+import { writerLock } from "./writer-lock.ts";
 
 function setup() {
   const projectId = randomUUID(), sessionId = randomUUID(), connectionId = randomUUID();
@@ -26,7 +27,7 @@ function setup() {
   } as unknown as RuntimePort & { onDisconnect(listener: () => void): () => void };
   const bridge = new NativeObservationBridge({ service: service as unknown as NativeObservationService,
     session: async () => ({ id: sessionId, projectId, state: "ready", nativeThreadId: "owned" } as RuntimeSessionRecord),
-    projects: async () => [projectId], canWrite: () => true, now: () => "2026-10-27T06:00:00.000Z" });
+    projects: async () => [projectId], canWrite: () => true, whenWritable: async () => true, now: () => "2026-10-27T06:00:00.000Z" });
   bridge.attach(runtime);
   return { bridge, projectId, sessionId, connectionId,
     session: { id: sessionId, projectId, state: "ready" } as RuntimeSessionRecord,
@@ -39,6 +40,7 @@ function setup() {
 function ledgerSetup() {
   const projectId = randomUUID(), sessionId = randomUUID();
   let connectionId = randomUUID(), tick = 0;
+  const lock = writerLock(); let fails = 0, seen = 0; const invalidated: string[] = [];
   let eventListener: ((event: RuntimeEvent) => void) | undefined, disconnectListener: (() => void) | undefined;
   let record: NativeObservationRecord | null = null;
   const added: { day: string; delta: { inputTokens: number; outputTokens: number; cachedInputTokens: number } }[] = [];
@@ -48,6 +50,7 @@ function ledgerSetup() {
       get: async () => record,
       upsert: async (value: NativeObservationRecord) => { record = structuredClone(value); },
       invalidateConnections: async (_projectId: string, currentConnectionId: string) => {
+        invalidated.push(currentConnectionId);
         if (record && record.connectionId !== currentConnectionId) record = { ...record, freshness: "stale" };
         return record ? 1 : 0;
       },
@@ -66,7 +69,11 @@ function ledgerSetup() {
     } },
   };
   const service = new NativeObservationService({ uow: {
-    transaction: async (_projectId: string, action: (value: unknown) => Promise<unknown>) => action(tx),
+    transaction: async (_projectId: string, action: (value: unknown) => Promise<unknown>) => {
+      if (fails > 0) { fails--; throw new Error("Connection terminated unexpectedly"); }
+      if (!lock.canWrite()) { seen++; throw new Error("nothing may be written now"); }
+      return action(tx);
+    },
     read: async (_projectId: string, action: (value: unknown) => Promise<unknown>) => action(tx),
   } as never, clock: { now: () => "2026-11-10T00:00:00.000Z" } });
   const runtime = {
@@ -76,7 +83,7 @@ function ledgerSetup() {
   } as unknown as RuntimePort & { onDisconnect(listener: () => void): () => void };
   const session = { id: sessionId, projectId, state: "ready", nativeThreadId: "owned" } as RuntimeSessionRecord;
   const bridge = new NativeObservationBridge({ service,
-    session: async () => session, projects: async () => [projectId], canWrite: () => true,
+    session: async () => session, projects: async () => [projectId], canWrite: lock.canWrite, whenWritable: lock.whenWritable,
     now: () => new Date(Date.UTC(2026, 10, 10, 0, 0, tick++)).toISOString() });
   bridge.attach(runtime);
   const usage = (total: number, last: number) => ({
@@ -98,7 +105,10 @@ function ledgerSetup() {
     },
     async pump() { await bridge.pump(projectId, [session]); },
     get inputTokens() { return added.reduce((total, entry) => total + entry.delta.inputTokens, 0); },
-    added, ignoredEvents,
+    added, ignoredEvents, lock, invalidated, failNext(times: number) { fails = times; }, get triedWithoutLock() { return seen; },
+    get connectionId() { return connectionId; }, get record() { return record; },
+    /** The engine's connection is replaced, the way the runner does it: what is waiting to be saved first, then the new one. */
+    async reopen() { await bridge.drain(); await this.connect(); },
   };
 }
 
@@ -288,4 +298,60 @@ test("S5: a total-less event delivered twice is counted once; a different one st
   assert.match(f.ignoredEvents.at(-1)?.detail ?? "", /total_less_repeat_of_baseline_last/);
   begin("two"); lastOnly("two", 100); await f.pump();
   assert.equal(f.inputTokens, 200, "another Turn's request with the same size is a new request");
+});
+
+// ---- the writer's lock is lost for a few seconds and got back in place ----
+const settle = () => new Promise(done => setTimeout(done, 5));
+
+test("while nothing can be saved the events are kept: the Turn that ended is seen as ended, and its usage is counted", async () => {
+  const f = ledgerSetup(); await f.connect();
+  f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100); await f.pump(); assert.equal(f.inputTokens, 100);
+  f.lock.lose(); f.token("one", 250, 150); f.emit("turn/completed", { turn: { id: "one", status: "completed", startedAt: 100 } });
+  assert.equal(f.bridge.current(f.projectId, f.sessionId)?.currentTurn?.status, "completed");
+  await f.pump(); assert.deepEqual([f.inputTokens, f.triedWithoutLock], [100, 0]);
+  f.lock.back(); await f.pump(); assert.equal(f.inputTokens, 250); assert.equal(f.record?.currentTurn?.status, "completed");
+});
+
+test("the engine goes away in the same seconds: its last facts are saved once that is possible, before the new connection clears them", async () => {
+  const f = ledgerSetup(); await f.connect(); const old = f.connectionId;
+  f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100); await f.pump();
+  f.lock.lose(); f.token("one", 250, 150); f.disconnect();
+  let reopened = false; const reopening = f.reopen().then(() => { reopened = true; }); await settle(); assert.deepEqual([reopened, f.inputTokens, f.triedWithoutLock], [false, 100, 0]);
+  f.lock.back(); await reopening; assert.equal(f.inputTokens, 250); assert.deepEqual([f.record?.connectionId, f.record?.freshness], [old, "stale"]);
+  f.token("one", 300, 50); await f.pump(); assert.equal(f.inputTokens, 300, "and the new connection is listened to");
+});
+
+test("the database goes away just as the last facts are saved, before the lock is known to be lost: they are saved after all", async () => {
+  const f = ledgerSetup(); await f.connect(); f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100);
+  f.failNext(1); f.disconnect(); await f.bridge.drain(); assert.equal(f.inputTokens, 100);
+  // One that never works is given up, and does not hold up the new connection.
+  await f.connect(); f.token("one", 200, 100); f.failNext(99); f.disconnect(); await f.bridge.drain(); f.failNext(0); assert.equal(f.inputTokens, 100);
+});
+
+test("a connection opened while nothing can be saved is listened to from its first event; older ones are marked once that is possible", async () => {
+  const f = ledgerSetup(); await f.connect(); f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100); await f.pump();
+  f.disconnect(); await f.bridge.drain(); f.lock.lose(); let opened = false; const opening = f.connect().then(() => { opened = true; }); await settle();
+  f.emit("turn/started", { turn: { id: "two", status: "inProgress", startedAt: 200 } }); f.token("two", 180, 80); await settle();
+  assert.deepEqual([opened, f.invalidated.includes(f.connectionId)], [false, false]); assert.equal(f.bridge.current(f.projectId, f.sessionId)?.currentTurn?.id, "two");
+  f.lock.back(); await opening; assert.ok(f.invalidated.includes(f.connectionId)); await f.pump(); assert.deepEqual([f.inputTokens, f.record?.currentTurn?.id], [180, "two"]);
+});
+
+test("a connection gone while its opening waits to save marks nothing: the next one is not called stale in its name", async () => {
+  const f = ledgerSetup(); await f.connect(); f.lock.lose(); const first = f.connect(); await settle(); const gone = f.connectionId;
+  f.disconnect(); const next = f.reopen(); f.lock.back(); await Promise.all([first, next]);
+  assert.notEqual(f.connectionId, gone); assert.equal(f.invalidated.includes(gone), false); assert.ok(f.invalidated.includes(f.connectionId));
+});
+
+test("the service stops while nothing can be saved: nobody is kept waiting", async () => {
+  const f = ledgerSetup(); await f.connect(); f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); f.token("one", 100, 100);
+  f.lock.lose(); f.disconnect(); const drained = f.bridge.drain().then(() => "drained"); await settle(); assert.equal(f.lock.waiting, 1);
+  f.lock.leave(); assert.equal(await drained, "drained"); assert.deepEqual([f.inputTokens, f.triedWithoutLock], [0, 0]);
+  const opening = f.connect().then(() => "opened"); assert.equal(await opening, "opened");
+});
+
+test("a round that failed because the database was away does not leave a quiet Session unreadable for good", async () => {
+  const f = ledgerSetup(); await f.connect(); f.emit("turn/started", { turn: { id: "one", status: "inProgress", startedAt: 100 } }); await f.pump();
+  assert.equal((await f.bridge.get(f.projectId, f.sessionId))?.freshness, "live");
+  f.failNext(1); await f.pump(); assert.equal((await f.bridge.get(f.projectId, f.sessionId))?.staleReason, "projection_unavailable"); assert.equal(f.bridge.current(f.projectId, f.sessionId), null);
+  await f.pump(); assert.equal((await f.bridge.get(f.projectId, f.sessionId))?.freshness, "live"); assert.ok(f.bridge.current(f.projectId, f.sessionId));
 });
