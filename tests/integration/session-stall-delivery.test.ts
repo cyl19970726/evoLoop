@@ -506,14 +506,38 @@ const alertPump = (f: Awaited<ReturnType<typeof withoutRequirementsSession>>, co
 const quotaAlertRows = async (f: Awaited<ReturnType<typeof withoutRequirementsSession>>) => (await f.pool.query(
   "SELECT state,open_attempts,open_delivered_at FROM ops_alert WHERE project_id=$1 AND kind='session_quota_block'", [f.projectId])).rows;
 
-test("a Session that a spent quota blocked is the on-call's once its alert got through: the Leader is not told, so no decision request comes of it", async t => {
+test("a Session that a spent quota blocked is the on-call's for half an hour once its alert got through: the Leader is not told meanwhile", async t => {
   const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
   await alertPump(f, "/usr/bin/true").tick();
   const [alert] = await quotaAlertRows(f);
   assert.ok(alert?.open_delivered_at, "the on-call has the alert");
-  await f.round(minutesOn(11)); await f.round(minutesOn(90));
+  await f.round(minutesOn(11)); await f.round(minutesOn(29));
   assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["QUOTA_ON_CALL"]);
+});
+
+test("a quota block the on-call has had for half an hour is told to the Leader too, once; one that ended before that is not", async t => {
+  const f = await withoutRequirementsSession(t);
+  await quotaFailure(f);
+  await alertPump(f, "/usr/bin/true").tick();
+  await f.round(minutesOn(29));
+  assert.equal((await f.received()).length, 0);
+  await f.round(minutesOn(31));
+  const [notice] = await f.received();
+  assert.match(notice?.content ?? "", /恢复闸门被挡住/); assert.deepEqual(await f.skipped(), []);
+  await f.round(minutesOn(32)); await f.round(minutesOn(300));
+  assert.equal((await f.received()).length, 1);
+
+  const ended = await withoutRequirementsSession(t);
+  await quotaFailure(ended);
+  await alertPump(ended, "/usr/bin/true").tick();
+  await ended.round(minutesOn(20));
+  const gate = (await ended.pool.query("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [ended.projectId, ended.source])).rows[0];
+  const resumed = await ended.workflow.execute(ended.sender, { type: "runtime.session.recovery.resume", projectId: ended.projectId, operationId: randomUUID(), sessionId: ended.source,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, evidenceRef: "ops://switched", reason: "Model switched" } as never);
+  assert.equal(resumed.status, "applied", JSON.stringify(resumed));
+  await ended.round(minutesOn(31)); await ended.round(minutesOn(90));
+  assert.equal((await ended.received()).length, 0);
 });
 
 test("when the alert outlet fails, the Leader is still told of a quota-blocked Session, once", async t => {
