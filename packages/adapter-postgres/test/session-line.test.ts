@@ -1005,6 +1005,57 @@ test("follow-up 2: SESSION_INPUT_BUSY on the confirmation request keeps the entr
   assert.equal(other.state, "suspended"); assert.match(other.suspendReason!, /^MESSAGE_UNDELIVERED: .*GRANT_MISSING/);
 });
 
+// ---- a release: the instance winds down, then goes on -------------------------------------------------------------------------------
+test("an entry whose turn comes while the instance winds down waits with its request, and goes on by itself afterwards", async () => {
+  await cleanLine();
+  let draining = true;
+  const native = messagePump(() => draining), line = makePump();
+  const { taskId, messageId } = await askedEntry("Its turn came during a release");
+  await native.tick();
+  assert.match((await messageRow(messageId)).blocked_reason, /^DRAINING:/);
+  await ticks(line, 3);
+  const held = await entryOf(taskId);
+  assert.deepEqual([held.state, held.suspendReason], ["starting", null], "nobody has to resume it");
+  draining = false;
+  await native.tick();
+  assert.equal((await messageRow(messageId)).state, "processing");
+  await confirmTask(taskId); await finishTurn(messageId); await ticks(line);
+  assert.equal((await entryOf(taskId)).state, "started");
+  assert.equal(native.started.length, 1, "asked once");
+  await finishRun((await runsOf(taskId))[0]!.id); await ticks(line, 2);
+});
+
+test("what was said before an entry goes before it, also when both waited for the instance to go on", async () => {
+  await cleanLine();
+  let draining = true;
+  const native = messagePump(() => draining), line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+  const said = await postQueuedAt("2026-12-14T08:43:16Z"), taskId = await newTask("Arranged after it");
+  await atTime("2026-12-14T08:44:04Z", () => append(taskId));
+  await native.tick();
+  assert.match((await messageRow(said)).blocked_reason, /^DRAINING:/);
+  await ticks(line, 2);
+  assert.equal((await entryOf(taskId)).state, "queued");
+  draining = false;
+  // The line looks first after the release: the words still carry the reason they waited for.
+  await line.tick();
+  assert.equal((await entryOf(taskId)).state, "queued");
+  await native.tick();
+  assert.equal((await messageRow(said)).state, "processing");
+  await finishTurn(said); await line.tick();
+  assert.equal((await entryOf(taskId)).state, "starting");
+  await cleanLine();
+});
+
+for (const code of ["RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY"])
+  test(`an entry waits while its request does for ${code}, which is over by itself`, async () => {
+    await cleanLine();
+    const { taskId, messageId } = await askedEntry(`Waits for ${code}`);
+    await queueMessages.noteBlocked(p, messageId, `${code}: later`);
+    await ticks(makePump(), 2);
+    assert.equal((await entryOf(taskId)).state, "starting");
+    await cleanLine();
+  });
+
 test("a confirmation request the provider had no room for keeps the entry waiting for its next try, up to the delivery limit", async () => {
   await cleanLine();
   const t = await newTask("Rate limited request"); await append(t);

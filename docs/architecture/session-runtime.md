@@ -150,7 +150,7 @@
 
 **命令。** 都要 `management` 类别。`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下，还没送达的确认请求一并取消（见下文“确认的等待”）；`line.resume` 把挂起的项放回排队。`line.begin`、`line.retry`、`line.advance`、`line.started`、`line.runEnded`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 
-**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时，调度程序对排头一项依次做：
+**轮到时。** Session 没有未结束的 Run、没有处理中的消息、也没有比这一项更早排队的未处理消息时（只因为上面这类会自行放开的原因在等的，也算更早；限流和恢复门除外），调度程序对排头一项依次做：
 
 1. `task.assignment.set` 把 Task 分派给这个 Session 的业务身份，并发一条带固定 Task 修订的执行确认请求消息。
 2. 等 Session 用 `task.assignment.acknowledge` 确认（`verdict=confirm`、`plan`、`expectedRevisionId`）或退回（`verdict=return`、`missing`）。
@@ -165,7 +165,7 @@
 **确认的等待。** 等待确认时：
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
-- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY`、`RATE_LIMITED` 或 `RECOVERY_BLOCKED` 开头表示会自行放开（`RECOVERY_BLOCKED` 是放行或自动恢复后送出），队伍项继续等。
+- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 表示会自行放开的，队伍项继续等：排空（`DRAINING`）、引擎还没就绪（`RUNTIME_NOT_READY`、`NATIVE_STARTS_UNAVAILABLE`）、提供方暂停（`PROVIDER_HELD`）、会话在忙别的（`SESSION_BUSY`、`SESSION_INPUT_BUSY`）、限流（`RATE_LIMITED`），还有 `RECOVERY_BLOCKED`（放行或自动恢复后送出）。所以发版时轮到的那一项不会被挂起，解除排空后接着走。
 - 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。

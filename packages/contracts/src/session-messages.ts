@@ -307,3 +307,9 @@ export function waitCodeOf(reason: string | null | undefined): string | null {
   const match = /^([A-Z][A-Z0-9_]{2,})\s*[:：]/.exec(reason ?? "");
   return match ? match[1]! : null;
 }
+/**
+ * The waits that are over without anybody doing anything: the instance winds down or its engine is not ready, the provider is paused, or
+ * the Session is at something else. A queued message with one of these goes out afterwards, in the place it has.
+ */
+export const PASSING_WAITS = ["DRAINING", "RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY", "SESSION_INPUT_BUSY"] as const;
+export const isPassingWait = (reason: string | null | undefined): boolean => (PASSING_WAITS as readonly (string | null)[]).includes(waitCodeOf(reason));
