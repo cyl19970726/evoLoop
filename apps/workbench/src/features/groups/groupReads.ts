@@ -25,12 +25,13 @@ async function readRecord(projectId: string, id: string, signal: AbortSignal): P
   catch (error) { if (error instanceof ApiError && error.status === 404) return null; throw error; }
 }
 
-/** Read again every few seconds while the notice is in line, otherwise with the roster's minute. */
+/** Read again every few seconds while the notice is in line, otherwise with the roster's minute. Not at all for a session nothing was ever
+ * sent to: that can only change with the group, which is another key. */
 export function useNotice(projectId: string, group: MessageGroup | null) {
-  const [waiting, setWaiting] = React.useState(false);
+  const [every, setEvery] = React.useState<number | false>(60_000);
   const query = useProjectQuery(projectId, [...groupKeys.notice, group?.id ?? "", group?.version ?? 0, group?.state ?? "", group?.sessionId ?? ""],
-    signal => findNotice(group!, id => readRecord(projectId, id, signal)), { enabled: !!group, refetchInterval: waiting ? 3_000 : 60_000 });
-  const inLine = noticeStatus(query.data?.record ?? null) === "waiting";
-  React.useEffect(() => setWaiting(inLine), [inLine]);
+    signal => findNotice(group!, id => readRecord(projectId, id, signal)), { enabled: !!group, refetchInterval: every });
+  const next = query.data === null ? false : noticeStatus(query.data?.record ?? null) === "waiting" ? 3_000 : 60_000;
+  React.useEffect(() => setEvery(next), [next]);
   return query;
 }
