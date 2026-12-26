@@ -298,7 +298,7 @@ export function useSettleKept(page: PageUp | undefined) {
         // What was waited for to be read back is over with its delivery or revision.
         if (key.startsWith(taskTakenPrefix)) {
           const [, taskId, of] = key.split(":");
-          if (at && at.taskId === taskId && !at.now.includes(of!)) writeDraft(spaceId, key, "");
+          if (at && at.taskId === taskId && !at.now.includes(of!) && at.words !== of) writeDraft(spaceId, key, "");
           continue;
         }
         const say = key.startsWith("task-say:");

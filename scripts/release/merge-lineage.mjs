@@ -17,7 +17,7 @@ export async function buildLineage(adapter, headSha, { maxDepth = Infinity, base
       break;
     }
     let firstParent, safe = false, why = "";
-    let divergent = false;
+    let divergent = false, unread = false;
     let evidence = `无法读取提交 ${current}`;
     try {
       const commit = await adapter.commit(current);
@@ -44,8 +44,9 @@ export async function buildLineage(adapter, headSha, { maxDepth = Infinity, base
       }
     } catch {
       why = evidence;
+      unread = true;
     }
-    lineage.push({ sha: current, safe, why, ...(divergent && {divergent}) });
+    lineage.push({ sha: current, safe, why, ...(divergent && {divergent}), ...(unread && {unread}) });
     if (!safe) break;
     current = firstParent;
   }

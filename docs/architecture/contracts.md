@@ -1,5 +1,7 @@
 # evoLoop 领域合同
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[项目数据](project-data.md) ｜ 下一页：[存储](storage.md)
+
 这一页是各合同的参考：TaskStore、DocumentStore、RoleRegistry、SessionRuntime、Coordinator、ScheduleStore 等对外承诺什么——有哪些对象和状态，谁能改什么，命令和查询返回什么，失败时保证什么。要查“某个对象的某条规则”，先在[合同怎样配合](#合同怎样配合)里找到它属于哪个合同，再进对应的一节。每节按同一顺序写：负责什么 → 对象与状态 → 命令与查询 → 不变量与失败保证 → 代码位置。
 
 字段、状态、错误码以 `packages/contracts`、`packages/core` 和 `packages/adapter-postgres/schema/` 的迁移为准。表结构与事务实现见[存储设计](storage.md)，对象之间的关系和文档沉淀见[项目数据](project-data.md)，系统整体见[架构总览](overview.md)，用户行为见[产品定义](../product/definition.md)，各项能力验证到哪一步见[阶段路线](../roadmap.md#当前基线)。工作台与项目业务 skill＋CLI 经同一套 API 使用这些合同。
@@ -403,7 +405,7 @@
 - **完成边界。** `task.create` 必须声明边界（决定型的认知 Task 除外），缺失返回 `COMPLETION_BOUNDARY_REQUIRED`；早于这条规则的 Task 不追溯，不声明时按 `delivered`。`merged` 只认系统读到的事实：最新交付的 `artifactRef` 写 PR 地址（`…/pull/N`）、`artifactRevision` 写完整头提交，`task.close` 在已有的交付与使用检查之后，经 coordinator 对项目登记仓库的 `git` 读取判断。`GET /tasks/:id` 在边界非空时带 `completion`：`{boundary, met, pullRequest, head, reason}`，`met` 对 `merged` 是 true/false，读不到是 null。
 - **验收前置。** 有 Task 决定权者用 `task.acceptancePrecondition.mark` 按交付显式标记已满足（不从部署版本推断：仓库还没有可核的只读部署版本）。标记必须写 `satisfiedAt`（它引用的发布、刷新、迁移或重启发生的时间）。标错了用 `task.acceptancePrecondition.void`（写 `reason`）作废当前标记，之后可以重新标记（下一代标记生效）。发布记录本身（`task.attention.publication.record`，决定正式接力是否停在 `PUBLICATION_PENDING`）是另一条路径。
 - **本人请求用途。** `task.create` 和有 Task 决定权限的 `task.update` 通过 `acceptancePurpose` 声明用途。它随固定 Task 约定保存，和正文中的问题区分别读取。更新省略用途时继承；对象还是 `human` 时不能用 `null` 清空（见下一条）。旧修订照其原约定读取。征求意见的交付只走该交付的意见入口，作者没有提供具体问题时等待负责人补充。
-- **没人能签的写法不收。** 两种写法登记时就拒，返回 `ACCEPTANCE_UNSIGNABLE`，话里带两行能照抄的字段，只想问意见的，还带正文开头要写的那一段：`consumer` 是真人、验收对象却不是 `human`（交付以后真人签不了，别人也签不了）；对象是 `human`、没写 `acceptancePurpose`。是不是真人看本机身份文件的 `identityKind`，文件里没有的身份（例如 Hub 账号）不拦。`task.create` 和别的缺项一起报；`task.update` 只在 `consumer`、对象或用途有变化时才查，旧任务照样能改别的。被 Flow 接管的不拦。日程（`schedule.create`、`schedule.revise`）也拦第一种，照抄的是模板里的 `"acceptanceMode": "human_required"`；`schedule.revise` 只在 `consumer` 或 `acceptanceMode` 变了才查，写错的旧日程照样能暂停、停用、改时间。日程模板没有用途这一格，日程建出来的真人验任务，用途一律写 `acceptance`。服务自己建的任务（缺陷卡、试行回看）不拦：被拒了没有人看见，任务就丢了。
+- **没人能签的写法不收。** 两种写法登记时就拒，返回 `ACCEPTANCE_UNSIGNABLE`，话里带两行能照抄的字段，只想问意见的，还带正文开头要写的那一段：`consumer` 是真人、验收对象却不是 `human`（交付以后真人签不了，别人也签不了）；对象是 `human`、没写 `acceptancePurpose`。第一种要先认得出是真人，看本机身份文件的 `identityKind`，文件里没有的身份（例如 Hub 账号）不拦；第二种谁都拦。`task.create` 和别的缺项一起报；`task.update` 只在 `consumer`、对象或用途有变化时才查，旧任务照样能改别的。被 Flow 接管的不拦。日程（`schedule.create`、`schedule.revise`）也拦第一种，照抄的是模板里的 `"acceptanceMode": "human_required"`；`schedule.revise` 只在 `consumer` 或 `acceptanceMode` 变了才查，写错的旧日程照样能暂停、停用、改时间。日程模板没有用途这一格，日程建出来的真人验任务，用途一律写 `acceptance`。服务自己建的任务（缺陷卡、试行回看）不拦：被拒了没有人看见，任务就丢了。
 - **界面影响与对照图。** 申报为真时，从 `documentIds` 中固定已发布的同项目修订，`current/` 与 `target/` 下的 PNG、JPEG、WebP、GIF 对应现在和目标；入口为 `target.html` 或位于 `target/` 下的 HTML 静态原型也可作为目标。任务修订的 `visualEvidence.documents` 保存所用文档及修订。普通更新省略申报与材料时继承，显式更换材料或开启界面影响时重新校验。派工时，执行者也能看到这些图：只限申报改变界面的任务，只取任务修订固定的对照文档里的图片（`current/` 在前，`target/` 其次，其他最后，最多 6 张，每张 ≤ 10 MB）；依据集里报告、原型等文档的图片不随消息发。图从实例存储按内容哈希校验后放到 `<实例数据目录>/task-images/<project_id>/<内容哈希>.<扩展名>`（同一张图只存一份，只本用户可读，30 天没用到就清理）。任务文本末尾的“附图”一节写明每张图的来源文档、修订、哈希和本地路径：运行时声明 `delivery.imageInput` 时写“附上了”，这些路径还作为 `localImage` 跟在文本后面交给本次 Turn；不收图的运行时写“请按路径打开”，只发文本。取图出任何错（文档读不到、存储出错、磁盘满）都不拒绝派工：这次只发文字，“附图”一节换成固定的一句“图没能随消息带上”，并记一条 `task_images` 故障。“附图”一节始终说的是这条消息实际带了什么：附上几张就写几张，没带就写没带和原因，不收图就只列路径。经审核的续跑（第一次 `thread/resume` 被拒、审核批准后沿用原操作再发）重新准备这一节，照这次的实际情况写、照实带图；任务正文必须与批准时一字不差，否则不发。为此预检证明除整段输入的哈希外还记 `inputParts`：正文的哈希，和“附图”一节的哈希、种类（附上、只列路径、取图出错、没有图）与张数；没有 `inputParts` 的旧证明按整段即正文核对。续跑时只有“附图”一节变了，认领续跑的同一事务记一条 `run.continuationInput` 事件，写明批准时的输入哈希、实际发出的输入哈希、“附图”一节的哈希与种类，以及两边各是什么；续跑仍只发一次、只用一次批准。
 - **接力记录。** Leader 用 `task_acceptance_relay` 安排验收：固定 Task 修订、当前 Delivery、阶段（候选 `candidate` 或正式 `formal`）、验收范围、入口与收件人。非人工方式同时固定一条发给收件 Session 的消息。改派以原安排和版本为前提（`supersedesRelayId` 只能取代没有被读、没有链接观察的接力）。
 - **验收证据。** 人的阅读记入 `task_acceptance_human_read`；验收者本人的 Observation 经 `task_acceptance_observation_link` 关联到安排，并标明证据级别。原接收者仍为项目成员时可以确认已读。
@@ -568,14 +570,14 @@
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
 
-**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。请求另记发起的会话 `sessionId` 和那一轮 `turnId`（原生轮次编号，页面据此打开对话的那一处）、可选的 `expiresAt` 与 `defaultAnswer`（成对出现，有选项时默认必须是选项之一）、可选的 `category`（`spend`/`outbound`/`irreversible`/`routine`，页面显示标记；`routine` 是普通事项，标了它又写了金额的在发起时拒绝为 `ROUTINE_MENTIONS_MONEY`）。状态为 `pending_recipient`/`open`/`answered`/`withdrawn`/`expired`；到期后为 `expired`，`expiryNote` 写“按默认：…”。答复的 `reason` 可以不填，存空，读的地方显示“没有写理由”。
+**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。请求另记发起的会话 `sessionId` 和那一轮 `turnId`（原生轮次编号，页面据此打开对话的那一处）、可选的 `expiresAt` 与 `defaultAnswer`（成对出现，有选项时默认必须是选项之一；只有标了 `routine` 的能带，别的类别和没标的带了就拒绝为 `DEFAULT_ONLY_FOR_ROUTINE`）、可选的 `category`（`spend`/`outbound`/`irreversible`/`routine`，页面显示标记；`routine` 是普通事项，标了它又写了金额的在发起时拒绝为 `ROUTINE_MENTIONS_MONEY`）。状态为 `pending_recipient`/`open`/`answered`/`withdrawn`/`expired`；到期后为 `expired`，`expiryNote` 写“按默认：…”；不是 `routine` 的老请求（那时还收默认）写“没人答，不要做；还要办就重新问”，`defaultAnswer` 留着原来的不改。答复的 `reason` 可以不填，存空，读的地方显示“没有写理由”。
 
 **命令与查询。**
 
 - `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求（带 `sessionId`、`turnId`、`expiresAt`、`defaultAnswer`、`category`；已过 `expiresAt` 的不再列入）。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。另有三组不计入件数：`recentlyAnswered`、`recentlyExpired`（最近 24 小时内答复或到期的请求，带答案和 `delivery`），以及 `sessionQuestions`（会话在一轮中间提的选择题，那一轮停着等；只给有权回复的身份，回答用 `session.input.reply`，`inputRequestId` 即其 `id`）。
 - `GET /api/projects/:projectId/decision-requests/:requestId` 读单条请求和它的 `delivery`：`state`（`pending`/`posted`/`blocked`/`skipped`）、`deliveredAt`（系统消息已进入会话的队列）、`readAt`（会话开始处理这条消息的那一轮开始了，取自该消息的处理记录）、`targetSessionId` 和 `reachedOrigin`（为 false 表示原会话已关闭，消息送给了接替它的会话或统筹）、`reason`。只有请求人、被请求人和有 Task 决定权的身份读得到。
 - `GET /api/projects/:projectId/decision-requests/waiting-at` 沿用单条请求的读取权限，按保存的收发身份和截止时间提供已核待答件数、最长等待、覆盖范围和分页回执。复核命令见[按晨间截点复核还在等的决定](../development/agent-cli.md#按晨间截点复核还在等的决定)。
-- **答复后送回发起的会话。** 一条请求答复或到期后，协调服务给发起它的会话投一条普通排队的系统消息（发送人是 Leader 通知配置里的 `senderActorId`；内容有请求编号、问题、答案、理由、答复人和时间；到期的写“没等到答复，按默认处理”）。消息编号和操作编号在第一次尝试前固定在 `decision_request_delivery`，重启后用同一个操作重试，所以只投一次。原会话已关闭时投给同职责里最新的就绪会话，没有就投给 Leader 通知配置里的 Leader 会话，并记 `reachedOrigin=false`；发起时没有会话的请求不投（`skipped`，原因 `NO_ORIGIN_SESSION`）。升级前已答复的请求不补投。答复命令成功后立刻叫醒投递，不等下一次轮询。
+- **答复后送回发起的会话。** 一条请求答复或到期后，协调服务给发起它的会话投一条普通排队的系统消息（发送人是 Leader 通知配置里的 `senderActorId`；内容有请求编号、问题、答案、理由、答复人和时间；到期的写“没等到答复，按默认处理”，不是 `routine` 的写“没等到答复，不要做”）。消息编号和操作编号在第一次尝试前固定在 `decision_request_delivery`，重启后用同一个操作重试，所以只投一次。原会话已关闭时投给同职责里最新的就绪会话，没有就投给 Leader 通知配置里的 Leader 会话，并记 `reachedOrigin=false`；发起时没有会话的请求不投（`skipped`，原因 `NO_ORIGIN_SESSION`）。升级前已答复的请求不补投。答复命令成功后立刻叫醒投递，不等下一次轮询。
 - 有本项目 Task 写权限即可发起请求。被点名者须持有本项目可答复的身份凭据（Task 权限，加上人类身份或显式决定权）。答复由被点名者本人提交，带当前版本，选项非空时须从中选择。
 - **群里作答（代录）。** `POST /api/projects/:projectId/group-harness/decision-answers`（`groupId`，`cursor` 或 `outboundId` 二选一，可选 `requestRef`，要有 8 位以上十六进制）由该群群助手会话的身份或有 `management` 的项目成员提交，只指出一条群消息。服务从群记录读发言人、正文和发送时间。来信只认 `verified` 的（单纯的读群命令、整段输出一页 JSON；先被别的读群读到的，后来一次单纯读群会把它补成 verified，此后不再改；因此被拒的 `MESSAGE_NOT_VERIFIED` 可以再报同一条，`attempt` 加一），按 `groupHarness.groups[].owners[]` 里带 `actorId` 的发言人标识精确对上身份；发送闸记录按其 `actor_id`。候选是这个身份、在消息发送时间之前发起、仍开放未过期、且该身份当前持有其本机收件主体的请求（不像 `decision.request.create` 那样接受 Hub 证明，比它严）。整条消息必须恰好拆成认得的几块，什么都不先去掉：至多一个短号（开头或结尾）；没有选项时表里的一个词（同意的词可以连着两个，不同意的词只能一个）；有选项时选项字母或选项原文（有选项本身是单个字母时只认原文）；块之间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~，开头不能有分隔；空白只认空格、制表、换行、回车和全角空格。比任何答复都长得多的消息（没有选项时超过 200 字，或超过最长选项加一个完整编号再留一点余量）不解析，直接拒绝。对不上的拒绝为 `NOT_AN_ANSWER`（有选项时为 `ANSWER_NOT_AN_OPTION`），把一句给群里的提示写在上报的 `question` 上，响应里放在 `send`，操作号为上报编号，至多发一次：有选项时提示回“短号加选项字母”，否则回“可以”或“不行”。看起来像问话的拒绝为 `QUESTION_NOT_ANSWER`，不带提示；这个人待答的请求都不能在群里答时拒绝为 `NOT_ANSWERABLE_IN_GROUP`，不带提示；同一个人、同一条请求一天至多一句提示。正文带短号就按短号；数字串只要是本项目任一请求的前缀就不当普通文字。不带短号时，只有一条候选、并且本群发送闸记录在消息之前发过它的短号，才是它；否则记 `clarify`，返回一句“是指哪一条”（每群每人同时只有一句，24 小时作废；新发起的请求不并进旧问句）。只回短号而等着的答案不止一种时拒绝（`PENDING_ANSWERS_DIFFER`）。没有发送时间的消息不点名就拒绝（`MESSAGE_TIME_UNKNOWN`）。只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准请求拒绝（`NOT_ANSWERABLE_IN_GROUP`，请本人在 evoLoop 答）。来信还要是这个群自己会话的读群读到的（`--id` 等于 `message_group.conversation_id`）；没 verified 的上报留在 `waiting`（`waitingFor: plain_read`），等一次单纯读群，满 24 小时才拒绝为 `MESSAGE_NOT_VERIFIED`；被拒后可再报，最多 5 次（`attempt`）。选项非空时答案须是选项字母或原文，选项为空时单个字母不算答复。关闭时 `answered_by` 为被问的身份，另写 `answer_relay`（群、消息、上报编号、代录人、时间），单条请求、`recentlyAnswered` 和送回会话的消息都带出它。消息还没存进群记录时上报为 `waiting`。harness 每轮、以及存下一轮来信后结算等待中的上报，每条单独结算，一条出错不挡别的；结算后给群助手发一条结果消息，消息号由上报编号定，只发一次。群助手再报同一条拿到结果时，欠着的通知作废（`RETURNED_TO_CALLER`）。24 小时仍没有就拒绝。`GET` 同一路径按群、状态、时间读上报记录。表 `decision_group_answer`、列 `decision_request.answer_relay`、`group_incoming_message.sent_at` 与 `verified`（迁移 215）。
 - 持有 Task 权限的发起人可凭当前版本修改开放请求的短稿或撤回请求。服务核对原发起主体，本机凭据和 Hub 账号或服务登记即使同名也分别核验。本项目有 Task 决定权的人可代办，缺少发起主体的旧请求也由其处理。修改短稿只更新短稿、版本和更新时间。
@@ -587,7 +589,7 @@
 
 **发起会话怎么定。** `decision.request.create` 可以带 `sessionId`（须在调用者的 Session 范围内）和 `turnId`；不带时取调用者唯一的 `sessionIds` 项，再不然取以该身份为接收人、正在跑一轮的那个唯一会话，并取它正在跑的轮次。都得不到时 `sessionId` 为空。
 
-**到期。** 协调服务每两秒检查一次，到期的开放请求置为 `expired`，默认答案生效并投给会话。到期之后再提交答复会被拒（`DECISION_EXPIRED`）：使用者想改主意，就给那个会话发一条普通消息。
+**到期。** 协调服务每两秒检查一次，到期的开放请求置为 `expired`，结果投给会话：`routine` 的默认答案生效；别的（只剩以前带着默认提的）不按默认，结果是不要做，会话还要办就重新问。升级前已经按默认关掉、还没投出去的，投之前也改成不要做；已经投出去的留着当时的话。到期之后再提交答复会被拒（`DECISION_EXPIRED`）：使用者想改主意，就给那个会话发一条普通消息。
 
 **代码位置。** `packages/contracts/src/decision-requests.ts`；`packages/adapter-postgres/src/decision-delivery.ts`；`apps/coordinator/src/decision-delivery/pump.ts`；迁移 102（`decision_request`）、126（`readerBrief`）、170（会话与轮次、到期、标记、投递）、215（群里作答）；群里作答的规则在 `packages/core/src/decision-requests/group-answer.ts`，存储在 `packages/adapter-postgres/src/decision-group-answers.ts`，入口在 `apps/coordinator/src/group-harness/decision-answers.ts`。
 
@@ -954,16 +956,20 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **派活会通知到人。** `task.assignment.set` 在同一事务里给 owned Session 多写一条普通会话消息（分派通知），`operationId` 就是这条派活命令的，`context` 是任务和当前修订，排在这个会话已有消息后面。消息里写派的人、为什么派、怎样读任务、一条能照抄的 `task.assignment.acknowledge`（带当前分派版本和 Task 版本），任务已开始时让对方确认后在这一轮里做、做完交付；任务还是 todo 时只让对方确认。回执 `notices` 写通知了哪个会话、哪条消息。不发通知、只在回执里写原因的情况：派给自己、在常驻队列里、接手方在外部、没写 `recipientActorId`；会话没有原生对话、没启用会话消息、通信规则不让、派的人没有这个会话的权限、保存失败时，分派照样成功，回执写原因和下一步。任务在 Session 队伍里有没走完的一项时不发也不写（队伍自己发确认请求）。会话不是 ready 时整条分派照旧被拒。
 - **没送到的通知会作废。** 分派写出新的一版（改派、重派、释放、确认、退回、代记确认、开 Run、队伍移除），或任务写出新修订（改任务、开始、重开、复核依据、开 Run、结束），这张任务还在 `queued` 的分派通知改成 `cancelled`，原因以 `ASSIGNMENT_NOTICE_STALE` 开头。只有一种不撤：同一会话在那一轮里确认了，那一轮又被模型限流退回等重发（有 `retryAt`），新的一版是这个会话的 `accepted`。任务改版那一次不看 `retryAt`，一律撤。`task.update`、`task.start`、`task.reopen`、`task.reviewBasis` 撤了通知时，回执在 `notices` 末尾加一句“已作废，要重新派”和当前分派版本；别的命令不说。已在处理的通知不撤。送出前消息泵再核一次（任务已结束、分派释放或换了会话、分派的修订不是当前修订、任务进了 Session 队伍、分派版本不是通知那一版），过时的取消、不送。
 - **任务结束时收掉没确认的分派。** `done`、`cancelled` 都经同一个写修订的函数；分派还是 `assigned` 时先存一版 `released`（原因“任务已结束”），再写任务修订。`accepted` 的不动，它记的是谁做的。已结束的任务再派被拒（`TASK_NOT_OPEN`），要先 `task.reopen`。这条规则之前留下的老数据（任务已结束、分派还是 `assigned`）表里不改，读出来一律是 `released`、“任务已结束”；`--history` 照原样给。
-- **读得出对方知不知道。** `evoloop task`、`work assignment` 和工作索引里，没释放的分派带 `notice`：`{ state, by, messageId, reason }`。它是读的时候按事实算的，不存。`by` 是靠什么告诉的：分派通知（`message`）、队伍的确认请求（`line`）、Run（`run`）。
+- **读得出对方知不知道。** `evoloop task`、`work assignment` 和工作索引里，没释放的分派带 `notice`：`{ state, words, by, messageId, reason }`。`words` 是 `state` 的中文，给人看的：没有通知到、没确定送到、已送到、对方确认接手了；程序认 `state`。它是读的时候按事实算的，不存。`by` 是靠什么告诉的：分派通知（`message`）、队伍的确认请求（`line`）、Run（`run`）。
 
   | `state` | 意思 | `reason` |
   | --- | --- | --- |
-  | `confirmed` | 对方确认接手了 | 空 |
-  | `delivered` | 已送到、等确认：带着消息的那一轮已经开始或做完了，消息插进了正在跑的一轮，或者这张任务的 Run 已经在原生会话里开始 | 空。只有队伍等不到确认、停住了，才写为什么停 |
-  | `undelivered` | 没送到：还在排队、正在送、没送进去、那一轮没跑完、送没送到还不清楚，或者 Run 还没开始、开没开起来还不清楚 | 消息的阻塞原因，或者左边这些话加上失败原因。直接派的通知失败了，写明不会自动再送，要重新派；不清楚的写明先核对 |
-  | `none` | 没人告诉过：任务改过要重新派、排在队伍里还没轮到、在队伍里停住了、Run 没开起来、在常驻队列里、接手方在外部、没写接手人、派给自己、通知被取消，或没有自动通知的记录（可能有人手工说过） | 就是左边这些话 |
+  | `confirmed` | 对方确认接手了，之后交付没被退回 | 空 |
+  | `delivered` | 已送到、这一版分派还没记下确认（Run 已经开了的不用催）：带着消息的那一轮已经开始或做完了（开始以后结果不明的也算），消息插进了正在跑的一轮，或者这张任务的 Run 已经在原生会话里开始 | 空。只有两种情况写：队伍停住了，写为什么停；那一轮开始了、结果还不清楚，写明先核对那一轮 |
+  | `undelivered` | 没送到：还在排队、正在送、没送进去、那一轮没跑完、不知道那一轮开没开始，或者 Run 还没开始、开没开起来还不清楚 | 消息的阻塞原因，或者左边这些话加上失败原因。直接派的通知失败了，写明不会自动再送，要重新派；不清楚的写明先核对。后来证实那一轮从没开始的，写“没送进去”，不写“对方可能读过”。队伍的请求失败后停住的，先写为什么停，再写请求怎么了 |
+  | `none` | 没人告诉过：任务改过要重新派、交付被退回了没有自动通知的记录（可能有人手工说过）、排在队伍里还没轮到、在队伍里停住了、Run 没开起来、在常驻队列里、接手方在外部、没写接手人、派给自己、通知被取消，或没有自动通知的记录（可能有人手工说过） | 就是左边这些话 |
 
-  “任务改过”只指分派以后有人改了任务。开 Run 和登记交付也各写一版修订，确认过的分派停在前一版上，那是活在往下走，不算改过。任务在 Session 队伍里时不提示重新派，由队伍自己派。还没确认的分派，队伍里有没走完的一项时先看队伍：排着的就是还没通知，哪怕上一个 Run 跑过；轮到时只认这一次的确认请求。工作索引的阶段是 `awaiting_assignment`、又没送到时，`nextAction` 写“还没通知到：原因”（派给自己的除外）；送到了、队伍却停住的，写“已通知到，在队伍里停住了：原因”。
+  “任务改过”只指分派以后有人改了任务。开 Run 和登记交付也各写一版修订，确认过的分派停在前一版上，那是活在往下走，不算改过。任务在 Session 队伍里时不提示重新派，由队伍自己派。还没确认的、或者交付被退回了的分派，队伍里有没走完的一项时先看队伍：排着的就是还没通知，哪怕上一个 Run 跑过；轮到时只认这一次的确认请求；恢复以后还没轮到又停住的，上一次的请求不算。
+
+  **交付被退回以后重新算。** 看最新一份交付，和工作索引的“返工”用同一套：有一条真用记成不好；跟着 Flow 走的任务，有一个必需步骤判了没通过、要改或驳回（别的步骤记了用上也不抵消，同一个提交再交一次也照旧算）；别的任务按 `task_delivery_sent_back`，最后一条算数的观察是没通过或没用上。只是还没核到、在等使用者定的不算退回，也不算退回的起点。退回以前的确认和通知都不算数了。退回以后重新派的（人派的，或者队伍轮到时派的），照旧看这一次的通知和确认；没重新派的，退回以后开始的 Run 才算告诉了对方。话里一定带着退回理由的，只有队伍里返工那一项的确认请求和它的 Run；别的 Run 只说明对方又开始做了，不保证说了为什么退。返工的确认请求送到了就是“已送到”，后来 Run 没开起来、这一项撤下了队伍、任务重开了还没开始，都不改这句；撤下以后人手重新派的是另一次，只看它自己的通知。中间没有通过，又说了一次要改，不算又退回一次。改判通过，或者交了新的一份，就回到原来的读法。
+
+  工作索引的阶段是 `awaiting_assignment`、又没送到时，`nextAction` 写“还没通知到：原因”（派给自己的除外）；送到了、队伍却停住的，写“已通知到，在队伍里停住了：原因”。
 - `task.assignment.acknowledge` 可带 `verdict`：`confirm`（要 `plan` 与 `expectedRevisionId`）或 `return`（要至少一条 `missing`）。`confirm` 同时照常把分派记为已确认，`return` 把分派置为已释放。不带 `verdict` 的签收行为不变。Session 队伍用它做“轮到时”的执行确认，见 [Session 队伍](#session-队伍)。
 - owned 登记要求同项目、同 Role、ready、真实原生 Thread 与正式绑定；external 只可声称并经 reviewer 核实 open/read/manual-claim。
 
@@ -998,7 +1004,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **命令与查询。**
 
-- `session-work` 提供目录、单会话快照、变化和分页活动，分别返回生成时间、来源观察时间、部分结果及缺项，区分项目记录、Session 自述与独立使用。
+- `session-work` 提供目录、单会话快照、变化和分页活动，分别返回生成时间、来源观察时间、部分结果及缺项，区分项目记录、Session 自述与独立使用。引擎认不出型号、在原地打转时，会话多一个 `troubles`，见[引擎跑歪了](codex-integration.md#引擎跑歪了)。
 - 单 Session 恢复读取返回配置档案、当前 gate、最多 20 条正式决定、关联队列的版本与累计预算，以及可解释的下一动作。
 - `session.message.receipt` 由持久处理记录中的实际接收 actor 自署：同项目、原消息及原 Session 一致且已绑定原生 Turn 后，可在 message=processing、processing=running 时登记，不必等 Turn 结束；原有终态消息仍可补记。
 - 目录与活动默认每页 50，变化最多 100；服务端限制 UTF-8 响应字节，超限显式分页或标注遗漏及详情入口。项目 attention 聚合独立于当前目录页。
@@ -1123,7 +1129,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 - **入库。** 数据库触发器在源写入的同一事务里登记通知：待编排的 Task（`task_todo`）、封存的 Delivery、独立使用 Observation（按结论拆开：`used` 是 `observation_used`，`failed`、`notUsed` 是 `observation_failed`）、Task 通道里的问题与阻塞、终态却缺少本人提交的 Run、提交被封存阻断的 Run、阶段关注（`task_attention`）、验收安排受阻（`acceptance_blocked`），以及上表其余种类。普通进度、阅读、审阅和计划变化不进入。同一来源只登记一次。
 - **可以关闭了（`close_ready`，迁移 189）。** 验收者往往先签 `used`、PR 后合并，合并在库里不留事件。协调服务每分钟找出“当前修订最新交付已通过、最新观察是 `used` 且已过 30 分钟、没有未结的 Run、验收接力都已满足、还开着”的 Task，先看工作索引是不是“待关闭”（在等发布或等另一个未关闭任务的不提醒），再用 `task.close` 自己的判定（含合并事实，只读，不占项目写锁）核一遍，能关的给 Leader 登记一条汇总级通知，每份交付只一条；每轮最多核 20 件，按顺序轮转，一直被拒的不会挡住别的；Task 关闭或换了修订后没送出的撤回（`CLOSE_READY_SUPERSEDED`）。系统不代关：没核的条目能否接受、“关闭后下一步”怎么安排由 Leader 判断。关闭规则不变。
-- **投递。** 协调服务的通知泵（私有配置 `leaderResultNotices`，每个项目至多一个目标）把待投递通知发给 Leader。投递前逐次核对：目标已配置；技术通知者与 Leader 接收者是不同 actor，前者可写 `management`、后者另有 `management` 决定权；项目里恰有一个试行或活跃的 system Lead Role 且与配置一致；该 Role 恰有一个就绪 Session 且与配置一致；Session 执行授权与精确消息授权都在。
+- **投递。** 协调服务的通知泵（私有配置 `leaderResultNotices`，每个项目至多一个目标）把待投递通知发给 Leader。投递前逐次核对：目标已配置；技术通知者与 Leader 接收者是不同 actor，前者可写 `session`、后者另有 `session` 决定权；项目里恰有一个试行或活跃的 system Lead Role 且与配置一致；该 Role 恰有一个就绪 Session 且与配置一致；Session 执行授权与精确消息授权都在。
 - **通知包开关。** 私有配置 `leaderResultNotices.packets` 默认关闭：关闭时一条通知一条消息（`via_packet` 为 false）。打开后，之后新产生的通知走通知包：通知泵每轮把开关抄进 `leader_notice_packet_mode`，由插入触发器给新通知打标；打开前已有的通知和旧通知的恢复替换件永远走旧路径。再关闭时，还没有进过任何包的通知回到旧路径；已经进过包的项仍按包处理完。出问题时改配置即可退回，不必重新发布。
 - **合包条件。** 一个包把等待中的通知合成一条消息：最早一项等满 60 秒（数据库时间）、Leader 空闲（没有 Run 或消息回合在进行）、没有“可以开始”的人的消息在排队、恢复门打开时才合成。判断“有人的消息在等”与消息泵用同一个条件：缺发送者授权而受阻的消息、被 Run 停止取代而未确认的消息，消息泵自己会跳过，不算在等。每包最多 20 项、8 KB（`PACKET_BYTE_BUDGET`，数据库也限 8192 字节）：先尽量写完整行，放不下的降为摘要行，再放不下只写通知 ID，“上一轮已读到过”标记在各种写法里都保留。包里的立即项在行首标“立即·”。每包送出前沿用对通知消息的开始前检查，达到阈值或预算就不开始，交接后再继续。
 - **处置。** Leader 用 `leader.notice.handle`（带通知 ID、当前版本、`handled` 或 `deferred` 与原因；延后要写“不早于”时间）处置，处理后才算“已处理”；延后的项到时间后进下一包。

@@ -1,10 +1,10 @@
 // Task 5a47dcb8: the Hub forwards only a project's own API, so a page behind the Hub cannot read `/api/instance/drain` or `/api/version` (404, every 15 s). The same facts are read at
 // the project's path: same data, same access rule as every project read, and the instance paths are unchanged for a local login.
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { buildServer } from "../src/server.ts";
 import { FORWARDED_PATH } from "@evoloop/contracts";
 
@@ -14,6 +14,7 @@ const drainStatus = { state: "draining", reason: "release", startedBy: "maintain
 
 async function app() {
   const root = await mkdtemp(join(tmpdir(), "hub-page-routes-"));
+  after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "build-info.json"), JSON.stringify({ commit: "a".repeat(40), builtAt: "2026-11-17T00:00:00.000Z" }));
   const service = new Proxy({ getProject: async (principal: { projectIds: string[] }, id: string) => { if (!principal.projectIds.includes(id)) throw Object.assign(new Error("not a member"), { code: "FORBIDDEN" }); return { id }; } },
     { get: (target, name) => name in target ? (target as never)[name] : async () => undefined });

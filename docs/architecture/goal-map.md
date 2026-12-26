@@ -1,6 +1,9 @@
 # 目标与任务的汇总读取
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[项目事件流](project-events.md) ｜ 下一页：[席位和聊天](agent-seats.md)
+
 `GET /api/projects/:projectId/goal-map?timeZone=<IANA 时区，可省>` 一次给全：目标、阶段、每个任务归哪、停在哪、等谁、从什么时候起。
+不带 `timeZone` 时按[项目的时区](../development/runtime-operations.md#项目的时区)算今天，项目没写就按 UTC。
 类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读，不加迁移。
 CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份 JSON。
 
@@ -28,6 +31,10 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 - 点名提问要收件人回复或记为采纳、解决才算答了；一直没人记的提问会让任务一直停在等待。
 - `handed_over` 里约了我真用且到了日子，`forYou` 为真，`place` 不变。
 - 停在等待上的会话提问（一轮执行中途问人）第一版不算进来。
+
+## 前后任务
+
+每个任务带 `dependsOn`：它要先等的任务 id，办完没办完都在里面，没有是空的。后面有哪些，读的人在这一份里反查；`truncated` 时可能不全。旧版服务没有这个字段，读的人不能把“没有字段”当成“没有前后任务”。
 
 ## `since` 和 `waitingOn`
 

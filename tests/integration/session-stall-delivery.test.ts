@@ -500,7 +500,7 @@ async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSess
 }
 const minutesOn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
-/** The real alert pump on the fixture's database with a local command as its outlet: `/bin/true` gets every message through, `/bin/false` none. */
+/** The real alert pump on the fixture's database with a local command as its outlet: `/usr/bin/true` gets every message through, `/usr/bin/false` none. */
 const alertPump = (f: Awaited<ReturnType<typeof withoutRequirementsSession>>, command: string) => new OpsAlertPump({ pool: f.pool, projects: async () => [f.projectId], canWrite: () => true,
   settings: async () => ({ enabled: true, pollIntervalMs: 15000, stallMinutes: 30, outlet: { kind: "command", argv: [command], timeoutMs: 5000 } }), onError: error => { throw error; } });
 const quotaAlertRows = async (f: Awaited<ReturnType<typeof withoutRequirementsSession>>) => (await f.pool.query(
@@ -509,7 +509,7 @@ const quotaAlertRows = async (f: Awaited<ReturnType<typeof withoutRequirementsSe
 test("a Session that a spent quota blocked is the on-call's once its alert got through: the Leader is not told, so no decision request comes of it", async t => {
   const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
-  await alertPump(f, "/bin/true").tick();
+  await alertPump(f, "/usr/bin/true").tick();
   const [alert] = await quotaAlertRows(f);
   assert.ok(alert?.open_delivered_at, "the on-call has the alert");
   await f.round(minutesOn(11)); await f.round(minutesOn(90));
@@ -519,7 +519,7 @@ test("a Session that a spent quota blocked is the on-call's once its alert got t
 test("when the alert outlet fails, the Leader is still told of a quota-blocked Session, once", async t => {
   const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
-  await alertPump(f, "/bin/false").tick();
+  await alertPump(f, "/usr/bin/false").tick();
   const [alert] = await quotaAlertRows(f);
   assert.deepEqual([alert?.state, alert?.open_attempts, alert?.open_delivered_at], ["open", 1, null], "the alert is open but did not get through");
   await f.round(minutesOn(11));
@@ -542,7 +542,7 @@ test("without an alert outlet a quota-blocked Session is still told to the Leade
 test("an alert left open from an earlier span does not silence the Leader for a later one: the pump stopped, the gate was released and closed again", async t => {
   const f = await withoutRequirementsSession(t);
   await quotaFailure(f);
-  await alertPump(f, "/bin/true").tick();
+  await alertPump(f, "/usr/bin/true").tick();
   assert.ok((await quotaAlertRows(f))[0]?.open_delivered_at, "span 1 reached the on-call");
   // The alert pump stops looking at the project (alerts turned off, or the project left its list): span 1's alert stays open.
   const gate = (await f.pool.query("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0];

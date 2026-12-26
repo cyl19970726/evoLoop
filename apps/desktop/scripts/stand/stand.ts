@@ -207,16 +207,10 @@ ${stand.model ? `真引擎，模型 ${stand.model}。直接对开发席位说要
     : `对任一开发席位说：\n${Object.entries(SCENES).map(([word, what]) => `  ${word}：${what}`).join("\n")}`}`);
 }
 
-/** test-pg deletes the database's directory whether or not the server stopped, so that is looked at first. */
 function stopStandDatabase(): void {
   if (!existsSync(at("database/stand"))) return;
-  const data = at("database/stand/data"), file = join(data, "postmaster.pid");
-  try { execFileSync(join(binDir, "pg_ctl"), ["-D", data, "stop", "-m", "fast", "-w"], { stdio: "ignore" }); } catch { /* looked at below */ }
-  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : 0;
-  let command = "";
-  try { if (pid > 0) command = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)]).toString(); } catch { /* no such process */ }
-  if (command.includes("postgres")) throw new Error(`数据库没停下（进程 ${pid}），目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down`);
-  stopDatabase({ root: at("database"), name: "stand", binDir });
+  try { stopDatabase({ root: at("database"), name: "stand", binDir }); }
+  catch (error) { throw new Error(`数据库没收掉，目录留着：${root}。查一下 EVOLOOP_PG_BIN_DIR，停掉它再跑一次 down（${(error as Error).message}）`); }
 }
 
 async function down(): Promise<void> {

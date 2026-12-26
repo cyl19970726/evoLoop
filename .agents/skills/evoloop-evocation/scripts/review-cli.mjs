@@ -1,6 +1,5 @@
 import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
 import { resolve, dirname, join, basename, extname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify, isDeepStrictEqual } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
@@ -130,4 +129,4 @@ async function main(){
   const receipt={status:'saved-and-read-back',projectId,documentId:core.documentId,revisionId,operationId:core.operationId,kind:reviewDocumentKind,organizationReview,format,author:fixed.author,bodySha256:digest(body),documentHref:`${web}/#/p/${projectId}/documents/${core.documentId}?revision=${revisionId}`,listHref:`${web}/#/p/${projectId}/reviews`,...(unlinkedPrevious?{unlinkedPrevious}:{})};
   await writeFile(join(outPath,'receipt.json'),JSON.stringify(receipt,null,2)+'\n');console.log(JSON.stringify(receipt,null,2));
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1});
+if(import.meta.main)main().catch(error=>{console.error(error.message);process.exitCode=1});

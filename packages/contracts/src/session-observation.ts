@@ -30,6 +30,17 @@ export interface ObservedRun {
 }
 /** Whether a Run can start on a Session now, with the reasons when it cannot (coordinator-judged; see apps/coordinator/src/runtime/session-usability.ts). */
 export interface SessionDispatch { usable: boolean; reasons: Array<{ code: string; reason: string }> }
+/** Something is wrong with how the engine works in this Session now, as the running service has seen it (docs/architecture/codex-integration.md). */
+export interface SessionTrouble {
+  kind: "model_unknown" | "compacting_in_circles";
+  since: string;
+  /** One whole sentence for a person. Show it as it is. */
+  words: string;
+  /** `model_unknown`: the model the engine does not know. */
+  model?: string;
+  /** `compacting_in_circles`: how many compactions in a row left the window this full, and how full after the last one. */
+  times?: number; percent?: number;
+}
 export interface ObservedSession {
   key: SessionKey;
   /** Set by the coordinator for an owned Session. A failed judgement is `usable: false` with USABILITY_UNKNOWN, never absent-as-ready; absent only means an older server that does not judge. */
@@ -50,6 +61,8 @@ export interface ObservedSession {
   busy: boolean | null;
   /** Owned Session only: it asked the reader a question that is still unanswered (read-only; absent when unknown). */
   awaitingReader?: boolean;
+  /** Absent when there is none. `compacting_in_circles` comes first. */
+  troubles?: SessionTrouble[];
   currentTask: ObservedTask | null;
   latestBusinessRun: ObservedRun | null;
   lastProgressAt: string | null;

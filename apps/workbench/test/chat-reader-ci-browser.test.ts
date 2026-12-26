@@ -288,7 +288,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
 
     // 8. A step's whole output opens as a tab with every line numbered.
     // The list scrolls by itself 220 ms after it opens, and again as the detail arrives and grows. A press that begins on a button and ends after such
-    // a scroll lands on nothing, and Playwright checks only where it began: each click waits for its target to have stayed put.
+    // a scroll lands on nothing, and Playwright checks only where it began: the last two clicks wait for their target to have stayed put.
     await page.getByText("展开步骤").first().click();
     await page.getByText("收起步骤").first().waitFor();
     await stayedPut("[data-workspace-entry='run-1'] [role=button]");

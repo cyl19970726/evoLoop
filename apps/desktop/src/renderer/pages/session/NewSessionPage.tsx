@@ -1,5 +1,5 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
@@ -8,6 +8,7 @@ import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
+import { useBackToBox } from "../agent/backToBox";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
@@ -36,7 +37,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions");
   const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true);
+  const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
 
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
@@ -116,13 +117,13 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
         <div className="flex min-w-0 items-center gap-2">
-          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
-            {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => keep({ repositoryId: item.id, branch: null })} />)}
+          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
+            {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
-          {repository && choices && <Modes spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
+          {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}`} align="end" shown={<span className="truncate">{model.name}</span>}>
-            {options.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === model.model} onSelect={() => keep({ model: item.model })} />)}
+          {model && <Pick label={`模型：${model.name}`} align="end" onClose={back.onCloseAutoFocus} shown={<span className="truncate">{model.name}</span>}>
+            {options.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === model.model} onSelect={() => { back.chosen(); void keep({ model: item.model }); }} />)}
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
@@ -137,7 +138,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
 
 const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
 
-function Pick({ label, shown, children, align = "start" }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end" }) {
+function Pick({ label, shown, children, align = "start", onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; onClose: (event: Event) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -145,7 +146,7 @@ function Pick({ label, shown, children, align = "start" }: { label: string; show
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto">{children}</DropdownMenuContent>
+      <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto" onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
 }
@@ -161,8 +162,9 @@ function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolea
 }
 
 /** Where it works. Choosing an existing branch turns the menu into the list of them. */
-function Modes({ spaceId, repositoryId, mode, branch, onMode }: { spaceId: string; repositoryId: string; mode: OwnSessionMode; branch: string | null; onMode: (mode: OwnSessionMode, branch: string | null) => void }) {
-  const [open, setOpen] = useState(false), [branches, setBranches] = useState(false);
+function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefObject<HTMLTextAreaElement | null>; spaceId: string; repositoryId: string; mode: OwnSessionMode; branch: string | null; onMode: (mode: OwnSessionMode, branch: string | null) => void }) {
+  const [open, setOpen] = useState(false), [branches, setBranches] = useState(false), back = useBackToBox(box);
+  const pick = (next: OwnSessionMode, picked: string | null) => { back.chosen(); onMode(next, picked); };
   const change = (next: boolean) => { setOpen(next); if (!next) setBranches(false); };
   const shown = mode === "branch_existing" && branch ? `接着 ${branch} 改` : modeNames[mode];
   return (
@@ -172,17 +174,17 @@ function Modes({ spaceId, repositoryId, mode, branch, onMode }: { spaceId: strin
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-[296px]">
+      <DropdownMenuContent align="start" className="w-[296px]" onCloseAutoFocus={back.onCloseAutoFocus}>
         {branches
-          ? <Branches spaceId={spaceId} repositoryId={repositoryId} chosen={branch} back={() => setBranches(false)} onPick={name => onMode("branch_existing", name)} />
+          ? <Branches spaceId={spaceId} repositoryId={repositoryId} chosen={branch} back={() => setBranches(false)} onPick={name => pick("branch_existing", name)} />
           : <>
-            <Choice name={modeNames.branch_new} side="建议" chosen={mode === "branch_new"} onSelect={() => onMode("branch_new", null)} />
+            <Choice name={modeNames.branch_new} side="建议" chosen={mode === "branch_new"} onSelect={() => pick("branch_new", null)} />
             <DropdownMenuItem onSelect={event => { event.preventDefault(); setBranches(true); }}>
               <span className="flex w-4 flex-none justify-center">{mode === "branch_existing" && <Check size={13} aria-label="已选" />}</span>
               <span className="min-w-0 flex-1">{modeNames.branch_existing}</span><ChevronRight size={13} aria-hidden="true" />
             </DropdownMenuItem>
-            <Choice name={modeNames.look} chosen={mode === "look"} onSelect={() => onMode("look", null)} />
-            <Choice name={modeNames.talk} chosen={mode === "talk"} onSelect={() => onMode("talk", null)} />
+            <Choice name={modeNames.look} chosen={mode === "look"} onSelect={() => pick("look", null)} />
+            <Choice name={modeNames.talk} chosen={mode === "talk"} onSelect={() => pick("talk", null)} />
           </>}
       </DropdownMenuContent>
     </DropdownMenu>

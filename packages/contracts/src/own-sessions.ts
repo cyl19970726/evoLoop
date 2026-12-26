@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 import type { SceneCheck, SceneService } from "./scene.js";
+import type { SessionTrouble } from "./session-observation.js";
 import type { SessionKey } from "./session-work.js";
 
 /**
@@ -21,6 +22,27 @@ export interface OwnSessionModel { model: string; name: string; runtime: Runtime
 export interface OwnSessionChanges { files: number; added: number; removed: number }
 export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
 
+/** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */
+export type OwnSessionWorkStep =
+  | "not_registered"
+  | "checks_running" | "checks_failed" | "conflict"
+  | "trying" | "fixing" | "leader"
+  | "to_merge" | "asks_owner"
+  | "to_install" | "owner_only" | "to_use" | "used_bad" | "used"
+  | "closed";
+export interface OwnSessionWork {
+  /** The Task it was registered as; null until it is. */
+  taskId: string | null;
+  step: OwnSessionWorkStep;
+  /** How often it was sent back in this round; a new approach from the Leader counts anew. */
+  failures: number;
+  /** What the step alone does not say, in plain words. */
+  why: string | null;
+  /** Since when it has been at this step, where that is known. */
+  since: string | null;
+  mergedAt: string | null;
+}
+
 export interface OwnSession {
   projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
   /** The first words, cut short, until renamed. */
@@ -33,9 +55,13 @@ export interface OwnSession {
   /** The first words while they are not yet in the Session, so the page can show them as said. */
   firstMessage: { messageId: string; text: string } | null;
   activity: ProjectSessionState; waitingYou: boolean;
+  /** Absent when there is none. */
+  troubles?: SessionTrouble[];
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
+  /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
+  work?: OwnSessionWork | null;
   createdAt: string; lastAt: string; version: number;
 }
 
@@ -114,5 +140,7 @@ export const ownSessionPartialDirectory = "这个目录里还有别的改动，�
 export const ownSessionUnsaved = "这里面的文件不会存";
 
 /** What "commit and open a pull request" says to the agent. Whether it happened is read from git and `gh`, never from its answer. */
-export const ownSessionPullRequestText =
-  "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
+const askedForPullRequest = "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
+export const ownSessionPullRequestText = `${askedForPullRequest}推不上去、远端有本地没有的提交时，先把它们合进来再推，不要强推。`;
+/** Every wording the button has sent: the earlier one still stands in conversations, and is known for what it is. */
+export const ownSessionPullRequestTexts: readonly string[] = [ownSessionPullRequestText, askedForPullRequest];

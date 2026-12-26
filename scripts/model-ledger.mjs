@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { periodFrom } from "./duty-ledger.mjs";
 import { withReadOnlyMetrics } from "./lib/metrics-read-only.mjs";
@@ -409,7 +407,7 @@ async function main() {
   process.stdout.write(format === "json" ? json : renderModelLedger(ledger, format));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().catch(error => {
     process.stderr.write(`${JSON.stringify({ error: { code: error?.code ?? "LEDGER_FAILED", message: error.message } })}\n`);
     process.exitCode = 2;

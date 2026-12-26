@@ -3,6 +3,7 @@
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
 import type { TaskDetail } from "@evoloop/contracts";
+import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import type { OperationStanding } from "../../../shared/bridge";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { refusalWords } from "../agent/words";
@@ -37,7 +38,7 @@ export function isOver(key: string, said: string[], detail: TaskDetail, me: stri
   const back = what === "opinion" ? newSince(observed(), said[1]) : what === "check" ? newSince(observed(), said[2]) : what === "use" ? newSince(used(), said[2])
     : what === "close" ? detail.task.state === "done" : what === "handoff" ? (detail.personalHandoff?.version ?? 0) > Number(said[2]) : false;
   if (back || !current) return back;
-  if (of !== detail.revision.id && of !== currentDelivery(detail)?.id) return true;
+  if (of !== detail.revision.id && of !== currentDelivery(detail)?.id && of !== wordingKey(detail.revision)) return true;
   // A closed Task offers none of these boxes again, but for the one that says how it served.
   return what !== "use" && (detail.task.state === "done" || detail.task.state === "cancelled");
 }
@@ -77,6 +78,16 @@ export const sayAnew = (key: string) => told.delete(key);
 /** Words the client has not answered for yet. */
 export const going = new Set<string>();
 
+/**
+ * A Task's words, in one short id: its body without the table the service writes, and what counts as done. What was said about setting work
+ * going stands for these, not for a revision: the lead naming who tries it writes a new revision with the same words.
+ */
+export function wordingKey(revision: { content: string; acceptance: string }): string {
+  let hash = 5381;
+  for (const char of `${stripAcceptanceBlock(revision.content)}\u0000${revision.acceptance}`) hash = (Math.imul(hash, 33) ^ char.codePointAt(0)!) >>> 0;
+  return `w${hash.toString(36)}`;
+}
+
 /** What is said of which Task, as it was written then: written anew, the same button says it anew. */
 export const sayKey = (taskId: string, revisionId: string, what: string) => `task-say:${taskId}:${revisionId}:${what}`;
 
@@ -115,8 +126,11 @@ export function heard(key: string, kept: Kept | null | undefined, standing: Oper
 export const fateOfWords = (standing: OperationStanding, handed: boolean): "said" | "pending" | "refused" | "unsure" =>
   standing.state === "refused" ? "refused" : standing.state === "pending" ? "pending" : standing.state === "applied" && handed ? "said" : "unsure";
 
-/** The Task page that is up, with what is current on it: its delivery and its revision. Null: no Task page is up. */
-export type PageUp = { taskId: string; title: string; now: readonly string[] } | null;
+/**
+ * The Task page that is up, with what is current on it: its delivery and its revision (`now`, in that order: the marks of a verdict are kept by
+ * the two), and its words (`wordingKey`). Null: no Task page is up.
+ */
+export type PageUp = { taskId: string; title: string; now: readonly string[]; words?: string } | null;
 
 /**
  * Whether a record that no page will come back for can go, given what became of it. Left before the answer, it would count as not sent for as long
@@ -127,7 +141,7 @@ export function finished(key: string, kept: Kept, standing: OperationStanding, p
   if (!kind || standing.state === "pending") return false;
   // What is current on the page that is up asks for itself and says what it hears; what is of an earlier one can never be said again.
   if (page && page.taskId === taskId) {
-    if (page.now.includes(of!)) return false;
+    if (page.now.includes(of!) || page.words === of) return false;
   } else if (kind === "say" ? fateOfWords(standing, kept.said[1] === "handed") !== "said" : standing.state !== "applied") return false;
   if (kind === "say" && fateOfWords(standing, kept.said[1] === "handed") === "said") told.add(key);
   return true;

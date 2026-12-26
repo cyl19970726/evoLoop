@@ -233,7 +233,7 @@ export async function capturePreflight(options, { probe = run, identify = authen
   } finally { await client.end(); }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   try {
     if (process.argv.includes('--help')) {
       process.stdout.write('PREFLIGHT_DATABASE_URL=postgres://... PREFLIGHT_ROOT_TOKEN=... PREFLIGHT_ROOT_ACTOR_ID=... node scripts/capture-session-message-preflight.mjs --listen-port PORT --project UUID --session UUID --message UUID --processing UUID --turn ID --out /PRIVATE/NEW.json\n');

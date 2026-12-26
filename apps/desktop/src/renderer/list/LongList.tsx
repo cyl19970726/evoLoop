@@ -139,7 +139,8 @@ export class LongList<T> extends Component<LongListProps<T>> {
   /** Takes over where the person scrolled to. False: nowhere. */
   private notice(): boolean {
     const scroller = this.scroller.current!, { place } = this, top = scroller.scrollTop;
-    if (Math.abs(top - this.lastTop) < 0.5) return false;
+    // Out of sight everything reads as nought, which is not the person having scrolled.
+    if (!scroller.clientHeight || Math.abs(top - this.lastTop) < 0.5) return false;
     // Only the person going up lets go of the end; more text below does not.
     place.following = scroller.scrollHeight - scroller.clientHeight - top < nearEnd || place.following && top > this.lastTop;
     this.lastTop = top;

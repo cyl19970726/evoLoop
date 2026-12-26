@@ -4,11 +4,11 @@
 // this check judges the same discovered list, plus anything a reachable script names explicitly.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { MANUAL_ONLY, OTHER_GROUPS, allScriptTests, assertValidList, listScriptTests } from "./lib/script-tests.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,6 +72,7 @@ test("the CI-executed groups include the ones this suite relies on, and test:uni
 /** A scratch copy of the repo's CI wiring (package.json + workflows) with only the script tests we put there. */
 function scratch(files) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "cov-")));
+  after(() => rmSync(root, { recursive: true, force: true }));
   cpSync(join(realRoot, ".github"), join(root, ".github"), { recursive: true });
   cpSync(join(realRoot, "package.json"), join(root, "package.json"));
   for (const [path, body] of Object.entries(files)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), body); }

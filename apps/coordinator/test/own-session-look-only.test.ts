@@ -78,5 +78,5 @@ test("a look-only Session: the words stay the owner's, and the rule is the Sessi
 
   // The words that ask for a pull request are a message, as before, word for word: the client shows them as one line.
   assert.equal(ownSessionPullRequestText,
-    "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。");
+    "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。推不上去、远端有本地没有的提交时，先把它们合进来再推，不要强推。");
 });

@@ -39,7 +39,9 @@ export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string
 
 export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
-  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> };
+  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean };
+  /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
+  taskPictures?: Array<{ path: string; bytes: number[] }>;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
@@ -55,8 +57,12 @@ const bridge = `function (given) {
     "draft.write": input => { if (input.text) drafts.set(input.key, input.text); else drafts.delete(input.key); return null; },
     "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
     "operation.dismiss": nothingBack,
-    "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
-    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: false, whole: true }),
+    "task.pictures": () => {
+      const pictures = (given.taskPictures || []).map(item => ({ path: item.path, side: "current", evidence: true, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null }));
+      const answer = { pictures, unread: false, unlisted: false, problem: null };
+      return pictures.length ? new Promise(done => setTimeout(() => done(answer), 400)) : answer;
+    },
+    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: !!(given.handed && given.handed.html), whole: true }),
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
@@ -201,7 +207,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();

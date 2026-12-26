@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import { runInNewContext } from "node:vm";
+import test, { after } from "node:test";
 import { pageHeaders, pageProblems, withTheme } from "@evoloop/contracts/published-pages";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { parseTurnDiff } from "../src/chat-media/diffs.js";
@@ -91,6 +92,51 @@ test("page checks refuse what the page origin would block, and the theme is inje
   assert.equal(headers["x-content-type-options"], "nosniff");
 });
 
+test("in its frame, a page says that the reader is scrolling on it: only that, at most ten times a second, and only for a real hand", () => {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(withTheme("<p>fragment</p>"))![1]!;
+  const inside = (framed: boolean) => {
+    const heard = new Map<string, (event: { isTrusted: boolean }) => void>(), options: unknown[] = [], sent: unknown[] = [];
+    let now = 0;
+    const window = {};
+    const globals: Record<string, unknown> = { window, parent: framed ? { postMessage: (...message: unknown[]) => sent.push(message) } : window, performance: { now: () => now },
+      addEventListener: (kind: string, listener: (event: { isTrusted: boolean }) => void, how: unknown) => { heard.set(kind, listener); options.push(how); } };
+    runInNewContext(script, globals);
+    // A page may call something of its own `parent`, a tree or a graph for one: what was there when the page began is what is told.
+    globals.parent = {}; globals.performance = null;
+    const move = (kind: string, at: number, isTrusted = true) => { now = at; heard.get(kind)?.({ isTrusted }); };
+    return { heard, options, sent, move };
+  };
+  const page = inside(true);
+  assert.deepEqual([...page.heard.keys()].sort(), ["touchmove", "wheel"]);
+  // Heard before the page's own handlers can stop it, and never holding the scroll back.
+  assert.deepEqual(JSON.parse(JSON.stringify(page.options)), [{ capture: true, passive: true }, { capture: true, passive: true }]);
+  page.move("wheel", 5); page.move("wheel", 50); page.move("touchmove", 104); page.move("touchmove", 105); page.move("wheel", 300, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.sent)), [[{ type: "evoloop-scrolling" }, "*"], [{ type: "evoloop-scrolling" }, "*"]]);
+  // Opened by itself (the command line's preview), there is nobody around to tell.
+  assert.equal(inside(false).heard.size, 0);
+});
+
+test("a page's own words and scripts stay as written: what is added goes only where the document begins", () => {
+  // Neither `<header>` nor a `<head>` written out in a script is the page's head: a `</script>` put there would cut that script off.
+  for (const page of ["<div id=a></div><script>a.innerHTML=`<header>Title</header>`</script>", "<script>const shell = '<head><title></title></head>';</script>"]) {
+    assert.ok(withTheme(page).endsWith(page), page);
+    assert.ok(withTheme(page).startsWith('<style id="evoloop-theme">'), page);
+  }
+  const whole = '<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><meta charset="utf-8"></head><body></body></html>';
+  assert.ok(withTheme(whole).startsWith('<!doctype html>\n<!-- <head> -->\n<html lang="zh">\n<head data-x><style id="evoloop-theme">'));
+  assert.ok(withTheme("<html><body></body></html>").startsWith('<html><head><style id="evoloop-theme">'));
+  // A `>` inside an attribute does not end the tag, and what may stand before a doctype is passed over as a browser does.
+  for (const opened of ['<!doctype html><html class="[&>p]:mt-4"><head data-a=\'>\'>', '<?xml version="1.0"?>\n<!DOCTYPE html>\n<html><head>', "<!--> <!doctype html><html><head>",
+    "<!-- a --!><!doctype html><html><head>",
+    // A quote opens a value only after `=`: anywhere else it is a letter like any other.
+    "<html data-a=it's><head>"]) assert.ok(withTheme(`${opened}</head></html>`).startsWith(`${opened}<style id="evoloop-theme">`), opened);
+  assert.ok(withTheme("<html><head data-a=it's><meta charset=\"utf-8\"><script>const a='<b>';</script>").startsWith("<html><head data-a=it's><style id=\"evoloop-theme\">"));
+  // Nothing is put before a doctype: it would be read as none.
+  assert.ok(withTheme('<!doctype html><meta charset="utf-8"><p>x</p>').startsWith('<!doctype html><style id="evoloop-theme">'));
+  // The command line's preview puts its policy in the same place, ahead of the rest.
+  assert.ok(withTheme("<html><head></head></html>", "<meta policy>").startsWith('<html><head><meta policy><style id="evoloop-theme">'));
+});
+
 test("PR numbers and checks map from what the host reports", () => {
   assert.equal(pullRequestNumberOf("https://github.com/o/r/pull/483"), 483);
   assert.equal(pullRequestNumberOf("https://github.com/o/r/pull/483/files"), 483);
@@ -110,7 +156,9 @@ test("PR numbers and checks map from what the host reports", () => {
 
 test("a file read stays inside the root even through links, and says why it refused", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-root-"));
+  after(() => rm(root, { recursive: true, force: true }));
   const outside = await mkdtemp(join(tmpdir(), "media-outside-"));
+  after(() => rm(outside, { recursive: true, force: true }));
   await mkdir(join(root, "sub"));
   await writeFile(join(root, "sub", "a.txt"), "hello");
   await writeFile(join(outside, "secret.txt"), "secret");
@@ -133,6 +181,7 @@ test("a file read stays inside the root even through links, and says why it refu
 
 test("a named pipe or device is refused before it is opened, so a read cannot hang the process", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-fifo-"));
+  after(() => rm(root, { recursive: true, force: true }));
   execFileSync("mkfifo", [join(root, "shot.png")]);
   const within = (ms: number, p: Promise<unknown>) => Promise.race([p.then(() => "done", (e: unknown) => e), new Promise(resolve => setTimeout(() => resolve("HUNG"), ms))]);
   for (const [path, limitRoot] of [[join(root, "shot.png"), root], ["shot.png", root], [join(root, "shot.png"), null], ["/dev/zero", null]] as const) {

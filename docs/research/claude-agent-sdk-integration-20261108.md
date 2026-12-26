@@ -1,5 +1,7 @@
 # Claude Agent SDK 接入方案（研究提议）
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Codex 适配器审计](codex-adapter-audit-20261108.md) ｜ 下一页：[Codex 与 Claude 运行时并存](runtime-coexistence-codex-claude-20261108.md)
+
 > 状态：**研究提议，未实施、未实测**。2026-11-08 基于 evoLoop `main@d8f60eb` 源码与 `@anthropic-ai/claude-agent-sdk@0.3.319`（npm 2026-11-06 发布，直接读取其 `sdk.d.ts` 类型声明）以及 Claude Code / Agent SDK 官方文档撰写。注意：SDK 运行的就是 Claude Code 二进制，**本文映射的能力面是 Claude Code 本身**（工具、权限、hooks、skills、CLAUDE.md、斜杠命令、压缩、auto memory），SDK 只是控制接口，见 §2.5。文中标注 **[已核]** 的是从类型声明/官方文档直接确认的事实；**[待 spike]** 的是推断，必须先用真实进程验证。按 [AGENTS](../../AGENTS.md) 约定，研究是证据与提议，不等于采纳；采纳后应登记新 DEC 并修订 [Codex 接入](../architecture/codex-integration.md)、[包架构](../architecture/packages.md)、[接口合同](../architecture/contracts.md)。
 
 ---

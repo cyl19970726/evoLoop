@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
+import type { PullRequestCheck } from "@evoloop/contracts/pull-requests";
+import { checkOf } from "../chat-media/pull-requests.js";
+import { NO_INDEX } from "../scene/git.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -179,7 +182,7 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     const tree = (await git(cwd, ["write-tree"], { env })).trim();
     const head = await line(cwd, ["rev-parse", "HEAD"]);
     let files = bare.length, added = 0, removed = 0;
-    for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree])).split("\0")) {
+    for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree], { env: NO_INDEX })).split("\0")) {
       const [plus, minus, path] = row.split("\t");
       if (path === undefined) continue;
       files++; added += Number(plus) || 0; removed += Number(minus) || 0;
@@ -280,7 +283,7 @@ export async function workingState(cwd: string): Promise<WorkingState> {
 
 /** The files that differ between two trees `workingState` wrote. */
 export async function changedBetween(cwd: string, from: string, to: string): Promise<string[]> {
-  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to], { env: NO_INDEX })).split("\0").filter(Boolean);
 }
 
 /** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */
@@ -293,6 +296,14 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
   const from = remote ?? baseCommit;
   return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
+}
+/**
+ * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
+ * cannot be read. After a push to an address instead of `origin` this copy is an old one, and commits that are there count here all the same.
+ */
+export async function aheadOfRemote(cwd: string, branch: string): Promise<number | null> {
+  const count = await attempt(cwd, ["rev-list", "--count", `refs/remotes/origin/${branch}..refs/heads/${branch}`]);
+  return count === null ? null : Number(count);
 }
 
 // ---- git directories that go with the worktree: its submodules', checked out or not ----
@@ -556,13 +567,17 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
   } else await rm(cwd, { recursive: true, force: true });
 }
 
+/** Why the remote is not at the local head: what it has is an older one of ours. */
+export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
 /**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
  * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
  */
-export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string }> {
+export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+  /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
+  pushed: "none" | "unread" | null }> {
   const state = await workingState(cwd);
-  const nothing = (missing: string) => ({ pullRequest: null, missing, mark: state.mark });
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null) => ({ pullRequest: null, missing, mark: state.mark, pushed });
   if (state.dirty) return nothing("还有没提交的改动。");
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
@@ -572,19 +587,31 @@ export async function pullRequestFacts(cwd: string, branch: string): Promise<{ p
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? "推送没成功，GitHub 上还是旧的一版。" : "推送没成功，GitHub 上有本地没有的改动。");
+    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
   }
   let found: Array<{ number: number; url: string; state: string }>;
   try {
     found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
       { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
-  } catch { return nothing("查不到 PR（gh 没装、没登录或读不到）。"); }
+  } catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread"); }
   const first = found[0];
-  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark } : nothing("这条分支还没有开着的 PR。");
+  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark, pushed: null } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
-/** What `gh` says of a pull request now. Only `state` is used so far; the head, the merge time and the draft flag come in the same call. */
+/** What `gh` says of a pull request now. */
 export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean }
+/** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
+export interface PullRequestDetails extends PullRequestNow {
+  title: string; body: string; base: string;
+  /** Whether it can be merged with the main line as it is; null while GitHub has not worked it out. */
+  mergeable: boolean | null;
+  /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
+  mergeCommit: string | null;
+  files: string[];
+  /** False when there are more files than `gh` names. */
+  allFiles: boolean;
+  checks: PullRequestCheck[];
+}
 
 /**
  * What became of a pull request already recorded. It is asked by its address, which names the host and the repository, so a
@@ -594,17 +621,58 @@ export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRef
  * closed least of all.
  */
 export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
+  return pullRequestNow(await askPullRequest(repository, url, "state,headRefOid,mergedAt,isDraft", timeoutMs, signal));
+}
+export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
+  const found = await askPullRequest(repository, url,
+    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,statusCheckRollup", timeoutMs, signal);
+  const text = (value: unknown) => typeof value === "string" ? value : "", list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [];
+  const files = list(found.files).map(value => text((value as { path?: unknown } | null)?.path)).filter(Boolean);
+  return { ...pullRequestNow(found), title: text(found.title), body: text(found.body), base: text(found.baseRefName),
+    mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null,
+    mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
+    files, allFiles: found.changedFiles === files.length, checks: list(found.statusCheckRollup).map(checkOf) };
+}
+async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
   const cwd = await directoryExists(repository) ? repository : tmpdir();
   const said = await new Promise<string>((resolve, reject) => {
     // Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever.
-    execFile("gh", ["pr", "view", url, "--json=state,headRefOid,mergedAt,isDraft"], { cwd, timeout: timeoutMs, signal,
-      killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8",
+    execFile("gh", ["pr", "view", url, `--json=${fields}`], { cwd, timeout: timeoutMs, signal,
+      killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
       env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
     (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
   });
-  const found = JSON.parse(said) as { state?: unknown; headRefOid?: unknown; mergedAt?: unknown; isDraft?: unknown };
+  return JSON.parse(said) as Record<string, unknown>;
+}
+function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
   if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
   return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true };
+}
+
+/**
+ * Whether `to` is `from` and nothing but the main line merged into it, however often: then it was tried already. The rule is the
+ * merge gate's (scripts/release/merge-lineage.mjs): two parents, the second one on the main line, and the tree that merging them
+ * gives. What cannot be told is not taken for it: it is tried again.
+ *
+ * `merged` is the commit it was merged as: whatever else came in with it is on the main line by then too, so it is the main line before
+ * that commit that is asked about.
+ */
+export async function onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null = null): Promise<boolean> {
+  const fetch = (ref: string) => git(repository, ["fetch", "--no-tags", "origin", ref], { timeoutMs: 30_000 }).catch(() => undefined);
+  const commit = (sha: string) => attempt(repository, ["rev-list", "--parents", "-n", "1", `${sha}^{commit}`]);
+  const main = merged ? `${merged}^1` : `refs/remotes/origin/${defaultBranch}`, onMain = async (sha: string) => await attempt(repository, ["merge-base", "--is-ancestor", sha, main]) !== null;
+  if (![from, to, merged ?? to].every(sha => /^[0-9a-f]{40}$/.test(sha))) return false;
+  if (await commit(to) === null) await fetch(`refs/pull/${number}/head`);
+  for (let at = to, steps = 0; steps < 50; steps++) {
+    if (at === from) return true;
+    const [, first, second, more] = (await commit(at) ?? "").split(" ");
+    if (!first || !second || more) return false;
+    if (!await onMain(second)) { await fetch(defaultBranch); if (!await onMain(second)) return false; }
+    const [tree, merged] = await Promise.all([attempt(repository, ["rev-parse", `${at}^{tree}`]), attempt(repository, ["merge-tree", "--write-tree", "--no-messages", first, second])]);
+    if (!tree || tree !== merged) return false;
+    at = first;
+  }
+  return false;
 }

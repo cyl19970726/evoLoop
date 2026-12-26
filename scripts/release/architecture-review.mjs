@@ -12,10 +12,15 @@ const riskPaths = [
   ["跨模块入口", /(?:^|\/)(?:routes|ports|[^/]+-ports|contracts)\.[cm]?[jt]s$/],
   ["连接器收发或重试", /^(?:packages\/connector-[^/]+\/src\/|apps\/coordinator\/src\/(?:message-connectors\/|hub\/connector\.ts$)|packages\/adapter-postgres\/src\/(?:connector-|message-connectors\.ts))/],
   ["授权、会话恢复或派发", /^(?:apps\/(?:coordinator|hub)\/src\/(?:auth\.ts|configuration\.ts|project-configuration\/|identity\.ts|hub\/(?:identity|credentials|roots)\.ts|runtime\/(?:recovery-authority|runner|recipient-preflight|session-usability)\.ts|session-messages\/|session-line\/|ordinary-run-submission\/|direct-input\/|acceptance-relay\/|scheduling\/direct-authorization\.ts)|scripts\/prepare-unlimited-message-grants\.mjs)/],
+  // What the five required checks run, and how strict they are. The workflows themselves stand above.
+  ["检查怎么跑", /^(?:package\.json$|\.oxlintrc\.json$|scripts\/(?:check-|test-|lib\/|docs\/)|apps\/workbench\/bundle-budget\.json$)/],
 ];
+const testFile = /(?:(?:^|\/)(?:tests?|__tests__)\/.*|\.(?:spec|test))\.[cm]?[jt]sx?$/;
 
-export function riskReasons(files) {
+export function riskReasons(files, deleted = []) {
   const reasons = new Set();
+  // A whole test taken away loosens the checks as much as a change of the command that runs it.
+  if (deleted.some(file => testFile.test(file))) reasons.add("检查怎么跑");
   for (const file of files) {
     if (/^(?:docs|tests)\//.test(file) || /\.(?:md|css|scss)$/.test(file)) continue;
     if (/(?:^|\/)(?:test|__tests__)\//.test(file) || /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(file)) continue;
@@ -24,30 +29,39 @@ export function riskReasons(files) {
   return [...reasons];
 }
 
-export function assessArchitecture({ files, facts, chain, acceptedTask, linked }) {
-  const reasons = riskReasons(files);
+const oneMoreLine = "结论那一行照写，紧接着另起一行：放松检查：没有；或者 放松检查：有，哪一道；或者 放松检查：说不准，为什么。";
+
+/** `named`: for a Task that goes by itself the review must also say, in a line of its own, whether any check is loosened. */
+export function assessArchitecture({ files, deleted, facts, chain, acceptedTasks, linked, named = false }) {
+  const reasons = riskReasons(files, deleted);
   const required = new Set(facts.nominatedTasks);
   if (required.size) reasons.push("统筹或需求点名");
   for (const review of facts.reviews) required.add(review.taskId);
   if (facts.reviews.length) reasons.push("已有架构审核记录");
-  if (!reasons.length) return { required:false, missing:[] };
-  if (acceptedTask) required.add(acceptedTask);
+  if (!reasons.length) return { required:false, missing:[], relaxed:[], unsaid:[] };
+  if (acceptedTasks.length) for (const id of acceptedTasks) required.add(id);
   else if (required.size === 0) for (const id of linked) required.add(id);
   const heads = [];
   for (const entry of chain) {
     heads.push(entry.sha);
     if (!entry.safe) break;
   }
-  const blockingVerdicts = [];
+  const blockingVerdicts = [], relaxed = [], unsaid = [];
   const missing = [...required].filter(taskId => {
     // Facts arrive newest first. A tied negative verdict is conservative.
     const applicable = facts.reviews.filter(record => record.taskId === taskId && heads.includes(record.head));
     const latest = applicable[0];
     const blocked = applicable.find(r => r.at === latest.at && r.passed !== true);
     if (blocked) blockingVerdicts.push(`Task ${taskId} 最近具名结论：${blocked.verdict ?? "未通过"}（${blocked.at}）`);
-    return !latest || Boolean(blocked);
+    if (!latest || blocked) return true;
+    const lines = applicable.filter(r => r.at === latest.at).flatMap(r => r.relaxed ?? []);
+    relaxed.push(...lines);
+    if (!named || lines.length) return false;
+    unsaid.push(taskId);
+    blockingVerdicts.push(`Task ${taskId} 的架构审没写“放松检查”那一行。${oneMoreLine}`);
+    return true;
   });
-  return { required:true, reasons, missing, blockingVerdicts, tasks:[...required], noTask:!required.size };
+  return { required:true, reasons, missing, relaxed, unsaid, blockingVerdicts, tasks:[...required], noTask:!required.size };
 }
 
 function operationId(parts) {
@@ -78,9 +92,10 @@ function noticeReceipt(cli, command) {
   return row.result;
 }
 
-export function requestReview(cli, projectId, repo, leader, pr, taskId) {
+/** `unsaid`: it was reviewed, and only that line is missing. That is another request: the first one has been answered by the review. */
+export function requestReview(cli, projectId, repo, leader, pr, taskId, unsaid = false) {
   if (!leader) throw Error("开发实例未配置统筹通知接收身份");
-  const key = ["merge-gate/architecture", projectId, repo, pr.number, pr.headRefOid, taskId, leader];
+  const key = ["merge-gate/architecture", projectId, repo, pr.number, pr.headRefOid, taskId, leader, ...unsaid ? ["relaxed"] : []];
   const requestId = operationId([...key, "request"]);
   function readAttempt(index) {
     const operationKey = [...key, "operation"];
@@ -88,8 +103,9 @@ export function requestReview(cli, projectId, repo, leader, pr, taskId) {
     const command = {
       projectId, operationId: operationId(operationKey), requestId, type: "decision.request.create",
       requestedFrom: leader, ...(taskId && {taskId}), options: [],
-      subject: `待架构审核 · ${repo}#${pr.number} ${pr.headRefOid.slice(0,8)}`,
-      question: `请安排架构审核职责 ${reviewerRole} 核对 ${repo}#${pr.number} 的提交 ${pr.headRefOid}。`,
+      subject: `${unsaid ? "架构审核差一行" : "待架构审核"} · ${repo}#${pr.number} ${pr.headRefOid.slice(0,8)}`,
+      question: unsaid ? `${repo}#${pr.number} 的提交 ${pr.headRefOid} 审过了，差“放松检查”那一行，不补不会合。请架构审核职责 ${reviewerRole} 再交一份。${oneMoreLine}`
+        : `请安排架构审核职责 ${reviewerRole} 核对 ${repo}#${pr.number} 的提交 ${pr.headRefOid}。`,
     };
     const receipt = noticeReceipt(cli, command);
     return {command, receipt, retryable: receipt?.status === "rejected" && receipt.code === "INVALID_DECIDER"};
@@ -124,7 +140,7 @@ export function requestReview(cli, projectId, repo, leader, pr, taskId) {
 export async function notifyAwaitingReview(adapter, pr, result) {
   if (!result.awaitingReview) return;
   for (const taskId of result.awaitingReview.tasks) {
-    try { await adapter.notifyReview(pr, taskId, result.awaitingReview.leader); }
+    try { await adapter.notifyReview(pr, taskId, result.awaitingReview.leader, result.awaitingReview.unsaid?.includes(taskId) ?? false); }
     catch (error) { result.reasons.push("待架构审核提示未确认：" + error.message); }
   }
 }

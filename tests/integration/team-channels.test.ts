@@ -1,7 +1,7 @@
 // Dedicated PostgreSQL only. An applied team.yml with channels and notices replaces the project's private message
 // grants, steering grants and result-notice target, as the coordinator reads them through loadIntegrations.
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,6 +28,7 @@ test("an applied team.yml with channels and notices decides that project's grant
   assert.deepEqual(compositionReport(mine), [{ projectId: p.projectId, messages: "team", notices: "team", roleActors: { [p.roleId]: "private" } }]);
 
   const dir = await mkdtemp(join(tmpdir(), "team-channels-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "integrations.json");
   const stale = { projectId: p.projectId, sessionId: p.sessions.impl, senderActorId: "someone", receiverActorId: "x", receiverRoleId: p.roleId,
     cwd: "/tmp", enabled: true, senderKind: "local" };

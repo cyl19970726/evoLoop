@@ -25,8 +25,9 @@ import { seedSealingWorkerSubmission } from "../../packages/adapter-postgres/tes
 
 export type Seat = { name: string; actorId: string };
 
-async function copyDirectory(from: string, patch: (text: string) => string): Promise<string> {
+async function copyDirectory(t: TestContext, from: string, patch: (text: string) => string): Promise<string> {
   const to = await mkdtemp(join(tmpdir(), "project-dir-"));
+  t.after(() => rm(to, { recursive: true, force: true }));
   const walk = async (rel: string): Promise<void> => {
     for (const entry of await readdir(join(from, rel), { withFileTypes: true })) {
       const path = join(rel, entry.name);
@@ -74,7 +75,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
   // A directory is copied with each Role's review date moved inside its trial from today, as a real file would be written.
   const review = new Date(Date.now() + 7 * 86_400_000).toISOString();
-  const dir = "directory" in options ? await readProjectDirectory(await copyDirectory(fileURLToPath(options.directory),
+  const dir = "directory" in options ? await readProjectDirectory(await copyDirectory(t, fileURLToPath(options.directory),
     text => text.replace(/reviewAtUtc: '[^']*'/g, `reviewAtUtc: '${review}'`))) : null;
   // A directory's synthetic IDs are used as they are: every test has its own schema.
   const projectId = dir?.projectId ?? randomUUID(), roleId = randomUUID(), roleRevisionId = randomUUID();

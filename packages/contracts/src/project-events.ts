@@ -59,6 +59,7 @@ export interface DecisionChangedEvent extends StoredFrame {
  * working: a Run or a message Turn is active. idle: ready with nothing running. Checked in this order; the first that holds is the state.
  */
 export type ProjectSessionState = "closed" | "starting" | "unknown" | "blocked" | "working" | "idle";
+/** Also sent with the state it already had, when something else its readers show has changed (`troubles`, session-observation.ts). */
 export interface SessionStateEvent extends StoredFrame {
   kind: "session.state";
   sessionId: string;
@@ -123,11 +124,13 @@ export interface StreamReadyFrame {
   instanceId: string;
   /** False: this identity gets no `chat.*` frame at all; it reads the ordinary conversation through the timeline. */
   chat: boolean;
+  /** False: the service can only be read just now, and is putting that right by itself. Absent: an older service, which can be written to. */
+  writable?: boolean;
   at: string;
 }
 
-/** Sent every `projectEventBeatSeconds`. `head` moves on even when every new event was one this identity may not see: save it as the position. */
-export interface StreamBeatFrame { kind: "beat"; head: number; at: string }
+/** Sent every `projectEventBeatSeconds`, and at once when `writable` changes (as in `ready`). `head` moves on even when every new event was one this identity may not see: save it as the position. */
+export interface StreamBeatFrame { kind: "beat"; head: number; writable?: boolean; at: string }
 
 /** The position cannot be continued. Save `head`, mark every local copy as stale and read again. The connection stays open. */
 export interface StreamResetFrame {

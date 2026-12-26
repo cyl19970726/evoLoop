@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   commandsOfLine, configIdentity, day, declaredStage, dominantActor, expandLoops, ghMergeNumber, jsonKeyDiff, mentionsCandidate, mentionsFormalReadback as rawMentionsFormalReadback,
   mentionsNear, mergeInvocations, mergeRows as rawMergeRows, parseTrainLog,
   MERGE_OK, badLineProblem, inspectLine, missingMergeTimeProblem, configProblems, evidencePhraseIsClean, exitCodeFor, hasCompletionEvidence as rawHasCompletionEvidence, humanWriteProblem, judgeClosure as rawJudgeClosure, mentionsAnywhere, mentionsFile, targetLabel, truncationProblem,
 } from "./boundary-check.mjs";
 import { format, loadConfig, readTranscripts, transcriptFiles } from "../ops/boundary-check.mjs";
-import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // The observation these tests are read against: written 2026-11-14 12:00Z. A commit resolves only if it is one of these, an id exists only if it is one of these.
 const OBSERVED = Date.parse("2026-11-14T12:00:00Z");
@@ -184,7 +186,7 @@ test("a day is 24 hours of local time, and the config must live outside the repo
   assert.throws(() => day("11-12", 300), /YYYY-MM-DD/);
   const ok = JSON.stringify({ repo: "o/r", utcOffsetMinutes: 300, humanActors: ["owner-human"] });
   assert.ok(loadConfig(ok, "/etc/boundary.json"));
-  assert.throws(() => loadConfig(ok, new URL("../../x.json", import.meta.url).pathname), /outside the repository/);
+  assert.throws(() => loadConfig(ok, fileURLToPath(new URL("../../x.json", import.meta.url))), /outside the repository/);
   assert.throws(() => loadConfig(JSON.stringify({ repo: "o/r", humanActors: ["h"] }), "/etc/b.json"), /utcOffsetMinutes/);
   assert.throws(() => loadConfig(JSON.stringify({ repo: "o/r", utcOffsetMinutes: 0, humanActors: [] }), "/etc/b.json"), /humanActors/);
 });
@@ -309,6 +311,7 @@ test("R2. a transcript root that exists but holds no transcripts is an incomplet
   const { join } = await import("node:path");
   const { readTranscripts } = await import("../ops/boundary-check.mjs");
   const empty = await mkdtemp(join(tmpdir(), "bc-empty-"));
+  after(() => rm(empty, { recursive: true, force: true }));
   const problems = [];
   const transcripts = await readTranscripts([empty], 0, Date.now(), problems);
   assert.deepEqual(transcripts, []);
@@ -635,6 +638,7 @@ test("M3. unreadable lines are counted with the file and line, the report is inc
 
 test("M4. readTranscripts counts bad lines by file and line, and sets aside one unreadable file while the others are still read", async () => {
   const root = mkdtempSync(join(tmpdir(), "bc-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "p"));
   const at = "2026-11-12T06:59:00Z";
   writeFileSync(join(root, "p", "good.jsonl"), [codexCall(at, "node /x/merge-gate.mjs merge --pr 7 --execute", "c1"), codexOutput("2026-11-12T06:59:05Z", "c1", "Process exited with code 0\nOutput:\n"), "{truncated function_call", codexCall("nope", "ls", "c9")].join("\n") + "\n");
@@ -687,6 +691,7 @@ test("M7. a merged PR with no merge time is listed, the report says so and the f
 
 test("M8. one transcript whose stat fails is named and skipped alone: a dangling link, and a file that vanishes between the listing and the stat; the other files are still read", async () => {
   const root = mkdtempSync(join(tmpdir(), "bcs-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const at = "2026-11-12T06:59:00Z";
   writeFileSync(join(root, "good.jsonl"), `${codexLine(at, "node /x/merge-gate.mjs merge --pr 7 --execute")}\n`);
   writeFileSync(join(root, "gone.jsonl"), `${codexLine(at, "ls")}\n`);
@@ -744,6 +749,7 @@ test("B2. a call record that really has no time is still a defect: a Claude assi
 
 test("B3. a transcript of real-shaped lines: blobs plus their assistant lines read clean (no 核对不完整, exit code 0); one real assistant line without a time makes it incomplete and is named by file and line", async () => {
   const root = mkdtempSync(join(tmpdir(), "bcb-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const at = "2026-11-12T06:59:00Z";
   const lines = [blobLine("node /x/merge-gate.mjs merge --pr 7 --execute"), assistantLine(at, "node /x/merge-gate.mjs merge --pr 7 --execute", "toolu_01a"), blobLine("ls"), assistantLine(at, "ls", "toolu_01b")];
   writeFileSync(join(root, "real.jsonl"), `${lines.join("\n")}\n`);

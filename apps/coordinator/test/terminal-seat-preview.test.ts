@@ -30,7 +30,7 @@ async function dirs(t: TestContext) {
   for (const d of [service, seat, other, join(seat, "web")]) await mkdir(d, { recursive: true });
   return { root, service, seat, other };
 }
-function gate(seat: () => SeatSessionFacts | null, more: Partial<GateDeps> = {}): GateDeps {
+function gate(seat: () => SeatSessionFacts | null | Promise<SeatSessionFacts | null>, more: Partial<GateDeps> = {}): GateDeps {
   return { identities: async () => identities as never, owner: async () => "owner", settings: async () => ({ terminal: true }),
     ownSession: async () => null, seatSession: async (_p, sessionId) => sessionId === seatSessionId ? seat() : null, canWrite: () => true, ...more };
 }
@@ -41,8 +41,8 @@ async function echo(t: TestContext) {
   t.after(() => server.close());
   return (server.address() as { port: number }).port;
 }
-async function service(t: TestContext, g: GateDeps, ports: PortDeps, recheckMs = 60_000) {
-  const deps = { gate: g, manager: { unavailable: () => null, list: async () => [] } as unknown as TerminalManager, ports, log: () => {}, recheckMs };
+async function service(t: TestContext, g: GateDeps, ports: PortDeps, recheckMs = 60_000, log: (event: Record<string, unknown>) => void = () => {}) {
+  const deps = { gate: g, manager: { unavailable: () => null, list: async () => [] } as unknown as TerminalManager, ports, log, recheckMs };
   const app = Fastify();
   app.decorateRequest("principal", null);
   app.addHook("onRequest", async request => {
@@ -163,4 +163,51 @@ test("counter-example: a seat whose main Session was replaced, moved to another 
   assert.equal(await once(() => { seat = null; }), 4403, "another Session took over as the seat's main Session");
   assert.equal(await once(() => { seat = { seatId: "seat-b", state: "ready", cwd: d.seat }; }), 4403, "the Session became another seat's main Session");
   assert.equal(await once(() => { seat = { seatId: "seat-a", state: "closing", cwd: d.seat }; }), 4403, "the Session is closing");
+});
+
+test("a preview whose re-check could not be made twice in a row is let go, and that is logged; one failure alone, or one made up for, is not", { timeout: 10_000 }, async t => {
+  // First, so that it is done before the service is closed: that waits for its connections.
+  let opened: Awaited<ReturnType<typeof open>> | undefined;
+  t.after(() => { if (opened && "ws" in opened) opened.ws.terminate(); });
+  const d = await dirs(t), port = await echo(t), logged: Record<string, unknown>[] = [];
+  // What each re-check meets, in order; after the list, every one fails. The first look is the one made as the preview opens.
+  const looks = ["", "fails", "", "fails", ""];
+  let made = 0;
+  const { base } = await service(t, gate(() => {
+    const look = looks[made]; made += 1;
+    if (look === "") return { seatId: "seat-a", state: "ready", cwd: d.seat };
+    // As a file with the identities in it says it when it is broken: with a piece of what is in it.
+    throw new SyntaxError(`Unexpected token in JSON: "${ownerToken}"`);
+  }), portsOf({ [SEAT_PID]: d.seat }, () => [SEAT_PID], d.service), 50, event => { logged.push(event); });
+  opened = await open(base, port);
+  assert.ok("ws" in opened, `refused: ${JSON.stringify(opened)}`);
+  // Not 4403: nobody said this preview is not the owner's any more, so the client may open it again and be looked at anew.
+  assert.equal(await closed(opened.ws), 1011);
+  assert.equal(made, looks.length + 2, "kept through a failure the next re-check made up for");
+  assert.deepEqual(logged.filter(event => event.event !== "tunnel.open"),
+    [{ event: "tunnel.recheck.failed", projectId, sessionId: seatSessionId, port, actorId: "owner", error: "SyntaxError" }], "what kind of failure, and nothing of what was read");
+});
+
+test("a re-check slower than the time between two is waited for: two under way at once are not two in a row", { timeout: 10_000 }, async t => {
+  let opened: Awaited<ReturnType<typeof open>> | undefined;
+  t.after(() => { if (opened && "ws" in opened) opened.ws.terminate(); });
+  const d = await dirs(t), port = await echo(t), logged: Record<string, unknown>[] = [];
+  let made = 0, atOnce = 0, most = 0;
+  const { base } = await service(t, gate(async () => {
+    const look = made; made += 1; atOnce += 1; most = Math.max(most, atOnce);
+    try {
+      // The opening and every second one answer at once; those between take three turns, and then fail.
+      if (look % 2 === 1) { await delay(70); throw new Error("slow, and then no answer"); }
+      return { seatId: "seat-a", state: "ready", cwd: d.seat };
+    } finally { atOnce -= 1; }
+  }), portsOf({ [SEAT_PID]: d.seat }, () => [SEAT_PID], d.service), 20, event => { logged.push(event); });
+  opened = await open(base, port); assert.ok("ws" in opened, `refused: ${JSON.stringify(opened)}`);
+  while (made < 8) await delay(20);
+  assert.equal(most, 1); assert.equal(opened.ws.readyState, WebSocket.OPEN); assert.deepEqual(logged.filter(event => event.event !== "tunnel.open"), []);
+});
+
+test("a port nobody listens on any more is said as what it is to whoever opened it: that page's service stopped", async t => {
+  const d = await dirs(t), port = await echo(t);
+  const { base } = await service(t, gate(() => ({ seatId: "seat-a", state: "ready", cwd: d.seat })), portsOf({}, () => [], d.service));
+  assert.deepEqual(await open(base, port), { status: 404, message: `这个网页服务停了（${port} 端口）` });
 });

@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, lstat, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -173,7 +173,7 @@ function argumentsFrom(argv) {
   return options;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   try {
     const result = await checkPilotStorage({ ...argumentsFrom(process.argv.slice(2)), databaseUrl: process.env.EVOLOOP_DATABASE_URL });
     console.log(`Pilot storage preflight passed; evidence format ${result.formatVersion} saved.`);

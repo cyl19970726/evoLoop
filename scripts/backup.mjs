@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import pg from "pg";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -78,21 +79,65 @@ export async function listFiles(root) {
   return found;
 }
 
-export async function copyTree(source, destination, prefix, records) {
-  await mkdir(destination, { mode: 0o700 });
-  for (const path of await listFiles(source)) {
-    const from = join(source, path), to = join(destination, path);
-    await mkdir(dirname(to), { recursive: true, mode: 0o700 });
-    const before = await sha256File(from);
-    await copyFile(from, to);
-    const after = await sha256File(to);
-    if (before.sha256 !== after.sha256 || before.size !== after.size ||
-      (await sha256File(from)).sha256 !== before.sha256) throw new Error("Source changed during backup; stop all writers and retry into a new archive");
-    records.push({ path: `${prefix}/${path}`, ...after });
-  }
+/** Eight at a time: most of the time goes to opening files, not to reading them. When one fails no further one begins, and none is still at work when it is said. */
+async function eachOf(items, work) {
+  const results = new Array(items.length), failed = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (!failed.length && next < items.length) { const index = next++; try { results[index] = await work(items[index]); } catch (error) { failed.push(error); } }
+  }));
+  if (failed.length) throw failed[0];
+  return results;
 }
 
-export async function backup({ databaseUrl, out, blobRoot, wikiSnapshot = null, wikiDisabled = false, integrationsFile = null }) {
+const APFS = 26, thisMachine = { platform: process.platform, stat, statfs };
+/** Whether files of `source` can be cloned into the directory `beside`. Looked at beforehand: where `cp -c` cannot clone it makes an ordinary copy and does not say so. */
+export async function canClone(source, beside, look = thisMachine) {
+  if (look.platform !== "darwin") return false;
+  const [from, to] = await Promise.all([look.stat(source), look.stat(beside)]);
+  return from.dev === to.dev && (await look.statfs(source)).type === APFS;
+}
+
+/** Every directory in it is entered by its owner only; cp takes over the permissions of the source. */
+async function ownerOnly(folder) {
+  await chmod(folder, 0o700);
+  for (const entry of await readdir(folder, { withFileTypes: true })) if (entry.isDirectory()) await ownerOnly(join(folder, entry.name));
+}
+
+/**
+ * Copies a directory into a new one and writes down each file's hash. A clone ("clone") shares its blocks with the source until one side is changed,
+ * so it takes hardly any room; otherwise it is an ordinary copy ("copy"). What was copied is looked at the same way in both: the files there are and
+ * their hashes, of the source before and after, and of the copy.
+ */
+export async function copyTree(source, destination, prefix, records, { look = thisMachine, cp = "/bin/cp" } = {}) {
+  const paths = await listFiles(source), hashes = folder => eachOf(paths, path => sha256File(join(folder, path)));
+  const before = await hashes(source);
+  await mkdir(destination, { mode: 0o700 });
+  let how = await canClone(source, destination, look) ? "clone" : "copy";
+  // One cp for the whole tree: one per file takes longer than copying.
+  if (how === "clone") await promisify(execFile)(cp, ["-cR", `${source}/`, `${destination}/`]).catch(async () => {
+    how = "copy";
+    await ownerOnly(destination); await rm(destination, { recursive: true, force: true }); await mkdir(destination, { mode: 0o700 });
+  });
+  if (how === "copy") await eachOf(paths, async path => {
+    const to = join(destination, path);
+    await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+    await copyFile(join(source, path), to);
+  });
+  await ownerOnly(destination);
+  const same = (found, wanted) => found.length === wanted.length && found.every((one, index) => one === wanted[index]);
+  const equal = (one, other) => one.sha256 === other.sha256 && one.size === other.size;
+  if (!same(await listFiles(source), paths) || !(await hashes(source)).every((one, index) => equal(one, before[index])))
+    throw new Error("Source changed during backup; stop all writers and retry into a new archive");
+  if (!same(await listFiles(destination), paths) || !(await hashes(destination)).every((one, index) => equal(one, before[index])))
+    throw new Error("The copy differs from its source; nothing was kept, retry into a new archive");
+  records.push(...paths.map((path, index) => ({ path: `${prefix}/${path}`, ...before[index] })));
+  return how;
+}
+/** Which way each directory was copied, for whoever ran it. */
+export const copied = ({ blobs, wiki }) => [["附件", blobs], ["Wiki", wiki]].filter(([, how]) => how).map(([what, how]) => `${what}：${how === "clone" ? "克隆" : "普通复制"}`).join("；");
+
+export async function backup({ databaseUrl, out, blobRoot, wikiSnapshot = null, wikiDisabled = false, integrationsFile = null, copying = {} }) {
   if (!databaseUrl) throw new Error("EVOLOOP_DATABASE_URL is required");
   if (!!wikiSnapshot === !!wikiDisabled) throw new Error("Specify exactly one of --wiki-snapshot or --wiki-disabled");
   const destination = await externalPath(out);
@@ -123,8 +168,8 @@ export async function backup({ databaseUrl, out, blobRoot, wikiSnapshot = null, 
     const files = [];
     await runPg("pg_dump", ["--format=custom", "--no-owner", "--no-acl", `--file=${join(stage, "db.dump")}`], databaseUrl);
     files.push({ path: "db.dump", ...await sha256File(join(stage, "db.dump")) });
-    await copyTree(blobs, join(stage, "blobs"), "blobs", files);
-    if (wiki) await copyTree(wiki, join(stage, "wiki"), "wiki", files);
+    const copies = { blobs: await copyTree(blobs, join(stage, "blobs"), "blobs", files, copying) };
+    if (wiki) copies.wiki = await copyTree(wiki, join(stage, "wiki"), "wiki", files, copying);
     const manifest = { formatVersion: 1, createdAtUtc: new Date().toISOString(), postgresMajor: 18,
       database: pgEnvironment(databaseUrl).PGDATABASE, wiki: { mode: wiki ? "external-snapshot" : "disabled" },
       consistency: "Coordinator lease held during pg_dump and file copy; external Wiki writers must be stopped separately. Cross-store atomicity is not claimed.",
@@ -133,7 +178,7 @@ export async function backup({ databaseUrl, out, blobRoot, wikiSnapshot = null, 
     if (!(await absent(destination))) throw new Error("Backup destination appeared while copying");
     await rename(stage, destination);
     stage = null;
-    return { destination, fileCount: files.length, wikiMode: manifest.wiki.mode };
+    return { destination, fileCount: files.length, wikiMode: manifest.wiki.mode, copies };
   } finally {
     if (stage) await rm(stage, { recursive: true, force: true });
     await client.end(); // releases the same advisory lease that excludes a coordinator restart
@@ -151,9 +196,11 @@ function argumentsFrom(argv) {
   return options;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Undefined, and not false, on a Node that does not have it yet: then this would do nothing and exit 0.
+if (import.meta.main === undefined) throw new Error(`Node 24.2 or a later 24 is needed, this is ${process.version}`);
+if (import.meta.main) {
   try {
     const result = await backup({ ...argumentsFrom(process.argv.slice(2)), databaseUrl: process.env.EVOLOOP_DATABASE_URL });
-    console.log(`Backup verified at ${result.destination} (${result.fileCount} files; Wiki ${result.wikiMode}).`);
+    console.log(`Backup verified at ${result.destination} (${result.fileCount} files; Wiki ${result.wikiMode}). ${copied(result.copies)}`);
   } catch (error) { console.error(`Backup failed: ${safeErrorMessage(error, process.env.EVOLOOP_DATABASE_URL)}`); process.exitCode = 1; }
 }

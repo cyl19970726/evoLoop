@@ -24,7 +24,7 @@ test("model catalog and reservation apply the same exact authorization and activ
   let calls=0;
   let active=["gpt-6","deepseek/deepseek-flash","deepseek/deepseek-v4-pro","kimi-code-cn/k3.1-pro"];
   let state:"available"|"empty"|"unavailable"="available";
-  const service={getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,runtimeProviderSettings:()=>({defaultProvider:"codex" as const,availableProviders:["codex" as const]}),getOperation:async()=>null,
+  const service={getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,runtimeProviderSettings:()=>({defaultProvider:"codex" as const,availableProviders:["codex" as const]}),getOperation:async()=>null,listRuntimeSessions:async()=>[],
     execute:async()=>{calls++;return {status:"applied",version:1};},
     getRuntimeSession:async()=>({id:sessionId,projectId,actorId:"reviewer",roleId:grant.roleId,
       authorizationScope:grant.authorizationScope,cwd:grant.cwd,sandbox:grant.sandbox,
@@ -129,7 +129,7 @@ test("a legacy grant without exact models cannot create a new Session even when 
   let calls=0;
   const legacy={...grant,model:undefined,models:undefined};
   const app=await buildServer({
-    service:{getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,runtimeProviderSettings:()=>({defaultProvider:"codex" as const,availableProviders:["codex" as const]}),getOperation:async()=>null,
+    service:{getProject:async()=>({id:projectId}),roleRuntimeProvider:async()=>"codex" as const,runtimeProviderSettings:()=>({defaultProvider:"codex" as const,availableProviders:["codex" as const]}),getOperation:async()=>null,listRuntimeSessions:async()=>[],
       execute:async()=>{calls++;return {status:"applied",version:1};},
       listRoles:async()=>({items:[],nextCursor:null}),listRoleRevisions:async()=>[],listRoleReviews:async()=>[],
       listRoleHandoffs:async()=>[],listRoleSessionBindings:async()=>[],listSchedules:async()=>[],
@@ -154,5 +154,32 @@ test("a legacy grant without exact models cannot create a new Session even when 
     const arbitrary=await app.inject({method:"POST",url:"/api/commands",headers,payload:command("gpt-6")});
     assert.equal(JSON.parse(arbitrary.body).code,"MODEL_NOT_AUTHORIZED");
     assert.equal(calls,0);
+  }finally{await app.close();}
+});
+
+test("the models in use that the engine's catalog does not have, by their exact names, and only when the catalog was read",async()=>{
+  let state:"available"|"empty"|"unavailable"="available",provider:"codex"|"claude"="codex";
+  const session=(actualModel:string|null,more:Record<string,unknown>={})=>({id:randomUUID(),projectId,state:"ready",runtimeProvider:"codex",model:"configured",authorizationScope:"project",actualModel,...more});
+  const theirs=session("their-own-model");
+  const sessions=[session("gpt-6"),session("gpt-6.2-astra"),session("gpt-6.2-astra"),session("a-retired-model"),session(null),
+    session("closed-long-ago",{state:"closed"}),session("claude-model",{runtimeProvider:"claude"}),theirs];
+  const app=await buildServer({
+    service:{getProject:async()=>({id:projectId}),runtimeProviderSettings:()=>({defaultProvider:provider,availableProviders:["codex","claude"]}),
+      listRuntimeSessions:async()=>sessions,listRoles:async()=>({items:[],nextCursor:null}),listRoleRevisions:async()=>[],listRoleReviews:async()=>[],
+      listRoleHandoffs:async()=>[],listRoleSessionBindings:async()=>[],listSchedules:async()=>[],
+      listScheduleRevisions:async()=>[],listScheduleOccurrences:async()=>[]} as unknown as WorkflowService,
+    credentials:[{token,actorId:"reviewer",projectIds:[projectId],permissions:['task','document','session','management'],decisions:true}],
+    runtime:{status:()=>({available:true,error:null})} as RuntimeRunner,runtimeGrants:()=>[{...grant,models:["gpt-6.2-astra"]}],
+    ownSessions:new Proxy({hidden:async(_project:string,ids:string[],actorId:string)=>{assert.equal(actorId,"reviewer");return ids.filter(id=>id===theirs.id);}},
+      {get:(target,name)=>name==="hidden"?target.hidden:()=>undefined}) as never,
+    listRuntimeModels:async()=>({status:state,models:state==="available"?["gpt-6","codex/gpt-6.2-astra"]:[],error:null,observedAtUtc:new Date().toISOString()})});
+  try{
+    const read=async()=>JSON.parse((await app.inject({method:"GET",url:`/api/projects/${projectId}/runtime/models`,headers})).body);
+    const catalog=await read();
+    assert.deepEqual(catalog.inUseNotListed,["a-retired-model","gpt-6.2-astra"],"a model that may be used is not one the engine knows; somebody's own Session is not told of");
+    assert.deepEqual(catalog.authorizedModels,["gpt-6","gpt-6.2-astra"]);
+    for(state of ["unavailable","empty"] as const)assert.equal("inUseNotListed" in await read(),false,state);
+    state="available";provider="claude";assert.equal("inUseNotListed" in await read(),false,"Claude's catalog has names that stand for others");
+    provider="codex";sessions.length=1;assert.deepEqual((await read()).inUseNotListed,[]);
   }finally{await app.close();}
 });

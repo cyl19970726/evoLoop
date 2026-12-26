@@ -2,10 +2,10 @@
 // (`user`, `service`), never from the account's name or kind; a Hub sender with none is "an identity that came through the Hub"; a local identity gets nothing from a Hub grant, even
 // with the same actor ID (#485, #490); every other class and its opening line are exactly what they were; the page and the Session read the same judgment; an old configuration loads.
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { loadIntegrations } from "../src/configuration.ts";
 import { createSenderClassOf, resolveHubSenderClass, senderFromMessage, senderPreamble, type HubSenderGrant, type SenderIdentity } from "../src/session-messages/sender.ts";
 
@@ -62,6 +62,7 @@ test("local judgments and their opening lines are exactly what they were", () =>
 
 test("the configuration: senderClass is optional on a hub grant, refused on a local one, and an old file loads unchanged", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sender-class-"));
+  after(() => rm(dir, { recursive: true, force: true }));
   const base = { projectId, sessionId: sessionA, senderActorId: "acct_alice", receiverActorId: "receiver", receiverRoleId: "role", cwd: "/tmp/x", enabled: true };
   const load = async (grants: object[]) => { const path = join(dir, `c-${Math.random()}.json`); await writeFile(path, JSON.stringify({ sessionMessages: { enabled: true, grants } })); return loadIntegrations(path); };
   const old = await load([{ ...base, senderKind: "hub" }, { ...base, sessionId: sessionB }]);

@@ -6,7 +6,8 @@ export type Mark = "passed" | "failed" | "untried";
 export interface Column { deliveryId: string; current: boolean }
 /** What was seen, with the column whose cell it goes with and who said it. */
 export interface Seen { column: number; words: string; by: string; mark: Mark }
-export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; seen: Seen | null }>; passed: number }
+/** `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition. */
+export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null }>; passed: number }
 
 export function resultsOf(detail: Facts, conditions: readonly string[]): Results {
   // A record goes to the condition whose words it kept: the one at its number, else the only other with the same words, else none.
@@ -36,9 +37,8 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
       return { mark: result.result === "notChecked" ? "untried" as const : result.result,
         words: result.seen ?? (result.result === "failed" ? result.reason : undefined), by: decides.by };
     });
-    const at = found.findLastIndex(cell => cell.words);
-    const last = found[at];
-    return { cells: found.map(cell => cell.mark), seen: last ? { column: at, words: last.words!, by: last.by, mark: last.mark! } : null };
+    const said = found.map((cell, column) => cell.words ? { column, words: cell.words, by: cell.by, mark: cell.mark! } : null);
+    return { cells: found.map(cell => cell.mark), said, seen: said.findLast(Boolean) ?? null };
   });
 
   const standing = columns.findIndex(column => column.current);

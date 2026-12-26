@@ -6,7 +6,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { pullRequestFacts } from "../src/own-sessions/git.js";
+import { pullRequestFacts, workingState } from "../src/own-sessions/git.js";
+import { problemNow, pullRequestProblem } from "../src/own-sessions/pull-request-words.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-push-words-")));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -20,9 +21,11 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   git(app, "config", "user.name", "试验"); git(app, "config", "user.email", "test@example.test");
   git(app, "checkout", "-q", "-b", "work/money");
   commit("第一版");
-  const said = async () => (await pullRequestFacts(app, "work/money")).missing;
+  const said = async () => { const facts = await pullRequestFacts(app, "work/money"); assert.equal(facts.pushed, null, "nothing here got there"); return facts.missing; };
   assert.equal(await said(), "推送没成功，GitHub 上还没有这条分支。");
   git(app, "push", "-q", "origin", "work/money");
+  writeFileSync(join(app, "money.js"), "没提交\n");
+  assert.equal(await said(), "还有没提交的改动。");
   commit("第二版");
   assert.equal(await said(), "推送没成功，GitHub 上还是旧的一版。");
   // Somebody else pushed to the branch meanwhile: what is there is not an older one of ours.
@@ -30,11 +33,56 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   execFileSync("git", ["clone", "-q", "-b", "work/money", origin, other], { stdio: "ignore" });
   git(other, "-c", "user.name=别人", "-c", "user.email=other@example.test", "commit", "-q", "--allow-empty", "-m", "别人的提交");
   git(other, "push", "-q", "origin", "work/money");
-  const theirs = "推送没成功，GitHub 上有本地没有的改动。";
+  const theirs = "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。";
   assert.equal(await said(), theirs);
   // The same once it has been fetched and is here to be compared with.
   git(app, "fetch", "-q", "origin");
   assert.equal(await said(), theirs);
   git(app, "remote", "set-url", "origin", join(home, "nowhere.git"));
   assert.equal(await said(), "连不上 GitHub，不知道推上去没有。");
+});
+
+test("what was written then, said of the working directory as it is now", async () => {
+  const remote = join(home, "second.git"), cwd = join(home, "second"), write = (text: string, file = "money.js") => writeFileSync(join(cwd, file), `${text}\n`);
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]); execFileSync("git", ["clone", "-q", remote, cwd], { stdio: "ignore" });
+  git(cwd, "config", "user.name", "试验"); git(cwd, "config", "user.email", "test@example.test"); git(cwd, "checkout", "-q", "-b", "work");
+  const save = () => { git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", "改"); };
+  write("第一版"); save(); git(cwd, "push", "-q", "origin", "work");
+  const now = async (problem: string | null) => problemNow(problem, { cwd, branch: "work", files: (await workingState(cwd)).changes.files });
+  const closed = "推上去了，但 PR 可能已经关了或者合了。", unread = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", older = "PR 没更新成：推送没成功，GitHub 上还是旧的一版。";
+  // Whatever else is written stays as it is, changed since or not.
+  const others = [null, "PR 没更新成：还有没提交的改动。", "PR 没更新成：推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "没建成 PR：推送没成功，GitHub 上还是旧的一版。", "结束前工作目录又变了，什么都没删。看过新的改动再结束。"];
+
+  assert.deepEqual([await now(closed), await now(unread)], [closed, unread]);
+  write("第二版"); write("多一个", "extra.js");
+  assert.equal(await now(closed), "推上去了，但后来又改了 2 个文件，还没推。"); assert.equal(await now(unread), "推上去了，但后来又改了 2 个文件，还没推。");
+  // All that is committed got there, so the push went through since: what is there is not the older version.
+  assert.equal(await now(older), "推上去了，但后来又改了 2 个文件，还没推。");
+  for (const problem of others) assert.equal(await now(problem), problem);
+  save(); assert.equal(await now(older), older, "committed and not there");
+  write("第三版"); assert.equal(await now(older), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。", "changed on top of a commit that is not there");
+  assert.equal(await now(closed), "推上去了，但后来又改了 1 个文件，还没推。");
+  git(cwd, "checkout", "-q", "money.js"); assert.equal(await now(older), older);
+  for (const problem of [closed, unread]) assert.equal(await now(problem), "推上去了，但后来又有新的提交，还没推。");
+  for (const problem of others) assert.equal(await now(problem), problem);
+  // An older commit is looked at: that says nothing of the branch.
+  git(cwd, "checkout", "-q", "--detach", "HEAD~1"); assert.equal(await now(older), older); git(cwd, "checkout", "-q", "work");
+  git(cwd, "push", "-q", "origin", "work"); assert.equal(await now(older), null, "it got there since"); assert.equal(await now(closed), closed);
+  for (const problem of others) assert.equal(await now(problem), problem);
+  // A clone that follows one branch keeps no trace of what it pushed to another: nobody can say, and nothing is written to say it.
+  const single = join(home, "single"); execFileSync("git", ["clone", "-q", "--single-branch", "-b", "work", `file://${remote}`, single], { stdio: "ignore" });
+  git(single, "config", "user.name", "试验"); git(single, "config", "user.email", "test@example.test"); git(single, "checkout", "-q", "-b", "other");
+  writeFileSync(join(single, "money.js"), "另一条分支\n"); git(single, "commit", "-q", "-a", "-m", "改"); git(single, "push", "-q", "origin", "other");
+  const refs = git(single, "for-each-ref"), there = { cwd: single, branch: "other" };
+  for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { ...there, files: 0 }), problem);
+  assert.equal(await problemNow(older, { ...there, files: 1 }), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。");
+  assert.equal(git(single, "for-each-ref"), refs);
+});
+
+test("how it is written: none was made, one that is open is out of date, or it was pushed and the pull request was not found", () => {
+  const missing = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+  assert.equal(pullRequestProblem({ pushed: "unread", missing }, false), `没建成 PR：${missing}`);
+  assert.equal(pullRequestProblem({ pushed: "unread", missing }, true), `推上去了，但${missing}`);
+  assert.equal(pullRequestProblem({ pushed: "none", missing: "这条分支还没有开着的 PR。" }, true), "推上去了，但 PR 可能已经关了或者合了。");
+  assert.equal(pullRequestProblem({ pushed: null, missing: "还有没提交的改动。" }, true), "PR 没更新成：还有没提交的改动。");
 });

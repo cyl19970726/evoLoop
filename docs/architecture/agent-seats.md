@@ -1,5 +1,7 @@
 # 席位和聊天
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[目标与任务的汇总读取](goal-map.md) ｜ 下一页：[自己开的会话](own-sessions.md)
+
 这一页回答：使用者跟“一个智能体”聊天时，服务记什么、给哪些接口；换了主会话，聊天怎样连着。读者是做客户端这一页和改这部分服务的开发者。
 
 **状态：服务端和 CLI 已实现，桌面客户端的智能体页已接上**（[DEC-072](../decisions.md#用户已确定的方向)）。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
@@ -35,7 +37,7 @@
 
 | 方法与路径 | 做什么 | 返回 | CLI |
 | --- | --- | --- | --- |
-| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句 | `SeatSummary[]` | `seat list` |
+| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句；现任会话的引擎跑歪了时多一个 `troubles`（[什么时候有](codex-integration.md#引擎跑歪了)） | `SeatSummary[]` | `seat list` |
 | `GET /seats/:seatId?beforeSeq=&limit=` | 一个席位和它的分段 | `SeatDetail` | `seat show` |
 | `POST /seats` | 登记席位 | `SeatDetail` | `seat register` |
 | `GET /seats/:seatId/succession?sessionId=` | 换主会话前预览：哪些话会转、缺哪些授权 | `SeatSuccessionPreview` | `seat preview` |

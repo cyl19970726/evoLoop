@@ -1,5 +1,7 @@
 # 技术选型
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[包架构](packages.md) ｜ 下一页：[项目事件流](project-events.md)
+
 这一页回答要引入新依赖、或者怀疑某项现有选择时要先知道的事：evoLoop 现在用了哪些技术（语言、运行时、数据库、驱动、迁移工具、前端栈、运行时接入方式），各自为什么选它，明确不用什么，什么条件下才升级或更换。读完应该能判断一个新依赖该不该进、该进哪个包，以及一项替换要先拿出什么证据。
 
 依据是根目录和各工作区的 `package.json`、根目录的 `package-lock.json`、`tsconfig.base.json` 和 CI 配置（`.github/workflows/app.yml`、`.github/actions/test-postgres`）；本页和它们不一致时以它们为准。包之间怎样依赖、每个包负责什么见[包架构](packages.md)；系统整体由什么组成见[架构总览](overview.md)。
@@ -11,7 +13,7 @@
 | 技术 | 用在哪 | 版本从哪里读 | 为什么选它 | 明确不用 | 决定 |
 | --- | --- | --- | --- | --- | --- |
 | **TypeScript**（strict，ES modules） | 全部包和应用 | 根 `package.json`；编译选项在 `tsconfig.base.json`（`strict`、`NodeNext`） | 多个包共享任务、运行和合同的类型与状态分支，一处改动处处检查（[第 2 节](#2-为什么主语言选-typescript)） | Python、Go 做核心语言 | DEC-028 |
-| **Node.js 24.x** | 协调服务、Hub、CLI、构建、文档站、CI | 根 `package.json` 的 `engines`（`>=24 <25`）；CI 的 `node-version: 24` | 适合进程、事件和 HTTP 协调；采用受支持的 LTS 主版本，应用、文档构建和 CI 同一主版本 | 同时支持多个 Node 主版本 | DEC-028 |
+| **Node.js 24.x** | 协调服务、Hub、CLI、构建、文档站、CI | 根 `package.json` 的 `engines`（`>=24.2 <25`，脚本用的 `import.meta.main` 从 24.2 起才有）；CI 的 `node-version: 24` | 适合进程、事件和 HTTP 协调；采用受支持的 LTS 主版本，应用、文档构建和 CI 同一主版本 | 同时支持多个 Node 主版本 | DEC-028 |
 | **npm workspaces + `tsc -b`** | 仓库组织：`packages/*`、`apps/*` | 根 `package.json` 的 `workspaces`、`build:packages` | 沿用 npm 锁文件和现有工具习惯；包边界靠目录和项目引用表达 | 另加 monorepo 调度平台 | DEC-028 |
 | **Fastify 5**、`@fastify/static` | 协调服务的 Query/Command API 和同源工作台静态资源；Hub 的 API | `apps/coordinator`、`apps/hub` 的 `package.json` | 统一工作台、CLI 的身份、授权、输入和状态检查；支持 TS | — | DEC-028 |
 | **Zod 4** | 边界合同（`packages/contracts`）、core 的输入校验、微信 Connector；CLI 用它导出请求的 JSON Schema | `packages/contracts`、`packages/core`、`packages/connector-wechat` 的 `package.json` | 同一份 schema 既给 TS 类型又给外部合同（[第 3 节](#合同zod-与-json-schema)） | 另外手写一套协议定义 | DEC-028 |
@@ -134,7 +136,7 @@ PostgreSQL 事务覆盖不了 Codex 等外部系统的网络副作用。外部�
 
 ### 只有一个活动的协调者
 
-同一份数据只有一个协调进程在写。它用一条专用的长连接持有会话级咨询锁（`apps/coordinator/src/lease.ts`），这把锁不能放在会归还连接池的连接上。拿不到锁、数据库不可用或连接断开时，立即停止所有新的外部变更和重试，包括 CLI 写入、派发和 outbox 重试；已发出的请求保留未知结果，重新取得资格并对账后才恢复写入。
+同一份数据只有一个协调进程在写。它用一条专用的长连接持有会话级咨询锁（`apps/coordinator/src/lease.ts`），这把锁不能放在会归还连接池的连接上。拿不到锁、数据库不可用或连接断开时，立即停止所有新的外部变更和重试，包括 CLI 写入、派发和 outbox 重试；已发出的请求保留未知结果，重新取得资格、核对库里写的人的编号还是自己的，才恢复写入；编号换过了就退出，不再写。
 
 连接断开会丢锁，而旧进程已发出的外部请求可能仍在执行，所以不据此做自动双机接管：切换时要确认旧写者已停、在途操作已核对。多个协调者同时写需要另外验证 fencing 和副作用恢复，用 PostgreSQL 本身不等于支持安全的并行派发。
 

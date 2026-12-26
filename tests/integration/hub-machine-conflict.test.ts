@@ -191,17 +191,21 @@ test("two coordinators on one machine credential: reproduction, then explicit co
     first.start();
     await until("the first coordinator to be online", () => first.state === "online");
     const attachedBefore = eventsOf("attached").length;
+    // Said with whatever goes red first from here on: a connection taken over shows in the reads before it is counted below.
+    const happened = () => `events ${JSON.stringify(hubEvents.map(event => [event.type, event.reason, event.instance, event.existingBeatAgeMs, event.existingUpMs]))}; the first coordinator's log ${JSON.stringify(logsA)}`;
     second.start();
-    await until("the second coordinator to be told about the conflict", () => second.conflicts >= 2, 10_000);
+    await until("the second coordinator to be told about the conflict", () => second.conflicts >= 2, 10_000).catch(error => { throw new Error(`${error.message}: ${happened()}`); });
     const reads: number[] = [];
     for (let n = 0; n < 24; n++) { reads.push(await readThroughHub()); await wait(50); }
-    assert.deepEqual([...new Set(reads)], [200], "every read through the Hub reaches the first coordinator");
+    assert.deepEqual([...new Set(reads)], [200], `every read through the Hub reaches the first coordinator: ${happened()}`);
     // The refused process asks again every few hundred ms and is "connecting" while that request is in flight, "conflict" while it waits: either is a refusal in progress. What must never be is online.
-    assert.equal(first.state, "online"); assert.ok(second.state === "conflict" || second.state === "connecting", `the refused process is not admitted (state ${second.state})`);
-    assert.equal(eventsOf("replaced_stale").length + eventsOf("reattached_same_process").length, 0, "the first connection was never replaced");
-    assert.equal(eventsOf("attached").length, attachedBefore, "no new connection was admitted");
+    assert.equal(first.state, "online", happened()); assert.ok(second.state === "conflict" || second.state === "connecting", `the refused process is not admitted (state ${second.state}): ${happened()}`);
+    // Two different things, so two assertions: another process took over a link that looked dead, or the first process itself connected anew.
+    assert.equal(eventsOf("replaced_stale").length, 0, `the first connection was replaced as stale: ${happened()}`);
+    assert.equal(eventsOf("reattached_same_process").length, 0, `the first process connected again: ${happened()}`);
+    assert.equal(eventsOf("attached").length, attachedBefore, `a new connection was admitted: ${happened()}`);
     assert.ok(eventsOf("conflict").length >= 2);
-    assert.equal(logsA.length, 0, "the first coordinator saw nothing happen");
+    assert.equal(logsA.length, 0, `the first coordinator saw something happen: ${happened()}`);
     assert.match(logsB[0] ?? "", /refused this coordinator's connection \(conflict 1\)/);
     assert.ok((logsB[0] ?? "").includes(machineId) && /EVOLOOP_MACHINE_DIR/.test(logsB[0] ?? ""), "the coordinator's record names the machine and what to do");
     const conflict = eventsOf("conflict").at(-1)!;

@@ -3,13 +3,14 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type { MergeFact, MergeFactReader } from "@evoloop/contracts";
+import { NO_INDEX } from "../scene/git.js";
 
 const run = promisify(execFile);
 const mainRefs = ["refs/remotes/origin/main", "refs/heads/main"] as const;
 
-async function git(root: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+async function git(root: string, args: string[], env: Record<string, string> = {}): Promise<{ ok: boolean; out: string }> {
   try {
-    const { stdout } = await run("git", ["-C", root, ...args], { timeout: 10_000, maxBuffer: 1 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } });
+    const { stdout } = await run("git", ["-C", root, ...args], { timeout: 10_000, maxBuffer: 1 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env } });
     return { ok: true, out: stdout.trim() };
   } catch { return { ok: false, out: "" }; }
 }
@@ -56,7 +57,7 @@ export async function mergeFactIn(root: string, pullRequest: number, head: strin
     if (parents.length !== 1) continue;
     const base = (await git(root, ["merge-base", head, parents[0]!])).out;
     if (!base) continue;
-    const [fromHead, fromSquash] = await Promise.all([git(root, ["diff", base, head]), git(root, ["diff", parents[0]!, sha])]);
+    const [fromHead, fromSquash] = await Promise.all([git(root, ["diff", base, head], NO_INDEX), git(root, ["diff", parents[0]!, sha], NO_INDEX)]);
     if (!fromHead.ok || !fromHead.out || !fromSquash.ok) continue;
     const [headId, squashId] = await Promise.all([patchId(root, `${fromHead.out}\n`), patchId(root, `${fromSquash.out}\n`)]);
     if (headId && headId === squashId)
@@ -77,14 +78,19 @@ function repositoryIdentity(remote: string): string | null {
   } catch { return null; }
 }
 
+/** The registered mirrors of a project whose origin is this repository (`host/owner/name`). */
+export async function mirrorsOf(repositories: ReadonlyArray<{ projectId: string; root: string }>, projectId: string, repository: string): Promise<string[]> {
+  const matches: string[] = [];
+  for (const root of new Set(repositories.filter(item => item.projectId === projectId).map(item => item.root))) {
+    const origin = await git(root, ["config", "--get-all", "remote.origin.url"]);
+    if (origin.ok && repositoryIdentity(origin.out) === repository) matches.push(root);
+  }
+  return matches;
+}
+
 export function gitMergeFacts(repositories: () => ReadonlyArray<{ projectId: string; root: string }>): MergeFactReader {
   return async ({ projectId, repository, pullRequest, head }) => {
-    const roots = new Set(repositories().filter(item => item.projectId === projectId).map(item => item.root));
-    const matches: string[] = [];
-    for (const root of roots) {
-      const origin = await git(root, ["config", "--get-all", "remote.origin.url"]);
-      if (origin.ok && repositoryIdentity(origin.out) === repository) matches.push(root);
-    }
+    const matches = await mirrorsOf(repositories(), projectId, repository);
     if (matches.length !== 1) return {state: "unreadable", detail: `项目登记的镜像中有 ${matches.length} 个可对应 ${repository}，需要唯一匹配。`};
     return await mergeFactIn(matches[0]!, pullRequest, head) ??
       {state: "unreadable", detail: "绑定的仓库里没有 main 分支，系统读不到合并事实"};

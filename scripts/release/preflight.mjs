@@ -14,14 +14,16 @@ export function duplicateMigrationNumbers(names) {
   return [...seen].filter(([, files]) => files.length > 1).map(([number, files]) => ({ number, files }));
 }
 
-export async function preflight({ backupOut, env = process.env, migrationsDir = "packages/adapter-postgres/migrations" }) {
+export async function preflight({ backupOut, env = process.env, migrationsDir = "packages/adapter-postgres/migrations", version = process.version }) {
   const problems = [];
   if (!env.EVOLOOP_DATABASE_URL) problems.push("EVOLOOP_DATABASE_URL is not set");
   if (!backupOut || !isAbsolute(backupOut)) problems.push("backup target must be an absolute path");
   else if (await access(backupOut).then(() => true, () => false)) problems.push(`backup target already exists: ${backupOut}`);
   const duplicates = duplicateMigrationNumbers(await readdir(migrationsDir));
   for (const { number, files } of duplicates) problems.push(`migration number ${number} used by ${files.join(", ")}`);
-  if (!/^v24\./.test(process.version)) problems.push(`Node 24 required, found ${process.version}`);
+  // Before 24.2 there is no import.meta.main: the backup step would do nothing and exit 0.
+  const [major, minor] = version.slice(1).split(".").map(Number);
+  if (major !== 24 || minor < 2) problems.push(`Node 24.2 or a later 24 required, found ${version}`);
   return problems;
 }
 

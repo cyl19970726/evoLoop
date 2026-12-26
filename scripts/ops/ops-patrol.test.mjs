@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { alertDecision, alertText, exitCodeFor, formatPatrol, loadPatrol, patrolOnce, readOccurrences, skippedOccurrences, statusText } from "./ops-patrol.mjs";
 
 const NOW = Date.parse("2026-11-15T07:00:00Z");
@@ -80,7 +81,7 @@ test("P6. loadPatrol wants an absolute CLI and state file outside the repository
   assert.equal(loadPatrol({ patrol }, "/p").alertIntervalMinutes, 360);
   assert.throws(() => loadPatrol({}, "/p"), /config\.patrol is required/);
   assert.throws(() => loadPatrol({ patrol: { ...patrol, cli: "evoloop" } }, "/p"), /patrol\.cli must be an absolute path/);
-  assert.throws(() => loadPatrol({ patrol: { ...patrol, stateFile: new URL("../../x.json", import.meta.url).pathname } }, "/p"), /stateFile must be an absolute path outside the repository/);
+  assert.throws(() => loadPatrol({ patrol: { ...patrol, stateFile: fileURLToPath(new URL("../../x.json", import.meta.url)) } }, "/p"), /stateFile must be an absolute path outside the repository/);
   assert.throws(() => loadPatrol({ patrol: { ...patrol, leaderSessionKey: "" } }, "/p"), /leaderSessionKey is required/);
   assert.throws(() => loadPatrol({ patrol: { ...patrol, watchSchedules: "x" } }, "/p"), /watchSchedules must be a list/);
 });

@@ -13,9 +13,18 @@ test("a pull request that was asked for and not made can be asked again at once"
   assert.deepEqual(prButton(own(failed), false, undefined), { words: "再试一次", off: false, again: true });
   // Just pressed, and what is read is still from before the press: not offered twice.
   assert.deepEqual(prButton(own(failed), true, 3), { words: "已经让它去做", off: true, again: false });
-  // Another trouble of the Session says nothing about its pull request, and one that exists is not asked for.
+  // Another trouble of the Session says nothing about its pull request.
   assert.equal(prButton(own("没读到改动"), false, undefined).again, false);
-  assert.equal(prButton({ ...own(failed), pullRequest: { number: 1, url: "u", state: "open" } }, false, undefined).again, false);
+  // One that is there and was not brought up to date is tried again the same way, by any of the service's ways of saying it.
+  const there = (problem: string) => ({ ...own(problem), pullRequest: { number: 1, url: "u", state: "open" as const } });
+  assert.deepEqual(prButton(there("PR 没更新成：推送没成功"), false, undefined), { words: "再试一次", off: false, again: true });
+  assert.equal(prButton(there(failed), false, undefined).again, true);
+  assert.equal(prButton(there("结束前工作目录又变了。"), false, undefined).again, false);
+  // So is one whose commits got there and that was not found.
+  for (const problem of ["推上去了，但 PR 可能已经关了或者合了。", "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。"]) {
+    assert.deepEqual(prButton(there(problem), false, undefined), { words: "再试一次", off: false, again: true });
+    assert.deepEqual(prButton(there(problem), true, 3), { words: "已经让它去做", off: true, again: false }, "just pressed: not offered twice");
+  }
 });
 
 test("the files tab keeps the button once it was asked for, though the problem is cleared and nothing is left to commit", () => {

@@ -1,5 +1,7 @@
 # Codex App Server 接入调查：把真实会话接到 evoLoop
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[接入 skill 的试跑记录](onboarding-skill-trials.md) ｜ 下一页：[Codex 执行、恢复与认知实测](codex-app-server-proof-20261019.md)
+
 > 2026-10-19。**调查与接口提议，未采纳为生产实现。** 范围为本机 `codex-cli 0.154.0`、当日官方 [Codex App Server 文档](https://learn.chatgpt.com/docs/app-server)及一次只初始化的本机握手。本文不声称已创建业务 Thread、运行模型 Turn、连接飞书、部署 Wiki 或完成定时任务。
 
 > 后续记录：同日的[执行、恢复与认知接收实测](codex-app-server-proof-20261019.md)已完成四轮真实模型任务及自管线程恢复；本调查保留首次仅握手时点的事实和矩阵，最新状态以后续报告为准。

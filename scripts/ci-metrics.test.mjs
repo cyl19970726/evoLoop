@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import test, { after } from "node:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -42,6 +42,7 @@ test("collectRuns pages until enough kept runs and errors when the window cannot
 
 test("an entry path with spaces or a symlink is still recognised as the script being run", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci m "));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const real = join(dir, "real script.mjs");
   writeFileSync(real, "export {}");
   const link = join(dir, "link.mjs");
@@ -52,6 +53,7 @@ test("an entry path with spaces or a symlink is still recognised as the script b
 
 test("the CLI starts when invoked through a symlink with a space in its directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci m "));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const link = join(dir, "link.mjs");
   symlinkSync(join(import.meta.dirname, "ci-metrics.mjs"), link);
   assert.throws(() => execFileSync(process.execPath, [link, "--limit", "0"], { stdio: "pipe" }), error => /--limit must be a positive integer/.test(String(error.stderr)));

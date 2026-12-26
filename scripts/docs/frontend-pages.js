@@ -2,7 +2,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 export const PAGES_DIR = 'docs/frontend/pages';
 export const REQUIRED_SECTIONS = ['这一页回答什么', '布局', '内容与状态', '截图', '代码与测试', '相关'];
@@ -131,6 +130,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

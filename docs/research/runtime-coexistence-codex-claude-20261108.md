@@ -1,5 +1,7 @@
 # Codex × Claude 双运行时并存：抽象层与能力适配
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Claude Agent SDK 接入方案](claude-agent-sdk-integration-20261108.md) ｜ 下一页：[运行时修复与 Claude 接入计划](runtime-fix-and-claude-plan-20261108.md)
+
 > 状态：**研究提议，未实施**。2026-11-08 起草，是 [Claude Agent SDK 接入方案](claude-agent-sdk-integration-20261108.md) 的配套文档。前提已经确定：**Claude 与 Codex 长期并存，不替换 Codex**。本文回答三个问题：
 > 1. evoLoop 依赖运行时提供哪些关键能力（逐项列出，请确认有无遗漏）；
 > 2. 为了让两个 provider 同时存在，需要做哪些 provider 中立的抽象；

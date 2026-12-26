@@ -1,6 +1,7 @@
 import { pullRequestUrl, type Task, type TaskProposal, type TaskRevision } from "@evoloop/contracts";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
+import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { maxParts, partTitle, partWords, type DeliveryPart, type PartKind, type TaskPart, type TaskPartInput } from "@evoloop/contracts/task-parts";
 
 type Pictures = TaskRevision["visualEvidence"];
@@ -110,8 +111,18 @@ export async function assertPartDocuments(parts: DeliveryPart[], projectId: stri
   }
 }
 
-/** Any address of a pull request, its checks tab and its diff too. Wider than `pullRequestUrl`, which says which pull request a merge is looked up for. */
-const ofPullRequest = (ref: string): boolean => !!pullRequestUrl(ref) || /\/pulls?\/+[1-9]\d*(?![\w-])/i.test(ref.split(/[?#]/, 1)[0]!);
+/**
+ * Any address of a pull request, its checks tab and its diff too: /owner/repo/pull/7 and what stands under it, or the same behind an API's, a
+ * download's or another site's prefix. Read as a browser reads it, so that another way of writing it is no way round. Wider than `pullRequestUrl`, which says
+ * which pull request a merge is looked up for.
+ */
+const ofPullRequest = (ref: string): boolean => {
+  if (pullRequestUrl(ref)) return true;
+  if (!URL.canParse(ref.trim())) return false;
+  let path = new URL(ref.trim()).pathname;
+  try { path = decodeURIComponent(path); } catch { /* read as it stands */ }
+  return /^(?:\/github|.*\/github\.com|\/raw|(?:.*\/https?:\/[^/]+)?(?:\/api\/v\d+)?(?:\/repos)?)?\/[^/]+\/[^/]+\/pulls?\/[1-9]\d*(?![\w-])/i.test(path.replace(/\/{2,}/g, "/"));
+};
 const fits = (kind: PartKind, piece: Piece, projectId: string): boolean => {
   if (kind === "pull_request") return !!pullRequestUrl(piece.artifactRef) && /^[a-f0-9]{40}$/i.test(piece.artifactRevision);
   let ref: string;
@@ -136,6 +147,10 @@ export async function assertDeliveryParts(reader: Reader, task: Task, delivery: 
     throw new DomainError("TASK_PARTS_UNSUPPORTED", `这件任务在流转 ${proposal.flowName} 里，流转只看提交号，交付不带 parts。别的东西写进 PR 或 technicalEvidence。`);
   if ((given.length || proposal?.parts) && ofPullRequest(delivery.artifactRef) && !pullRequestUrl(delivery.artifactRef))
     invalid(`主件是 PR 里的一页（${delivery.artifactRef.slice(0, 200)}），这样查不到它合没合。artifactRef 写 PR 自己的网址，artifactRevision 写 40 位完整提交。`);
+  // Read the way the pages read it, as it is kept: they show the pull request of that number, and not what was handed in. "#7" is no address at all.
+  const written = delivery.artifactRef.trim(), taken = pullRequestNumberOf(URL.canParse(written) ? new URL(written).href : written) ?? pullRequestNumberOf(written);
+  if ((given.length || proposal?.parts) && taken !== null && !pullRequestUrl(written) && !written.startsWith("#"))
+    invalid(`主件的地址里有“/pull/${taken}”，会被当成 PR ${taken}，真交的东西就看不到了。换一个地址，或者把它放进 parts，主件交别的。`);
   given.forEach((part, index) => {
     if (given.findIndex(other => other.name === part.name) !== index) invalid(`parts 里有两样都叫「${part.name}」。各写一个名字。`);
     if (part.kind === "pull_request" || ofPullRequest(part.artifactRef))

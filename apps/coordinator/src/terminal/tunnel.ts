@@ -45,7 +45,7 @@ export async function checkPort(deps: PortDeps, cwd: string, port: number, since
   const serviceDir = deps.service ? await realpath(deps.service.cwd).catch(() => deps.service!.cwd) : null;
   const shared = serviceDir !== null && inside(root, serviceDir);
   const pids = await deps.listeners(port, since);
-  if (!pids.length) return { status: 404, reason: `本机没有进程在听 ${port} 端口` };
+  if (!pids.length) return { status: 404, reason: `这个网页服务停了（${port} 端口）` };
   for (const pid of pids) {
     if (deps.service && pid === deps.service.pid) return { status: 403, reason: "这是服务自己的端口，不转" };
     const where = await deps.cwdOf(pid, since);
