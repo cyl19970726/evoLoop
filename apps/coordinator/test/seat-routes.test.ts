@@ -38,5 +38,6 @@ test("the service answers a wrong seat request in plain sentences, with no field
     assert.equal(await say({ ...whole, messageId: "nope", content: "hi" }), "消息编号的格式不对。");
     assert.equal(await say({ ...whole, content: "hi", extra: 1 }), "请求里带了这个接口不认识的内容。");
     assert.equal(await say({ ...whole, content: "hi", whenBusy: "later" }), "忙时怎么办的格式不对。");
+    assert.equal(await say({ ...whole, content: "hi", attachmentIds: Array.from({ length: 9 }, () => id) }), "图和文件一次最多带 8 个。");
   } finally { await app.close(); }
 });

@@ -95,6 +95,9 @@ export interface LiveUseWaitingView {
   truncated: boolean;
 }
 
+/** What a project settled about 改进任务: the Role its Leader notices go to, the user, and the zone its days are counted in. */
+export interface ImprovementSettings { leaderRoleId: string | null; owner: string | null; timeZone: string }
+
 /** The store behind a `used` Task. Optional on a Reader: a store without it cannot take such a Task. */
 export interface LiveUseStore {
   getLiveUsePlan(taskId: string): Promise<(LiveUsePlan & { version: number }) | null>;
@@ -111,6 +114,8 @@ export interface LiveUseStore {
   waiting(limit: number): Promise<LiveUseWaiting[]>;
   /** Open `used` Tasks whose latest Delivery passed and has no handover yet: what the periodic check looks at. */
   handoverCandidates(limit: number, after: string | null): Promise<string[]>;
+  /** Another started Task of this method whose use was not found good yet; with `waiting`, one that waits in a Session line too. */
+  onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string; started: boolean } | null>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
   acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
 }
