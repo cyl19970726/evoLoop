@@ -116,6 +116,11 @@ test("an undo can still be taken back after Turns that changed no file, until a 
     await w.turn(() => {}); if (cut) w.restart();
     const { undo, files } = await look(); assert.deepEqual([undo.available, !undo.available && undo.restore, files], [false, offer, []]);
   }
+  // Nor does committing alone change a file.
+  await w.turn(() => { w.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "kept", "--allow-empty"); });
+  const kept = (await look()).undo; assert.deepEqual([!kept.available && kept.reason, !kept.available && kept.restore], ["这一轮已经提交过，或者换了分支，不能再撤销", offer]);
+  const week = t.mock.method(Date, "now", () => Date.parse(offer.at) + 7 * 24 * 60 * 60_000 + 1), late = (await look()).undo; week.mock.restore();
+  assert.equal(!late.available && late.restore, null, "not kept any longer");
   // While one runs it is not said: it could not be done then.
   w.busy.now = "working"; const during = (await look()).undo; assert.equal(!during.available && during.restore, null); w.busy.now = null;
   // The owner's own change as well: what is offered puts back exactly what the undo took away, and nothing else has come in between.

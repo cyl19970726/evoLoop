@@ -365,6 +365,12 @@ test("changes: 撤销本轮 names what goes back before it does, also when nothi
   // The files change again after the undo: 恢复 is sent with what is read now, not with what the undo left.
   await changed(page, putBack, { tree: "tree-12" });
   await page.getByRole("status").filter({ hasText: "已撤销 2 个文件" }).waitFor();
+  // A check that ran after the undo is said beside it; one from before is not.
+  const checked = (staleSinceChange: boolean) => page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, check: { command: "npm test", passed: false, staleSinceChange } });
+  await checked(false); await page.getByText("检查没过").waitFor();
+  assert.equal(await page.getByRole("status").filter({ hasText: "已撤销 2 个文件" }).count(), 1);
+  await checked(true); await page.getByText("检查没过").waitFor({ state: "detached" });
+  assert.equal(await page.getByText("还没重跑检查").count(), 0);
   await page.getByRole("button", { name: "恢复" }).click();
   await until(async () => (await calls(page, "restore")).length === 1, "not restored");
   assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u9", expectedTree: "tree-12" }]);

@@ -288,8 +288,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         </div>
       )}
       <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
-        {restorable ? <span role="status" className="text-small">已撤销 {restorable.files} 个文件</span>
-          : check && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
+        {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
+        {/* Beside what was undone, only one that ran after it. */}
+        {check && !(restorable && check.staleSinceChange) && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
               {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
               <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
               <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
