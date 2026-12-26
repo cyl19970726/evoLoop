@@ -105,7 +105,7 @@ export function flagSentence(reading: GroupReading, now: number, readerId: strin
   };
   if (word === "take") return {
     lead: `${group.changedBy === readerId ? "你" : group.changedBy} ${clock(group.updatedAt, now)} 接过去了，还没交还。`,
-    rest: "交还之前群助手不回这个群。接下来是你的事：回完点交还。",
+    rest: group.changedBy === readerId ? "接下来是你的事：回完点交还。" : "回完要点交还。",
   };
   return { lead: `${reading.stopped ?? "停住了"}。`, rest: health?.problem ? "接下来：查发送端和门铃。" : "接下来：看门铃是否在运行、有没有上报。" };
 }
