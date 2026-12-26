@@ -4,7 +4,6 @@
  */
 import type { SchedEventsPage } from "@evoloop/contracts/work-board";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import type { ProjectReading } from "@evoloop/contracts";
 import { computerZone, dayOf, midnightOf, writtenZone } from "../shared/day";
 import type { DayClosings, OpenWork } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
@@ -35,9 +34,9 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
   }
 }
 
-/** The zone written for the project; null when none is, or the service will not say. Not read at all, this throws: nothing is put in its place. */
+/** The zone written for the project; null when none is, or the service will not say: one from before it had zones, or the Hub, leaves it out. Not read at all, this throws: nothing is put in its place. */
 export async function readZone(api: Api, projectId: string): Promise<string | null> {
-  try { return writtenZone((await api.read<ProjectReading>(projectPath(projectId))).timeZone); }
+  try { return writtenZone((await api.read<{ timeZone?: unknown }>(projectPath(projectId))).timeZone); }
   catch (error) {
     if (error instanceof ServiceError && error.status !== 401) return null;
     throw error;
