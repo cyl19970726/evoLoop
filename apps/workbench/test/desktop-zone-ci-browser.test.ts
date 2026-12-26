@@ -60,7 +60,22 @@ test("with none written the times are this computer's; written and read again, d
   const main = page.getByRole("main"), shipped = page.getByRole("region", { name: "今天上线的" });
   await shipped.getByText("08:30").waitFor({ timeout: 5_000 });
   assert.match(await main.innerText(), /12月25日/);
+  // Said above the account: whose clock the times are by (画板 95). Offline only that is said.
+  const told = page.getByRole("status").filter({ hasText: "项目没定时区" });
+  await told.getByText("项目没定时区，按这台电脑的：北美太平洋标准时间", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await told.getByRole("button").count(), 0);
+  await push(page, "link", { state: "offline", since: "2026-12-25T16:59:00Z", heardAt: "2026-12-25T16:59:00Z", error: { code: "UNREACHABLE", message: "连不上服务。" } });
+  await page.getByRole("status").filter({ hasText: "离线" }).waitFor({ timeout: 5_000 });
+  assert.equal(await told.count(), 0);
+  await push(page, "link", { state: "online", chat: true });
+  await told.waitFor({ timeout: 5_000 });
+  // The copy kept from before is not the service saying so now.
+  await push(page, "resource:zone", { data: { timeZone: null }, readAt: "2026-12-25T16:00:00Z", freshness: "saved", error: null });
+  await told.waitFor({ state: "detached", timeout: 5_000 });
+  await push(page, "resource:zone", written(null));
+  await told.waitFor({ timeout: 5_000 });
   await push(page, "resource:zone", written(zone));
+  await told.waitFor({ state: "detached", timeout: 5_000 });
   // What had been read was counted by another zone: it is asked again.
   await main.getByText(/12月26日/).waitFor({ timeout: 5_000 });
   await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "resource.refresh" && item[1].ref.name === "goalMap").length > 0, undefined, { timeout: 5_000 });

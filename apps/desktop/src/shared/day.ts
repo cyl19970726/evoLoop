@@ -9,6 +9,10 @@ export type Zone = string | null;
 /** The one place this computer's zone is taken from. */
 export const computerZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** 北美太平洋标准时间: the zone's own name, as the computer's language tables give it. */
+export const zoneName = (zone: string): string =>
+  new Intl.DateTimeFormat("zh-CN", { timeZone: zone, timeZoneName: "long" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value ?? zone;
+
 /** What the service says is written for the project. A name this computer does not know counts as none. */
 export function writtenZone(name: unknown): string | null {
   if (typeof name !== "string" || !name) return null;
