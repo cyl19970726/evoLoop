@@ -9,6 +9,7 @@ import { RuntimeWorkflowService, WorkflowService, type WorkflowDependencies } fr
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump } from "../../../apps/coordinator/src/session-line/pump.ts";
+import { ManagedLoopRunner, type ManagedLoopDependencies } from "../../../apps/coordinator/src/orchestration/runner.ts";
 import { ConfigurationSectionClosed } from "../../../apps/coordinator/src/configuration-sections.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -27,7 +28,7 @@ const deps: WorkflowDependencies = { uow, clock: { now: () => new Date().toISOSt
   sessionLineBusinessActor: async (_project, sessionId) => ({ [deskA]: "night-a-actor", [deskB]: "night-b-actor" })[sessionId] ?? null,
   taskMethods: { describe: async name => name === METHOD ? { name, title: "改进任务", maturity: "trial", parts: ["document"] }
     : name === "method-other" ? { name, title: "别的", maturity: "trial" } : null, resultReviewer: () => null },
-  memberRegistered: async () => true, improvementTasks: async () => { reads++; return settings(); } };
+  memberRegistered: async () => true, canReceiveHandoff: async () => true, improvementTasks: async () => { reads++; return settings(); } };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const all: Principal["permissions"] = ["task", "document", "session"];
 const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: [...all, "management"], decisions: true, ...more });
@@ -223,10 +224,43 @@ test("a step the service takes by itself is nobody's agreement, though it signs 
   await cancel(taskId);
 });
 
+test("to somebody without a Session it is not given at all: with its paper it is refused as before, and one a Flow took over has no paper", async () => {
+  const give = async (taskId: string) => ({ type: "team.dispatch", taskId, expectedTaskVersion: (await task(taskId)).version, expectedTeamVersion: 1, to: "retro", reason: "给你" });
+  const flow = (expectedVersion: number, spec: unknown) => apply({ type: "flow.configure", name: "change", expectedVersion, spec, reason: "试" });
+  const plain = await create({ owner: retroRole });
+  await refused("TASK_PARTS_UNSUPPORTED", await give(plain));
+  await flow(0, { title: "改动", for: { taskKind: ["implementation"] }, checks: [{ id: "look", to: ["leader"], required: true }], onNotUsed: "author", escalate: { notStarted: "30m" } });
+  const taken = await create({ owner: retroRole, kind: "implementation", consumer: undefined });
+  await flow(1, null);
+  assert.equal((await workflow.getTask(lead, projectId, taken)).proposal?.parts ?? null, null);
+  assert.match(await refused("IMPROVEMENT_INCOMPLETE", await give(taken)), /parts.*文档/);
+  await cancel(plain); await cancel(taken);
+});
+
+test("the managed loop signs as the Leader and starts what it dispatched, and an 改进任务 it does not", async () => {
+  const loop = { projectId, id: randomUUID(), state: "active", cognitiveRoleId: retroRole, bootstrapEventId: randomUUID() }, none = async () => ({ items: [], nextCursor: null });
+  const loopStarts = async (taskId: string) => {
+    const dispatch = { projectId, id: randomUUID(), loopId: loop.id, sourceEventId: randomUUID(), taskId, taskVersion: (await task(taskId)).version, parentDispatchId: null,
+      recipientRoleId: deskRole, purpose: "work", authorizationScopeId: "loop", state: "dispatching" };
+    const runner = new ManagedLoopRunner({ projects: [projectId], reader: () => lead, workflow, now: () => new Date().toISOString(), canWrite: () => true, runtime: { pump: async () => {} },
+      orchestration: { listLoops: async () => ({ items: [loop], nextCursor: null }), getLoop: async () => loop, listSourceFacts: none, listInbox: none,
+        listDispatches: async () => ({ items: [dispatch], nextCursor: null }) },
+      controller: async () => ({ principal: lead, authorizationScopeId: "loop", cwd: "/tmp/improve", sandbox: "danger-full-access", approvalPolicy: "never" }) } as unknown as ManagedLoopDependencies);
+    await runner.pump();
+    return runner.status().faults.map(fault => fault.code).join();
+  };
+  const plain = await create({ method: null }), taskId = await create();
+  assert.doesNotMatch(await loopStarts(plain), /IMPROVEMENT/);
+  assert.equal((await task(plain)).state, "in_progress");
+  assert.match(await loopStarts(taskId), /^WORKFLOW_IMPROVEMENT_NOT_AGREED: .*没有人点过头/);
+  assert.equal((await task(taskId)).state, "todo");
+  await cancel(plain); await cancel(taskId);
+});
+
 test("the user assigned it to a Session, and that is not yet the word to start: the Leader is told who has to start it", async () => {
   const taskId = await create({ content: text({ kind: "规矩" }) });
   await apply(await assign(taskId), user);
-  assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /使用者本人把它排进队伍，或者点开工；只分派给会话不算/);
+  assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /使用者本人把它排进队伍，或者点“开始任务”；只分派给会话不算/);
   await apply(await start(taskId), user);
   await cancel(taskId);
 });

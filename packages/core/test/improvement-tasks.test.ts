@@ -86,7 +86,7 @@ test("a way of working, a check or a tool is the Leader's to agree to; a rule, p
 
 test("of what is asked first only money stays with the Leader, and something new to pay for does not; two together go by the one that has to be asked", () => {
   for (const asks of ["花钱", "花钱（说不准）"]) assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "leader", asks);
-  for (const asks of ["新开销", "新开销（说不准）", "花钱、新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查", "新页面（说不准）", "花钱、新页面", "说不准", "别的", "没有、新页面", ""])
+  for (const asks of ["新开销或改付款", "新开销或改付款（说不准）", "花钱、新开销或改付款", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查", "新页面（说不准）", "花钱、新页面", "说不准", "别的", "没有、新页面", ""])
     assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "user", asks);
 });
 
@@ -117,6 +117,7 @@ test("the Leader is known by every name it goes by, one of two words too, and no
 test("the answer says why in words the user reads, and never calls it a 单子", () => {
   assert.equal(agrees(what("做法", "leader")).why, "改到统筹自己头上");
   assert.equal(agrees(what("做法", "night-a", "新页面")).why, "碰到新页面");
+  assert.equal(agrees(what("工具", "night-a", "新开销或改付款")).why, "碰到新开销或改付款");
   assert.equal(agrees({ 谁提的: null }).why, "没写全是谁提的、原话在哪");
   for (const more of [{}, what("规矩"), what("做法", "nobody"), what("做法", "所有人"), what("做法", "odd"), { 谁提的: "谁：统筹\n原话在哪：记录" }] as Record<string, string | null>[]) assert.doesNotMatch(agrees(more).why, /单子/);
 });
@@ -148,6 +149,6 @@ test("the method's own example can be copied as it is, and its page names every 
   assert.equal(whoAgrees(readImprovement(example), facts).by, "leader");
   assertAfterCloseLine(example, "Task 正文"); // Without that line nobody can register it.
   for (const kind of ["做法", "检查", "工具", "规矩", "本事", "人手"]) assert.ok(page.includes(kind) && readImprovement(body(what(kind))).kind === kind, kind);
-  for (const ask of ["花钱", "新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"])
+  for (const ask of ["花钱", "新开销或改付款", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"])
     assert.ok(page.includes(ask) && readImprovement(body(what("做法", "night-a", ask))).asks?.[0] === ask, ask);
 });

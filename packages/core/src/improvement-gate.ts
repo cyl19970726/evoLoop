@@ -57,7 +57,7 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   const { by, why } = whoAgrees(change, { seats, leaderNames });
   if (giver.actorId !== settings.owner && !(by === "leader" && leaders.includes(giver.actorId)))
     throw new DomainError("IMPROVEMENT_NOT_AGREED", by === "leader" ? "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。"
-      : `这件改进任务要使用者点头：${why}。${settings.owner ? "请使用者本人把它排进队伍，或者点开工；只分派给会话不算。" : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
+      : `这件改进任务要使用者点头：${why}。${settings.owner ? "请使用者本人把它排进队伍，或者点“开始任务”；只分派给会话不算。" : "配置里没写使用者是谁（projectOwners），请实例管理员补上。"}`);
   // One whose turn has come waits only for those that started: two that both waited would hold each other up.
   const other = await liveUse.onTrial(IMPROVEMENT_METHOD, task.id, !giver.fromLine);
   if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `一次只试一处，「${other.title}」${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +

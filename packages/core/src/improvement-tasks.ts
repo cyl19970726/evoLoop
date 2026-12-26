@@ -7,10 +7,10 @@ import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 const kinds = ["做法", "检查", "工具", "规矩", "本事", "人手"] as const;
 export type ImprovementKind = typeof kinds[number];
 /**
- * What is asked first (DEC-080). In an 改进任务 money is the Leader's, who writes down how it was worked out; something new to pay for stays the
+ * What is asked first (DEC-080). In an 改进任务 money is the Leader's, who writes down how it was worked out; something new to pay for, and the code that pays, stay the
  * user's (DEC-083), and so do the other five.
  */
-const MONEY = "花钱", asksOfUser = ["新开销", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"];
+const MONEY = "花钱", asksOfUser = ["新开销或改付款", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"];
 
 export interface Improvement {
   kind: ImprovementKind | null;
