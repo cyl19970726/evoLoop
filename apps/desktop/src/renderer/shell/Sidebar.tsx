@@ -33,7 +33,8 @@ function MemberRow({ member, waiting, own, offline, here, onOpen }: { member: Te
   // Two things at once: the dot says whether it is working, the words say whether it waits for you.
   // What one stopped oneself is not stuck: it rests until something is said.
   const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
-  const stuck = circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
+  // One that asks waits for an answer, whatever it did before it asked.
+  const stuck = !asks && circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
   // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
   const dot = asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
   const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;

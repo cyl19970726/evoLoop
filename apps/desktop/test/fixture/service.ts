@@ -72,7 +72,7 @@ export interface FakeService {
   /** Refuses the next write with this. */
   refuse: { status: number; code: string; currentVersion?: number } | null;
   /** Routes a test adds, by the path after the project. Null: not one of them. */
-  routes: ((method: string, path: string, body: Record<string, any> | null) => { status: number; body: unknown } | null) | null;
+  routes: ((method: string, path: string, body: Record<string, any> | null, query?: URLSearchParams) => { status: number; body: unknown } | null) | null;
   /** A WebSocket asked for; null: there is none to be had. */
   upgrade: ((request: IncomingMessage, socket: Duplex) => void) | null;
   /** Null: a service from before there was one. */
@@ -195,7 +195,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       return;
     }
     if (path === "/goal-map" && service.goalMap) { const map = service.goalMap; await service.late.get(path); return answer(200, map); }
-    const added = service.routes?.("GET", path, null);
+    const added = service.routes?.("GET", path, null, url.searchParams);
     if (added) return answer(added.status, added.body);
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
     if (path === "/decisions-for-me") return answer(200, { observedAt: now(), items: service.decisionsOf.get(id) ?? service.decisions });

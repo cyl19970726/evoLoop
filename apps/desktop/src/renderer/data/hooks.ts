@@ -42,6 +42,18 @@ export function useLink(): LinkView {
   return useTopic<{ kind: "link"; spaceId: string }, LinkView>({ kind: "link", spaceId: id }) ?? { state: "connecting" };
 }
 
+/**
+ * No connection, or one that is only just back: what was read before the break says nothing about now until `read` has been read again, or that
+ * has failed.
+ */
+export function useOffline(read: Pick<Snapshot<unknown>, "readAt" | "freshness">): boolean {
+  const { state } = useLink(), away = state === "offline" || state === "stopped";
+  const [before, setBefore] = useState<{ readAt: string | null } | null>(null);
+  const again = !away && (read.freshness === "current" || read.freshness === "failed" || before?.readAt !== read.readAt);
+  if (away ? !before || before.readAt !== read.readAt : before && again) setBefore(away ? { readAt: read.readAt } : null);
+  return away || before !== null && !again;
+}
+
 const nothing: Snapshot<never> = { data: null, readAt: null, freshness: "checking", error: null };
 export function useResource<N extends ListName>(name: N): Snapshot<ResourceTypes[N]>;
 export function useResource<N extends ObjectName>(name: N, id: string): Snapshot<ResourceTypes[N]>;

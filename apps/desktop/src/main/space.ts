@@ -19,6 +19,7 @@ import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/co
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
+import { withoutTroubles } from "../shared/troubles";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -240,8 +241,12 @@ export class Space {
         this.chats.interrupted();
         this.outbox.resumed();
         this.scenes.missed();
-        // Troubles live in the memory of the service: one that was cut off had no time to say they are gone.
-        for (const ref of [...afresh, ...this.held<TeamView>("team")?.members.some(member => member.troubles) ? [{ name: "team" } as const] : []]) {
+        // Troubles live in the memory of the service: one that was cut off had no time to say they are gone. Those held here are from before the
+        // break, so they are let go at once; the reading brings back what still holds.
+        const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
+        if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
+        if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
+        for (const ref of [...afresh, ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         return;
@@ -414,7 +419,7 @@ export class Space {
 
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
 
-  private held<T>(name: "decisions" | "team" | "goalMap"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
+  private held<T>(name: "decisions" | "team" | "goalMap" | "ownSessions"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
   /** The team, with those working whose Turn just began. The same object while nothing changed. */
   private team(): TeamView | null {
     const body = this.held<TeamView>("team"), key = [...this.running.keys()].join();

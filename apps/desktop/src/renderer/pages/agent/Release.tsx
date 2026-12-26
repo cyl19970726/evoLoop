@@ -31,7 +31,7 @@ export interface Hold {
 export type Released = "applied" | "unconfirmed" | "failed" | "none";
 
 /** The stopped work as the chat shows it. */
-export interface Stopped { turnId: string; words: string | null; halfDone: boolean }
+export interface Stopped { turnId: string; words: string | null; /** The Task whose run it was. */ taskId: string | null; halfDone: boolean }
 
 const refusals: Record<string, string> = {
   VERSION_CONFLICT: "情况刚变了，看一眼再点。",
@@ -47,16 +47,16 @@ const refusals: Record<string, string> = {
 
 const short = (words: string) => { const line = words.trim().split("\n")[0]!; return line.length > 24 ? `${line.slice(0, 24)}…` : line; };
 
-function planOf(work: Stopped | null, queued: number): string {
+function planOf(work: Stopped | null, task: string | undefined, queued: number): string {
   if (!work) return queued ? `点了以后，排着的 ${queued} 句按顺序送出。` : "点了以后就能接着说话。";
-  const what = work.words ? `接着做「${short(work.words)}」` : "接着做刚才停下的那件";
+  const named = work.words ?? task, what = named ? `接着做「${short(named)}」` : "接着做刚才停下的那件";
   return queued ? `点了以后先送排着的 ${queued} 句，再让它${what}。` : `点了以后让它${what}。`;
 }
 
 /** Null: nothing holds this Session. `held`: what the team says, for the moment before the reason is read. */
 export function useHold(target: ChatTarget, sessionId: string | null, held: boolean, work: Stopped | null, queued: number): Hold | null {
   const { id: spaceId } = useSpace();
-  const read = useResourceIf("recovery", sessionId);
+  const read = useResourceIf("recovery", sessionId), task = useResourceIf("task", work?.taskId ?? null).data?.task.title;
   // Told it is stopped, an older reading that says otherwise is from before the stop.
   const recovery = held ? sinceStop(read) ?? undefined : read.data;
   const gate: SessionRecoveryGate | null = recovery?.gate ?? null, stop = recovery?.hold ?? null;
@@ -123,7 +123,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
   const why = state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
-  const plan = state === "words" ? queued ? `先前排着的 ${queued} 句会先送过去。` : "" : planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
+  const plan = state === "words" ? queued ? `先前排着的 ${queued} 句会先送过去。` : "" : planOf(work, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
 
