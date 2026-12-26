@@ -1,8 +1,5 @@
-/* Words just sent rise out of the box. Only where they are drawn moves: nothing the list measures changes. */
+/* Words just sent rise out of the box. Only where they are drawn moves: nothing the list measures changes. With less motion asked for,
+   @evoloop/ui/base.css cuts it to nothing and its end is still told. */
 @keyframes composer-rise { from { opacity: 0.35; transform: translateY(22px); } }
 .rise-clip { overflow: clip; }
 .rise-up { animation: composer-rise 180ms ease-out; }
-
-@media (prefers-reduced-motion: reduce) {
-  .rise-up { animation: none; }
-}

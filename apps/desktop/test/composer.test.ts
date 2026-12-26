@@ -34,13 +34,19 @@ test("a model is called what the new-session page calls it, and by its ID where 
   assert.equal(modelName(null, "codex", known), null);
 });
 
-const profile = (more: Record<string, unknown> = {}, revision: Record<string, unknown> = {}) => ({ activeRevisionId: null, ...more,
+const profile = (more: Record<string, unknown> = {}, revision: Record<string, unknown> = {}) => ({ activeRevisionId: null, activeModel: null, activeReasoningEffort: null, ...more,
   revision: { model: "m-set", reasoningEffort: "high", ...revision } }) as unknown as SessionExecutionProfile;
+const running = (model: string, effort: string | null) => ({ activeRevisionId: "r1", activeModel: model, activeReasoningEffort: effort });
 
-test("the model and the effort are what the engine last confirmed, else what the Session is set to", () => {
-  assert.deepEqual(profileOf(profile({ activeModel: "m-on", activeReasoningEffort: "low" })), { model: "m-on", effort: "low" });
+test("the model and the effort are one revision's: the one the engine runs, else the one the Session is set to", () => {
+  assert.deepEqual(profileOf(profile(running("m-on", "low"))), { model: "m-on", effort: "low" });
+  // Never set on the one in use, and a newer one with a high effort waits: what runs thinks by default.
+  assert.deepEqual(profileOf(profile(running("m-on", null), { model: "m-new" })), { model: "m-on", effort: null });
+  // Nothing confirmed yet.
   assert.deepEqual(profileOf(profile()), { model: "m-set", effort: "high" });
-  assert.deepEqual(profileOf(profile({ activeModel: null, activeReasoningEffort: null }, { reasoningEffort: undefined })), { model: "m-set", effort: null });
+  assert.deepEqual(profileOf(profile({}, { reasoningEffort: undefined })), { model: "m-set", effort: null });
+  // A service that names the revision in use but not what is in it.
+  assert.deepEqual(profileOf(profile({ activeRevisionId: "r1", activeModel: undefined, activeReasoningEffort: undefined })), { model: "m-set", effort: "high" });
   assert.equal(profileOf(null), undefined);
   assert.equal(profileOf(undefined), undefined);
 });
@@ -159,6 +165,14 @@ test("the model and effort of a Session come with why it is held, from the one r
 
 const capability = (reasonCode: string, more: object = {}) => ({ status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode, observedAt: minute(1), ...more } });
 
+/** Longer than the helper waits: the last asking comes some seconds after the first. */
+async function upTo(done: () => boolean, limit = 12_000): Promise<void> {
+  for (const end = Date.now() + limit; !done();) {
+    assert.ok(Date.now() < end, "waited in vain");
+    await new Promise(next => setTimeout(next, 50));
+  }
+}
+
 test("whether words can go in is asked again for what says neither, and an answer that says neither keeps what was known", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   let answer: ReturnType<typeof capability> | { status: number; body: object } = capability("READY", { available: true, mode: "steer", expectedTurnId: "run" }), asked = 0, busyFirst = 0;
@@ -170,23 +184,29 @@ test("whether words can go in is asked again for what says neither, and an answe
   answer = capability("DIRECT_STEER_DISABLED"); busyFirst = 2; asked = 0; moved();
   await read.until(item => item.data?.can === false);
   assert.equal(asked, 3);
-  // Busy all along: three askings, and what was known stays.
-  answer = capability("SESSION_INPUT_BUSY"); busyFirst = 0; asked = 0; moved();
-  await read.until(() => asked >= 3);
+  // Busy and failing all along: a few more askings and no more, and what was known stays.
+  answer = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } }; busyFirst = 2; asked = 0; moved();
+  await upTo(() => asked >= 6);
   await new Promise(done => setTimeout(done, 700));
-  assert.equal(asked, 3, "not asked on and on");
+  assert.equal(asked, 6, "not asked on and on");
   assert.equal(read.last!.data!.can, false);
-  // A service that fails to answer keeps it too.
-  answer = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } }; asked = 0; moved();
-  await read.until(() => asked >= 3);
-  await new Promise(done => setTimeout(done, 700));
-  assert.equal(read.last!.data!.can, false);
+});
+
+test("a Turn just beginning is asked about again until words can go in, though nothing is announced", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  // Dispatching, then the Turn has its ID a few seconds later: the service sends no event for that.
+  const began = Date.now();
+  from.routes = (_method, path) => path !== `/sessions/${sessionId}/direct-input-capability` ? null
+    : Date.now() - began < 2_500 ? capability("SESSION_BUSY") : capability("READY_TO_STEER", { available: true, mode: "steer", expectedTurnId: "run" });
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["interjectable"]>(app, spaceId, { name: "interjectable", id: sessionId });
+  await read.until(item => item.data !== null);
+  assert.deepEqual(read.last!.data, { can: true });
 });
 
 test("with nothing known yet, an answer that says neither reads as not known", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   from.routes = (_method, path) => path === `/sessions/${sessionId}/direct-input-capability` ? capability("SESSION_INPUT_BUSY") : null;
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["interjectable"]>(app, spaceId, { name: "interjectable", id: sessionId });
-  await read.until(item => item.data !== null);
+  await upTo(() => !!read.last?.data);
   assert.deepEqual(read.last!.data, { can: null });
 });

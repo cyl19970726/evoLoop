@@ -53,25 +53,35 @@ const readRecovery: Source["read"] = async (api, projectId, id) => {
   return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
 };
-/** The model and how hard it thinks: what the engine last confirmed, else what the Session is set to. Undefined: the service does not say. */
+/**
+ * The model and how hard it thinks, both of one revision: the one the engine last confirmed, where the service says which that is, else the one
+ * the Session is set to. A null effort was never set. Undefined: the service does not say.
+ */
 export function profileOf(profile: SessionExecutionProfile | null | undefined): ResourceTypes["recovery"]["profile"] {
   if (!profile?.revision) return undefined;
-  return { model: profile.activeModel ?? profile.revision.model ?? null, effort: profile.activeReasoningEffort ?? profile.revision.reasoningEffort ?? null };
+  const on = !!profile.activeRevisionId && profile.activeModel !== undefined;
+  return { model: (on ? profile.activeModel : profile.revision.model) ?? null, effort: (on ? profile.activeReasoningEffort : profile.revision.reasoningEffort) ?? null };
 }
 /** The answers that say words cannot go into the running Turn, whatever engine it is. */
 const cannotJoin = new Set(["NATIVE_STEER_UNAVAILABLE", "DIRECT_STEER_DISABLED", "DIRECT_GRANT_MISSING", "TURN_STOPPING"]);
 /** Null: this answer says neither, as when the input is busy for a moment. */
 export const canInterject = (able: DirectInputCapability): boolean | null =>
   able.available && able.mode === "steer" ? true : cannotJoin.has(able.reasonCode) ? false : null;
-/** Asked while it is busy. An answer that says neither leaves what was known, after two more tries. */
+/**
+ * When to ask again, after an answer that says neither. A Turn just beginning is answered as busy until the service has its ID, and nothing is
+ * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
+ */
+const askAgain = [300, 300, 1000, 2000, 4000];
+/** Asked while it is busy. An answer that says neither leaves what was known, after a few more tries and no more until something happens. */
 const readInterjectable: Source["read"] = async (api, projectId, id, before) => {
   const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
     const can = able ? canInterject(able) : null;
     if (can !== null) return { can };
-    if (tries === 3) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
-    await new Promise(done => setTimeout(done, 300));
+    const wait = askAgain[tries - 1];
+    if (wait === undefined) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
+    await new Promise(done => setTimeout(done, wait));
   }
 };
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */

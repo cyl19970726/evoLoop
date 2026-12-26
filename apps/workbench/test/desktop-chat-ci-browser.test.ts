@@ -469,6 +469,29 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
   });
 
+  await t.test("the words just sent come up out of the box once, and where less motion is asked for they are just there", async t => {
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+      await page.emulateMedia({ reducedMotion });
+      // Every start of the motion, however short.
+      await page.evaluate(() => { (window as any).rose = 0; document.addEventListener("animationstart", event => { if (event.animationName === "composer-rise") (window as any).rose += 1; }, true); });
+      const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+      await box.fill("顺便看看登出");
+      await box.press("Enter");
+      const [{ operationId }] = await sent("chat.send");
+      const here = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId, messageId: uuid(88), content: "顺便看看登出", createdAt: at(30), state: "waiting", error: null }] });
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.getByRole("main").getByText("顺便看看登出").waitFor({ timeout: 3_000 });
+      // Over, and nothing that cuts the bubble off is left behind.
+      await page.waitForFunction(() => !document.querySelector(".rise-clip, .rise-up"), undefined, { timeout: 3_000 });
+      assert.equal(await page.evaluate(() => (window as any).rose), 1, `${reducedMotion}: drawn rising once`);
+      // Read again, it stays where it is.
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => (window as any).rose), 1);
+    }
+  });
+
   await t.test("a saved message is queued only when it is known to wait", async t => {
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
