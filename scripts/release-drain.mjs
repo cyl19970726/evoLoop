@@ -5,13 +5,14 @@
 //   EVOLOOP_DATABASE_URL   only for wait-stopped (reads pg_locks)
 //
 //   node scripts/release-drain.mjs start --reason "release 0dd0baa" [--timeout-minutes 120]
-//        starts the drain and waits until the instance reports it is drained; exits 0 only then
+//        starts the drain and waits until the instance reports it is drained; exits 0 only then, or at once where the service
+//        can only be read because its database is newer than it is
 //   node scripts/release-drain.mjs status
 //   node scripts/release-drain.mjs wait-stopped [--timeout-seconds 120]
 //        after stopping the coordinator: waits until its database lock is really released (then back up)
 //   node scripts/release-drain.mjs release --reason "release done"
 import { setTimeout as sleep } from "node:timers/promises";
-import { coordinatorLockQuery, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
+import { coordinatorLockQuery, readOnlyForGood, waitForDrained, waitForLockRelease } from "./lib/release-drain.mjs";
 
 const [command, ...rest] = process.argv.slice(2);
 const option = name => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
@@ -32,10 +33,16 @@ try {
   else if (command === "start") {
     const reason = option("reason");
     if (!reason?.trim()) throw new Error("start requires --reason TEXT");
-    const started = await call("POST", "/api/instance/drain", { action: "start", reason });
-    log(started.changed ? "drain started" : "already draining");
-    const final = await waitForDrained({ status, sleep, timeoutMs: Number(option("timeout-minutes") ?? 120) * 60_000, log });
-    process.stdout.write(`${JSON.stringify({ drained: true, safeToStop: final.safeToStop, queued: final.queued }, null, 2)}\n`);
+    const newer = readOnlyForGood(await fetch(`${origin}/health`).then(reply => reply.json(), () => null));
+    if (newer) {
+      log(`nothing to drain: the running service is older than its database (${newer.join(", ")}), writes nothing and runs no engine`);
+      process.stdout.write(`${JSON.stringify({ drained: true, safeToStop: true, readOnly: newer }, null, 2)}\n`);
+    } else {
+      const started = await call("POST", "/api/instance/drain", { action: "start", reason });
+      log(started.changed ? "drain started" : "already draining");
+      const final = await waitForDrained({ status, sleep, timeoutMs: Number(option("timeout-minutes") ?? 120) * 60_000, log });
+      process.stdout.write(`${JSON.stringify({ drained: true, safeToStop: final.safeToStop, queued: final.queued }, null, 2)}\n`);
+    }
   } else if (command === "release") {
     const reason = option("reason");
     if (!reason?.trim()) throw new Error("release requires --reason TEXT");

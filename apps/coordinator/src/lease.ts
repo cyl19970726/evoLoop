@@ -133,7 +133,9 @@ export function neverTheWriter(): CoordinatorLease {
 }
 /** PostgreSQL refuses every write on such a connection, whatever this code forgets to ask first. */
 export function readOnlyUrl(connectionString: string): string {
-  const url = new URL(connectionString);
+  let url: URL;
+  // The error of URL has the whole address in it, password and all, and nobody takes it before it is printed.
+  try { url = new URL(connectionString); } catch { throw new Error("数据库连接串解析不了，没法只读打开。请写成 postgres://用户:口令@主机:端口/库 这样。"); }
   url.searchParams.set("options", [url.searchParams.get("options"), "-c default_transaction_read_only=on"].filter(Boolean).join(" "));
   return url.toString();
 }

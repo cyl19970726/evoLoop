@@ -26,6 +26,13 @@ export async function waitForDrained({ status, sleep, now = Date.now, timeoutMs,
   }
 }
 
+/**
+ * A service that found its database newer than itself writes nothing and runs no engine as long as it runs (docs/architecture/deployment.md, 发布脚本的边界), so there is
+ * nothing to wait for; and it refuses the drain as it does every write, which would keep out the very release that is the way on. Only what it says of itself
+ * counts: a service that may not write for another reason can take up work again.
+ */
+export const readOnlyForGood = health => health?.status === "unavailable" && health?.readOnly?.reason === "database_is_newer" ? health.readOnly.migrations ?? [] : null;
+
 /** Wait until no session holds the coordinator's lock: the port freeing is not enough, the old process may still be closing children. */
 export async function waitForLockRelease({ holders, sleep, now = Date.now, timeoutMs, pollMs = 1000, log = () => {} }) {
   const deadline = now() + timeoutMs;

@@ -52,7 +52,9 @@ test("a migration it does not know: everything can be read, nothing is written, 
 });
 
 test("one that says of itself that older code runs with it changes nothing, and neither does taking the other one back", async () => {
+  const old = service();
   await restart(async () => { await taken(later); await applied(harmless); });
+  assert.deepEqual([old.exitCode, old.signalCode], [0, null], "the one that could only be read did not stop by itself");
   const said = await health();
   assert.deepEqual([said.status, said.body.status, "readOnly" in said.body], [200, "ok", false]);
   assert.equal((await open("再开一个")).status, 200);
@@ -73,6 +75,8 @@ test("which migrations are not known: by name, in the order they were applied, a
   assert.deepEqual(await have("001_one", "002_two"), []);
   assert.deepEqual(await have("001_one"), [], "one that is still to come is not this service's to say");
   assert.deepEqual(await have("001_one", "004_four", "003_three", "005_five_older_code_runs", "006_older_code_runs_not"), ["004_four", "003_three", "006_older_code_runs_not"]);
+  // An address that cannot be taken apart is not told: it has the password in it.
+  assert.throws(() => readOnlyUrl("postgres://me:secret@/db?host=/tmp"), (error: Error) => /解析不了/.test(error.message) && !/secret/.test(String(error.stack)) && !("input" in error) && !error.cause);
   // A read-only connection keeps what the address asked for already.
   const reads = new pg.Client({ connectionString: readOnlyUrl(url.href) }); await reads.connect();
   try {
