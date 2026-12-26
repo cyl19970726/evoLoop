@@ -106,8 +106,9 @@ export class Folder {
     const odd = /** @type {string[]} */ ([]), all = await this.list(odd), files = /** @type {Record<string, { text: string, hash: string }>} */ ({});
     // The parts of an installed design system are shown inside boards, not as boards.
     const boards = all.filter(path => isBoard(path) && !path.startsWith("ds/")).slice(0, LIMITS.boards);
-    const big = new Set(all.filter(path => isBoard(path) && !path.startsWith("ds/") && !boards.includes(path)));
-    await Promise.all(boards.map(async path => { const text = await readText(join(this.root, path)); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text) }; else if (text !== null) big.add(path); }));
+    /** There, and not read: not to be taken for gone. */
+    const unread = /** @type {Record<string, string>} */ (Object.fromEntries(all.filter(path => isBoard(path) && !path.startsWith("ds/") && !boards.includes(path)).map(path => [path, `排在 ${LIMITS.boards} 块以后`])));
+    await Promise.all(boards.map(async path => { const text = await readText(join(this.root, path)); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text) }; else if (text !== null) unread[path] = "超过 2 MB"; }));
     const raw = await readText(join(this.root, INDEX)), trouble = /** @type {string[]} */ ([]);
     let said = /** @type {any} */ ({});
     try { said = JSON.parse(raw ?? "{}"); } catch (error) { trouble.push(`${INDEX} 读不懂：${/** @type {Error} */ (error).message}`); }
@@ -115,7 +116,7 @@ export class Folder {
     if (said.boards && typeof said.boards === "object") for (const path of Object.keys(said.boards)) if (this.another(path)) delete said.boards[path];
     const made = readIndex(said, Object.keys(files), path => previewSize(files[path].text));
     const listed = said.boards && typeof said.boards === "object" ? said.boards : {};
-    return { root: this.root, index: made.index, unplaced: Object.keys(made.index.boards).filter(path => !listed[path]), indexHash: hash(raw ?? ""), files, trouble: [...trouble, ...odd.map(path => `${path}：文件名里只能有字母、数字、汉字、- 和 _，改个名才放得上墙`), ...[...big].map(path => `${path}：太大或者太多，画不出来`), ...made.trouble.filter(say => !big.has(say.split("：")[0]))], broken: trouble.length > 0 };
+    return { root: this.root, index: made.index, unplaced: Object.keys(made.index.boards).filter(path => !listed[path]), indexHash: hash(raw ?? ""), files, unread, odd, trouble: [...trouble, ...odd.map(path => `${path}：文件名里只能有字母、数字、汉字、- 和 _，改个名才放得上墙`), ...Object.entries(unread).map(([path, why]) => `${path}：${why}，画不出来`), ...made.trouble.filter(say => !unread[say.split("：")[0]])], broken: trouble.length > 0 };
   }
   /** The index as text; what it lists and this program could not read (a file still to be written, one that is too big) stays listed. @param {any} value @param {string | null} raw @param {string[]} gone taken away on purpose */
   withUnread(value, raw, gone = []) {
@@ -242,13 +243,19 @@ export class Folder {
   }
   /** Null when nothing changed since the last one. @param {string} say @param {string} by */
   keep(say, by) { return this.alone(async () => { await this.hand.guard(); return this.kept(say, by); }); }
-  /** The canvas with some boards as they were a moment ago, for what is about to lose them; runs under the lock. @param {string} say @param {string} by @param {Record<string, string>} texts @returns {Promise<number>} */
-  async keepAs(say, by, texts) { return (await this.kept(say, by, texts))?.n ?? (await this.versions()).at(-1)?.n ?? 0; }
-  /** @param {string} say @param {string} by @param {Record<string, string>} [instead] */
-  async kept(say, by, instead = {}) {
+  /** The canvas with some boards as they were a moment ago, for what is about to lose them; runs under the lock. @param {string} say @param {string} by @param {Record<string, string>} texts @param {Record<string, any>} [places] where they stood, for those the list has no more @returns {Promise<number>} */
+  async keepAs(say, by, texts, places) { return (await this.kept(say, by, texts, places))?.n ?? (await this.versions()).at(-1)?.n ?? 0; }
+  /** @param {string} say @param {string} by @param {Record<string, string>} [instead] @param {Record<string, any>} [places] */
+  async kept(say, by, instead = {}, places = {}) {
     const now = await this.read(), all = await this.versions(), last = all.at(-1);
-    for (const [path, text] of Object.entries(instead)) now.files[path] = { text, hash: hash(text) };
     if (now.broken) throw new CanvasError(`${now.trouble[0]}。先把它改对，再留版本`, "BROKEN");
+    for (const [path, text] of Object.entries(instead)) now.files[path] = { text, hash: hash(text) };
+    // One whose file is gone has no place any more: it had one, in the list still, as it was remembered, or in the last version it was in.
+    const lost = Object.keys(instead).filter(path => !now.index.boards[path]), listed = lost.length ? parsed(await readText(join(this.root, INDEX)), {})?.boards : null;
+    for (const path of lost) {
+      const had = listed?.[path] ?? places[path] ?? all.findLast(one => one.index.boards[path])?.index.boards[path];
+      now.index = readIndex({ ...now.index, boards: { ...now.index.boards, ...had ? { [path]: had } : {} } }, [...Object.keys(now.index.boards), path], one => previewSize(now.files[one].text)).index;
+    }
     const files = Object.fromEntries(Object.entries(now.files).map(([path, file]) => [path, file.hash]));
     if (last && JSON.stringify(last.files) === JSON.stringify(files) && writeIndex(last.index) === writeIndex(now.index)) return null;
     for (const file of Object.values(now.files)) { const at = join(this.side, "texts", file.hash); if (!existsSync(at)) await writeWhole(at, file.text); }

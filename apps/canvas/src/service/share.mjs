@@ -12,6 +12,8 @@ import { CanvasError } from "./folder.mjs";
 /** @typedef {import("./folder.mjs").Folder} Folder */
 /** @typedef {{ v: 1, at: string, index: import("../board/format.mjs").Index, texts: Record<string, string>, assets: Record<string, string> }} Shared */
 const MOST = 8, NAME = /^[0-9a-f]{16}\.json$/;
+/** Pictures, fonts, and the parts of a design system, which are no boards of the wall. */
+const beside = (/** @type {string} */ path) => path !== INDEX && (!isBoard(path) || path.startsWith("ds/"));
 
 /** @param {Folder} folder @returns {Promise<Map<string, Shared>>} */
 async function shared(folder) {
@@ -25,7 +27,7 @@ async function known(folder) { const said = parsed(await readText(join(folder.si
 async function asItIs(folder) {
   const { index, files } = await folder.read(), assets = /** @type {Record<string, string>} */ ({}), said = [...Object.values(files).map(file => file.text), JSON.stringify(index.notes)].join("\n");
   // Files no board speaks of are nobody's business elsewhere, their names neither.
-  for (const path of (await folder.list()).sort()) if (!isBoard(path) && path !== INDEX && said.includes(basename(path))) assets[path] = hash(await readFile(folder.at(path)));
+  for (const path of (await folder.list()).sort()) if (beside(path) && said.includes(basename(path))) assets[path] = hash(await readFile(folder.at(path)));
   const what = { index, texts: Object.fromEntries(Object.keys(files).sort().map(path => [path, files[path].text])), assets };
   return { name: `${hash(JSON.stringify(what))}.json`, now: { v: 1, at: new Date().toISOString(), ...what } };
 }
@@ -52,12 +54,22 @@ export async function takeIn(folder, other, who) {
   if (given.broken) throw new CanvasError(`对方的 ${given.trouble[0]}`, "BROKEN");
   const [, base] = [...ours].filter(([name]) => theirs.has(name)).sort(([, a], [, b]) => b.at.localeCompare(a.at))[0] ?? [];
   if (!base) throw new CanvasError("认不出两边是从哪一版分开的：对方那份要是用 export --format folder 或 zip 从这张画布带出去的，才合得起来", "APART");
-  const { n } = await folder.sure("合进对方改的之前", "智能体"), came = /** @type {string[]} */ ([]), clash = /** @type {string[]} */ ([]), had = await folder.list(), brought = await other.list();
+  const { n } = await folder.sure("合进对方改的之前", "智能体"), came = /** @type {string[]} */ ([]), clash = /** @type {string[]} */ ([]), had = await folder.list(), brought = await other.list(), listed = parsed(await readText(folder.at(INDEX)), {})?.boards ?? {}, sent = parsed(await readText(other.at(INDEX)), {})?.boards ?? {};
+  const called = (/** @type {string} */ path) => { const title = listed[path]?.title ?? sent[path]?.title; return title ? `“${title}”（${path}）` : path; };
   const label = (/** @type {string} */ path, /** @type {import("../board/format.mjs").Index} */ index) => { const at = numbers(index).get(path); return at ? `第 ${at} 块“${nameOf(index, path)}”` : path; };
   await folder.changeIndex(async now => {
     const wrote = /** @type {Array<[string, string | null]>} */ ([]);
     const joined = joinIndex(JSON.stringify(base.index), JSON.stringify(given.index), JSON.stringify(now.index)), index = /** @type {import("../board/format.mjs").Index} */ (JSON.parse(joined.text));
+    // There and not read, on either side, is not gone: nothing is done to it, and a person looks.
+    for (const path of new Set([...Object.keys(now.unread), ...Object.keys(given.unread)])) {
+      const [mine, his] = await Promise.all([readText(folder.at(path)), readText(other.at(path))]), why = now.unread[path] ? `你这边的${now.unread[path]}` : `对方那边的${given.unread[path]}`;
+      if (now.unread[path]) delete index.boards[path]; else if (now.index.boards[path]) index.boards[path] = now.index.boards[path]; else delete index.boards[path];
+      if (his === mine || his === (base.texts[path] ?? null)) continue;
+      clash.push(`${called(path)}：${why}，读不了，两边都没动。${his === null ? "对方那边没有这一块" : mine === null ? "你这边没有这一块，没有放进来" : base.texts[path] === undefined ? "两边的不一样" : "对方改过"}`);
+    }
+    for (const path of given.odd) clash.push(`${path}：对方这一块的文件名不行，没有放进来。让他把名字改成只有字母、数字、汉字、- 和 _`);
     for (const path of new Set([...Object.keys(base.texts), ...Object.keys(given.files)])) {
+      if (now.unread[path] || given.unread[path]) continue;
       const was = base.texts[path] ?? null, own = now.files[path]?.text ?? null, new_ = given.files[path]?.text ?? null;
       if (new_ === was || new_ === own) { if (own !== null && !index.boards[path]) index.boards[path] = now.index.boards[path]; if (own === null) delete index.boards[path]; continue; }
       if (own === was) { wrote.push([path, new_]); if (new_ === null) { delete index.boards[path]; came.push(`撤掉了 ${label(path, now.index)}`); } else { index.boards[path] ??= given.index.boards[path]; came.push(was === null ? `加了 ${label(path, given.index)}` : `改了 ${label(path, now.index)}：${tellDifferences(was, new_).join("；")}`); } continue; }
@@ -67,10 +79,14 @@ export async function takeIn(folder, other, who) {
       if (text !== own) wrote.push([path, text]);
       if (both === null) clash.push(`${label(path, now.index)}：两边改了同一处，留的是你这边的。对方改的是：${tellDifferences(was ?? "", new_).join("；")}`); else came.push(`改了 ${label(path, now.index)}：${tellDifferences(was ?? "", new_).join("；")}`);
     }
-    for (const path of brought.filter(one => !isBoard(one) && one !== INDEX)) {
+    for (const path of brought.filter(beside)) {
       const body = await readFile(other.at(path)), own = had.includes(path) ? hash(await readFile(folder.at(path))) : null, new_ = hash(body);
       if (own === new_ || base.assets[path] === new_) continue;
-      if (own === null || own === base.assets[path]) await writeWhole(folder.at(path), body); else clash.push(`${path}：两边都换了这个文件，留的是你这边的`);
+      if (own !== null && own === base.assets[path]) {
+        // No version holds pictures: the one that was here is put beside the canvas.
+        const kept = `${SIDE}/replaced/${own}-${basename(path)}`; await writeWhole(join(folder.root, kept), await readFile(folder.at(path))); came.push(`换了 ${path}，原来的留在 ${kept}`);
+      }
+      if (own === null || own === base.assets[path]) await writeWhole(folder.at(path), body); else clash.push(`${path}：${base.assets[path] ? "两边都换了这个文件" : "两边的这个文件不一样"}，留的是你这边的`);
     }
     index.order = [...new Set([...index.order ?? [], ...Object.keys(index.boards)])].filter(path => index.boards[path]);
     const walls = joined.back.filter(one => !/^(加了|去了) \{/.test(one)).map(one => withNames(one, index)); if (walls.length) came.push(`墙上：${walls.slice(0, 12).join("；")}${walls.length > 12 ? `；还有 ${walls.length - 12} 样` : ""}`);

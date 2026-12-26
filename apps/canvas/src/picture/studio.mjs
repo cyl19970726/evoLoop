@@ -4,8 +4,9 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
+import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
-import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath, writeIndex } from "../board/format.mjs";
+import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, safePath } from "../board/format.mjs";
 import { needsRun, resolve, stillPage, stillParts } from "../board/page.mjs";
 import { zip } from "./zip.mjs";
 import { goesAlong } from "../service/share.mjs";
@@ -80,7 +81,7 @@ export class Studio {
     const order = [...many.keys()]; files.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     if (ask.format === "zip" && !ask.files?.length) {
       const assets = (await this.folder.list()).filter(path => path !== INDEX && !now.files[path]);
-      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: writeIndex(index) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) }))), ...(await goesAlong(this.folder, { words: ask.words })).map(({ path, body }) => ({ name: path, body }))]) };
+      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: this.folder.withUnread(index, await readText(this.folder.at(INDEX))) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) }))), ...(await goesAlong(this.folder, { words: ask.words })).map(({ path, body }) => ({ name: path, body }))]) };
     }
     if (ask.format === "png") {
       const type = ask.type === "jpeg" ? "jpeg" : "png", ending = type === "jpeg" ? "jpg" : "png";

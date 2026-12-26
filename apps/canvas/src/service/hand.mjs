@@ -11,7 +11,7 @@ import { merge, tokens } from "../board/merge.mjs";
 import { parse, walk, words } from "../board/parse.mjs";
 import { hash, parsed, readText, writeWhole } from "./files.mjs";
 
-/** `lost`: for the page. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string }> }} All */
+/** `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, place?: any }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
 
 /** So many of the person's earlier writings of one board are known again. */
 const STEPS = 24;
@@ -20,7 +20,10 @@ const SETTLES = 120;
 /** @param {string} path */
 async function atRest(path) {
   for (let i = 0; i < 20; i++) { const age = await stat(path).then(is => Date.now() - is.mtimeMs, () => SETTLES); if (age >= SETTLES || age < 0) break; await new Promise(done => setTimeout(done, SETTLES - age + 5)); }
-  return readText(path);
+  const text = await readText(path);
+  // Some take a file away and write it anew: gone is what is still gone a moment later.
+  if (text === null) { await new Promise(done => setTimeout(done, SETTLES)); return readText(path); }
+  return text;
 }
 
 export class Hand {
@@ -46,7 +49,10 @@ export class Hand {
       // An agent may have read it at any moment between: what the person had then is how its copy is known again.
       const before = all.files[path] ? await readText(this.file(path, "mine")) : null;
       if (before !== null && before !== now) await writeWhole(this.file(path, "steps"), JSON.stringify([...parsed(await readText(this.file(path, "steps")), []), before].slice(-STEPS)));
-      await writeWhole(this.file(path, "mine"), now); all.files[path] = { told: false };
+      await writeWhole(this.file(path, "mine"), now);
+      // Its title and its place, for when an agent takes it from the wall and away.
+      const place = path === INDEX ? undefined : parsed(await readText(this.folder.at(INDEX)), {})?.boards?.[path] ?? all.files[path]?.place;
+      all.files[path] = { told: false, ...place ? { place } : {} };
     }
     await this.put(all);
   }
@@ -59,6 +65,17 @@ export class Hand {
       const [base, mine] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine"))]), quick = await readText(this.folder.at(path)), now = quick === mine ? quick : await atRest(this.folder.at(path));
       // The list may be half written, or wrong for a moment: it is looked at again when it can be read.
       if (now === mine && now !== null || path === INDEX && now !== null && !parsed(now, null)) continue;
+      if (now === null && base !== null && mine !== null && path !== INDEX) {
+        // Till the list can be read no version can be kept, so it waits here.
+        const there = await this.folder.read(); if (there.broken) continue;
+        any = true;
+        // Under another name now, with the person's words in it: nothing is gone.
+        if (Object.values(there.files).some(file => file.text === mine)) { await this.drop(all, path); continue; }
+        const n = await this.folder.keepAs("智能体删掉一块之前，里面有使用者改的", "使用者", { [path]: mine }, { [path]: all.files[path].place }), { index } = await this.folder.version(n), what = tellDifferences(base, mine);
+        all.lost = [...all.lost, { file: path, words: nameOf(index, path), version: n, at: new Date().toISOString(), gone: true }].slice(-6);
+        all.said.push(`你删掉了“${nameOf(index, path)}”（${path}），里面有使用者自己改的：${what.join("；")}。他那时的样子在第 ${n} 版，要找回：restore ${this.folder.root} ${n} ${path}`);
+        await this.drop(all, path); continue;
+      }
       any = true;
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;

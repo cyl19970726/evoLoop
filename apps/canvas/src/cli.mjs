@@ -266,7 +266,7 @@ const commands = {
 };
 
 /** What was said on a canvas may not be meant for the one who gets it. @param {Folder} folder @param {Record<string, any>} flags */
-const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); };
+const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); const { unread, odd } = await folder.read(); for (const [path, why] of Object.entries(unread)) say(`${path} ${why}，图里没有，文件带上了`); for (const path of odd) say(`${path} 没有带：文件名里只能有字母、数字、汉字、- 和 _`); };
 /** After these an agent reads what came of it. */
 const NEEDS = ["check", "shot", "said", "wait", "answer", "keep", "diff"];
 const pause = (/** @type {number} */ ms) => new Promise(done => setTimeout(done, ms));

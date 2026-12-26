@@ -95,4 +95,11 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await till(() => page.run(`/我自己写的话[\\s\\S]*预览这样开/.test(document.querySelector('.board[data-file="1.dc.html"] iframe').contentDocument.body.innerText)`), "both to be seen");
     await writeFile(at, html("<h2>全都重画了</h2>")); await till(async () => /我自己写的话/.test(await text(".toasts") ?? ""), "the person to be told");
   }, wall)),
+  t.test("a board the agent takes away from under the person's words: told, seen as it was, and put back with one press", () => onPage(async ({ dir, click, type, key, text, press, many }) => {
+    const at = join(dir, "2.dc.html"), now = () => readFile(at, "utf8").catch(() => ""), list = async () => JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); await click("p", 2, "2.dc.html"); await key(...all); await type("我自己写的话"); await key(...Esc); await till(async () => /我自己写的话/.test(await now()), "the words to be in the file");
+    const index = await list(); delete index.boards["2.dc.html"]; await writeFile(join(dir, "canvas.json"), JSON.stringify(index)); await rm(at);
+    await till(async () => /智能体删掉了“2 · 第 2 件事”，里面有你改过的/.test(await text(".toasts") ?? ""), "the person to be told"); assert.equal(await many('.board[data-file="2.dc.html"]'), 0);
+    await press(".toasts button"); await till(async () => await many(".pair .edge") === 1, "the one that went, alone"); await press(".pair .edge");
+    await till(async () => /我自己写的话/.test(await now()), "the board to be back"); await till(async () => (await list()).boards["2.dc.html"]?.x === boards["2.dc.html"].x, "it to stand where it stood");
+  }, wall)),
 ]));

@@ -253,3 +253,29 @@ test("a canvas from nothing to a folder to give away, and back", { skip: chrome 
   await assert.rejects(canvas("export", dir, "--format", "folder", "--out", out), /已经有东西/);
   assert.match(await canvas("new", out), /canvas 已经是一张画布了/, "what was taken along is one already");
 });
+/** A canvas here, and there as it was sent: `mine` and `theirs`, and what `merge` says when what stands there comes back by `how`. */
+async function apart(boards, more = {}) {
+  const room = await fresh(), mine = join(room, "我的"), theirs = join(room, "他的"), canvas = async (...args) => (await run(process.execPath, [program, ...args], { env })).stdout, page = (...lines) => `<!doctype html>\n<html><body>\n<div>\n${lines.map(line => `<p>${line}</p>`).join("\n")}\n</div>\n</body></html>\n`; let n = 0;
+  await canvas("new", mine, "--title", "两边"); for (const [path, body] of Object.entries(more)) { await mkdir(dirname(join(mine, path)), { recursive: true }); await writeFile(join(mine, path), body); }
+  for (const [name, title] of boards) { await writeFile(join(mine, `${name}.dc.html`), page(...Object.keys(more).map(path => `<img src="${path}">`), "一", "二", "三")); await canvas("add", mine, `${name}.dc.html`, "--title", title); }
+  const give = async (dir, to) => { await canvas("export", dir, "--format", "zip", "--out", to); return to; }, take = async (zip, dir) => { for (const { name, body } of unzip(await readFile(zip))) { await mkdir(dirname(join(dir, name)), { recursive: true }); await writeFile(join(dir, name), body); } };
+  await take(await give(mine, join(room, "去.zip")), theirs);
+  const back = async how => { const out = join(room, `回${++n}${how === "zip" ? ".zip" : ""}`); if (how === "zip") await give(theirs, out); else await canvas("export", theirs, "--format", "folder", "--out", out); return canvas("merge", mine, how === "zip" ? out : join(out, "canvas")); };
+  return { mine, theirs, page, canvas, back, title: async (dir, path) => JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")).boards[path]?.title };
+}
+const HUGE = `<!-- ${"长".repeat(2 * 1024 * 1024 + 10)} -->`;
+test("a board too big to be read is there all the same: whichever side has it, putting together leaves both as they are and says so", { timeout: 60_000 }, async () => {
+  for (const how of ["zip", "folder"]) {
+    const { mine, theirs, page, back, title } = await apart([["A", "甲"], ["B", "乙"], ["C", "丙"]]), at = (dir, name) => join(dir, `${name}.dc.html`), text = (dir, name) => readFile(at(dir, name), "utf8");
+    await writeFile(at(mine, "A"), page("我写的") + HUGE); await writeFile(at(theirs, "A"), page("他改的", "二", "三")); await writeFile(at(theirs, "B"), page("他写的") + HUGE); await writeFile(at(theirs, "C"), page("一", "他改的丙", "三"));
+    const said = await back(how);
+    assert.match(await text(mine, "A"), /我写的/, "mine is not written over"); assert.equal(await text(mine, "B"), page("一", "二", "三"), "mine is not taken away"); assert.match(await text(mine, "C"), /他改的丙/, "the rest comes");
+    assert.deepEqual([await title(mine, "A.dc.html"), await title(mine, "B.dc.html")], ["甲", "乙"]); assert.doesNotMatch(said, /撤掉了/); assert.match(said, /要人定的 2 处/);
+    assert.match(said, /“甲”（A\.dc\.html）：你这边的超过 2 MB，读不了.*对方改过/); assert.match(said, /“乙”（B\.dc\.html）：对方那边的超过 2 MB，读不了/);
+  }
+});
+test("a picture the other side changed under the same name: the one that was here is kept, and it is said where", { timeout: 60_000 }, async () => {
+  const { mine, theirs, back } = await apart([["A", "甲"]], { "assets/图.png": "旧的图" }); await writeFile(join(theirs, "assets/图.png"), "他换的图");
+  const said = await back("zip"); assert.equal(await readFile(join(mine, "assets/图.png"), "utf8"), "他换的图");
+  const kept = /换了 assets\/图\.png，原来的留在 (\S+)/.exec(said); assert.ok(kept, said); assert.equal(await readFile(join(mine, kept[1]), "utf8"), "旧的图");
+});

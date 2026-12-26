@@ -234,10 +234,10 @@ on("on-wall", (/** @type {{ file: string, say?: boolean, at?: { x: number, y: nu
 });
 /** What the person did by hand and an agent's new drawing had no place for: said once, with the way to how it was. */
 let lostTill = new Date().toISOString();
-function tellLost(/** @type {Array<{ words: string, version: number, at: string }>} */ all) {
+function tellLost(/** @type {Array<{ words: string, version: number, at: string, gone?: boolean }>} */ all) {
   const fresh = all.filter(one => one.at > lostTill), last = fresh.at(-1);
   if (!last) return;
-  lostTill = last.at; toast(`智能体重画了这一块，你改的没有地方放：${last.words}`, { label: "看那时的", run: () => void compare(last.version) }, 60_000, "lost");
+  lostTill = last.at; toast(last.gone ? `智能体删掉了“${last.words}”，里面有你改过的` : `智能体重画了这一块，你改的没有地方放：${last.words}`, { label: "看那时的", run: () => void compare(last.version) }, 60_000, "lost");
 }
 function nameSection(/** @type {string} */ id) { const note = S.index.notes[id], at = stage.getBoundingClientRect(); if (note) void askLine({ x: note.x * S.cam.z + S.cam.x + at.left, y: note.y * S.cam.z + S.cam.y + at.top - 38 }, String(note.name ?? ""), "这一片叫什么").then(name => { if (name !== null && name.trim() !== note.name) commit("改名", { index: draft => { if (draft.notes[id]) draft.notes[id].name = name.trim(); } }); }); }
 on("pressed", () => endCrop());
