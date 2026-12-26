@@ -121,5 +121,6 @@ export interface OwnSessionStore extends OwnSessionReader {
   addRole(runtime: RuntimeProvider, roleId: string, createdAt: string): Promise<void>;
   addQuestion(value: OwnSessionQuestionRecord): Promise<void>;
   /** Writes down how a question ended, once; false when it was written already. */
-  settleQuestion(value: OwnSessionQuestionNow): Promise<boolean>;
+  /** Writes down how it ended, once, and announces it. */
+  settleQuestion(value: OwnSessionQuestionNow): Promise<void>;
 }

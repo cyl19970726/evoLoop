@@ -7,7 +7,7 @@ CREATE TABLE own_session_question (
   own_session_id uuid NOT NULL,
   seat_id uuid NOT NULL,
   team_message_id uuid NOT NULL,
-  -- The seat answered a chat group when it was asked. Kept, so that the opening line of these words stays the same when they are sent again.
+  -- The seat answered a chat group when it was asked. Kept: its opening line says so also when that group has another Session by then.
   to_group boolean NOT NULL,
   content text NOT NULL,
   documents jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(documents) = 'array'),

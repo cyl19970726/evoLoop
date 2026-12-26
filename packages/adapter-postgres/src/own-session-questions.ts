@@ -1,6 +1,7 @@
 import type { Pool, QueryResultRow } from "pg";
 import type { OwnSessionAnswer, OwnSessionQuestionNow, OwnSessionQuestionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionQuestionOutcome } from "@evoloop/contracts/own-session-questions";
+import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 
 /**
  * What the owner asked the team from an own Session (docs/architecture/own-sessions.md §9). The answer is what the Turn that took the question
@@ -12,7 +13,8 @@ const iso = (value: Date | string): string => value instanceof Date ? value.toIS
 const KEPT_REPLY = 65_536;
 
 /** `$1` project, `$2` message ID: the words of a question, by their ID at the seat or in whichever Session the seat gave them to. */
-const ASKED = `SELECT q.* FROM own_session_question q WHERE q.project_id=$1 AND (q.team_message_id=$2
+const ASKED = `SELECT q.to_group OR EXISTS (SELECT 1 FROM session_message m JOIN message_group g ON g.project_id=m.project_id AND g.session_id=m.session_id
+    WHERE m.project_id=$1 AND m.message_id=$2 AND g.state<>'retired') AS to_group FROM own_session_question q WHERE q.project_id=$1 AND (q.team_message_id=$2
   OR EXISTS (SELECT 1 FROM agent_seat_message s WHERE s.project_id=q.project_id AND s.message_id=q.team_message_id AND s.session_message_id=$2))`;
 /** Whether these words are a question put to the team, and to whom (OwnSessionReader.asks). */
 export async function questionAsks(db: Db, projectId: string, messageId: string): Promise<"team" | "group" | null> {
@@ -36,7 +38,7 @@ const NOW = `SELECT q.*,seat.name,s.state AS seat_state,s.version AS seat_versio
         AND NOT EXISTS (SELECT 1 FROM session_message o WHERE o.project_id=e.project_id AND o.message_id=e.message_id AND o.state='queued'))
       + (SELECT count(*) FROM agent_seat_message h WHERE h.project_id=q.project_id AND h.seat_id=q.seat_id AND h.state='held'
         AND h.message_id<>q.team_message_id) ELSE 0 END AS also_waiting,
-    q.to_group AND EXISTS (SELECT 1 FROM session_message_processing busy JOIN connector_message_link link
+    EXISTS (SELECT 1 FROM session_message_processing busy JOIN connector_message_link link
       ON link.project_id=busy.project_id AND link.message_id=busy.message_id WHERE busy.project_id=q.project_id
         AND busy.session_id=seat.current_session_id AND busy.state IN ('dispatching','running','unknown')) AS with_customer
   FROM own_session_question q JOIN agent_seat seat ON seat.project_id=q.project_id AND seat.seat_id=q.seat_id
@@ -80,15 +82,18 @@ export async function addQuestion(db: Db, v: OwnSessionQuestionRecord): Promise<
   await db.query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,to_group,content,documents,asked_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [v.projectId, v.id, v.ownSessionId, v.seatId, v.teamMessageId, v.toGroup, v.text, JSON.stringify(v.documents), v.askedAt]);
 }
-export async function settleQuestion(db: Db, v: OwnSessionQuestionNow): Promise<boolean> {
-  const { rowCount } = await db.query(`UPDATE own_session_question SET outcome=$3,answer=$4,answered_by=$5,answered_at=$6,mixed=$7
-    WHERE project_id=$1 AND question_id=$2 AND outcome IS NULL`, [v.projectId, v.id, v.outcome, v.answer, v.answeredBy, v.answeredAt, v.mixed]);
-  return rowCount === 1;
+/** Writes down how it ended, once, and tells the owner's clients with it, as `announce` does. */
+export async function settleQuestion(db: Db, v: OwnSessionQuestionNow): Promise<void> {
+  await db.query(`WITH ended AS (UPDATE own_session_question SET outcome=$3,answer=$4,answered_by=$5,answered_at=$6,mixed=$7
+      WHERE project_id=$1 AND question_id=$2 AND outcome IS NULL RETURNING project_id,own_session_id)
+    UPDATE own_session o SET version=o.version FROM ended WHERE o.project_id=ended.project_id AND o.own_session_id=ended.own_session_id`,
+    [v.projectId, v.id, v.outcome, v.answer, v.answeredBy, v.answeredAt, v.mixed]);
 }
 
-/** Words that were to carry an answer and never reached the engine: withdrawn, refused, or failed before a Turn began. */
+/** Words that were to carry an answer and never reached the engine: withdrawn, refused, or failed before a Turn began (also one that was bound and never appeared). */
 const NEVER_READ = `(EXISTS (SELECT 1 FROM session_message c WHERE c.project_id=q.project_id AND c.message_id=q.given_to AND (c.state='cancelled'
-    OR c.state='failed' AND NOT EXISTS (SELECT 1 FROM session_message_processing t WHERE t.project_id=c.project_id AND t.message_id=c.message_id AND t.native_turn_id IS NOT NULL)))
+    OR c.state='failed' AND NOT EXISTS (SELECT 1 FROM session_message_processing t WHERE t.project_id=c.project_id AND t.message_id=c.message_id AND t.native_turn_id IS NOT NULL
+      AND t.failure_category IS DISTINCT FROM '${NEVER_STARTED_FAILURE_CATEGORY}')))
   OR EXISTS (SELECT 1 FROM session_direct_input c WHERE c.project_id=q.project_id AND c.input_id=q.given_to AND c.state='rejected'
     AND NOT EXISTS (SELECT 1 FROM session_message queued WHERE queued.project_id=c.project_id AND queued.message_id=c.input_id)))`;
 
@@ -100,8 +105,13 @@ export async function answersWith(db: Db, words: { projectId: string; sessionId:
   const { rows: [own] } = await db.query(`SELECT own_session_id FROM own_session WHERE project_id=$1 AND session_id=$2 AND owner_actor_id=$3`,
     [words.projectId, words.sessionId, words.actorId]);
   if (!own) return [];
-  if (fresh) await db.query(`UPDATE own_session_question q SET given_to=$3 WHERE q.project_id=$1 AND q.own_session_id=$2
+  if (fresh) {
+    // What the page shows as answered goes along, also when nobody has written it down yet (`look`).
+    const { rows: open } = await db.query(`${NOW} WHERE q.project_id=$1 AND q.own_session_id=$2 AND q.outcome IS NULL`, [words.projectId, own.own_session_id]);
+    for (const value of open.map(now)) if (value.outcome) await settleQuestion(db, value);
+    await db.query(`UPDATE own_session_question q SET given_to=$3 WHERE q.project_id=$1 AND q.own_session_id=$2
     AND q.outcome IN ('answered','too_long') AND (q.given_to IS NULL OR ${NEVER_READ})`, [words.projectId, own.own_session_id, words.messageId]);
+  }
   const { rows } = await db.query(`SELECT * FROM own_session_question WHERE project_id=$1 AND own_session_id=$2 AND given_to=$3
     ORDER BY answered_at,question_id`, [words.projectId, own.own_session_id, words.messageId]);
   return rows.map(r => ({ askedAt: iso(r.asked_at), text: r.content, answeredAt: iso(r.answered_at), by: r.answered_by, outcome: r.outcome, answer: r.answer, mixed: r.mixed }));

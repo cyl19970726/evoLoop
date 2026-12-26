@@ -132,7 +132,7 @@ export class OwnSessionQuestionService {
         }
         try {
           await this.deps.uow.transaction(value.projectId, async tx => {
-            if (!value.outcome || await store(tx).settleQuestion(value)) await store(tx).announce(value.ownSessionId);
+            if (value.outcome) await store(tx).settleQuestion(value); else await store(tx).announce(value.ownSessionId);
           });
         } catch (error) {
           marks.delete(key);
@@ -147,7 +147,8 @@ export class OwnSessionQuestionService {
 /** What goes to the agent of an own Session at once, at most; the rest stays on the page. */
 const CARRIED = 12_000;
 const minute = (at: string) => `${new Date(at).toISOString().slice(0, 16)}Z`;
-const quoted = (text: string) => text.split("\n").map(line => `> ${line}`).join("\n");
+/** Every line of it, by whatever begins a new line: none may stand there as if the owner had said it. */
+const quoted = (text: string) => text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).map(line => `> ${line}`).join("\n");
 /**
  * The answers as they are put before the owner's next words, or nothing. A plain function of what is kept: the same answers give the same
  * text, so that words sent a second time are the same to the letter.

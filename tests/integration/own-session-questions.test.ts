@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { RuntimeLocalBusyError, RuntimeServerError } from "@evoloop/adapter-codex-app-server";
-import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { migrate, PgConnectorDeliveryDecisions, PgConnectorMessageLinks, PgConnectorRoutes, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
 import { answersWith, openQuestions, questionAsks } from "@evoloop/adapter-postgres/own-session-questions";
 import { liveOwnSessions } from "@evoloop/adapter-postgres/own-sessions";
@@ -308,6 +308,34 @@ test("words sent again carry the same to the letter; an answer that came in betw
   assert.ok(sent()[1]!.includes("> 第二答\n") && !sent()[1]!.includes("第一答"));
 });
 
+test("an answer the page shows goes with the very next words, though nobody has written it down yet", async () => {
+  const mine = await mySession(), them = await colleague();
+  await ask(mine, them.seatId, "刚答完的"); await service.settleDown();
+  await ends(them.sessionId, "刚刚答的");
+  assert.equal((await asked(mine))[0]!.state, "answered", "it is read where the Turn keeps it");
+  await say(mine, "照它说的改"); await service.tick();
+  assert.ok(engine.of(mine.sessionId).at(-1)!.text.includes("> 刚刚答的\n"));
+  await ends(mine.sessionId, "好"); await service.settleDown();
+  await say(mine, "再说一句"); await service.settleDown();
+  assert.ok(!engine.of(mine.sessionId).at(-1)!.text.includes(BROUGHT));
+  assert.equal((await asked(mine))[0]!.end!.text, "刚刚答的");
+});
+
+test("an answer whose carrier was bound to a Turn that never appeared goes with the next words", async () => {
+  const mine = await mySession(), them = await colleague();
+  await ask(mine, them.seatId, "断电以前"); await service.settleDown();
+  await ends(them.sessionId, "断电以前答的"); await service.settleDown();
+  await say(mine, "这句没开起来"); await service.settleDown();
+  assert.ok(engine.of(mine.sessionId).at(-1)!.text.includes("断电以前答的"));
+  // As SessionMessageService.failNeverStarted leaves it: failed, with the Turn it was bound to.
+  await pool.query("UPDATE session_message_processing SET state='failed',failure='never started',failure_category='never_started',version=version+1,updated_at=now() WHERE session_id=$1 AND state='running'", [mine.sessionId]);
+  await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE session_id=$1 AND content='这句没开起来'", [mine.sessionId]);
+  engine.turns.set(mine.sessionId, []);
+  await pool.query("DELETE FROM session_recovery_gate WHERE session_id=$1", [mine.sessionId]);
+  await say(mine, "再来"); await service.settleDown();
+  assert.ok(engine.of(mine.sessionId).at(-1)!.text.includes("断电以前答的"), "the agent has not read it yet");
+});
+
 test("an answer whose carrier never reached the engine goes with the next words", async () => {
   const mine = await mySession(), them = await colleague();
   await ask(mine, them.seatId, "好了吗");
@@ -470,17 +498,53 @@ test("other words that joined the Turn are told, for the answer may be to them",
   assert.equal((await asked(mine))[0]!.end!.mixed, true);
 });
 
-test("a group assistant is told not to post it, and nothing goes to its group", async () => {
+test("a group assistant is told not to post it, and what is sent to its group is only what was said there", async () => {
   const mine = await mySession(), them = await colleague(), groupId = randomUUID();
   await pool.query(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,
       reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
     VALUES($1,$2,'test','c','g','示例群','group','customer','owner',$3,'connector',30,'active','owner','owner',1,now(),now())`, [projectId, groupId, them.sessionId]);
+  // A customer says something in the group first, by the way it really comes in; the assistant is at it when the question is asked.
+  const routes = new PgConnectorRoutes(pool), route = { projectId, bindingId: randomUUID(), source: { provider: "test", connectionId: "c", conversationId: "g" },
+    conversationLabel: "示例群", conversationKind: "group" as const, targetSessionId: them.sessionId, targetThreadId: `thread-${them.sessionId}`, targetActorId: "agent",
+    senderActorId: "gateway", owner: "o", epoch: 1, sessionRef: "s", state: "disabled" as const, mode: "standard" as const, readScope: "project" as const,
+    sendTargets: ["g"], senderIds: ["customer"], internalTargets: [], policyHash: "a".repeat(64),
+    capabilities: { history: true, search: false, subscribe: true, sendText: false, sendMedia: false, receipt: "none" as const } };
+  await routes.create(route, randomUUID(), "owner");
+  await routes.update({ ...route, version: 2, state: "active" }, 1, randomUUID(), "owner");
+  const incoming = randomUUID();
+  await new PgConnectorMessageLinks(pool).admitTrusted({ projectId, bindingId: route.bindingId, routeVersion: 2, messageId: incoming, messageOperationId: randomUUID(), decisionId: randomUUID(),
+    content: "什么时候能好？", gateway: { owner: route.owner, epoch: 1, sessionRef: "s" },
+    source: { source: route.source, deliveryId: 41, cursorStart: 10, cursorEnd: 10, eventCursor: 10, participantId: "customer", replyToEventCursor: null } });
+  const turnId = `turn-${incoming}`;
+  await pool.query("UPDATE session_message SET state='processing',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [projectId, incoming]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,
+      read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+    [projectId, randomUUID(), incoming, them.sessionId, randomUUID(), turnId, "a".repeat(64)]);
+  engine.turns.set(them.sessionId, [{ id: turnId, status: "inProgress", completedAtUtc: null }]);
   await ask(mine, them.seatId, "他今天怎么说的？"); await service.settleDown();
+  assert.deepEqual([(await asked(mine))[0]!.state, (await asked(mine))[0]!.withCustomer], ["queued", true]);
+  await ends(them.sessionId, "明天给你。"); await service.settleDown();
   assert.match(engine.of(them.sessionId)[0]!.text, /Do not post it, or your answer, to any group.*别发到群里去/s);
   await ends(them.sessionId, "他说明天再看。"); await service.settleDown();
   assert.equal((await asked(mine))[0]!.end!.text, "他说明天再看。");
-  // A reply goes to a group by the link its message has to what was said there (064); a question has none, so there is nowhere for this one to go.
-  assert.equal((await pool.query("SELECT 1 FROM connector_message_link WHERE project_id=$1", [projectId])).rows.length, 0);
+  // What the connector reads to answer a group: the reply to what was said there, and nothing of the question.
+  const outgoing = new PgConnectorDeliveryDecisions(pool);
+  assert.deepEqual((await outgoing.listRecent(projectId, route.bindingId, 50)).map(value => [value.deliveryId, value.eventCount]), [[41, 1]]);
+  assert.deepEqual((await outgoing.messages(projectId, route.bindingId, 41)).map(value => [value.messageId, value.response]), [[incoming, "明天给你。"]]);
+  for (const table of ["connector_delivery_decision", "connector_transport_attempt", "group_outbound"])
+    assert.equal((await pool.query(`SELECT 1 FROM ${table} WHERE project_id=$1`, [projectId])).rows.length, 0, table);
+});
+
+test("a seat that has a group's Session by the time it is asked is told so too", async () => {
+  const mine = await mySession(), them = await colleague(), next = await session();
+  await busy(them.sessionId);
+  await ask(mine, them.seatId, "换成群助手以后"); await service.settleDown();
+  await pool.query(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,
+      reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
+    VALUES($1,$2,'test','c','g2','另一个群','group','customer','owner',$3,'connector',30,'active','owner','owner',1,now(),now())`, [projectId, randomUUID(), next]);
+  await service.seats.assign(owner, projectId, them.seatId, { operationId: randomUUID(), sessionId: next, expectedSeq: 1, reason: "it answers the group now" });
+  await service.settleDown();
+  assert.match(engine.of(next)[0]!.text, /别发到群里去.*换成群助手以后$/s);
 });
 
 test("whoever else asks after it is told there is none, whatever ID they hold", async () => {
