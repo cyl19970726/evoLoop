@@ -1,10 +1,10 @@
-import { readdir } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import pg from "pg";
 import { assertDevelopmentDatabase } from "./lib/database-target.mjs";
+import { dealtTo, integrationGroups, testGroup } from "./lib/integration-groups.mjs";
 import { lockSafeConcurrency, nominalLockSlots } from "./lib/lock-budget.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -28,58 +28,18 @@ if (!Number.isInteger(concurrency) || concurrency < 1) {
 const fileTimeoutSeconds = Number(process.env.EVOLOOP_INTEGRATION_FILE_TIMEOUT_SECONDS ?? 600);
 if (!Number.isFinite(fileTimeoutSeconds) || fileTimeoutSeconds < 1) throw new Error("EVOLOOP_INTEGRATION_FILE_TIMEOUT_SECONDS must be a positive number");
 
-const requiredDatabase = new Map([
-  ["document-payloads.test.ts", "evoloop_document_test"],
-  ["document-routes.test.ts", "evoloop_document_test"],
-  ["facade.test.ts", "evoloop_facade_test"],
-  ["scheduling-retired.test.ts", "evoloop_facade_test"],
-  ["references.test.ts", "evoloop_references_test"],
-  ["runtime.test.ts", "evoloop_runtime_test"],
-  ["runtime-abandon.test.ts", "evoloop_runtime_abandon_test"],
-  ["runtime-handoff.test.ts", "evoloop_runtime_handoff_test"],
-  ["worker-cli-http.test.ts", "evoloop_journey_eval_test"],
-  ["work-status.test.ts", "evoloop_journey_eval_test"],
-  ["planning-sources.test.ts", "evoloop_journey_eval_test"],
-  ["schedule-managed-bridge.test.ts", "evoloop_schedule_bridge_test"],
-  ["hub.test.ts", "evoloop_hub_test"],
-  ["hub-machine.test.ts", "evoloop_hub_test"],
-  ["hub-machine-conflict.test.ts", "evoloop_hub_test"],
-  ["hub-respond-limit.test.ts", "evoloop_hub_test"],
-  ["hub-workbench.test.ts", "evoloop_hub_test"],
-  ["hub-workbench-browser.test.ts", "evoloop_hub_test"],
-  ["hub-page-requests-browser.test.ts", "evoloop_hub_test"],
-]);
-// Older integration fixtures allow only letters/underscores in their dedicated
-// database name; the caller's base may contain digits (for example, v1).
-const generalDatabase = "evoloop_integration_test";
 const urlFor = name => {
   const url = new URL(base);
   url.pathname = `/${name}`;
   return url.toString();
 };
-const discovered = [
-  ...(await readdir(resolve(root, "packages/adapter-postgres/test"))).filter(name => name.endsWith(".test.ts")).sort()
-    .map(name => ({ path: `packages/adapter-postgres/test/${name}`, database: baseName })),
-  ...(await readdir(resolve(root, "tests/integration"))).filter(name => name.endsWith(".test.ts")).sort()
-    .map(name => ({ path: `tests/integration/${name}`, database: requiredDatabase.get(name) ?? generalDatabase })),
-];
-// A long serial group is the critical path, so large groups are spread over extra databases of
-// at most `shardSize` files each. Only the two bulk groups are split; named databases stay as configured.
 const shardSize = Number(process.env.EVOLOOP_INTEGRATION_SHARD_SIZE ?? 4);
 if (!Number.isInteger(shardSize) || shardSize < 1) throw new Error("EVOLOOP_INTEGRATION_SHARD_SIZE must be a positive integer");
-const bulkDatabases = new Set([baseName, generalDatabase]);
-const shardLetters = "abcdefghijklmnopqrstuvwxyz";
-const files = [];
-for (const database of new Set(discovered.map(file => file.database))) {
-  const group = discovered.filter(file => file.database === database);
-  const shards = bulkDatabases.has(database) ? Math.min(shardLetters.length, Math.ceil(group.length / shardSize)) : 1;
-  group.forEach((file, index) => {
-    const shard = index % shards;
-    // Shard 0 keeps the original name so a single-shard run behaves exactly as before.
-    files.push({ ...file, database: shard === 0 ? database : database.replace(/_test$/, `_shard_${shardLetters[shard]}_test`) });
-  });
-}
-if (!files.length) throw new Error("No integration tests found");
+const everything = await integrationGroups(root, baseName, shardSize);
+// Files that share a database run one after another. Different databases share nothing, so their groups run side by side, the largest first.
+const groups = dealtTo(testGroup(process.env.EVOLOOP_TEST_GROUP), everything);
+const files = groups.flat();
+process.stdout.write(`Integration tests: running ${files.length} of ${everything.flat().length} files\n`);
 
 const adminUrl = new URL(base);
 adminUrl.pathname = "/postgres";
@@ -117,9 +77,6 @@ try {
   await admin.end();
 }
 
-// Files that share a database run one after another, because fixtures reset and inspect their own database.
-// Different databases share nothing, so their groups run side by side, the largest group first.
-const groups = [...Map.groupBy(files, file => file.database).values()].sort((a, b) => b.length - a.length);
 const runFile = file => new Promise(resolvePromise => {
   const started = Date.now();
   const output = [];
