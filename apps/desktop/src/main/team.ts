@@ -59,6 +59,8 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
   const lead = (role: RoleRecord) => role.proposal.templateKey === "lead" ? 0 : 1;
   const ordered = [...roles].sort((a, b) => lead(a) - lead(b) || String(a.createdAtUtc ?? "").localeCompare(String(b.createdAtUtc ?? "")) || a.id.localeCompare(b.id));
   const id = (key: string) => key.slice("owned:".length);
+  const engines = new Map(sessions.flatMap(session => session.runtime ? [[session.key, session.runtime.provider] as const] : []));
+  const engine = (sessionId: string | null) => { const provider = sessionId ? engines.get(`owned:${sessionId}`) : undefined; return provider ? { provider } : {}; };
   const wrong = (from: { troubles?: SessionTrouble[] } | undefined) => from?.troubles?.length ? { troubles: from.troubles } : {};
   for (const role of ordered) {
     if (role.state !== "active" && role.state !== "trial") continue;
@@ -71,14 +73,14 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
       // With one seat, what the Sessions before still ask is this agent's: it stays on its page after a change of main Session.
       const before = own.length === 1 ? open.map(session => id(session.key)).filter(session => session !== current) : [];
       members.push({ id: seat.seatId, name: seat.name, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
-        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat) });
+        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat), ...engine(current) });
     }
     if (own.length) continue;
     // A chat that moved to another Session would take the box and the draft with it: what was chosen stays while it is open.
     const chosen = before?.members.find(member => member.id === role.id)?.sessionId;
     const main = open.find(session => id(session.key) === chosen) ?? open[0];
     members.push({ id: role.id, name: role.proposal.title, roleId: role.id, chat: main ? { sessionKey: main.key } : null,
-      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)), ...wrong(main) });
+      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)), ...wrong(main), ...engine(main ? id(main.key) : null) });
   }
   return { members };
 }

@@ -48,7 +48,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       <div className={`flex min-h-0 min-w-0 flex-col ${!open ? "flex-1" : right.wide ? "w-[320px] flex-none" : "w-2/5 min-w-[320px] flex-none"}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
-            taskHere={taskHere} above={above} {...session && read ? { composer: { attach: { pointed: right.pointed, point, small, leave } } } : {}} />
+            taskHere={taskHere} above={above} composer={{ ...member.provider ? { engine: member.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
         </OpenFile.Provider></OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
       </div>

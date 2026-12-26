@@ -19,6 +19,8 @@ export interface TeamMember {
   sessionIds: string[];
   /** What is wrong with how the engine works in the Session above, when it was last read. Absent when nothing is, or from an older service. */
   troubles?: SessionTrouble[];
+  /** Whose engine answers in the Session above. Absent from a service that does not say: then nothing is written. */
+  provider?: "codex" | "claude";
 }
 export interface TeamView { members: TeamMember[] }
 

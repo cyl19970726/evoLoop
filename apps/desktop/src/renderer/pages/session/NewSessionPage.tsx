@@ -1,14 +1,16 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
+import { EngineMark } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
+import { engineNames, type Engine } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
@@ -122,8 +124,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}`} align="end" onClose={back.onCloseAutoFocus} shown={<span className="truncate">{model.name}</span>}>
-            {options.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === model.model} onSelect={() => { back.chosen(); void keep({ model: item.model }); }} />)}
+          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span></>}>
+            <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
@@ -149,6 +151,18 @@ function Pick({ label, shown, children, align = "start", onClose }: { label: str
       <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto" onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** The models under whose engine they run: what is picked is who does the work. */
+function Models({ models, chosen, onSelect }: { models: OwnSessionOptions["models"]; chosen: string; onSelect: (model: string) => void }) {
+  const groups = (Object.keys(engineNames) as Engine[]).map(engine => ({ engine, models: models.filter(item => item.runtime === engine) })).filter(group => group.models.length);
+  return groups.map((group, index) => (
+    <DropdownMenuGroup key={group.engine} aria-label={engineNames[group.engine]}>
+      {index > 0 && <DropdownMenuSeparator />}
+      <DropdownMenuLabel className="flex items-center py-1"><EngineMark engine={group.engine} /></DropdownMenuLabel>
+      {group.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === chosen} onSelect={() => onSelect(item.model)} />)}
+    </DropdownMenuGroup>
+  ));
 }
 
 function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {

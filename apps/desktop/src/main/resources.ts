@@ -1,7 +1,7 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionExecutionProfile, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
@@ -49,8 +49,40 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
+  const profile = profileOf(view.executionProfile);
   return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
-    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
+    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
+};
+/**
+ * The model and how hard it thinks, both of one revision: the one the engine last confirmed, where the service says which that is, else the one
+ * the Session is set to. A null effort was never set. Undefined: the service does not say.
+ */
+export function profileOf(profile: SessionExecutionProfile | null | undefined): ResourceTypes["recovery"]["profile"] {
+  if (!profile?.revision) return undefined;
+  const on = !!profile.activeRevisionId && profile.activeModel !== undefined;
+  return { model: (on ? profile.activeModel : profile.revision.model) ?? null, effort: (on ? profile.activeReasoningEffort : profile.revision.reasoningEffort) ?? null };
+}
+/** The answers that say words cannot go into the running Turn, whatever engine it is. */
+const cannotJoin = new Set(["NATIVE_STEER_UNAVAILABLE", "DIRECT_STEER_DISABLED", "DIRECT_GRANT_MISSING", "TURN_STOPPING"]);
+/** Null: this answer says neither, as when the input is busy for a moment. */
+export const canInterject = (able: DirectInputCapability): boolean | null =>
+  able.available && able.mode === "steer" ? true : cannotJoin.has(able.reasonCode) ? false : null;
+/**
+ * When to ask again, after an answer that says neither. A Turn just beginning is answered as busy until the service has its ID, and nothing is
+ * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
+ */
+const askAgain = [300, 300, 1000, 2000, 4000];
+/** Asked while it is busy. An answer that says neither leaves what was known, after a few more tries and no more until something happens. */
+const readInterjectable: Source["read"] = async (api, projectId, id, before) => {
+  const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
+  for (let tries = 1; ; tries += 1) {
+    const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
+    const can = able ? canInterject(able) : null;
+    if (can !== null) return { can };
+    const wait = askAgain[tries - 1];
+    if (wait === undefined) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
+    await new Promise(done => setTimeout(done, wait));
+  }
 };
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
@@ -106,6 +138,7 @@ export const sources: Record<ResourceName, Source> = {
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
+  interjectable: { read: readInterjectable },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   discussion: { read: from(id => `/discussions/${id}`) },
@@ -125,7 +158,7 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
 function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
   // A stop, a release and an answer are each reported only as something of the Session's.
-  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
+  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }, { name: "interjectable", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
   if (event.kind === "session.state") return session(event.sessionId);
   const { objectId: id, revision: version } = event;

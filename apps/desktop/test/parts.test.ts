@@ -32,7 +32,7 @@ test("events are read whole however the bytes are cut, comments are skipped, an 
 test("every kind of object the service reports makes something stale that a page can read", () => {
   const event = (objectType: (typeof projectObjectTypes)[number]) =>
     ({ kind: "object.changed", seq: 1, at: "", objectType, objectId: uuid(1), revision: 3, sessionId: uuid(2), seatId: null }) satisfies StoredProjectEvent;
-  const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`];
+  const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`, `interjectable:${uuid(n)}`];
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
     task: [`task:${uuid(1)}`, `taskAssignment:${uuid(1)}`, `taskLine:${uuid(1)}`, `taskPullRequests:${uuid(1)}`, `taskRevisions:${uuid(1)}`, `taskHandoffs:${uuid(1)}`, `taskWork:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
@@ -41,7 +41,7 @@ test("every kind of object the service reports makes something stale that a page
   });
   // Words said to a seat that change are reported as something of its Session's, naming the seat.
   assert.deepEqual(affectedBy({ ...event("message"), seatId: uuid(3) }).map(item => `${item.ref.name}:${refKey(item.ref)}`), [`seat:${uuid(3)}`, "ownSessions:", ...of(2)]);
-  assert.deepEqual(affectedBy({ kind: "session.state", seq: 1, at: "", sessionId: uuid(2), sessionKey: `owned:${uuid(2)}`, seatId: uuid(3), state: "working" }).map(item => item.ref.name), ["ownSessions", "session", "recovery", "inputs"], "whether one of one's own runs is in their list");
+  assert.deepEqual(affectedBy({ kind: "session.state", seq: 1, at: "", sessionId: uuid(2), sessionKey: `owned:${uuid(2)}`, seatId: uuid(3), state: "working" }).map(item => item.ref.name), ["ownSessions", "session", "recovery", "inputs", "interjectable"], "whether one of one's own runs is in their list");
   assert.deepEqual(Object.keys(sources).sort(), [...listNames, ...objectNames].sort(), "every name has a place it is read from");
 });
 

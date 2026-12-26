@@ -394,7 +394,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const { page, sent } = await open(t, dist, { chat: held, resources: {
       "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { seatId: uuid(5) }, sessionId, state: "idle", sessionIds: [sessionId] }] }) } });
     // Nothing on this page sets it going, so none is asked for.
-    await page.getByText("排队中：它停着").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：它停着").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).click();
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()])) });
     await page.getByText("已撤回").waitFor({ timeout: 3_000 });
@@ -461,21 +461,64 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
     // The Turn is under way: nothing is said of these words any more, however long it takes.
     await pass(page, 2_500);
-    assert.equal(await page.getByText("排队中").count(), 0);
+    assert.equal(await page.getByText(/排第|排着/).count(), 0);
     assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
     // The service says why it waits: now it is queued.
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [{ ...going, queued: true, error: { code: "SESSION_BUSY", message: "x" } }] })) });
-    await page.getByText("排队中：对方正忙").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：对方正忙").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("the words just sent come up out of the box once, and where less motion is asked for they are just there", async t => {
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+      await page.emulateMedia({ reducedMotion });
+      // Every start of the motion, however short.
+      await page.evaluate(() => { (window as any).rose = 0; document.addEventListener("animationstart", event => { if (event.animationName === "composer-rise") (window as any).rose += 1; }, true); });
+      const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+      await box.fill("顺便看看登出");
+      await box.press("Enter");
+      const [{ operationId }] = await sent("chat.send");
+      const here = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId, messageId: uuid(88), content: "顺便看看登出", createdAt: at(30), state: "waiting", error: null }] });
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.getByRole("main").getByText("顺便看看登出").waitFor({ timeout: 3_000 });
+      // Over, and nothing that cuts the bubble off is left behind.
+      await page.waitForFunction(() => !document.querySelector(".rise-clip, .rise-up"), undefined, { timeout: 3_000 });
+      assert.equal(await page.evaluate(() => (window as any).rose), 1, `${reducedMotion}: drawn rising once`);
+      // Read again, it stays where it is.
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => (window as any).rose), 1);
+    }
+  });
+
+  await t.test("the record taking the place of the words on their way while they still rise takes the motion up", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    // Slowed, so the record surely arrives half way; the time stands still, so the box's own account of it does not run out under it.
+    const animations = await page.context().newCDPSession(page);
+    await animations.send("Animation.enable");
+    await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+    await page.clock.setFixedTime(new Date(at(30)));
+    await page.evaluate(() => { (window as any).rose = 0; document.addEventListener("animationstart", event => { if (event.animationName === "composer-rise") (window as any).rose += 1; }, true); });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await box.fill("顺便看看登出");
+    await box.press("Enter");
+    const [{ operationId }] = await sent("chat.send");
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId, messageId: uuid(88), content: "顺便看看登出", createdAt: at(30), state: "waiting", error: null }] })) });
+    await page.waitForFunction(() => (window as any).rose === 1, undefined, { timeout: 3_000 });
+    const recorded = chatOf([words("q", "看一下"), { ...words(`message:${uuid(88)}`, "顺便看看登出"), occurredAt: at(30) }], [turn()]);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(recorded) });
+    await page.waitForFunction(() => (window as any).rose === 2, undefined, { timeout: 3_000 });
+    await page.waitForFunction(() => !document.querySelector(".rise-clip, .rise-up"), undefined, { timeout: 10_000 });
   });
 
   await t.test("a saved message is queued only when it is known to wait", async t => {
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
     await page.getByText("正在发").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("排队中").count(), 0);
+    assert.equal(await page.getByText(/排第|排着/).count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
-    await page.getByText("排队中").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
   });
 
@@ -527,8 +570,9 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const chat = { ...failedChat(), outgoing: [going] };
     chat.segments[0]!.entries.push(saved);
     const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } } });
-    await page.getByText("排队中：它停着").first().waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("排队中：它停着").count(), 2);
+    // The one the record has was said first; the one on its way stands behind it.
+    await page.getByText("排第 2：它停着").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：它停着").waitFor({ timeout: 3_000 });
     assert.doesNotMatch(await page.getByRole("main").innerText(), /要你点/);
   });
 
@@ -648,7 +692,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
       await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 4_000 });
       assert.equal(await page.getByText("正在发").count(), 0);
-      await page.getByText("排队中").waitFor({ timeout: 1_000 });
+      await page.getByText("排第 1").waitFor({ timeout: 1_000 });
     }
   });
 
@@ -777,15 +821,16 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     // Busy, so the choice between cutting in and waiting is offered.
     const chat = chatOf([told, answer], [turn()], { session: "working" });
     chat.segments[0] = { ...chat.segments[0]!, handover: { at: at(0), by: worker, reason: "换班" } as never };
-    const { page } = await open(t, dist, { chat });
+    const { page } = await open(t, dist, { chat, resources: { [`resource:interjectable:${sessionId}`]: read({ can: true }) } });
     await page.getByRole("region", { name: "一个智能体 发来" }).waitFor({ timeout: 5_000 });
     await page.getByRole("separator").getByText("一个智能体：换班").waitFor({ timeout: 5_000 });
     assert.equal((await page.locator("body").innerText()).includes("worker-"), false);
     assert.equal(await page.locator("ol").getAttribute("start"), "3");
     await page.getByRole("link", { name: "旧地址" }).click();
     await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
-    await page.getByRole("button", { name: /忙的时候/ }).click();
-    assert.equal((await page.getByRole("menu").innerText()).replace(/\s+/g, " ").trim(), "马上告诉它 排在后面");
+    const ways = page.getByRole("radiogroup", { name: "怎么发" });
+    await ways.getByRole("radio", { name: "插进这一轮", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await ways.getByRole("radio", { name: "这轮完了再说", exact: true }).isChecked(), false);
   });
 
   await t.test("a request without options is answered in words", async t => {

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
 import { rowsAt } from "./helpers/text-rows";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
@@ -225,34 +225,96 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByText("搜索框放哪里").first().waitFor({ timeout: 5_000 });
   });
 
-  await t.test("while it works that is shown, and words wait their turn unless said otherwise", async t => {
-    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()], { session: "working" }), resources: own });
+  // The box of a session of one's own while it works: 核对口径 is run by Claude Code, whose model the recovery reading gives. The readings are of
+  // the Session the conversation reaches.
+  const working = chatOf([words("q", "看一下")], [turn()], { session: "working" });
+  const boxed = (can: boolean | null) => ({ ...own, [`resource:interjectable:${sessionId}`]: read({ can }), [`resource:recovery:${sessionId}`]: read({ gate: null, hold: null, profile: { model: "m", effort: "high" } }) });
+  const ways = (page: any) => page.getByRole("radiogroup", { name: "怎么发" });
+  const way = (page: any, name: string) => ways(page).getByRole("radio", { name, exact: true });
+  const kept = async (sent: (name: string) => Promise<any[]>) => (await sent("place.write")).filter(item => item.page === "composer").map(item => item.text);
+
+  await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
+    const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
-    await page.getByText("正在处理").first().waitFor({ timeout: 5_000 });
-    await page.getByRole("button", { name: "忙的时候：排在后面" }).waitFor({ timeout: 5_000 });
+    const who = page.getByRole("group", { name: "谁在答" });
+    assert.equal((await who.innerText()).replace(/\s+/g, " ").trim(), "Claude Code 示例模型 高");
+    // Said, not to be pressed.
+    assert.equal(await who.getByRole("button").count(), 0);
+    await way(page, "插进这一轮").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
+    assert.equal(await way(page, "这轮完了再说").isChecked(), false);
     const box = page.getByRole("textbox", { name: "给它发消息" });
     await box.fill("顺便看看登出");
     await box.press("Enter");
-    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["queue"]);
+    await box.fill("再看看登录");
+    await box.press("Meta+Enter");
+    assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["interject", "queue"]);
+    // Sent the other way once: the lit one is as it was, and nothing was written down.
+    assert.equal(await way(page, "插进这一轮").isChecked(), true);
+    assert.deepEqual(await kept(sent), []);
+
+    await way(page, "这轮完了再说").click();
+    assert.equal(await way(page, "这轮完了再说").isChecked(), true);
+    assert.deepEqual(await kept(sent), ["queue"]);
+    await box.fill("完了再跑一遍");
+    await box.press("Enter");
+    await box.fill("现在就停一下");
+    await box.press("Meta+Enter");
+    assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["interject", "queue", "queue", "interject"]);
+    // Away and back, and on the other kind of page: the same one is lit.
+    await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+    await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
+    await enter(page, "核对口径");
+    assert.equal(await way(page, "这轮完了再说").isChecked(), true);
   });
 
-  await t.test("what words do while it is busy, chosen by the box: Enter at once sends them so", async t => {
-    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()], { session: "working" }), resources: own });
+  await t.test("what was chosen last is what is lit when the app comes up again", async t => {
+    const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true), places: { composer: "queue" } });
     await enter(page, "核对口径");
+    await way(page, "这轮完了再说").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
     const box = page.getByRole("textbox", { name: "给它发消息" });
     await box.fill("顺便看看登出");
-    await page.getByRole("button", { name: "忙的时候：排在后面" }).click();
-    await page.getByRole("menuitem", { name: "马上告诉它" }).click();
-    // The menu hands the focus on a moment after it has shut. The box itself is not touched.
-    await page.waitForFunction(() => document.activeElement !== document.body);
-    await page.keyboard.press("Enter");
-    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["interject"]);
-    await box.fill("再看看登录");
-    await page.getByRole("button", { name: "忙的时候：马上告诉它" }).press("Enter");
-    await page.getByRole("menuitem", { name: "排在后面" }).press("Enter");
-    await page.waitForFunction(() => document.activeElement !== document.body);
-    await page.keyboard.press("Enter");
-    assert.deepEqual((await sent("chat.send")).map(said => said.whenBusy), ["interject", "queue"]);
+    await box.press("Enter");
+    assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["queue"]);
+  });
+
+  await t.test("where words cannot go in, or that is not known yet, there is one way and no other to press", async t => {
+    for (const can of [false, null, undefined]) {
+      const resources = boxed(true) as Record<string, unknown>;
+      if (can === undefined) delete resources[`resource:interjectable:${sessionId}`];
+      else resources[`resource:interjectable:${sessionId}`] = read({ can });
+      const { page, sent } = await open(t, dist, { chat: working, resources });
+      await enter(page, "核对口径");
+      await way(page, "这轮完了再说").waitFor({ timeout: 5_000 });
+      assert.equal(await ways(page).getByRole("radio").count(), 1);
+      const box = page.getByRole("textbox", { name: "给它发消息" });
+      await box.fill("顺便看看登出");
+      await box.press("Enter");
+      await box.fill("再看看登录");
+      await box.press("Meta+Enter");
+      assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["queue", "queue"]);
+      assert.deepEqual(await kept(sent), []);
+    }
+  });
+
+  await t.test("down to a chat 320 wide the two ways stay beside the send button and nothing leaves the box", async t => {
+    const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
+    await enter(page, "核对口径");
+    await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
+    const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+    const width = () => form.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
+    for (const wanted of [1192, 600, 400, 360, 320]) {
+      // The box is what gets narrow (the chat beside an open right side), whatever the window is.
+      await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
+      assert.equal(await width(), wanted);
+      assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${wanted} something is wider than the box`);
+      assert.equal(await ways(page).getByRole("radio").count(), 2);
+      const outer = (await form.boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, pair = (await ways(page).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (pair.y + pair.height / 2)) < 4, `at ${wanted} the send button left the line of the two ways`);
+      assert.ok(send.x + send.width <= outer.x + outer.width && pair.x >= outer.x, `at ${wanted} a button is out of the box`);
+      const who = page.getByRole("group", { name: "谁在答" });
+      assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
+      for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
+    }
   });
 
   await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {
@@ -329,8 +391,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("textbox", { name: "找分支" }).pressSequentially("fix");
     await page.getByRole("menuitem", { name: /fix\/a/ }).click();
     assert.equal((await sent("own.branches")).at(-1).q, "fix");
-    await page.getByRole("button", { name: "模型：示例模型" }).click();
+    // What is picked is who does the work: the models stand under their engine, and the box says whose the chosen one is.
+    const model = page.getByRole("button", { name: "模型：示例模型" });
+    assert.match(await model.innerText(), /Claude Code\s*示例模型/);
+    await model.click();
+    assert.deepEqual(await page.getByRole("group").evaluateAll((groups: HTMLElement[]) => groups.map(group => group.innerText.replace(/\s+/g, " ").trim()).filter(text => text.startsWith("Codex") || text.startsWith("Claude"))),
+      ["Codex 另一个模型", "Claude Code 示例模型"]);
     await page.getByRole("menuitem", { name: "另一个模型" }).click();
+    assert.match(await page.getByRole("button", { name: "模型：另一个模型" }).innerText(), /Codex\s*另一个模型/);
     await box.press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     await page.getByText("金额换行了，修一下").waitFor({ timeout: 5_000 });

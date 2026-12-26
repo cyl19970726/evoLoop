@@ -6,6 +6,10 @@ import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import { WayIcon } from "./HowToSend";
+import { useRise, type Rise } from "./rise";
+import { Standing } from "./Standing";
+import { inLine, messageIdOf, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
@@ -45,13 +49,15 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
 
 // ---- Words ------------------------------------------------------------------------------------------------------------------------------
 
-export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" | "gone"; children: ReactNode; below?: ReactNode }) {
+export function Bubble({ tone, children, below, rise }: { tone?: "queued" | "failed" | "gone" | "landed"; children: ReactNode; below?: ReactNode;
+  /** The words were just sent from the box: they come up out of it. */ rise?: Rise }) {
   const skin = tone === "queued" ? "border border-dashed border-line-strong text-foreground"
+    : tone === "landed" ? "border border-running bg-selected text-foreground"
     : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
     : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
   return (
-    <div className="flex flex-col items-end gap-1.5 py-2.5">
-      <div className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin}`}>{children}</div>
+    <div className={`flex flex-col items-end gap-1.5 py-2.5 ${rise?.rising ? "rise-clip" : ""}`}>
+      <div onAnimationEnd={rise?.risen} style={rise?.rising && rise.into ? { animationDelay: `-${rise.into}ms` } : undefined} className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin} ${rise?.rising ? "rise-up" : ""}`}>{children}</div>
       {below}
     </div>
   );
@@ -81,13 +87,17 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
   const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
+  const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
+  const rise = useRise(mine ? { words: entry.body, said: entry.occurredAt } : null);
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  // Read by the Turn that was running when they were said.
+  const went = wentIn(entry) && !pending && !broke && !gone;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
@@ -104,17 +114,19 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {media}
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-      <span>{halting ? "停好就送" : `排队中${waiting ? `：${waiting}` : ""}`}</span>
+      {!halting && <WayIcon way="queue" size={14} />}
+      <span>{halting ? "停好就送" : `${inLine(places.get(messageIdOf(entry)))}${waiting ? `：${waiting}` : ""}`}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
     {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
+    {went && <p className="flex items-center gap-1.5 text-label text-running"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
-    <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})} below={below}>
+    <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
     </Bubble>
   );
