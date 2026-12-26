@@ -65,6 +65,10 @@ test(`stopped-writer PostgreSQL 18, blob and Wiki snapshot backup restores into 
   assert.equal(await readFile(join(restoredWiki, "living.md"), "utf8"), "external Wiki content");
   const target = new pg.Client({ connectionString: databaseUrl(targetDb) });
   await target.connect();
+  // Clients hold places of before the backup: the restored database makes each of them read again, without anybody having to remember it.
+  assert.equal(result.positionsAfterMigrating, false);
+  const floor = (await target.query("SELECT floor_seq::text AS seq FROM project_event_floor WHERE project_id=$1", [projectId])).rows[0]?.seq;
+  assert.ok(Number(floor) > 1_000_000_000, `an old place is still taken for a good one: ${floor}`);
   assert.equal((await target.query("SELECT title FROM project WHERE project_id=$1", [projectId])).rows[0]?.title, "Backup fixture");
   await target.end();
   await assert.rejects(() => restore({ databaseUrl: databaseUrl(targetDb), from: archive,
@@ -113,7 +117,21 @@ test("run through a symbolic link to the release, the backup is really written a
   assert.equal((await verifyArchive(archive)).manifest.files.length, 2);
   const back = run("restore.mjs", targetDb, "--from", archive, "--blob-root", restored);
   assert.equal(back.status, 0, back.stderr);
-  assert.match(back.stdout, /^Restored empty database /);
+  assert.match(back.stdout, /^Restored empty database /); assert.doesNotMatch(back.stdout, /project_event_invalidate_positions/);
   assert.deepEqual(await query(targetDb, "SELECT title FROM project WHERE project_id=$1", [projectId]), [{ title: "Through the link" }]);
   assert.equal(await readFile(join(restored, "artifact"), "utf8"), "fixed artifact bytes");
+
+  // The last step does not work: everything is back, and still nobody is told that the restore is done, but which one statement is left.
+  const again = async (name, change) => {
+    await query(sourceDb, change); await admin.query(`DROP DATABASE ${targetDb} WITH (FORCE)`); await admin.query(`CREATE DATABASE ${targetDb}`);
+    const from = join(root, `archive-${name}`), saved = run("backup.mjs", sourceDb, "--out", from, "--blob-root", blobs, "--wiki-disabled"); assert.equal(saved.status, 0, saved.stderr);
+    return run("restore.mjs", targetDb, "--from", from, "--blob-root", join(root, `restored-${name}`));
+  };
+  const broken = await again("broken", "CREATE OR REPLACE FUNCTION project_event_invalidate_positions() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no more numbers'; END $$");
+  assert.equal(broken.status, 1); assert.equal(broken.stdout, "");
+  assert.match(broken.stderr, /^Restore failed: .*the restore is not finished: no more numbers.*run SELECT project_event_invalidate_positions\(\);/);
+  assert.equal(await readFile(join(root, "restored-broken", "artifact"), "utf8"), "fixed artifact bytes");
+  // A backup from before there were such places: they come with the migrations, and so does the step.
+  const old = await again("old", "DROP FUNCTION project_event_invalidate_positions()");
+  assert.equal(old.status, 0, old.stderr); assert.match(old.stdout, /run the migrations, then SELECT project_event_invalidate_positions\(\);/);
 });

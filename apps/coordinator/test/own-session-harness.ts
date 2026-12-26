@@ -68,12 +68,12 @@ before(async () => {
 import { appendFileSync } from "node:fs";
 dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute", route => { for (const method of [route.method].flat()) appendFileSync(${JSON.stringify(at("routes.jsonl"))}, JSON.stringify({ method, url: route.url }) + "\\n"); }));
 `);
-  boot = async () => {
+  boot = async (up = reply => reply.ok) => {
     server = spawn(process.execPath, ["--import", at("routes.mjs"), join(repository, "apps/coordinator/dist/main.js")], { cwd: at("work"), stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: `${at("bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
         EVOLOOP_DATABASE_URL: url.href, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"), EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(port) } });
     server.stdout!.on("data", chunk => { log += chunk; }); server.stderr!.on("data", chunk => { log += chunk; });
-    for (let tries = 0; !await fetch(`${origin}/health`).then(reply => reply.ok, () => false); tries += 1) {
+    for (let tries = 0; !await fetch(`${origin}/health`).then(up, () => false); tries += 1) {
       assert.ok(server.exitCode === null && tries < 300, `the service did not start:\n${log.slice(-2000)}`);
       await wait(100);
     }
@@ -95,7 +95,7 @@ dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute
     baseline: "无", expectedEffect: "有人承接。", costLimit: "无", trialDays: 14, reviewAtUtc: new Date(Date.now() + 14 * 864e5).toISOString(), exitCriteria: "两周后看。" } });
 });
 
-let boot: () => Promise<void>;
+let boot: (up?: (health: Response) => boolean) => Promise<void>;
 const halt = async () => {
   if (!server || server.exitCode !== null) return;
   const gone = new Promise(done => server!.once("exit", done));
@@ -117,7 +117,7 @@ export const service = () => server!;
 /** A connection of the test's own to the database the service runs on; whoever asks for it ends it. */
 export const connect = async () => { const client = new pg.Client({ connectionString: databaseUrl }); await client.connect(); return client; };
 /** The same service started again on what it has written so far, as after an upgrade. */
-export const restart = async () => { await halt(); await boot(); };
+export const restart = async (meanwhile: () => Promise<unknown> = async () => {}, up?: (health: Response) => boolean) => { await halt(); await meanwhile(); await boot(up); };
 
 after(async () => {
   await halt();
