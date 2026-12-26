@@ -35,7 +35,7 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 
 ## 一张画布是什么
 
-一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有五块样板，只看怎么摆，颜色按你要讲的事来定：
+一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有五块样板，只看怎么摆，颜色按你要讲的事来定：
 
 ![五种样子：讲谁做什么的全图，讲缺哪样的图纸，选方案的蓝黄，看进度的夜台，讲数字的账本](references/looks/all.png)
 

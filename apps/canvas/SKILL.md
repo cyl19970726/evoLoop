@@ -21,9 +21,10 @@ node $C open $D                                  # prints an address, http://127
 
 1. **Know what the person should understand.** List the boards, one sentence of finding for each. Copy out the figures that matter and the decisions the person has to make, line by line, and check the finished drawing against that list. If something that would change the result is open and the person is there, ask one question made from their material; otherwise decide, and say in one line what you assumed.
 2. **Read before you draw**, all that apply:
+   - [mechanism.md](references/mechanism.md): FIRST when the question is what the architecture is, how something works, which layers it needs or whether it is sound. It finds what is worth drawing; without it one gets screens and general remarks.
    - [drawing.md](references/drawing.md): how a thing is made clear. Always.
    - [looks.md](references/looks.md): how it is made to look good. Always. **Before the first board, write down what each colour stands for, what all boards share, and what each thing looks like.** The colours come from the subject, not from the samples.
-   - [diagrams.md](references/diagrams.md): FIRST for structures, layers and flows. Without it these come out as a page of small boxes.
+   - [diagrams.md](references/diagrams.md): for structures, layers and flows: how they are laid out. Without it these come out as a page of small boxes.
    - [format.md](references/format.md): how the files are written. Before your first board, and for anything people can click.
 3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write. **The first board is finished before the second is begun**: draw it, look at its picture, change it until it is good, for it settles the colours, the letters and the parts of all the others. Then two or three at a time, each looked at before the next. The person can watch it grow.
 4. **Write files.** Write and change the `.dc.html` files directly; the open page follows by itself. To put a board into an area or behind another one, `add` and `move` take `--in AREA` and `--after BOARD`; `list` shows areas and boards, and in which boards a word stands.
