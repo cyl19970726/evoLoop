@@ -21,7 +21,7 @@ const map = (place: TaskPlace, waitingOn: string | null = null, asOf = at(2)): G
 };
 const seen = (facts: Facts, list: GoalMap | null) => {
   const standing = standingOf(list, facts);
-  return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing).map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
+  return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai").map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
 };
 
 test("the service's place decides which time it is, and what the step it stands at says", () => {
@@ -32,7 +32,7 @@ test("the service's place decides which time it is, and what the step it stands 
   assert.equal(phaseOf(detail({ precondition: "published" }), "我", standingOf(map("waiting_other", "开发乙"), detail())), "review");
   // Named as the one it waits for, before it can be tried: the step still says what has to happen first.
   const early = detail({ precondition: "published" });
-  assert.equal(stepsOf(early, "我", id => id, "发布", standingOf(map("waiting_you"), early))[2]!.note, "等发布");
+  assert.equal(stepsOf(early, "我", id => id, "发布", standingOf(map("waiting_you"), early), null, "Asia/Shanghai")[2]!.note, "等发布");
   assert.deepEqual(seen(detail(), map("handed_over")), ["done", "写清:done", "做:done", "试:done:我", "真用过:ahead:还没真用"]);
   assert.deepEqual(seen(detail({ boundary: "used" }), map("used")), ["done", "写清:done", "做:done", "试:done:我", "真用过:done"]);
   assert.equal(phaseOf(detail(), "我", standingOf(map("cancelled"), detail())), "cancelled");

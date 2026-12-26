@@ -33,7 +33,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
         <Fact name="属于">{goal ? goalTitle(goal) : noGoal}{stage && <span className="block text-text-secondary">{stage.name}</span>}</Fact>
         <Fact name="现在"><span className={ink[task.place]}>{placeOf(task)}{task.since && `，${waited(task, since(task.since, now))}`}</span></Fact>
         {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="block text-left text-primary hover:underline">{before.title}</button>}</Fact>}
-        {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
+        {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && zone && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
         {doer && <Fact name="谁做的">{doer}</Fact>}
       </dl>
       <div className="flex flex-none flex-wrap gap-2">

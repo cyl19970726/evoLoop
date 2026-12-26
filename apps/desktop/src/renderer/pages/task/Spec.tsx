@@ -14,14 +14,14 @@ export function Story({ detail, big = false }: { detail: Facts; /** A short firs
   return <div className={`text-body ${big && leadFirst(words) ? "[&>div>p:first-child]:text-[17px] [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
 }
 
-/** What was last seen of each condition, by whoever tried it. */
-/** What was not tried was not seen: its words say why, and are not headed as though it had been. */
-const heading = (untried: boolean) => untried ? "没试成" : "实际看到";
+/** What could not be looked at was not seen: its words say why, and are not headed as though it had been. */
+const heading = (unseen: boolean) => unseen ? "没看成" : "实际看到";
 
-function seenOf(detail: Facts): Array<{ words: string; untried: boolean } | null> {
+/** What was last seen of each condition, by whoever tried it. */
+function seenOf(detail: Facts): Array<{ words: string; unseen: boolean } | null> {
   const records = [...detail.observations ?? []].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return records.reduce<Array<{ words: string; untried: boolean } | null>>((all, record) => {
-    for (const [index, result] of (record.conditionReview?.results ?? []).entries()) if (result.seen) all[index] = { words: result.seen, untried: result.result === "notChecked" };
+  return records.reduce<Array<{ words: string; unseen: boolean } | null>>((all, record) => {
+    for (const [index, result] of (record.conditionReview?.results ?? []).entries()) if (result.seen) all[index] = { words: result.seen, unseen: result.result === "notChecked" };
     return all;
   }, []);
 }
@@ -29,17 +29,20 @@ function seenOf(detail: Facts): Array<{ words: string; untried: boolean } | null
 const tints: Record<Mark, { row: string; label: string }> = {
   passed: { row: "bg-selected", label: "text-(--role-green)" },
   failed: { row: "bg-danger-soft", label: "text-destructive" },
+  unseen: { row: "bg-warning-soft", label: "text-warning" },
   untried: { row: "bg-warning-soft", label: "text-warning" },
 };
 
 function Cell({ mark }: { mark: Mark | null }) {
   if (mark === "passed") return <Check size={16} aria-label="过" className="text-(--role-green)" />;
   if (mark === "failed") return <X size={16} aria-label="没过" className="text-destructive" />;
+  // The ring with a dot, as 今天 draws it.
+  if (mark === "unseen") return <span role="img" aria-label="没看成" className="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-warning"><i className="size-[7px] rounded-full bg-warning" /></span>;
   return mark ? <span role="img" aria-label="还没试" className="size-2.5 rounded-full border-[1.5px] border-warning" /> : null;
 }
 
 /** Read out on a cell that has something written: which time, how it went, and that pressing shows the words. */
-const asked: Record<Mark, string> = { passed: "过了，看看到了什么", failed: "没过，看原因", untried: "没试成，看原因" };
+const asked: Record<Mark, string> = { passed: "过了，看看到了什么", failed: "没过，看原因", unseen: "没看成，看原因", untried: "还没试" };
 
 /** Each condition with what was found of it: the last three deliveries, in a narrow window the last one. */
 function Table({ detail, results, name, onRecords }: { detail: Facts; results: Results; name: (id: string) => string; onRecords: () => void }) {
@@ -76,10 +79,12 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
           const kept = at >= 0 ? found?.said[at] : null, latest = found?.seen;
           const under = (seen: Seen) => (
             <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
-              <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "untried")}</span>
-              <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}：{seen.words}</span>
+              <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "unseen")}</span>
+              <span className="min-w-0 select-text whitespace-pre-wrap break-words">{columns[seen.column]!.current ? "" : `第 ${seen.column + 1} 次 · `}{name(seen.by)}{seen.words && `：${seen.words}`}</span>
             </div>
           );
+          // Under what could not be seen once out: what had been seen of it until then, in grey, for it no longer stands.
+          const spoken = kept ?? latest, before = spoken && columns[spoken.column]!.current ? found!.dot?.before : null;
           // Nothing in any of them, not even a circle: every record there is kept other words here, so the condition is new.
           const anew = !!found && found.cells.every(cell => cell === null);
           return (
@@ -89,13 +94,17 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
               {shown.map(each => {
                 const { column } = each, mark = found?.cells[each.at] ?? null, words = found?.said[each.at], on = picked[number] === column.deliveryId;
                 return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(each)}`}>
-                  {words ? <button type="button" aria-pressed={on} aria-label={`第 ${each.at + 1} 次，${asked[words.mark]}`}
+                  {words?.words ? <button type="button" aria-pressed={on} aria-label={`第 ${each.at + 1} 次，${asked[words.mark]}`}
                     onClick={() => setPicked(({ [number]: was, ...others }) => was === column.deliveryId ? others : { ...others, [number]: column.deliveryId })}
                     className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
                     : anew && each.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
                 </span>;
               })}
-              {kept ? under(kept) : latest && under(latest)}
+              {spoken && under(spoken)}
+              {before && <div role="cell" className="col-span-full flex gap-2.5 rounded-md bg-selected px-2.5 py-1.5">
+                <span className="flex-none text-label text-muted-foreground">{before.result === "failed" ? "上线前没过" : "上线前看到"}</span>
+                <span className="min-w-0 select-text whitespace-pre-wrap break-words">{name(before.by)}{before.words && `：${before.words}`}</span>
+              </div>}
             </div>
           );
         })}
@@ -120,7 +129,7 @@ export function Acceptance({ detail, name, onRecords }: { detail: Facts; name: (
                 <span className={`select-text ${item.how ? "" : "text-warning"}`}>{item.how ?? "还没写怎么试"}</span>
                 <span className={`select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ?? "还没写应该看到什么"}</span>
               </div>
-              {seen[index] && <p className="select-text rounded-md bg-selected px-2.5 py-1.5"><span className="mr-2 text-label text-muted-foreground">{heading(seen[index].untried)}</span>{seen[index].words}</p>}
+              {seen[index] && <p className="select-text rounded-md bg-selected px-2.5 py-1.5"><span className="mr-2 text-label text-muted-foreground">{heading(seen[index].unseen)}</span>{seen[index].words}</p>}
             </li>
           ))}
         </ol>
