@@ -228,12 +228,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
-      <div className="relative flex h-11 flex-none items-center gap-1.5 border-b border-border px-2.5">
+      {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
+      <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
         <input aria-label="地址" value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
-          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+          className="h-7 min-w-16 flex-[1_1_64px] rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+        <div className="ml-auto flex max-w-full flex-none flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
         {preview.outside && (
           <span className="relative flex-none">
             <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
@@ -275,14 +277,15 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           </DropdownMenuContent>
         </DropdownMenu>
         <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
+        </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
             className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-[1.6] shadow-[var(--shadow-overlay)]">
             <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
             <span id="outside-words">那边没有预览这层隔离：这一页能连外网，也可能读到本机别的网页存下的登录信息。</span>
             <div className="flex justify-end gap-2.5">
-              <Button autoFocus className="h-[34px] px-[18px]" onClick={() => openLeaving(false)}>不打开</Button>
-              <Button variant="primary" className="h-[34px] px-[18px]" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
+              <Button autoFocus className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => openLeaving(false)}>不打开</Button>
+              <Button variant="primary" className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
             </div>
           </div>
         )}

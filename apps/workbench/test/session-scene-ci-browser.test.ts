@@ -1229,6 +1229,31 @@ test("preview: a server that is not on this computer is said above the frame, un
   assert.equal(await away.getByRole("button", { name: "在浏览器里打开" }).count(), 0);
 });
 
+test("preview: in the narrowest window the row above the frame folds, and every button of it and of the question can be pressed", { skip, timeout: 60_000 }, async t => {
+  for (const services of [processes.services, processes.services.slice(0, 1)]) {
+    const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services } }));
+    await until(async () => (await calls(page, "show")).length > 0, "never shown");
+    await page.evaluate(() => (window as any).h.preview({ port: 5173, path: "/", title: "", state: "ready", message: null, external: null }));
+    const names = ["后退", "重新读取", "在浏览器里打开", ...services.length > 1 ? ["看哪个服务"] : [], "画面宽度", "选取元素"], address = page.getByRole("textbox", { name: "地址" });
+    // The window is no narrower than 760, which leaves this half 191.
+    for (const width of [331, 254, 231, 191]) {
+      await page.setViewportSize({ width: 420 + width, height: 640 });
+      const frame = page.getByRole("region", { name: "预览画面" });
+      await until(async () => { const at = await frame.boundingBox(); return at.x + at.width <= 420 + width + 0.5; }, "not that narrow yet");
+      const top = (await frame.boundingBox()).y;
+      for (const name of names) {
+        const at = await page.getByRole("button", { name }).boundingBox();
+        assert.ok(at.x >= 420 && at.x + at.width <= 420 + width && at.y + at.height <= top, `${width}: ${name} ${JSON.stringify(at)}`);
+      }
+      assert.ok((await address.boundingBox()).width >= 64, `${width}: nothing can be read of the address`);
+    }
+    await page.getByRole("button", { name: "在浏览器里打开" }).click();
+    const ask = page.getByRole("dialog", { name: "在你自己的浏览器里打开？" }), box = await ask.boundingBox();
+    assert.ok(box.x >= 420 && box.x + box.width <= 420 + 191);
+    for (const name of ["不打开", "打开"]) { const at = await ask.getByRole("button", { name, exact: true }).boundingBox(); assert.ok(at.x >= box.x + 8 && at.x + at.width <= box.x + box.width - 8, `${name} sticks out of the question`); }
+  }
+});
+
 test("a team agent's Session is only read, and the PR tab of an own one", { skip, timeout: 60_000 }, async t => {
   const team = await open(t, scene({ own: null }));
   assert.deepEqual(await team.getByRole("tab").allInnerTexts(), ["预览", "改动\n4", "文件"]);
