@@ -435,9 +435,11 @@ export function hasExactEngineeringActionGrant(grants:EngineeringActionGrant[],p
  * must then be inside one of them, or the configuration is refused as a whole (DEC-048 item 6). The exact-path and realpath rules below stay as they were.
  */
 let teamCompositions: () => readonly TeamComposition[] = () => [];
+let unreadableTeams: () => readonly { projectId: string }[] = () => [];
 let roleCompositions: () => readonly RoleComposition[] = () => [];
 /** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
-export function useTeamCompositions(source: () => readonly TeamComposition[]): void { teamCompositions = source; }
+export function useTeamCompositions(source: () => readonly TeamComposition[], unreadable: () => readonly { projectId: string }[] = () => []): void {
+  teamCompositions = source; unreadableTeams = unreadable; }
 let ownSessionRecords: () => readonly OwnSessionRecord[] = () => [];
 /** The coordinator's snapshot of own Sessions; every load adds their exact authorizations (./own-sessions/composition.ts). */
 export function useOwnSessions(source: () => readonly OwnSessionRecord[]): void { ownSessionRecords = source; }
@@ -465,9 +467,9 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
   const groupHarness = harness?.success ? harness.data : undefined;
   /** Where groupHarness is wrong (paths and rules, never values); the harness then runs for no project. */
   const groupHarnessError = harness && !harness.success ? `Invalid groupHarness configuration, the harness is off: ${wrong("groupHarness", harness.error.issues)}`.slice(0, 1000) : null;
-  const teams = teamCompositions();
-  let configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
-    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
+  const teams = teamCompositions(), unreadable = new Set(unreadableTeams().map(team => team.projectId));
+  let configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams, unreadable), roleCompositions(),
+    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))), unreadable);
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
   if (roots) {
     const { runtime, repositories } = configuration;

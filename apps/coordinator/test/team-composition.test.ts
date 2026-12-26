@@ -121,3 +121,13 @@ test("a squad with a leader adds its lines to the project's grants; one without 
   assert.deepEqual(led.all.directInputs, before.all.directInputs, "nobody gains steering");
   assert.deepEqual(led.all.leaderResultNotices, before.all.leaderResultNotices, "the notices still go where they went");
 });
+
+test("a project whose team cannot be read keeps the private file, and lets nobody through as a pair inside a shared Task", () => {
+  const out = composeTeams(config(), [], new Set([P]));
+  assert.deepEqual([out.sessionMessages, out.directInputs, out.leaderResultNotices, out.residentQueue],
+    [config().sessionMessages, config().directInputs, config().leaderResultNotices, config().residentQueue]);
+  assert.deepEqual([...out.teamTaskChannels].map(([id, pairs]) => [id, [...pairs]]), [[P, []]], "no pair, which is not the same as no team");
+  assert.equal(composeTeams(config(), []).teamTaskChannels.size, 0, "a project without a team stays as it was");
+  assert.deepEqual([...composeTeams(config(), [composition], new Set([Q])).teamTaskChannels.get(P)!].sort(),
+    [...composeTeams(config(), [composition]).teamTaskChannels.get(P)!].sort(), "one that can be read loses nothing");
+});

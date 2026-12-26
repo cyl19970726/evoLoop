@@ -25,7 +25,7 @@ interface ComposableConfig {
   residentQueue?: { roleActors: Array<{ projectId: string; roleId: string; actorId: string }> } | undefined;
   flowCheckSenders: Array<{ projectId: string; sender: string }>;
 }
-/** Per project with team channels: the actor pairs ("sender\nreceiver") that may message inside a shared Task. */
+/** Per project with team channels: the actor pairs ("sender\nreceiver") that may message inside a shared Task. None for a project whose team cannot be read. */
 export type TaskChannels = ReadonlyMap<string, ReadonlySet<string>>;
 
 const composes = (team: Team) => !!team.channels || !!team.notices;
@@ -54,8 +54,13 @@ export function compositionReport(teams: readonly TeamComposition[]): Compositio
       [roleId, teamRoleActors(t.team).has(roleId) ? "team" as const : "private" as const])) }));
 }
 
-export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[]): C & { teamTaskChannels: TaskChannels } {
-  const taskChannels = new Map<string, Set<string>>();
+/**
+ * @param unreadable the projects whose team this version cannot read. Their private entries stand, as in a project without a team; what the
+ * team narrowed is not known, so inside a shared Task no pair of members is let through, instead of every one.
+ */
+export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[],
+  unreadable: ReadonlySet<string> = new Set()): C & { teamTaskChannels: TaskChannels } {
+  const taskChannels = new Map([...unreadable].map(projectId => [projectId, new Set<string>()]));
   let messages = config.sessionMessages?.grants, inputs = config.directInputs?.grants;
   let targets = config.leaderResultNotices?.targets, roleActors = config.residentQueue?.roleActors;
   for (const { projectId, team, sessions } of teams.filter(t => composes(t.team))) {
