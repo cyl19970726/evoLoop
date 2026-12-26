@@ -4,6 +4,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Client } from "../src/main/client";
+import { requestHandler } from "../src/main/requests";
 import { imageKind, numbered, saveInto, savedName, saveLimit } from "../src/main/save-picture";
 
 const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0);
@@ -59,4 +61,27 @@ test("what is not a picture, or too large, is not written", async t => {
   large.set(png);
   await assert.rejects(saveInto(folder, "a.png", large), { code: "TOO_LARGE" });
   assert.deepEqual(await readdir(folder), []);
+});
+
+test("the page copies, saves and shows again only through the main process, which looks at the bytes itself", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "evoloop-save-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const done: unknown[][] = [];
+  let clipboardFails = false;
+  const handle = requestHandler({} as Client, async () => undefined, async () => undefined, {
+    copyPicture: async bytes => { if (clipboardFails) throw new Error("busy"); done.push(["copy", bytes.length]); },
+    downloads: () => folder,
+    reveal: path => done.push(["reveal", path]),
+  });
+  assert.deepEqual(await handle("picture.copy", { png }), { ok: true, value: null });
+  assert.deepEqual((await handle("picture.copy", { png: bytes("<svg/>") }) as any).error.code, "NOT_COPIED");
+  clipboardFails = true;
+  assert.equal((await handle("picture.copy", { png }) as any).error.message, "没能复制这张图。");
+  const saved = await handle("picture.save", { name: "/etc/hosts", bytes: png }) as any;
+  assert.equal(saved.value.name, "hosts.png");
+  assert.deepEqual((await handle("picture.save", { name: "x.sh", bytes: bytes("#!/bin/sh") }) as any).error, { code: "NOT_AN_IMAGE", message: "这不是图片，没有存。" });
+  assert.deepEqual(await handle("picture.reveal", { id: saved.value.id }), { ok: true, value: null });
+  assert.equal((await handle("picture.reveal", { id: "00000000-0000-4000-8000-000000000000" }) as any).ok, false);
+  assert.equal((await handle("picture.reveal", { id: "../x" }) as any).error.code, "INVALID_REQUEST");
+  assert.deepEqual(done, [["copy", png.length], ["reveal", join(folder, "hosts.png")]]);
 });

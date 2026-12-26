@@ -2,15 +2,15 @@ import { ipcMain, type IpcMainInvokeEvent, type WebContents, type WebFrameMain }
 import { channels } from "../shared/channels";
 import type { Client } from "./client";
 import { pageOrigin } from "./page";
-import { parseTopic, requestHandler } from "./requests";
+import { parseTopic, requestHandler, type Computer } from "./requests";
 
 const maxSubscriptions = 500;
 
 /** Only our own page, in the top frame of a window, may talk to the main process. */
 const ours = (frame: WebFrameMain | null, contents: WebContents): boolean => !!frame && frame === contents.mainFrame && frame.origin === pageOrigin;
 
-export function serveRequests(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void>): void {
-  const handle = requestHandler(client, openExternal, openPreview);
+export function serveRequests(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void>, computer: Computer): void {
+  const handle = requestHandler(client, openExternal, openPreview, computer);
   const refused = { ok: false, error: { code: "INVALID_REQUEST", message: "页面发来的请求不对。" } };
   const watching = new Map<number, Map<string, () => void>>();
   const leaveAll = (id: number) => { for (const leave of watching.get(id)?.values() ?? []) leave(); watching.delete(id); };
