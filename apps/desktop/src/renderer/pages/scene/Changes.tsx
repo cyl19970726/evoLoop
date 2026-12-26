@@ -210,7 +210,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const pr = own ? prButton(own, sent, pressed) : null;
   const canCommit = !!own && offersPr(own, sent || pressed !== undefined, !!pr?.again);
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
-  // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
+  // The service keeps what can be put back, over restarts of either side and over Turns that change no file: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
   const reason = restorable ? null : withheld?.reason || null;
   const passes = !!reason && own?.activity !== "working" && passing.test(reason);
@@ -288,8 +288,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         </div>
       )}
       <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
-        {restorable ? <span role="status" className="text-small">已撤销本轮的 {restorable.files} 个文件</span>
-          : check && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
+        {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
+        {/* Beside what was undone, only one that ran after it. */}
+        {check && !(restorable && check.staleSinceChange) && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
               {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
               <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
               <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
