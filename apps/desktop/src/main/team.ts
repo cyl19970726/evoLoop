@@ -61,7 +61,9 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
   const id = (key: string) => key.slice("owned:".length);
   const wrong = (from: { troubles?: SessionTrouble[] } | undefined) => from?.troubles?.length ? { troubles: from.troubles } : {};
   for (const role of ordered) {
-    if (role.state !== "active" && role.state !== "trial") continue;
+    // A revision not yet decided, or put aside, has an agreed Role read as candidate or deferred: its agents still work and are still spoken to.
+    const agreed = !!role.trialStartedAtUtc && (role.state === "candidate" || role.state === "deferred");
+    if (role.state !== "active" && role.state !== "trial" && !agreed) continue;
     const own = seats.filter(seat => seat.roleId === role.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seatId.localeCompare(b.seatId));
     const open = sessions
       .filter(session => session.target.kind === "owned" && session.runtimeState !== "closed" && session.roles.some(item => item.id === role.id))
