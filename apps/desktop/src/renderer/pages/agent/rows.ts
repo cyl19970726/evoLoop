@@ -6,6 +6,7 @@ import { serviceWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
+import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -40,6 +41,12 @@ export function duration(ms: number): string {
   if (minutes < 60) return seconds % 60 ? `${minutes} 分 ${seconds % 60} 秒` : `${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分` : `${hours} 小时`;
+}
+
+/** How long a command has been running, by the whole second, and whether that is long: from a minute on it is drawn as worth a look. */
+export function elapsed(since: string, now: number): { words: string; late: boolean } {
+  const ran = Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000);
+  return { words: duration(ran), late: ran >= 60_000 };
 }
 
 /** From the first step's start to the last one's end; without times, the sum of what they took. */
@@ -129,14 +136,18 @@ export function waitReason(code: string | null | undefined, reason: string | nul
 }
 
 export type Row =
-  | { kind: "handover"; id: string; at: string; by: string; reason: string }
+  /** `day`: the line between two days falls here, so this line says the date: a time of the day that begins. */
+  | { kind: "handover"; id: string; at: string; by: string; reason: string; day: string | null }
+  /** The line between two days. `at`: the first moment of the day that begins. */
+  | { kind: "day"; id: string; at: string }
   | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
   /** `waits`: a saved message known to be queued, not merely not picked up yet. */
-  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }
+  /** `at`: when it was said: its own time, else when its Turn began; null: not known. */
+  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean; at: string | null }
   /** Words just sent, placed where the record will have them: above the Turn they began. */
   | { kind: "sending"; id: string; message: OutgoingMessage }
-  | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
+  | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
@@ -173,8 +184,8 @@ const same = (a: Row, b: Row): boolean => {
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
-  /** `more`: there is more above than what is in `segments`. */
-  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false): Row[] => {
+  /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
     // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
     const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
@@ -195,7 +206,7 @@ export function rowBuilder() {
     };
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
-      if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover }, handover.at);
+      if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
       if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
       const lastOf = new Map<string, number>();
@@ -225,10 +236,11 @@ export function rowBuilder() {
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
+          const spoke = entry.occurredAt ?? (entry.turnId ? turns.get(entry.turnId)?.startedAt : null) ?? null;
           // Saved and not picked up yet is not queued: that takes a reason from the service, or a Turn that was running when the words came.
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
+          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, at: spoke, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
             waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
-          else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
@@ -262,8 +274,28 @@ export function rowBuilder() {
     // Not after a Turn that has ended: the state of the Session can be a moment behind.
     const settled = !!last && !(last.kind === "message" && last.role === "input") && segment!.turns.some(turn => turn.id === last.turnId && turn.state !== "running");
     if (working && !settled && !(last && "state" in last && last.state === "running")) push({ kind: "working", id: "working" }, null);
+    // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
+    // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
+    const lined: Row[] = [];
+    let day: string | null = null;
+    rows.forEach((row, index) => {
+      const time = times[index];
+      let drawn = row;
+      if (zone && typeof time === "number" && Number.isFinite(time) && row.kind !== "step" && row.kind !== "failure") {
+        const here = dayOf(time, zone);
+        if (day === null ? !more : here > day) {
+          const at = new Date(time).toISOString(), before = lined.at(-1);
+          // Where a change of session stands next to it, one line says both.
+          if (row.kind === "handover") drawn = { ...row, day: at };
+          else if (before?.kind === "handover") lined[lined.length - 1] = { ...before, day: at };
+          else lined.push({ kind: "day", id: `day:${here}`, at: midnightOf(time, zone).toISOString() });
+        }
+        if (day === null || here > day) day = here;
+      }
+      lined.push(drawn);
+    });
     const next = new Map<string, Row>();
-    const result = rows.map(row => {
+    const result = lined.map(row => {
       const old = before.get(row.id), kept = old && same(old, row) ? old : row;
       next.set(row.id, kept);
       return kept;
