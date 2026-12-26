@@ -549,7 +549,8 @@ export class PullRequestWork {
     const doing = { "task.create": "登记", "task.start": "开工", "task.reopen": "重开", "task.cancel": "取消", "delivery.record": "交付" }[command.type] ?? command.type;
     const why = `${doing}被拒：${result.message.slice(0, 500).replace(/[。.]?$/, "。")}`, count = (before?.count ?? 0) + 1;
     const again = command.type === "task.cancel" ? "PR 已经关了，会话也结束的话，服务不会再试，请你来取消。" : "原因去掉以后，服务会自己再试。";
-    const leader: [string, string] = [`own-pr-refused:${pullRequestTaskId(projectId, url)}:${command.type}:${result.code}:${inShort(why)}`,
+    // Not by the words: they can name a commit or a version, another one with every push.
+    const leader: [string, string] = [`own-pr-refused:${pullRequestTaskId(projectId, url)}:${command.type}:${result.code}`,
       `自己开的会话里的 PR（${url}），服务代办${doing}被拒（${result.code}）：${result.message.slice(0, 1000)}\n${task ? `任务 ${task.id}。` : "还没有任务。"}${again}`];
     // The count goes on all the same: an operation that was refused stays refused under its number.
     this.refused.set(asked, PASSING.has(result.code) ? { count, at: -Infinity, why } : { count, at: this.clock(), why, leader });

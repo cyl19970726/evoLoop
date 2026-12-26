@@ -923,12 +923,13 @@ test("what lost against another writer is done at the next look, and nobody hear
   assert.equal((await deliveries(one)).length, 1); assert.equal(told.length, 0);
 });
 
-test("a step that is refused for another reason than before: the Leader is told that one too", async () => {
-  const one = await opened(), held = workDeps.execute; await look(one); let message = "没有交付的权限";
-  workDeps.execute = async (principal, command) => command.type === "delivery.record" ? { status: "rejected", operationId: command.operationId, code: "FORBIDDEN", message } as CommandResult : held(principal, command);
+test("a step that is refused again in other words: the same thing to the Leader; for another reason he is told once more", async () => {
+  const one = await opened(), held = workDeps.execute; await look(one); let message = "提交 1a2b 不能交付", code = "FORBIDDEN";
+  workDeps.execute = async (principal, command) => command.type === "delivery.record" ? { status: "rejected", operationId: command.operationId, code, message } as CommandResult : held(principal, command);
   try {
-    let at = await look(one, {}, 3); assert.deepEqual([at.step, at.why, told.length], ["leader", "交付被拒：没有交付的权限。已经告诉组长。", 1]);
-    message = "收话身份停用了。"; at = await look(one, {}, 3, 10 * MINUTE); assert.deepEqual([at.why, told.length], ["交付被拒：收话身份停用了。已经告诉组长。", 2]); assert.match(told[1]!.words, /收话身份停用了/);
+    let at = await look(one, {}, 3); assert.deepEqual([at.step, at.why, told.length], ["leader", "交付被拒：提交 1a2b 不能交付。已经告诉组长。", 1]);
+    message = "提交 3c4d 不能交付"; at = await look(one, { headRefOid: sha() }, 3, 10 * MINUTE); assert.deepEqual([at.why, told.length], ["交付被拒：提交 3c4d 不能交付。已经告诉组长。", 1]);
+    message = "收话身份停用了。"; code = "INVALID_STATE"; at = await look(one, {}, 3, 10 * MINUTE); assert.deepEqual([at.why, told.length], ["交付被拒：收话身份停用了。已经告诉组长。", 2]); assert.match(told[1]!.words, /收话身份停用了/);
   } finally { workDeps.execute = held; }
 });
 
