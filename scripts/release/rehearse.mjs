@@ -52,9 +52,10 @@ export const ownServer = ({ root, binDir, name = `rehearse-${process.pid}-${rand
 async function serve({ release, url, projectIds, home, env, signal, patience }, use) {
   const port = await freePort(), token = randomBytes(32).toString("hex"), place = await mkdtemp(join(home, "service-")), auth = join(place, "auth.json"), base = `http://127.0.0.1:${port}`;
   await writeFile(auth, JSON.stringify([{ token, actorId: "rehearsal", projectIds, permissions: ["task", "document", "session", "management"], identityKind: "human" }]), { mode: 0o600 });
-  await mkdir(join(place, "blobs"));
+  // It refuses to keep the originals of documents inside the directory it runs in.
+  for (const name of ["blobs", "work"]) await mkdir(join(place, name));
   signal?.throwIfAborted();
-  const child = spawn(process.execPath, [join(release, "apps/coordinator/dist/main.js")], { cwd: place, stdio: ["ignore", "pipe", "pipe"],
+  const child = spawn(process.execPath, [join(release, "apps/coordinator/dist/main.js")], { cwd: join(place, "work"), stdio: ["ignore", "pipe", "pipe"],
     env: { ...env, HOME: place, EVOLOOP_DATABASE_URL: url, EVOLOOP_AUTH_FILE: auth, EVOLOOP_BLOB_ROOT: join(place, "blobs"), EVOLOOP_PORT: String(port) } });
   let log = ""; for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { log = (log + chunk).slice(-200_000); });
   const gone = new Promise(done => { child.once("exit", done); child.once("error", done); });
@@ -85,7 +86,8 @@ export async function rehearse({ dump, release, database, allowLoss = [], say = 
   const kind = (name, passed, words = "", more = null) => { kinds.push({ name, passed }); if (more) details.push({ kind: name, ...more }); say(`${passed === null ? "没做成" : passed ? "过" : "没过"}　${name}${words ? `：${words}` : ""}`); return passed; };
   // Nothing of the caller's environment but where programs are: no address and no token of a service in use can come through.
   const env = { PATH: process.env.PATH, TMPDIR: tmpdir(), LC_ALL: "en_US.UTF-8", LANG: "en_US.UTF-8", TZ: process.env.TZ ?? "" };
-  const home = await mkdtemp(join(tmpdir(), "evoloop-rehearsal-"));
+  // Its real path: where the temporary directory is a link, as on a Mac, what a program compares with its own directory would look different here than elsewhere.
+  const home = await mkdtemp(join(await realpath(tmpdir()), "evoloop-rehearsal-"));
   const tried = async (name, words, work) => { try { return await work(); } catch (error) { signal?.throwIfAborted(); kind(name, false, words, { error: String(error.stderr || error.message).slice(-4000), log: error.log?.slice(-8000) }); return null; } };
   const migrate = url => execute(process.execPath, [join(release, "apps/coordinator/dist/migrate.js")], { cwd: home, env: { ...env, HOME: home, EVOLOOP_DATABASE_URL: url }, signal, maxBuffer: 1 << 26 });
   const onlyThis = health => Array.isArray(health.readOnly?.migrations) && health.readOnly.migrations.length === 1 && health.readOnly.migrations[0] === unknown;
