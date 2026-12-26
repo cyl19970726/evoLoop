@@ -9,7 +9,7 @@ import type { GoalMap, GoalMapTask } from "../shared/goal-map";
 import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
-import { isLocal } from "./address";
+import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
