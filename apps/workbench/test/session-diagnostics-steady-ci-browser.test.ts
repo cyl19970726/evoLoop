@@ -77,14 +77,21 @@ test("what stands under a card that reads late is not pushed away on a phone", {
   const records = fold.getByRole("button", { name: "记录、来源与原始标识" });
   await environment.waitFor();
   await until(() => models.asked >= 2, "the runtime list and the model catalogue are asked for");
+  // While the rows are not in yet their place says so (a read that hangs takes a while to give up), with nothing to press.
+  const waiting = fold.locator("[role=status][aria-busy=true]");
+  await waiting.waitFor();
+  assert.equal(await records.count(), 0, "no row to press while the model catalogue is on its way");
+  assert.equal(await waiting.getByRole("button").count(), 0);
   await painted();
   models.open();
   await environment.getByText(/不能调整：/).waitFor();
   await until(() => skills.asked >= 1, "the duty's runtime is asked for its skills");
+  assert.equal(await waiting.count(), 1, "still waiting for the skills");
   await painted();
   skills.open();
   await fold.locator("[data-material=skill]").first().waitFor();
   await records.waitFor();
+  await waiting.waitFor({ state: "detached" });
   await painted();
   const first = await places();
   assert.equal(first.records?.length, 1, `记录、来源与原始标识 stood at ${first.records?.join(" then ")}`);
