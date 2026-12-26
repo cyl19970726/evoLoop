@@ -34,7 +34,7 @@ const resources: Record<ResourceName, Check> = {
   taskFollowUp: body => at(body, "followUp") === null || typeof at(at(body, "followUp"), "actionTaken") === "string",
   teamDay: body => lists("turns")(body) && object(at(body, "owners")) && object(at(body, "after")),
   // Put together by this client from what it read.
-  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object,
+  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object, health: object,
 };
 const scenes: Record<SceneRead["name"], Check> = {
   changes: lists("files"), tree: lists("items"), processes: lists("commands", "services"), file: body => typeof at(body, "kind") === "string",

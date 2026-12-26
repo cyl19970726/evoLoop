@@ -17,6 +17,7 @@ import { knownName } from "../task/side";
 import { useTrust } from "../trust";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
+import { RunsOn } from "./RunsOn";
 import { Bars, Hours, useTrack } from "./Track";
 
 const faces = ["blue", "teal", "violet", "green", "amber"] as const;
@@ -127,6 +128,7 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
               })}
             </ul>
           </section>
+          <RunsOn now={now} zone={zone} />
         </div>
       </div>
     </div>

@@ -77,6 +77,8 @@ export interface FakeService {
   upgrade: ((request: IncomingMessage, socket: Duplex) => void) | null;
   /** Null: a service from before there was one. */
   goalMap: GoalMap | null;
+  /** What /health says beside `status`: open to everyone, and with no event when it changes. */
+  health: Record<string, unknown>;
   head: number;
   /** Positions below this one get a reset. */
   floor: number;
@@ -149,6 +151,10 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const url = new URL(req.url!, "http://fixture"), answer = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     service.requests.push(url.pathname + url.search);
     if (service.stranger) { res.writeHead(service.stranger.status, { "content-type": "application/json" }); res.end(service.stranger.body); return; }
+    if (url.pathname === "/health") {
+      const failing = service.broken.get("/health");
+      return failing ? answer(failing.status, { code: failing.code, message: "测试里让它失败。" }) : answer(200, { status: "ok", capabilities: {}, ...service.health });
+    }
     const who = service.tokens.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
     if (!who) return answer(401, { code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (url.pathname === "/api/session") {
@@ -221,7 +227,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
     decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, lost: [],
-    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, upgrade: null, goalMap: null,
+    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, upgrade: null, goalMap: null, health: {},
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },

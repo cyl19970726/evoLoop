@@ -167,6 +167,38 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.ok(cut.every(([text, shown, whole]: [string, number, number]) => whole <= shown || shown >= 14 + 12 * Math.min(4, text.length)), JSON.stringify(cut));
   });
 
+  await t.test("what it all runs on: how much disk is left and when a backup was last good, red when that is not enough", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() }), gib = 1024 ** 3;
+    await toTeam(page);
+    const part = page.getByRole("region", { name: "靠什么在跑" }), card = (n: number) => part.getByRole("listitem").nth(n), text = async (n: number) => (await card(n).innerText()).replace(/\s+/g, " ").trim();
+    const line = (n: number) => card(n).evaluate((element: Element) => getComputedStyle(element).borderTopColor), tell = (disk: object | null, backup: object | null, more: object = {}) => push(page, "resource:health", { ...read({ disk, backup }), ...more });
+    await part.waitFor({ timeout: 5_000 });
+    assert.ok((await box(part)).top > (await box(page.getByRole("region", { name: "谁在做什么" }))).bottom, "at the end");
+    assert.deepEqual([await text(0), await text(1)], ["磁盘还剩 9.9 GB 低于 10 GB", "备份好了 今天 05:30"]);
+    assert.deepEqual([await line(0), await line(1)], [await token(page, "--danger"), await token(page, "--border-strong")]);
+    // Enough of it, and a backup of the night before yesterday.
+    await tell({ freeBytes: 47.2 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -1) });
+    await part.getByText("磁盘还剩 47 GB").waitFor({ timeout: 3_000 });
+    assert.deepEqual([await text(0), await text(1)], ["磁盘还剩 47 GB", "2 天没有好的备份了 12月30日 05:30"]);
+    assert.deepEqual([await line(0), await line(1)], [await token(page, "--border-strong"), await token(page, "--danger")]);
+    // What is not known is never said to be good, nor bad.
+    for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "没配备份", false], ["unknown", "备份好没好读不出来", false]] as const) {
+      await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
+      assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来");
+    }
+    // Not read again: the last that was read, and since when it says nothing new.
+    await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30") }, { freshness: "failed", readAt: at("13:10"), error: { code: "UNREACHABLE", message: "连不上" } });
+    await part.getByText("内容截至 13:10").waitFor({ timeout: 3_000 });
+    // A service from before it said so: nothing is drawn, and what cannot be read is said.
+    await tell(null, { state: "ok", lastGoodAt: at("5:30") }); await part.getByText("磁盘").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await part.getByRole("listitem").count(), 1);
+    await tell(null, null); await part.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "resource:health", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+    await part.getByText("磁盘和备份没读到").waitFor({ timeout: 3_000 });
+    await page.setViewportSize({ width: 760, height: 700 }); await tell({ freeBytes: 9 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -1) });
+    await part.getByText("2 天没有好的备份了").waitFor({ timeout: 3_000 });
+    assert.deepEqual(await part.locator("b").evaluateAll((all: Element[]) => all.map(one => one.scrollWidth <= one.clientWidth)), [true, true], "all of it can be read in the smallest window");
+  });
+
   await t.test("nobody has read anything yet: the page says so instead of an empty list", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, resources: { "resource:team": read({ members: [{ ...member("开发甲", 1), sessionId, chat: { sessionKey } }] }), "resource:teamDay": { data: null, readAt: null, freshness: "checking", error: null } } });
     await toTeam(page);
