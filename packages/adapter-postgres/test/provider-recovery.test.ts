@@ -313,17 +313,17 @@ test('a provider that has stopped for an hour is told to the Leader once, whatev
   at(125);await letGo();
   at(127);await tick();assert.equal(told.length,1,'work may stop it again at once');
   at(130);await tick();assert.equal(told.length,2);
-  assert.match(told[1]!,/Codex/);assert.match(told[1]!,/2 小时 5 分钟/);assert.match(told[1]!,/接着走/);
+  assert.match(told[1]!,/Codex/);assert.match(told[1]!,/2 小时 5 分钟/);assert.match(told[1]!,/排着的接着走/);assert.match(told[1]!,/不会自己重做/);assert.doesNotMatch(told[1]!,/个会话/);
   for(let i=0;i<10;i++){time+=MINUTE;await tick();}
   await restarted.tick();assert.equal(told.length+restarted.told.length,2);
 });
 
 test('a pause that is over within the hour is told neither way',async()=>{
-  const lead={sessionId:await session('claude'),provider:'claude' as const};
-  await stops(await session());
-  const {told,tick}=telling(()=>lead);
-  at(40);await tick();await letGo();at(70);await tick();at(200);await tick();
-  assert.deepEqual(told,[]);
+  const elsewhere={sessionId:await session('claude'),provider:'claude' as const},s=await session(),there={sessionId:s,provider:'codex' as const};
+  await stops(s);
+  const pumps=[telling(()=>elsewhere),telling(()=>there)],tick=async()=>{for(const pump of pumps)await pump.tick();};
+  at(40);await tick();await letGo();at(46);await tick();at(70);await tick();at(200);await tick();
+  assert.deepEqual(pumps.map(pump=>pump.told),[[],[]]);
 });
 
 test('a Leader on the provider that stopped hears once, when it can read again, how long that was',async()=>{
@@ -335,6 +335,8 @@ test('a Leader on the provider that stopped hears once, when it can read again, 
   await letGo();at(184);await tick();assert.deepEqual(told,[]);
   at(186);await tick();assert.equal(told.length,1);assert.match(told[0]!,/3 小时 0 分钟/);
   await tick();assert.equal(told.length,1);
+  // Over for hours when this first looks, as when the version that tells is installed: no news.
+  at(300);await stops(s);at(400);await letGo();at(461);await tick();assert.equal(told.length,1);
 });
 
 test('what the on-call was told is not told again; an alert that never got out changes nothing',async()=>{
@@ -346,6 +348,22 @@ test('what the on-call was told is not told again; an alert that never got out c
   at(361);await tick();assert.equal(told.length,1);
   await letGo();at(370);await tick();assert.equal(told.length,2);
   assert.match(told[1]!,/1 小时 1 分钟/,'only the stop that was told of');
+});
+
+test('who was told that it stopped is told that it is over, though the alert got out in between; and which Sessions stayed behind',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},s=await session(),behind=await session();
+  // An earlier stop nobody was told of is not counted in.
+  await stops(s);at(90);await letGo();
+  at(200);const hold=await stops(s);
+  const {told,tick}=telling(()=>lead);
+  at(261);await tick();assert.equal(told.length,1);
+  await alertOf(hold.id,clock.now());await letGo();
+  await failTurn(await send(behind),turnFailure({message:'403 Forbidden: region not supported'},new Date(time)));
+  await pool.query("UPDATE runtime_provider_hold SET release_summary=$3 WHERE project_id=$1 AND hold_id=$2",[projectId,hold.id,
+    JSON.stringify({resumed:[],skipped:[{sessionId:behind,code:'VERSION_CONFLICT'},{sessionId:s,code:'VERSION_CONFLICT'}]})]);
+  at(270);await tick();assert.equal(told.length,2);
+  assert.match(told[1]!,/1 小时 1 分钟/);assert.ok(told[1]!.includes(clockOf(200)),'since the stop it was told of');
+  assert.match(told[1]!,/有 1 个会话没有跟着接回/,'the other one is going again');
 });
 
 test('released and stopped again two minutes later: not told that it goes on, until it does',async()=>{
@@ -367,7 +385,7 @@ test('where nothing will try it again, the Leader is told that it needs a person
   assert.equal(hold.nextProbeAt,null);
   const {told,tick}=telling(()=>lead);
   at(61);await tick();assert.equal(told.length,1);
-  assert.match(told[0]!,/登录失效/);assert.match(told[0]!,/系统不会再自己试，要有人放行/);assert.doesNotMatch(told[0]!,/401|Unauthorized/);
+  assert.match(told[0]!,/登录失效/);assert.match(told[0]!,/系统不会再自己试，要有人重新登录，再放行/);assert.doesNotMatch(told[0]!,/401|Unauthorized/);
 });
 
 test('no Leader is one line in the log, one that comes later is told, and a refused notice is not sent again',async()=>{
