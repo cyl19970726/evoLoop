@@ -72,13 +72,13 @@ test("two HostLinks sharing a Role remain distinct and prior assignment stays in
   assert.equal(f.task.version, 1);
 });
 
-test("a Task is assigned within a Role whose revision is pending, by the one accepted last; not within one never accepted or on its way out", async () => {
-  for (const state of ["trial", "active", "candidate", "deferred"]) {
-    const f = fixture(state);
+test("a Task is assigned within a Role whose revision was put off, by the one accepted last; a waiting one stays as it was, and one on its way out is refused", async () => {
+  for (const [state, accepted] of [["trial", true], ["active", true], ["candidate", true], ["candidate", false], ["deferred", true]] as const) {
+    const f = fixture(state, accepted);
     await f.apply(f.setOwned());
-    assert.equal(f.assignment?.state, "assigned", state);
+    assert.equal(f.assignment?.state, "assigned", `${state} ${accepted}`);
   }
-  for (const [state, accepted] of [["candidate", false], ["deferred", false], ["rejected", false], ["retirement-pending", true], ["retired", true]] as const) {
+  for (const [state, accepted] of [["deferred", false], ["rejected", false], ["retirement-pending", true], ["retired", true]] as const) {
     const f = fixture(state, accepted);
     await assert.rejects(() => f.apply(f.setOwned()), (error: { code?: string }) => error.code === "ROLE_UNAVAILABLE", `${state} ${accepted}`);
     assert.equal(f.assignment, null);
