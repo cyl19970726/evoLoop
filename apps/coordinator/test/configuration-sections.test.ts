@@ -146,6 +146,11 @@ test("the rest of `runtime` stays as it last was right, limits with it, while wh
   await put(path, { ...right(), runtime: { ...without, dailyBudgte: { enabled: true, maxInputTokens: 1 }, grants: [] } });
   const loaded = await loadIntegrations(path);
   assert.equal(loaded.runtime?.dailyBudget?.maxInputTokens, 1000); assert.equal(loaded.hasRuntimeGrant(grant), false, "a right that was taken away is not given back");
+  // The same for what was taken out of the file altogether, or it would come back with the mistake beside it.
+  const { delegationTemplates: _templates, browserRead: _browser, ...fewer } = right().runtime;
+  await put(path, { ...right(), runtime: { ...fewer, protocolVersion: "0.1" } });
+  const taken = await loadIntegrations(path);
+  assert.deepEqual([taken.problems.map(problem => problem.section), taken.runtime!.delegationTemplates, taken.runtime!.browserRead], [["runtime"], [], undefined]);
   // Who signs and what limits it are taken from the file as it is now where it says them rightly: only what it does not say is as it was.
   const [entry] = right().runtime.materialCli;
   await put(path, { ...right(), runtime: { ...right().runtime, reasoningSummary: "loud", materialCli: [{ ...entry, cliActorId: "another" }], dailyBudget: { enabled: true, maxInputTokens: 5 } } });
