@@ -7,7 +7,8 @@ import type { SessionMessageDispatchGrant } from "@evoloop/contracts/session-mes
 import { isProjectWriter } from "../auth.js";
 import type { loadIntegrations } from "../configuration.js";
 import { scheduleGrantCredential } from "../scheduling/pump.js";
-import { lineRecipientBinding } from "../session-line/recipient.js";
+import { orWithout } from "../configuration-sections.js";
+import { lineRecipientBinding, lineRecipientConfig } from "../session-line/recipient.js";
 import { resolveSenderClass } from "./sender.js";
 import { findDispatchGrant } from "./send-authority.js";
 
@@ -22,7 +23,8 @@ function identityClass(config: Settings, identities: AuthConfig, projectId: stri
   const { kind } = resolveSenderClass(identities, notice, projectId, actorId);
   if (kind === "leader" || kind === "requirements" ||
       (kind === "user" && config.projectOwners.some(o => o.projectId === projectId && o.actorId === actorId))) return "central";
-  const scheduling = config.scheduling;
+  // As a member it may do less than as the scheduler.
+  const scheduling = orWithout(() => config.scheduling, undefined);
   if (kind === "system") return "scheduler";
   if (scheduling?.enabled) {
     const matches = (grant: { projectId: string; actorId: string }) => grant.projectId === projectId && grant.actorId === actorId;
@@ -43,10 +45,7 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
       throw new DomainError("MESSAGE_GRANT_MISSING", "本实例尚未启用普通会话消息。");
     const explicit = action === "message" && messages?.enabled && session
       ? findDispatchGrant(messages, { projectId, senderActorId: sender, senderOrigin: request.origin }, session) : undefined;
-    const signer = async (target: RuntimeSessionRecord) => lineRecipientBinding(target, {
-      materialCli: config.runtime?.enabled ? config.runtime.materialCli : [],
-      roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [], own: config.ownSessionActors,
-    }, await reader.countLiveSessionsForRole?.(target.roleId) ?? 0).actorId ?? null;
+    const signer = async (target: RuntimeSessionRecord) => lineRecipientBinding(target, lineRecipientConfig(config), await reader.countLiveSessionsForRole?.(target.roleId) ?? 0).actorId ?? null;
     let receiver = request.receiver;
     if (session) {
       const business = await signer(session);
@@ -58,8 +57,9 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
         sender === receiver || request.origin !== "hub" && !isProjectWriter(identities, projectId, sender)))
       throw new DomainError("MESSAGE_GRANT_MISSING", "发送人或接收人的项目身份、会话绑定不可用，请核对后通过任务联系 Leader。");
     await communicationRule(reader, {...request, receiver}, {
-      senderClass: identityClass(config, identities, projectId, sender),
-      receiverClass: identityClass(config, identities, projectId, receiver),
+      // A grant of its own needs neither: it holds also while the section that names the Leader is wrong.
+      senderClass: explicit ? null : identityClass(config, identities, projectId, sender),
+      receiverClass: explicit ? null : identityClass(config, identities, projectId, receiver),
       explicitMessageGrant: !!explicit,
       ...(config.teamTaskChannels?.get(projectId)
         ? { taskChannel: (from: string, to: string) => !!config.teamTaskChannels?.get(projectId)?.has(from + "\n" + to) } : {}),
@@ -67,7 +67,7 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
         const target = id === session?.id ? session : await reader.getRuntimeSession(id);
         return target && target.projectId === projectId ? signer(target) : null;
       },
-      identityDiagnostic: config.leaderResultNotices?.enabled && config.leaderResultNotices.targets.some(n =>
+      identityDiagnostic: !explicit && config.leaderResultNotices?.enabled && config.leaderResultNotices.targets.some(n =>
         n.projectId === projectId && (n.receiverActorId === sender || n.receiverActorId === receiver) &&
         identities.some(e => e.projectIds.includes(projectId) && e.actorId === n.receiverActorId && e.senderClass === "session"))
         ? "项目身份已声明为业务会话，与 Leader 通知收件登记冲突；按已声明的业务职责检查。" : undefined,

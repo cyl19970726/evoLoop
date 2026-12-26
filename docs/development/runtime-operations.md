@@ -26,6 +26,22 @@
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 
+### 私有配置写错时
+
+一处写错，只停它那一段，别的照常。哪一段停了，看 `GET /health` 的 `configuration`（不用登录，只有段名和状态）；错在哪一项，看服务日志，只写位置和规则，不写值。
+
+| 写错的是 | 会怎样 |
+| --- | --- |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发 |
+| `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`） |
+| `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`），额度也照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
+| `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
+| `groupHarness`、`ownSessions`、`projectTimeZones` | 各有各的规矩：前两个只关自己，时区只去掉写错的那条 |
+
+`runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
+
+**改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。
+
 ## 1. Leader 结果通知
 
 业务结果写入时，数据库在同一事务里登记一条通知；哪些事实会登记，见 [Leader 通知层](../architecture/contracts.md#leader-通知层)。通知泵把通知作为一条普通 Session 消息发给受管 Leader Session。没打开时，通知照常入库，在表里等待投递。
@@ -619,7 +635,7 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 ```
 
 - **读在哪。** `GET /api/projects/PROJECT_ID` 的 `timeZone`，没写就是 `null`；经过 Hub 时由 Hub 自己答，没有这一项。目标图和阶段这两个接口，请求不带 `timeZone` 时先用它，没有再用 UTC；请求带了，照请求的。
-- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错、整份配置都不算，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
+- **改了不用重启。** 下一次读就是新的。文件读不了，或者别处写错到[整份不收](#私有配置写错时)，就一直用上次读到的，从没读到过的还是 `null`；日志里说一次。这时候重启，服务起不来。
 - **写错了只当没写。** 名字要是认得的 IANA 时区。写错的那条不算；同一个项目写了两条，两条都不算。别的项目、别的配置照旧。日志里说一次是第几条（从 0 数）、错在哪，不写值。
 - **装和退的先后。** 不认得这一项的旧版，会把整份配置当成坏的。所以**先装新版，起来以后再加这一段；要退回旧版，先把这一段去掉**。
 - **别的时区各管各的。** `runtime.dailyBudget.timeZone` 管额度按哪天分，`groupHarness` 里的管群里的时刻，日程的时区管那一条日程。

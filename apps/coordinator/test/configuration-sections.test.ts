@@ -1,0 +1,199 @@
+// One mistake in the private configuration stops its own section and no other, and is told by the section's name (src/configuration-sections.ts).
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { loadIntegrations } from "../src/configuration.js";
+import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
+import { buildServer } from "../src/server.js";
+import type { WorkflowService } from "@evoloop/core";
+import { closes, keepsRuntime, readSection, refused } from "./configuration-sections-fixture.js";
+
+const directory = await realpath(await mkdtemp(join(tmpdir(), "evoloop-sections-")));
+after(() => rm(directory, { recursive: true, force: true }));
+const projectId = randomUUID(), roleId = randomUUID(), sessionId = randomUUID(), templateId = randomUUID();
+const grant = { projectId, actorId: "worker", roleId, authorizationScope: "team", cwd: directory, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const };
+const template = { id: templateId, revision: 1, projectId, methodVersionId: randomUUID(), candidateRoles: [], existingRoleIds: [roleId], cognitionRoleIds: [], newRoleAllocation: null,
+  firstTaskId: randomUUID(), actorId: "worker", authorizationScopeId: "trial", decisionActorIds: ["cognition"], allowedChoices: ["temporary-assignment"], cwd: directory, model: "gpt-6-sol",
+  sandbox: "read-only", networkAccess: false, approvalPolicy: "on-request", expiresAtUtc: "2099-01-01T00:00:00.000Z" };
+/** Every section, each with something in it. */
+const right = () => ({
+  sessionStallMinutes: 25,
+  directInputs: { enabled: true, grants: [] },
+  repositories: [{ projectId, repositoryId: "app", root: directory, allowedPaths: ["docs/"] }],
+  feishu: { enabled: true, appId: "app", appSecret: "s", appToken: "t", tableId: "table", fields: { entityId: "e", localVersion: "v", operationId: "o", title: "t", status: "s" },
+    grants: [{ projectId, actorId: "worker", scope: "project" }] },
+  knowledge: { enabled: true, baseUrl: "http://127.0.0.1:1933", manifestRoot: directory, maintainerId: "keeper", projectIds: [projectId] },
+  projectOwners: [{ projectId, actorId: "owner" }],
+  scheduling: { enabled: true, grants: [{ projectId, actorId: "worker", scopeId: "daily", roleId }] },
+  residentQueue: { enabled: true, roleActors: [{ projectId, roleId, actorId: "worker" }] },
+  sessionMessages: { enabled: true, grants: [{ projectId, sessionId, senderActorId: "lead", receiverActorId: "worker", receiverRoleId: roleId, cwd: directory, enabled: true }] },
+  messageConnectors: { enabled: true, gateway: { executable: "/opt/gateway", configPath: "/opt/gateway.json" } },
+  alerts: { enabled: true, stallMinutes: 45, outlet: { kind: "command", argv: ["/usr/local/bin/notify"] } },
+  staffing: { enabled: true, projectIds: [projectId] },
+  methodResultReviewers: [{ projectId, actorId: "owner" }],
+  automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
+  flowCheckSenders: [{ projectId, sender: "flow" }],
+  leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
+  runtime: { enabled: true, protocolVersion: "0.170.0", nativeUserInput: true, nativeUserInputRoles: [{ projectId, roleId }],
+    materialCli: [{ projectId, sessionId, sessionActorId: "worker", cliActorId: "worker", command: "/opt/evoloop" }],
+    dailyBudget: { enabled: true, maxInputTokens: 1000 }, contextBudget: { enabled: true, maxInputTokens: 100 },
+    browserRead: { scopePath: "/opt/scope.json", playwrightModulePath: "/opt/playwright" }, delegationTemplates: [template], grants: [grant] },
+  orchestration: { enabled: false, controllerActorId: "controller", workerRoot: "/opt/workers" },
+});
+type File = Record<string, any>;
+const file = () => join(directory, `${randomUUID()}.json`);
+const put = (path: string, content: unknown) => writeFile(path, typeof content === "string" ? content : JSON.stringify(content));
+/** The right file with one thing changed, `path` by its keys. */
+const changed = (path: string, value: unknown): File => {
+  const whole = right() as File, keys = path.split("."), last = keys.pop()!;
+  (keys.reduce((at, key) => at[key], whole) as File)[last] = value;
+  return whole;
+};
+const load = async (content: unknown, options: { allowedRoots?: readonly string[] | null } = { allowedRoots: null }) => { const path = file(); await put(path, content); return loadIntegrations(path, options); };
+const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "automaticAcceptance",
+  "flowCheckSenders", "leaderResultNotices", "runtime.browserRead", "runtime.delegationTemplates", "runtime.grants"];
+const READ = [...CLOSED, "sessionStallMinutes", "alerts", "staffing", "projectOwners", "orchestration", "runtime.materialCli", "runtime.dailyBudget", "runtime.contextBudget", "runtime.nativeUserInputRoles"];
+
+test("nothing is wrong: every section is there, and nothing is told", async () => {
+  const loaded = await load(right());
+  assert.deepEqual(loaded.problems, []);
+  for (const section of READ) assert.ok(readSection(loaded, section) !== undefined, section);
+});
+
+test("a mistake in a section that says who may do what closes it, by its name, and leaves every other one as it was", async () => {
+  const before = await load(right());
+  for (const section of CLOSED) {
+    // Of the wrong kind altogether, and one key too many beside what is right.
+    const was = section.split(".").reduce((at: any, key) => at[key], right());
+    for (const wrong of ["not this", Array.isArray(was) ? [...was, { extra: 1 }] : { ...was, extra: 1 }]) {
+      const what = `${section}: ${JSON.stringify(wrong)}`, loaded = await closes(load(changed(section, wrong)), section, what);
+      for (const same of READ) if (same !== section) assert.deepEqual(readSection(loaded, same), readSection(before, same), `${what}: ${same}`);
+      assert.doesNotMatch(JSON.stringify(loaded.problems), new RegExp(directory), "no value of the file is told");
+      // A copy and JSON go without it, and do not fail on it.
+      assert.equal(section.split(".")[0]! in { ...loaded }, section.startsWith("runtime."), what); JSON.stringify(loaded);
+    }
+  }
+});
+
+test("what the file says beside the closed section is still in effect at the next read, and right again it is open again", async () => {
+  const path = file(); await put(path, right()); await loadIntegrations(path);
+  await put(path, { ...changed("sessionMessages", "not this"), flowCheckSenders: [{ projectId, sender: "another" }] });
+  const loaded = await closes(loadIntegrations(path), "sessionMessages", "what it said before does not count");
+  assert.equal(loaded.flowCheckSenders[0]!.sender, "another");
+  await put(path, right());
+  assert.equal((await loadIntegrations(path)).sessionMessages?.grants.length, 1);
+});
+
+test("with who may run closed, a right is not known, and is never answered as refused; what the project does not have is not asked for", async () => {
+  const wrong = await closes(load(changed("runtime.grants", [grant, grant])), "runtime.grants");
+  assert.throws(() => wrong.hasRuntimeGrant(grant), ConfigurationSectionClosed);
+  await assert.rejects(wrong.allowedRuntimeCwd(projectId, "/elsewhere"), ConfigurationSectionClosed);
+  assert.equal(await wrong.allowedRuntimeCwd(projectId, directory), true, "a template of its own names this directory");
+  assert.equal((await wrong.getDelegationTemplate(projectId, templateId))?.template.id, templateId);
+  const templates = await closes(load(changed("runtime.delegationTemplates", [template, template])), "runtime.delegationTemplates");
+  assert.equal(templates.hasRuntimeGrant(grant), true);
+  await assert.rejects(templates.getDelegationTemplate(projectId, templateId), ConfigurationSectionClosed);
+  // Turned off, nobody may, as always: that much the file does say.
+  const off = await closes(load({ ...right(), runtime: { ...right().runtime, enabled: false, grants: "not this" } }), "runtime.grants");
+  assert.equal(off.hasRuntimeGrant(grant), false); assert.equal(await off.allowedRuntimeCwd(projectId, directory), false);
+});
+
+test("numbers and switches go on as they last were right, and as not written when they never were", async () => {
+  for (const [key, wrong] of [["sessionStallMinutes", 0], ["alerts", { enabled: true }]] as const) {
+    const path = file(); await put(path, right()); const before = await loadIntegrations(path);
+    await put(path, changed(key, wrong));
+    for (const _again of [1, 2]) {
+      const loaded = await loadIntegrations(path);
+      assert.deepEqual(loaded.problems.map(problem => [problem.section, problem.state]), [[key, "previous"]]);
+      assert.deepEqual(loaded[key], before[key]);
+    }
+    const started = await load(changed(key, wrong));
+    assert.deepEqual(started.problems.map(problem => [problem.section, problem.state]), [[key, "unset"]]);
+    assert.deepEqual(started[key], key === "alerts" ? undefined : 10);
+  }
+});
+
+test("the rest of `runtime` stays as it last was right, limits with it, while who may run is read as it is now; a service that starts with it is refused", async () => {
+  for (const [key, wrong] of [["protocolVersion", "0.1"], ["reasoningSummary", "loud"], ["nativeUserInput", "yes"], ["nativeUserInputAnswerHours", 100], ["claude", { configRoot: "here" }],
+    // Without the list a Role that asks its owner is told that nobody answers; a misspelt limit reads as none.
+    ["nativeUserInputRoles", "not this"], ["dailyBudgetX", { enabled: true, maxInputTokens: 1 }]] as const) {
+    const path = file(); await put(path, right()); const before = (await loadIntegrations(path)).runtime;
+    await put(path, changed(`runtime.${key}`, wrong)); await keepsRuntime(path, before, key);
+  }
+  const path = file(); await put(path, right()); await loadIntegrations(path);
+  const { dailyBudget: _limit, ...without } = right().runtime;
+  await put(path, { ...right(), runtime: { ...without, dailyBudgte: { enabled: true, maxInputTokens: 1 }, grants: [] } });
+  const loaded = await loadIntegrations(path);
+  assert.equal(loaded.runtime?.dailyBudget?.maxInputTokens, 1000); assert.equal(loaded.hasRuntimeGrant(grant), false, "a right that was taken away is not given back");
+  await put(path, { ...right(), runtime: { ...right().runtime, enabled: false, protocolVersion: "0.1" } });
+  assert.equal((await loadIntegrations(path)).runtime?.enabled, false, "turned off is off, whatever is wrong beside it");
+  // Both at once: who may run is closed, the rest is as it was.
+  await put(path, { ...right(), runtime: { ...right().runtime, protocolVersion: "0.1", grants: "not this" } });
+  const both = await loadIntegrations(path);
+  assert.deepEqual(both.problems.map(problem => [problem.section, problem.state]).sort(), [["runtime", "previous"], ["runtime.grants", "closed"]]);
+  assert.throws(() => both.runtime!.grants, ConfigurationSectionClosed); assert.equal(both.runtime!.protocolVersion, "0.170.0");
+});
+
+test("where nothing written means no limit, the whole file is refused as before, also with a last good one", async () => {
+  const path = file();
+  for (const [key, wrong, section] of [["staffing", { enabled: "yes" }], ["orchestration", { enabled: true }], ["projectOwners", [{ projectId }]], ["runtime.materialCli", "not this"],
+    ["runtime.dailyBudget", { enabled: true }], ["runtime.contextBudget", { enabled: 1 }], ["runtime.blockedVersions", ["not a version"]], ["runtime", "not this"]] as Array<[string, unknown, string?]>) {
+    await put(path, right()); await loadIntegrations(path);
+    await put(path, changed(key, wrong)); await assert.rejects(loadIntegrations(path), refused(section ?? key), key);
+  }
+  await put(path, { ...right(), sessionMesages: {} }); await assert.rejects(loadIntegrations(path), /^ConfigurationRefused: Invalid integration configuration/);
+  for (const whole of ["{", "[]", "null", "7"]) { await put(path, whole); await assert.rejects(loadIntegrations(path), refused(), whole); }
+  await assert.rejects(loadIntegrations(join(directory, "none.json")), refused());
+});
+
+test("a directory outside what the machine allowed closes the section that names it, and no other", async () => {
+  const roots = [join(directory, "inside")];
+  for (const [section, content] of [["runtime.grants", { runtime: { enabled: true, grants: [grant] } }], ["runtime.delegationTemplates", { runtime: { enabled: true, grants: [], delegationTemplates: [template] } }],
+    ["repositories", { repositories: right().repositories }]] as const) {
+    const loaded = await closes(load({ ...content, flowCheckSenders: right().flowCheckSenders }, { allowedRoots: roots }), section);
+    assert.match(loaded.problems[0]!.detail, /outside the roots/); assert.equal(loaded.flowCheckSenders.length, 1);
+  }
+});
+
+test("set up without the closed sections; for a reader that only does less, and for no other error", async () => {
+  const wrong = await load({ ...changed("runtime.grants", "not this"), repositories: "not this", feishu: "not this" }), stands = whatStands(wrong);
+  assert.deepEqual([stands.repositories, stands.feishu, stands.runtime!.grants, stands.team.runtime!.grants], [[], undefined, [], []]);
+  assert.equal(stands.knowledge?.enabled, true); assert.equal(stands.runtime!.protocolVersion, "0.170.0");
+  assert.throws(() => wrong.repositories, ConfigurationSectionClosed, "the configuration itself still refuses");
+  assert.deepEqual(orWithout(() => wrong.repositories, []), []);
+  assert.throws(() => orWithout(() => { throw new Error("another"); }, []), /another/);
+});
+
+test("the report reads the file each time, names what is wrong and what waits for a restart, and logs a change once", async () => {
+  const path = file(), lines: string[] = [];
+  await put(path, { ...changed("repositories", [{ projectId, repositoryId: "app", root: "secret/place", allowedPaths: [] }]), alerts: { enabled: true } });
+  const atStart = await loadIntegrations(path, { allowedRoots: null }), report = configurationReport(atStart.problems, () => loadIntegrations(path, { allowedRoots: null }), line => lines.push(line));
+  const wrong = { state: "partly", sections: [{ section: "repositories", state: "closed" }, { section: "alerts", state: "unset" }] };
+  const sorted = async () => { const { state, sections } = await report(); return { state, sections: sections.sort((a, b) => a.section < b.section ? 1 : -1) }; };
+  assert.deepEqual(await sorted(), wrong); assert.deepEqual(await sorted(), wrong);
+  assert.equal(lines.length, 1); assert.match(lines[0]!, /repositories closed.*repositories: 0\.root/); assert.doesNotMatch(lines[0]!, /secret/);
+  await put(path, right());
+  // Alerts are read each time, repositories at the start alone.
+  assert.deepEqual(await report(), { state: "partly", sections: [{ section: "repositories", state: "restart" }] });
+  await put(path, changed("staffing", "not this"));
+  assert.deepEqual(await report(), { state: "refused", sections: [{ section: "staffing", state: "wrong" }] });
+  await put(path, "{"); assert.deepEqual(await report(), { state: "refused", sections: [] });
+  assert.equal(lines.length, 4);
+  const fine = configurationReport([], () => loadIntegrations(path, { allowedRoots: null }), line => lines.push(line));
+  await put(path, right()); assert.deepEqual(await fine(), { state: "ok", sections: [] }); assert.equal(lines.length, 4, "nothing to say");
+});
+
+test("a request that needs a closed section is told which one, and /health names it without a login and stays 200", async () => {
+  const wrong = await load(changed("sessionMessages", "not this")), token = "t".repeat(40);
+  const app = await buildServer({ credentials: [{ token, actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session", "management"] }],
+    configurationState: configurationReport(wrong.problems, async () => wrong, () => {}), service: { getProject: async () => { void wrong.sessionMessages; } } as unknown as WorkflowService });
+  try {
+    const reply = await app.inject({ url: `/api/projects/${projectId}`, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(reply.statusCode, 503); assert.equal(reply.json().code, "CONFIGURATION_SECTION_CLOSED"); assert.match(reply.json().message, /sessionMessages/);
+    const health = await app.inject({ url: "/health" });
+    assert.equal(health.statusCode, 200); assert.deepEqual(health.json().configuration, { state: "partly", sections: [{ section: "sessionMessages", state: "closed" }] });
+  } finally { await app.close(); }
+});
