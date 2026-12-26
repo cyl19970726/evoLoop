@@ -10,6 +10,7 @@ import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SchedulingService } from "@evoloop/core/scheduling";
 import type { Principal } from "@evoloop/contracts";
 import { SchedulingPump } from "../../apps/coordinator/src/scheduling/pump.js";
+import { ConfigurationSectionClosed } from "../../apps/coordinator/src/configuration-sections.js";
 import { ScheduleDirectDispatcher } from "../../apps/coordinator/src/scheduling/direct-dispatch.js";
 import { sessionDenial, type DirectAuthorizationConfig } from "../../apps/coordinator/src/scheduling/direct-authorization.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -58,8 +59,8 @@ async function rig(t: import("node:test").TestContext) {
   };
   const store = new PgSchedulingStore(pool);
   /** The private configuration as the dispatcher sees it, changeable between triggers: which Sessions' runtime grants exist. */
-  const config = { enabled: true, granted: new Set<string>(), reads: 0, allGranted: true, recipientDenied: new Map<string, string>(), errors: [] as string[] };
-  const dispatcher = new ScheduleDirectDispatcher({ pool, workflow: { execute: (who, command) => workflow.execute(who, command as never) as never }, newId: randomUUID,
+  const config = { enabled: true, granted: new Set<string>(), reads: 0, allGranted: true, recipientDenied: new Map<string, string>(), errors: [] as string[], closed: null as string | null };
+  const dispatcher = new ScheduleDirectDispatcher({ pool, workflow: { execute: async (who, command) => { if (config.closed) throw new ConfigurationSectionClosed(config.closed); return await workflow.execute(who, command as never) as never; } }, newId: randomUUID,
     sessionDenial: sessionDenial(pool, async (): Promise<DirectAuthorizationConfig> => { config.reads++; return { runtime: { enabled: config.enabled },
       hasRuntimeGrant: scope => config.allGranted || config.granted.has(scope.cwd), allowedRuntimeCwd: async () => true }; }),
     recipientDenial: async (_project, sessionId) => config.recipientDenied.get(sessionId) ?? null,
@@ -113,6 +114,22 @@ test("a direct list Session whose business identity is the controller is refused
   assert.deepEqual(await r.lineOf(own), []);
   assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["fell_back", "NOT_AVAILABLE:CONTROLLER_SESSION"]]);
   assert.deepEqual((await r.notices(taskId)).map(row => row.kind), ["direct_dispatch_blocked", "task_todo"]);
+});
+
+test("while a section of the configuration is wrong a scheduled Task waits for its Session, and does not go to the Leader", async t => {
+  const r = await rig(t), session = await r.session();
+  await r.setList([session]);
+  const scheduleId = await r.makeSchedule();
+  await r.setPolicy(scheduleId); await r.fire(1);
+  const taskId = await r.taskOfOccurrence(scheduleId);
+  r.config.closed = "leaderResultNotices";
+  for (let round = 0; round < 2; round++) assert.deepEqual(await r.dispatchAt(1), { dispatched: 0, fellBack: 0 });
+  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.reason]), [["pending", null]]);
+  assert.deepEqual([await r.notices(taskId), await r.lineOf(session)], [[], []]);
+  assert.ok(r.config.errors.length === 2 && r.config.errors.every(line => /waits.*leaderResultNotices/.test(line)));
+  r.config.closed = null;
+  assert.deepEqual(await r.dispatchAt(1), { dispatched: 1, fellBack: 0 });
+  assert.deepEqual((await r.logOf(scheduleId)).map(row => [row.state, row.session_id]), [["dispatched", session]]);
 });
 
 test("a controller-created Session with another business identity is not mistaken for the controller's own", async t => {

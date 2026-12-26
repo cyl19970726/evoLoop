@@ -75,7 +75,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -659,8 +659,7 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   threadConfig: async spec => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     if(!current.runtime?.enabled)return undefined;
-    const {runtime,ownRuntimeGrants}=current;
-    const grant=await runtimeThreadConfigForSession(orWithout(()=>runtime.grants,ownRuntimeGrants),spec,sessionOrigin);
+    const grant=await currentThreadConfig({runtime:current.runtime,ownRuntimeGrants:current.ownRuntimeGrants},spec,sessionOrigin);
     const skills=await roleCodexSkillConfig(spec,cwd=>adapter.listCapabilities(cwd,{skillsOnly:true}));
     // An own Session's rule (look only) is the Thread's developer instructions, given on every thread/start and thread/resume, so
     // every Turn of the Thread runs under it; it is never put into what the owner said.

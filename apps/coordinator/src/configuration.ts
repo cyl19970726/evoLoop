@@ -16,7 +16,7 @@ import { ownSessionsConfigurationSchema } from "./own-sessions/config.js";
 import { ownerConflict } from "./own-sessions/owner.js";
 import { ownSessionEntries } from "./own-sessions/composition.js";
 import { readProjectTimeZones } from "./project-time-zone.js";
-import { closeSection, ConfigurationRefused, ConfigurationSectionClosed, readSections, rules, type LastGood, type SectionProblem } from "./configuration-sections.js";
+import { closeSection, ConfigurationRefused, ConfigurationSectionClosed, orWithout, readSections, rules, type LastGood, type SectionProblem } from "./configuration-sections.js";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -73,6 +73,13 @@ export async function runtimeThreadConfigForSession(grants: RuntimeGrant[], spec
       ? {"sandbox_workspace_write.network_access":network===true} : undefined;
   }
   return runtimeThreadConfig(grants,spec);
+}
+/** The same from the configuration as it is now. While `runtime.grants` is wrong a working-tree Session of the team gets no answer: with none the engine's own setting would hold, which may be wider. */
+export async function currentThreadConfig(current: { runtime: { readonly grants: RuntimeGrant[] }; ownRuntimeGrants: RuntimeGrant[] }, spec: RuntimeSessionSpec,
+  dynamic: Parameters<typeof runtimeThreadConfigForSession>[2]) {
+  const grants = orWithout(() => current.runtime.grants, null), config = await runtimeThreadConfigForSession(grants ?? current.ownRuntimeGrants, spec, dynamic);
+  if (!grants && !config && spec.sandbox === "workspace-write") throw new ConfigurationSectionClosed("runtime.grants");
+  return config;
 }
 const integrationSchema = z.strictObject({
   sessionStallMinutes: z.number().int().min(1).max(10080).default(10),

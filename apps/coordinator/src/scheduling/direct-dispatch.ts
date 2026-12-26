@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { Principal } from "@evoloop/contracts";
+import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import { escalateWaitingScheduleDispatches, markScheduleDispatched, recordScheduleCleanupFailure } from "@evoloop/adapter-postgres/schedule-dispatch";
 
 /**
@@ -33,6 +34,13 @@ const live = (alias: string) => `(${alias}.state IN ('queued','suspended','start
 /** A line entry only counts while its Task is open: the entry of a cancelled or closed Task is a stale occupant, never work waiting. */
 const OPEN_ENTRY = `${live("e")} AND EXISTS(SELECT 1 FROM task tt WHERE tt.project_id=e.project_id AND tt.task_id=e.task_id AND tt.state NOT IN ('done','cancelled'))`;
 
+type Outcome = { status: string; entityId?: string; code?: string; message?: string };
+/** What was thrown says no, except that a section of the configuration cannot be read: that says neither yes nor no, and what is asked for waits. */
+const refused = (error: { code?: string; message?: string }): Outcome => {
+  if (error instanceof ConfigurationSectionClosed) return { status: "waiting", message: error.message };
+  return { status: "rejected", code: error.code ?? "ERROR", message: error.message ?? "" };
+};
+
 export class ScheduleDirectDispatcher {
   constructor(private readonly deps: DirectDispatchDeps) {}
 
@@ -57,7 +65,9 @@ export class ScheduleDirectDispatcher {
       const task = await this.deps.pool.query("SELECT version FROM task WHERE project_id=$1 AND task_id=$2", [projectId, row.task_id]);
       const result = await this.deps.workflow.execute(principal, { type: "line.append", projectId, operationId: this.deps.newId(), sessionId: chosen, taskId: row.task_id,
         expectedTaskVersion: task.rows[0].version, source: "schedule", scheduleId: row.schedule_id, reason: `Scheduled direct dispatch for ${plannedAt}` } as never)
-        .catch((error: { code?: string; message?: string }): { status: string; entityId?: string; code?: string; message?: string } => ({ status: "rejected", code: error.code ?? "ERROR", message: error.message ?? "" }));
+        .catch(refused);
+      // It stays pending, and is dispatched on the first round after the correction.
+      if (result.status === "waiting") { this.deps.onError?.(new Error(`Direct dispatch waits: ${result.message}`)); break; }
       if (result.status !== "applied") { await fallBack(`APPEND_${result.code ?? "REJECTED"}`, true); continue; }
       await markScheduleDispatched(this.deps.pool, { projectId, scheduleId: row.schedule_id, plannedAt, taskId: row.task_id, sessionId: chosen, entryId: result.entityId, now });
       counts.dispatched++;
@@ -86,10 +96,10 @@ export class ScheduleDirectDispatcher {
             AND ($2::timestamptz IS NULL OR (e.appended_at, e.entry_id::text) > ($2::timestamptz, $3::text))
           ORDER BY e.appended_at, e.entry_id LIMIT 50`, [projectId, after?.at ?? null, after?.id ?? null]);
       for (const row of stale.rows) {
-        const outcome: { status: string; code?: string; message?: string } = await this.deps.workflow.execute(principal, { type: "schedule.directEntry.withdraw", projectId,
+        const outcome: Outcome = await this.deps.workflow.execute(principal, { type: "schedule.directEntry.withdraw", projectId,
           operationId: this.deps.newId(), entryId: row.entry_id, expectedVersion: row.version, choice: "cancel", reason: "The scheduled Task is already cancelled or closed" } as never)
-          .catch((error: { code?: string; message?: string }) => ({ status: "rejected", code: error.code ?? "ERROR", message: error.message ?? "" }));
-        if (outcome.status !== "applied") await this.reportCleanupFailure(projectId, row, outcome.code ?? "REJECTED", outcome.message ?? "");
+          .catch(refused);
+        if (outcome.status !== "applied" && outcome.status !== "waiting") await this.reportCleanupFailure(projectId, row, outcome.code ?? "REJECTED", outcome.message ?? "");
       }
       if (stale.rows.length < 50) return;
       const last = stale.rows[stale.rows.length - 1]!;

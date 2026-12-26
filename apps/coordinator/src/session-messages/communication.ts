@@ -7,7 +7,7 @@ import type { SessionMessageDispatchGrant } from "@evoloop/contracts/session-mes
 import { isProjectWriter } from "../auth.js";
 import type { loadIntegrations } from "../configuration.js";
 import { scheduleGrantCredential } from "../scheduling/pump.js";
-import { orWithout } from "../configuration-sections.js";
+import { ConfigurationSectionClosed, orWithout } from "../configuration-sections.js";
 import { lineRecipientBinding, lineRecipientConfig } from "../session-line/recipient.js";
 import { resolveSenderClass } from "./sender.js";
 import { findDispatchGrant } from "./send-authority.js";
@@ -15,6 +15,11 @@ import { findDispatchGrant } from "./send-authority.js";
 type Settings = Awaited<ReturnType<typeof loadIntegrations>>;
 export type OrdinaryGrantResolver = (reader: Reader, request: CommunicationRequest, session: RuntimeSessionRecord) => Promise<SessionMessageDispatchGrant>;
 
+/** Whether it could be the scheduler, for all that can be read now. False as soon as `scheduling` can be. */
+function mayBeScheduler(config: Settings, identities: AuthConfig, projectId: string, actorId: string): boolean {
+  return orWithout(() => { void config.scheduling; return false; }, true) &&
+    !!(scheduleGrantCredential(identities, {projectId, actorId}, "management") || scheduleGrantCredential(identities, {projectId, actorId}, "task"));
+}
 function identityClass(config: Settings, identities: AuthConfig, projectId: string, actorId?: string | null): CommunicationClass | null {
   if (!actorId) return null;
   const entry = identities.find(e => e.actorId === actorId && e.projectIds.includes(projectId));
@@ -56,10 +61,16 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
     if (action === "message" && (!receiver || !isProjectWriter(identities, projectId, receiver) ||
         sender === receiver || request.origin !== "hub" && !isProjectWriter(identities, projectId, sender)))
       throw new DomainError("MESSAGE_GRANT_MISSING", "发送人或接收人的项目身份、会话绑定不可用，请核对后通过任务联系 Leader。");
+    // A grant of its own needs no class: it holds also while the section that names the Leader is wrong.
+    const senderClass = explicit ? null : identityClass(config, identities, projectId, sender);
+    const refusedAsMember = (error: unknown): never => {
+      // A member may not, the scheduler might: which of the two it is cannot be read, so that is no refusal, and nobody keeps it as one.
+      if (error instanceof DomainError && error.code === "COMMUNICATION_TASK_REQUIRED" && senderClass === "member" && mayBeScheduler(config, identities, projectId, sender))
+        throw new ConfigurationSectionClosed("scheduling");
+      throw error;
+    };
     await communicationRule(reader, {...request, receiver}, {
-      // A grant of its own needs neither: it holds also while the section that names the Leader is wrong.
-      senderClass: explicit ? null : identityClass(config, identities, projectId, sender),
-      receiverClass: explicit ? null : identityClass(config, identities, projectId, receiver),
+      senderClass, receiverClass: explicit ? null : identityClass(config, identities, projectId, receiver),
       explicitMessageGrant: !!explicit,
       ...(config.teamTaskChannels?.get(projectId)
         ? { taskChannel: (from: string, to: string) => !!config.teamTaskChannels?.get(projectId)?.has(from + "\n" + to) } : {}),
@@ -71,7 +82,7 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
         n.projectId === projectId && (n.receiverActorId === sender || n.receiverActorId === receiver) &&
         identities.some(e => e.projectIds.includes(projectId) && e.actorId === n.receiverActorId && e.senderClass === "session"))
         ? "项目身份已声明为业务会话，与 Leader 通知收件登记冲突；按已声明的业务职责检查。" : undefined,
-    });
+    }).catch(refusedAsMember);
     return { receiver, explicit };
   }
   const ordinaryGrant: OrdinaryGrantResolver = async (reader, request, session) => {

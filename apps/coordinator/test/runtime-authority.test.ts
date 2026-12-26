@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { authorizeCommand, type WorkflowService } from "@evoloop/core";
 import { RuntimeRunner } from "../src/runtime/runner.js";
 import { buildServer } from "../src/server.js";
-import { delegationTemplateHash, hasExactEngineeringActionGrant, loadIntegrations, runtimeThreadConfig, runtimeThreadConfigForSession } from "../src/configuration.js";
+import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
+import { delegationTemplateHash, hasExactEngineeringActionGrant, currentThreadConfig, loadIntegrations, runtimeThreadConfig, runtimeThreadConfigForSession } from "../src/configuration.js";
 import { closes, keepsRuntime } from "./configuration-sections-fixture.js";
 import { currentSessionGrant, isBoundDynamicSession } from "../src/orchestration/dynamic-admission.js";
 import { loopIntentId } from "../src/orchestration/runner.js";
@@ -222,6 +223,20 @@ test("orchestration disabled still classifies a persisted dynamic Session before
     assert.equal((await app.inject({method:"POST",url:"/api/commands",headers,payload:reserveSession})).statusCode,403);
     assert.equal((await app.inject({method:"POST",url:"/api/commands",headers,payload:reserveRun})).statusCode,403);
   } finally { await app.close(); }
+});
+
+test("while the grants are wrong a Session of the team that works in a tree is not resumed on the engine's own network setting", async () => {
+  const tree={...grant,sandbox:"workspace-write" as const,model:"model",approvalPolicy:"on-request" as const,networkAccess:false};
+  const spec={...grant,sessionId,model:"model",approvalPolicy:"on-request" as const,sandbox:"workspace-write" as const};
+  const off={"sandbox_workspace_write.network_access":false}, wrong={get grants(): never { throw new ConfigurationSectionClosed("runtime.grants"); }};
+  assert.deepEqual(await currentThreadConfig({runtime:{grants:[tree]},ownRuntimeGrants:[]},spec,null),off);
+  await assert.rejects(currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},spec,null),ConfigurationSectionClosed);
+  // The owner's own Sessions, and one with a binding of its own, are not named there.
+  assert.deepEqual(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[tree]},spec,null),off);
+  assert.deepEqual(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},spec,{isDynamicSession:async()=>true,networkAccessForSession:async()=>false}),off);
+  // Nothing hangs on a network setting there, and with grants that say nothing about it all is as before.
+  assert.equal(await currentThreadConfig({runtime:wrong,ownRuntimeGrants:[]},{...spec,sandbox:"danger-full-access"},null),undefined);
+  assert.equal(await currentThreadConfig({runtime:{grants:[]},ownRuntimeGrants:[]},spec,null),undefined);
 });
 
 test("dynamic network access follows the exact Session binding despite a colliding static or expired template",async()=>{
