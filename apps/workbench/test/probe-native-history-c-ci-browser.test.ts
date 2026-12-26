@@ -19,7 +19,7 @@ const unavailable = { available: false, reason: "fixture unavailable" };
 const resources = Object.fromEntries(["configuredModel", "actualModel", "inputTokens", "outputTokens", "cost", "processMemory"]
   .map(key => [key, { value: null, unit: "", source: null, scope: "session", observedAt: null, interval: null, unavailableReason: "未记录" }]));
 
-test("probe: the first opening of the records row on a phone", {
+test("probe c: the first opening of the records row on a phone, CPU rate 8", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -114,57 +114,64 @@ test("probe: the first opening of the records row on a phone", {
     const at = () => Math.round(performance.now());
     const name = (node: unknown) => {
       const element = node as Element | null, control = element?.closest?.("button,[role=menuitem]");
-      return control ? (control.textContent ?? "").slice(0, 12) : `<${element?.tagName?.toLowerCase()}>`;
+      return control ? (control.textContent ?? "").slice(0, 8) : `<${element?.tagName?.toLowerCase()} ${element?.closest?.("section[aria-label]")?.getAttribute("aria-label") ?? ""}>`;
     };
-    for (const type of ["pointerdown", "mousedown", "mouseup", "click"])
+    for (const type of ["mousedown", "mouseup", "click"])
       document.addEventListener(type, event => log.push([at(), type, name(event.target), Math.round((event as MouseEvent).clientY)]), true);
-    document.addEventListener("scroll", event => {
-      const box = event.target as Element;
-      if (box.hasAttribute?.("data-panel-body")) log.push([at(), "scroll", Math.round(box.scrollTop)]);
-    }, true);
     new MutationObserver(list => {
       for (const change of list) {
-        const element = change.target as Element, text = element.textContent ?? "";
-        if (/记录、来源|运行环境与诊断/.test(text.slice(0, 40))) log.push([at(), "expanded", text.slice(0, 12), element.getAttribute("aria-expanded")]);
+        const element = change.target as Element, text = (element.textContent ?? "").slice(0, 8);
+        if (/记录|运行环境/.test(text)) log.push([at(), "expanded", text, element.getAttribute("aria-expanded")]);
       }
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    let last = "";
+    const frame = () => {
+      const button = [...document.querySelectorAll("button")].filter(node => node.textContent?.includes("记录、来源")).at(-1);
+      if (button) {
+        const card = document.querySelector(".session-usable-materials")?.getBoundingClientRect(), body = document.querySelector("[data-panel-body]");
+        // button top, materials card top and height, the column's scroll, the column's top (the drawer sliding in)
+        const now = [Math.round(button.getBoundingClientRect().top), card ? Math.round(card.top) : -1, card ? Math.round(card.height) : -1,
+          body ? Math.round(body.scrollTop) : -1, body ? Math.round(body.getBoundingClientRect().top) : -1];
+        if (now.join() !== last) { last = now.join(); log.push([at(), "at", now.join(" ")]); }
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   };
-  const rounds = Number(process.env.PROBE_ROUNDS ?? 60), lanes = 4, rates = [1, 1, 4, 8];
-  let next = 0, missed = 0, movedUnderPress = 0;
+  const rounds = 100, lanes = 2, rate = 8;
+  let next = 0;
+  const count: Record<string, number> = { ok: 0 };
   const notes: string[] = [];
   const once = async (round: number) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 840 } });
+    let stage = "load", outcome = "ok", detail = "";
     try {
       await context.addInitScript(watch);
       const page = await context.newPage();
-      const rate = rates[round % rates.length]!;
       if (rate > 1) await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate });
-      await page.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
-      await page.getByLabel("访问令牌").fill("fixture-token");
-      await page.getByRole("button", { name: "进入", exact: true }).click();
-      await page.getByRole("heading", { name: "原生提问测试会话" }).waitFor();
-      await page.locator(".native-session-panel > .native-question-card").getByText("请选择处理方式").waitFor();
-      await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: "运行环境与诊断" }).click();
-      const records = page.getByRole("button", { name: "记录、来源与原始标识" }).last();
-      await records.waitFor();
-      const before = await records.getAttribute("aria-expanded");
-      if (before !== "true") await records.click();
-      let ok = true;
-      await page.locator(".native-question-history").waitFor({ timeout: 8000 }).catch(() => { ok = false; });
-      await page.waitForTimeout(700); // probe only: lets every late move be written down
-      const log = await page.evaluate(() => (window as unknown as { __log: unknown[][] }).__log);
-      const down = log.filter(row => row[1] === "mousedown").at(-1), clicked = log.some(row => row[1] === "click" && String(row[2]).startsWith("记录"));
-      const later = down ? log.filter(row => row[1] === "scroll" && (row[0] as number) >= (down[0] as number)).length : 0;
-      if (later) movedUnderPress++;
-      if (!ok || !clicked) {
-        missed++;
-        if (notes.length < 6) notes.push(JSON.stringify({ round, rate, before, ok, clicked, now: await records.getAttribute("aria-expanded").catch(() => "gone"),
-          history: await page.locator(".native-question-history").count(), box: await records.boundingBox().catch(() => null), log: log.slice(-30) }));
+      try {
+        await page.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
+        await page.getByLabel("访问令牌").fill("fixture-token");
+        await page.getByRole("button", { name: "进入", exact: true }).click();
+        await page.getByRole("heading", { name: "原生提问测试会话" }).waitFor();
+        await page.locator(".native-session-panel > .native-question-card").getByText("请选择处理方式").waitFor();
+        stage = "menu";
+        await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: "运行环境与诊断" }).click();
+        const records = page.getByRole("button", { name: "记录、来源与原始标识" }).last();
+        await records.waitFor();
+        stage = "press";
+        if (await records.getAttribute("aria-expanded") !== "true") await records.click({ timeout: 8000 });
+        stage = "history";
+        await page.locator(".native-question-history").waitFor({ timeout: 8000 });
+      } catch (error) {
+        outcome = stage; detail = String((error as Error).message).split("\n").filter(line => /intercepts|performing|Timeout/.test(line)).join(" ").replace(/class="[^"]*"/g, "").slice(0, 200);
+        const log = await page.evaluate(() => (window as unknown as { __log: unknown[][] }).__log).catch(() => []);
+        const open = await page.getByRole("button", { name: "记录、来源与原始标识" }).last().getAttribute("aria-expanded", { timeout: 1000 }).catch(() => "gone");
+        if (notes.filter(note => note.startsWith(outcome)).length < 4) notes.push(`${outcome} round=${round} open=${open} ${detail} ${JSON.stringify(log.slice(-45))}`.slice(0, 2400));
       }
-    } finally { await context.close(); }
+    } finally { count[outcome] = (count[outcome] ?? 0) + 1; await context.close(); }
   };
   await Promise.all(Array.from({ length: lanes }, async () => { while (next < rounds) await once(next++); }));
-  for (const note of notes) console.log(`PROBE miss ${note}`);
-  console.log(`PROBE rounds=${rounds} missed=${missed} scrolledAfterPress=${movedUnderPress}`);
-  assert.equal(missed, 0, "the records row opens every time");
+  // Always red, so that the repeat run prints this.
+  assert.fail([`PROBE rate=${rate} rounds=${rounds} ${JSON.stringify(count)}`, ...notes.slice(0, 12)].join("\n"));
 });
