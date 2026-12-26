@@ -41,6 +41,9 @@ async function readSeats(api: Api, projectId: string): Promise<SeatSummary[]> {
   catch (error) { if (error instanceof ServiceError && error.status === 404) return []; throw error; }
 }
 
+/** Kept beside a saved list. Raise it when who is listed changes: a list saved by another rule is read again, though the service told of nothing. */
+export const teamRule = 2;
+
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
   const [roles, sessions, board, seats] = await Promise.all([
