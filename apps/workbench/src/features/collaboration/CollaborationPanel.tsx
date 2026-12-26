@@ -23,7 +23,7 @@ import { date, href } from "../../shared/ui/shared";
 import { collaborationClient } from "./client";
 import {
   attemptActionLabel, canApplyIncoming, clearReceipt, connectionSummary, deliveryTag, incomingTag, mergeById, reasonText, receiptKindLabel,
-  checkReceipt, receiptsFor, rememberReceipt, type Receipt, type ReceiptKind,
+  checkReceipt, offersSettle, receiptsFor, rememberReceipt, type Receipt, type ReceiptKind,
 } from "./collaborationPresentation";
 import { actorIdentifier, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
@@ -222,6 +222,7 @@ export function CollaborationPanel({ context }: { context: MutationContext; refr
   const moreDeliveries = useMore(projectId, "deliveries", overview.data?.deliveries.nextCursor, cursor => client.deliveries(cursor), (item: DeliveryRecord) => item.eventId);
   const moreIncoming = useMore(projectId, "incoming", overview.data?.incoming.nextCursor, cursor => client.incoming(cursor), (item: IncomingRecord) => item.id);
   const [busy, setBusy] = useState(false);
+  const [readUnknown, setReadUnknown] = useState<ReadonlySet<string>>(() => new Set());
   const [message, setMessage] = useState<{ text: string; error: boolean; detail?: string | undefined } | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>(() => receiptsFor(store(), projectId, principal.actorId));
   const reloadReceipts = () => setReceipts(receiptsFor(store(), projectId, principal.actorId));
@@ -266,11 +267,13 @@ export function CollaborationPanel({ context }: { context: MutationContext; refr
     if (busy) return;
     setBusy(true); setMessage(null);
     try {
-      const canResend = allowed && incoming.some(item => item.id === receipt.id && item.state === "unknown");
-      const { settled, text } = await checkReceipt(receipt, {
+      const { settled, text, unknown } = await checkReceipt(receipt, {
         incoming: id => client.incomingItem(id), operation: operationId => api().operation(projectId, operationId),
         verifiedAt: async () => (await client.overview()).verifiedAtUtc, delivery: id => client.delivery(id),
-      }, canResend);
+      });
+      setReadUnknown(before => { const next = new Set(before); if (unknown) next.add(receipt.id); else next.delete(receipt.id); return next; });
+      // The row may still show the edit as waiting for review: read the list again.
+      if (unknown) context.onChanged();
       if (settled) { clearReceipt(store(), receipt); reloadReceipts(); setMessage({ text: "已按原 ID 读回结果。", error: false }); context.onChanged(); }
       else setMessage({ text, error: true });
     } catch (cause) { setMessage({ text: `核对失败：${errorText(cause)}。回执保留。`, error: true, detail: diagnosticOf(cause) }); }
@@ -310,7 +313,7 @@ export function CollaborationPanel({ context }: { context: MutationContext; refr
           <span className="text-small text-foreground">{receiptKindLabel[receipt.kind]} · {receiptObject(receipt)}<span className={`${muted} ml-2`}>{date(receipt.createdAt)}</span></span>
           <div className="flex flex-wrap gap-2">
             <Button size="compact" disabled={busy} onClick={() => void check(receipt)}>按原 ID 核对</Button>
-            {receipt.kind === "review" && allowed && incoming.some(item => item.id === receipt.id && item.state === "unknown") &&
+            {allowed && offersSettle(receipt, incoming, readUnknown) &&
               <Button size="compact" disabled={busy} onClick={() => void act("review", receipt.id, receipt.operationId, () => client.review(receipt.id, "apply", "按原任务操作 ID 复核结案"))}>按原任务操作结案</Button>}
           </div>
         </div>
