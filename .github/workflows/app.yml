@@ -140,14 +140,62 @@ jobs:
           echo "browser groups: $RESULT"
           [ "$RESULT" = "success" ]
 
+  # The unit and browser test files a pull request adds or changes, many times over and beside the suites: a test that is red now and then
+  # must not get into main, where it is red on everybody else's pull request. Ends at once when no such file differs from the base.
+  new-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [unit, browser]
+    env:
+      TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
+      BASE: origin/${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - id: files
+        run: |
+          files=$(node scripts/lib/new-tests.mjs --kind ${{ matrix.kind }} --base "$BASE" --list)
+          echo "${files:-no ${{ matrix.kind }} test file is added or changed}"
+          if [ -n "$files" ]; then echo "any=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.files.outputs.any && matrix.kind == 'unit'
+        uses: ./.github/actions/test-postgres
+      - if: steps.files.outputs.any
+        run: npm ci
+      - if: steps.files.outputs.any
+        run: npm run build
+      - if: steps.files.outputs.any && matrix.kind == 'unit'
+        run: npm run build --workspace @evoloop/desktop
+      - if: steps.files.outputs.any && matrix.kind == 'browser'
+        run: npm install --prefix "$RUNNER_TEMP/playwright" --no-save --no-audit --no-fund playwright-core@1.65.0
+      - if: steps.files.outputs.any
+        run: node scripts/lib/new-tests.mjs --kind ${{ matrix.kind }} --base "$BASE"
+        env:
+          EVOLOOP_BROWSER_TEST_REQUIRED: "1"
+          EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE: ${{ runner.temp }}/playwright/node_modules/playwright-core/index.js
+          EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH: /usr/bin/google-chrome
+
   app:
     if: ${{ always() }}
-    needs: [unit, integration, browser]
+    needs: [unit, integration, browser, new-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Require every parallel job to succeed
         env:
           RESULTS: ${{ needs.unit.result }} ${{ needs.integration.result }} ${{ needs.browser.result }}
+          NEW_TESTS: ${{ needs.new-tests.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           echo "unit/integration/browser: $RESULTS"
           [ "$RESULTS" = "success success success" ]
+          # Only a pull request has files of its own; on main the job is skipped, and nowhere else may it be.
+          echo "new-tests: $NEW_TESTS"
+          [ "$NEW_TESTS" = "$([ "$EVENT" = "pull_request" ] && echo success || echo skipped)" ]

@@ -2,8 +2,8 @@
 // Runs the test files a pull request adds or changes many times over, several at once. A test that is red once in four runs passes the suite
 // most of the time, gets into main, and is then red on everybody else's pull request. Red here means: this test does not say the same thing
 // twice, make it so before it goes in.
-//   node scripts/lib/new-tests.mjs --kind unit|browser [--base <commit>] [--times 12] [--seconds 270] [file ...]
-// Files named take the place of the ones that differ from --base. Integration tests are left out: their files share databases and cannot run beside themselves.
+//   node scripts/lib/new-tests.mjs --kind unit|browser [--base <commit>] [--times 12] [--seconds 180] [--list] [file ...]
+// Files named take the place of the ones that differ from --base; --list only prints which would run. Integration tests are left out: their files share databases and cannot run beside themselves.
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -34,7 +34,7 @@ const once = async (file, { cwd, execArgv, timeout }) => {
   const tests = run({ files: [file], cwd, isolation: "process", execArgv, timeout });
   // A file in which nothing ran is reported as one passed test with the name of the file.
   tests.on("test:pass", ({ name, details }) => { if (details.type !== "suite" && name !== file && !name.endsWith(`/${file}`)) count += 1; });
-  tests.on("test:fail", ({ name, details }) => { if (details.type !== "suite") reds.push({ name, why: String(details.error?.cause?.stack ?? details.error?.cause ?? details.error) }); });
+  tests.on("test:fail", ({ name, details }) => { if (details.type !== "suite" && details.error?.failureType !== "subtestsFailed") reds.push({ name, why: String(details.error?.cause?.stack ?? details.error?.cause ?? details.error) }); });
   tests.on("test:stderr", ({ message }) => { said = (said + message).slice(-4000); });
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
   // A file that does not start says why only on stderr; node reports it as "test failed".
@@ -46,7 +46,7 @@ const once = async (file, { cwd, execArgv, timeout }) => {
  * Every file up to `times` times, in turn, as many at once as the suite runs. A file is not started again when it would probably not be over
  * within `seconds`; every file runs at least once. Says nothing of a file it ran only once: the suite has done that much.
  */
-export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds = 270, atOnce = Math.max(1, availableParallelism() - 1), execArgv = ["--import", "tsx"], timeout = 400_000, say = console.log } = {}) {
+export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds = 180, atOnce = Math.max(1, availableParallelism() - 1), execArgv = ["--import", "tsx"], timeout = 400_000, say = console.log } = {}) {
   const runs = new Map(files.map(file => [file, []])), begun = new Map(files.map(file => [file, 0])), started = Date.now();
   const next = () => {
     const left = seconds * 1000 - (Date.now() - started);
@@ -74,9 +74,10 @@ if (isMain()) {
   const kind = value("--kind"), named = args.filter((arg, at) => !arg.startsWith("--") && !args[at - 1]?.startsWith("--"));
   if (kind !== "unit" && kind !== "browser") { console.error("new-tests: give --kind unit or --kind browser"); process.exit(2); }
   const files = named.length ? named : changedTests(kind, value("--base") ?? "origin/main");
+  if (args.includes("--list")) { process.stdout.write(files.map(file => `${file}\n`).join("")); process.exit(0); }
   if (!files.length) { console.log(`new-tests: no ${kind} test file is added or changed`); process.exit(0); }
   const options = kind === "browser" ? { timeout: 240_000 } : { execArgv: ["--import", "tsx", "--import", "./scripts/lib/left-open.mjs"] };
-  const good = await runManyTimes(files, { ...options, times: Number(value("--times") ?? 12), seconds: Number(value("--seconds") ?? 270) });
-  if (!good) console.error("new-tests: a test above is not red every time it should be, or red when it should not: it depends on time, order or this machine. Make it wait for what it means, do not make it wait longer.");
+  const good = await runManyTimes(files, { ...options, times: Number(value("--times") ?? 12), seconds: Number(value("--seconds") ?? 180) });
+  if (!good) console.error("new-tests: a test that is red in some of these runs depends on time, on order or on the machine. Make it wait for the thing it is about; waiting longer only hides it.");
   process.exit(good ? 0 : 1);
 }

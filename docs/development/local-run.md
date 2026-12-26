@@ -386,6 +386,15 @@ git diff --check
 
 **排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
+### 新写、改过的测试在 CI 里多跑几遍
+
+时红时绿的测试跑一遍多半是绿的，进了主线就红在别人的 PR 上。所以 PR 里新加或改过的测试文件，`app.yml` 的 `new-tests` 会另外各跑最多 12 遍，几份同时跑，红一遍就算红。它和别的作业一起跑，不排在后面；没有动过测试文件时马上结束。
+
+- 单测、浏览器测试各一个作业。集成测试的文件共用测试库，不能和自己同时跑，不在里面。
+- 总共约 180 秒。慢的文件跑不满 12 遍，但每个至少跑一遍；跑了几遍、红了几遍写在日志里。
+- 红了怎么办：让测试等它真正要等的那件事，或把时钟、顺序握在测试手里。不要加长等待，不要重跑到绿。
+- 本机照样跑：`node scripts/lib/new-tests.mjs --kind unit`，或后面直接写文件路径。浏览器测试用 `--kind browser`，环境变量和 `test:browser` 一样。
+
 ### 浏览器测试要接进 CI 的 `browser` 作业
 
 **新增一个会在 CI 里跑的浏览器测试，只需新增文件 `apps/workbench/test/<名字>-ci-browser.test.ts`（子目录也可），不要改 `package.json`。** `npm run test:browser` 用 `scripts/lib/browser-tests.mjs --run` 查找文件，再交给 Node 测试运行器。单独运行这个脚本可查看完整文件清单。
