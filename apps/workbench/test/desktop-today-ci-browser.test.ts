@@ -1132,3 +1132,23 @@ test("today: in a list narrowed by the goals beside it the name stands over what
     if (beside) assert.ok(Math.abs(at.name - list / 2) <= 6, `the long name takes its half: ${at.name} of ${list}`);
   }
 });
+
+test("today: at the narrowest window a name just over one row is not left with one word on its second", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), title = "商家后台导出退款记录时把门店名称和经办人一起带上";
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([], []), resources: { "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+    tasks: [{ id: uuid(311), title, goalId: null, stageId: null, place: "used", since: at(10), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] }) } });
+  await page.setViewportSize({ width: 760, height: 720 });
+  await toToday(page);
+  const name = page.getByRole("region", { name: "今天上线的" }).getByText(title, { exact: true });
+  await name.waitFor({ timeout: 5_000 });
+  const widths = await name.evaluate((element: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rows = new Map<number, number>();
+    for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
+    return [...rows.values()];
+  });
+  // Three characters of this size are some 45px.
+  assert.ok(widths.length === 2 && widths[1]! >= 40, `two rows, the second not one word: ${widths}`);
+});

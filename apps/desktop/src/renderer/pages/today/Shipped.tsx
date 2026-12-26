@@ -59,7 +59,7 @@ function Row({ item, detail, now, onSeen, onOpen }: { item: ShippedItem; detail:
       <button type="button" data-shipped={item.id} onClick={event => onOpen(item.id, event.detail === 0)}
         className="col-span-4 grid min-h-[45px] grid-cols-subgrid items-center px-3.5 py-2 text-left transition-colors duration-150 hover:bg-selected">
         <span className="flex @max-[900px]:row-span-2"><Mark mark={mark} /></span>
-        <span className="line-clamp-2 min-w-0 pr-2 font-semibold [overflow-wrap:anywhere] @max-[900px]:col-span-2">{item.title}</span>
+        <span className="line-clamp-2 min-w-0 text-pretty pr-2 font-semibold [overflow-wrap:anywhere] @max-[900px]:col-span-2">{item.title}</span>
         <span className={`line-clamp-2 min-w-0 text-label [overflow-wrap:anywhere] @max-[900px]:col-span-2 @max-[900px]:col-start-2 ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
         <span className="w-[44px] text-right text-caption tabular-nums text-muted-foreground @max-[900px]:col-start-4 @max-[900px]:row-start-1">{when}</span>
       </button>
