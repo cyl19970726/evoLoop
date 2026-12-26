@@ -77,7 +77,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
     const last = stages.map(({ results, standing }) => ({ seen: results.rows[index]!.seen, standing })).findLast(stage => stage.seen);
     const failed = marks.includes("failed"), earlier = !!last && last.seen!.column !== last.standing;
     const words = last ? `${earlier ? "前一版：" : ""}${last.seen!.words}` : item.expect ? `应该看到：${item.expect}` : "";
-    return { key: index, how: item.how, marks, words, failed, seen: !!last };
+    return { key: index, how: item.how, marks, words, failed, ofLast: !!last && !earlier };
   }).sort((a, b) => Number(b.failed) - Number(a.failed));
 
   const pr = own.pullRequest!;
@@ -89,7 +89,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   // Used, the Task is closed and there is nowhere left to say it was wrong.
   const wrong = work.step === "owner_only" && work.taskId && onOpenTask;
   // What was tried is of the delivery before, where what is there now has not been handed in.
-  const before = behind.has(work.step) && rows.some(row => row.seen);
+  const before = behind.has(work.step) && rows.some(row => row.ofLast);
 
   return (
     <section aria-label="任务" className="flex min-h-0 flex-1 flex-col">
