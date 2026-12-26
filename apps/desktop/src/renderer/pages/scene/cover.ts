@@ -1,5 +1,5 @@
 /**
- * The preview is a native view and lies over everything the page draws. Whatever is about to float there asks for it first:
+ * A native view (the preview, a drawing) lies over everything the page draws. Whatever is about to float there asks for it first:
  *   const release = await coverPreview();  // a still picture is in its place now
  *   ...open the dialog or menu; on close: release()
  */
@@ -22,6 +22,26 @@ export async function coverPreview(): Promise<() => void> {
   return release;
 }
 export const isCovered = (): boolean => holders > 0;
+/** When what was just asked to be drawn is on the screen. */
+export const drawn = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+
+/** Puts the view away while a dialog or an enlarged picture anywhere in the application is open, or `covered` says something lies over it. */
+export function useUnderDialogs(covered = false): void {
+  const [floating, setFloating] = useState(false);
+  useEffect(() => {
+    const look = () => setFloating(!!document.querySelector("[role=dialog],[role=alertdialog]"));
+    // They are put at the end of the body and taken from it.
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { childList: true });
+    look();
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!covered && !floating) return;
+    const holding = coverPreview();
+    return () => { void holding.then(release => release()); };
+  }, [covered, floating]);
+}
 
 /**
  * Whether something that floats over the page is open. Asked to open, the view is put away first, so that it is never seen lying on top; it

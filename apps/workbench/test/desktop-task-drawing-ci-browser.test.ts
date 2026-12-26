@@ -1,0 +1,165 @@
+// A drawing handed in as a web-format Document, looked at on the desktop client's Task page (canvas board 94). The view itself is the main process's
+// (apps/desktop/test/webdoc.test.ts); here the page says where it stands, when it is away, and what is said instead of it. See desktop-pages-harness.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, uuid, taskId, read, open, pages, stood, type Scene } from "./desktop-pages-harness";
+import { taskKit } from "./desktop-task-kit";
+
+const doc = (n: number) => ({ artifactRef: `document:${uuid(700 + n)}@${uuid(800 + n)}`, artifactRevision: uuid(800 + n), contentHash: "a".repeat(64) });
+const ready = { state: "ready", message: null, offline: false, missing: [] as string[] };
+
+test("the Task page: a drawing handed in is looked at here", { skip, timeout: 180_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const kit = taskKit();
+  const drawn = { ...kit.delivery, ...doc(1) };
+  // As real data has it: the records say who wrote each wording, and why.
+  const revision = { ...kit.detail().revision, actorId: "owner", reason: "照着改" };
+  const detail = (more: Record<string, unknown> = {}) => kit.detail({ revision, deliveries: [drawn], ...more });
+  const scene = (task: unknown): Scene => {
+    const made = kit.scene(task, { handed: { words: "第一步：先停掉定时任务。", pictures: [], html: [uuid(701)] } });
+    Object.assign(made.resources!, { [`resource:document:${uuid(701)}`]: read({ document: { id: uuid(701), title: "设置页" } }) });
+    return made;
+  };
+
+  const onIt = async (task: unknown = detail()) => {
+    const { page, sent } = await open(t, dist, scene(task));
+    await kit.toTask(page);
+    const main = page.locator("main");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    const panel = main.getByRole("tabpanel", { name: "交来的" }), frame = panel.getByRole("region", { name: "画稿画面" });
+    await frame.waitFor({ timeout: 5_000 });
+    const count = (name: string) => sent(name).then(list => list.length);
+    /** Waits until more of `name` has been asked than `before`, and gives the latest. */
+    const asked = async (name: string, before = 0) => {
+      await page.waitForFunction(([wanted, more]: [string, number]) => (window as any).sent.filter((item: any) => item[0] === wanted).length > more, [name, before], { timeout: 5_000 });
+      return (await sent(name)).at(-1);
+    };
+    const push = (key: string, message: unknown) => page.evaluate(([to, what]: [string, unknown]) => (window as any).push(to, what), [key, message]);
+    return { page, sent, main, panel, frame, count, asked, push };
+  };
+  const stands = async (frame: any, rect: { x: number; y: number; width: number; height: number }) => {
+    const box = (await frame.boundingBox())!;
+    for (const side of ["x", "y", "width", "height"] as const) assert.ok(Math.abs(box[side] - rect[side]) <= 1, `${side}: ${rect[side]} asked for, the frame is at ${box[side]}`);
+  };
+
+  await t.test("its name and when it was handed in; the view is asked for where the frame stands; bigger and smaller", async t => {
+    const { panel, frame, count, asked } = await onIt();
+    await panel.getByText("画稿「设置页」").waitFor({ timeout: 5_000 });
+    await panel.getByText(/ 交的$/).waitFor({ timeout: 5_000 });
+    const first = await asked("webdoc.show");
+    assert.deepEqual([first.documentId, first.revisionId, first.zoom], [uuid(701), uuid(801), 1]);
+    await stands(frame, first.rect);
+    assert.equal(await panel.getByText(/网页工作台/).count(), 0);
+    let before = await count("webdoc.show");
+    await panel.getByRole("button", { name: "放大" }).click();
+    assert.equal((await asked("webdoc.show", before)).zoom, 1.1);
+    await panel.getByText("110%").waitFor({ timeout: 5_000 });
+    before = await count("webdoc.show");
+    await panel.getByRole("button", { name: "缩小" }).click();
+    await panel.getByRole("button", { name: "缩小" }).click();
+    await panel.getByText("90%").waitFor({ timeout: 5_000 });
+    assert.equal((await asked("webdoc.show", before + 1)).zoom, 0.9);
+  });
+
+  await t.test("what it asked for and did not get is counted, pictures apart from the rest", async t => {
+    const { panel, push, asked } = await onIt();
+    await asked("webdoc.show");
+    await push("webdoc", { ...ready, missing: ["shots/a.png"] });
+    await panel.getByText("1 张图没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await push("webdoc", { ...ready, missing: ["shots/a.png", "shots/two", "look.css"] });
+    await panel.getByText("2 张图、1 个文件没读到", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("cut off: said in the frame's place with the view away, and read again once the service is back", async t => {
+    const { panel, push, count, asked } = await onIt();
+    await asked("webdoc.show");
+    await push("link", { state: "offline", chat: false });
+    const hidden = await count("webdoc.hide");
+    await push("webdoc", { state: "failed", message: "现在连不上服务。", offline: true, missing: [] });
+    await panel.getByText("现在连不上，连上以后自己读。").waitFor({ timeout: 5_000 });
+    await asked("webdoc.hide", hidden);
+    assert.equal(await panel.getByRole("button", { name: "放大" }).count(), 0);
+    assert.equal(await count("webdoc.retry"), 0);
+    await push("link", { state: "online", chat: true });
+    assert.equal((await asked("webdoc.retry")).documentId, uuid(701));
+  });
+
+  await t.test("any other failure says why and can be tried again", async t => {
+    const { panel, push, count, asked } = await onIt();
+    await asked("webdoc.show");
+    const hidden = await count("webdoc.hide");
+    await push("webdoc", { state: "failed", message: "这份文档的原件读不到。", offline: false, missing: [] });
+    await panel.getByText("这份文档的原件读不到。").waitFor({ timeout: 5_000 });
+    await asked("webdoc.hide", hidden);
+    await panel.getByRole("button", { name: "再试" }).click();
+    await asked("webdoc.retry");
+    const shown = await count("webdoc.show");
+    await push("webdoc", { state: "loading", message: null, offline: false, missing: [] });
+    await asked("webdoc.show", shown);
+  });
+
+  await t.test("away with the tab, with the Task spread over the window, and under a dialog; back after each", async t => {
+    const { page, main, count, asked, push } = await onIt();
+    await asked("webdoc.show");
+    await push("webdoc", ready);
+
+    let hidden = await count("webdoc.hide"), shown = await count("webdoc.show");
+    await main.getByRole("tab", { name: "记录" }).click();
+    await asked("webdoc.hide", hidden);
+    await main.getByRole("tab", { name: "交来的" }).click();
+    await asked("webdoc.show", shown);
+
+    hidden = await count("webdoc.hide"); shown = await count("webdoc.show");
+    await main.getByRole("button", { name: "铺满" }).click();
+    await asked("webdoc.hide", hidden);
+    assert.equal(await count("webdoc.show"), shown, "nothing is asked for where nothing stands");
+    await page.keyboard.press("Escape");
+    await asked("webdoc.show", shown);
+
+    await stood(page);
+    hidden = await count("webdoc.hide"); shown = await count("webdoc.show");
+    await page.evaluate(() => { const box = document.createElement("div"); box.setAttribute("role", "dialog"); box.id = "over"; document.body.append(box); });
+    await asked("webdoc.still");
+    await asked("webdoc.hide", hidden);
+    await page.evaluate(() => document.getElementById("over")!.remove());
+    await asked("webdoc.show", shown);
+  });
+
+  await t.test("in a narrow window the view is given no more of the frame than is on screen", async t => {
+    const { page, count, asked } = await onIt();
+    await asked("webdoc.show");
+    const before = await count("webdoc.show");
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.getByRole("region", { name: "画稿画面" }).scrollIntoViewIfNeeded();
+    const rect = (await asked("webdoc.show", before)).rect;
+    assert.ok(rect.y >= 0 && rect.y + rect.height <= 601 && rect.x >= 0 && rect.x + rect.width <= 801, JSON.stringify(rect));
+  });
+
+  await t.test("one piece of several: it is what 交来的 shows, the others are a press away", async t => {
+    const pull = "https://github.com/example/shop/pull/12";
+    const parts = [{ kind: "document", name: "装法说明", ...doc(2) }, { kind: "prototype", name: "导出页画稿", ...doc(1) }];
+    const several = { ...kit.delivery, artifactRef: pull, artifactRevision: "c".repeat(40), parts };
+    const { page, main, panel, count, asked } = await onIt(detail({ deliveries: [several] }));
+    await panel.getByText("画稿「导出页画稿」").waitFor({ timeout: 5_000 });
+    assert.equal((await asked("webdoc.show")).documentId, uuid(701));
+    const list = page.getByRole("region", { name: "请你看" }).getByRole("region", { name: "这次交了 3 样" });
+    await stood(page);
+    let hidden = await count("webdoc.hide");
+    await list.getByRole("button", { name: /^文档/ }).click();
+    await main.getByRole("region", { name: "文档「装法说明」" }).getByRole("article").getByText("第一步：先停掉定时任务。").waitFor({ timeout: 5_000 });
+    await asked("webdoc.hide", hidden);
+    const shown = await count("webdoc.show");
+    await main.getByRole("region", { name: "画稿「导出页画稿」" }).getByRole("button", { name: "看画稿" }).click();
+    await asked("webdoc.show", shown);
+  });
+
+  await t.test("where no list stands beside it, the other pieces are under the drawing", async t => {
+    const parts = [{ kind: "link", name: "试用页", artifactRef: "https://example.test/trial", artifactRevision: "2026-12-26" }];
+    const several = { ...drawn, parts };
+    // Somebody else is to accept it: this person's page keeps 说明和验收 on the left.
+    const proposal = { ...kit.detail().proposal, consumer: uuid(100) };
+    const { panel } = await onIt(detail({ proposal, deliveries: [several] }));
+    await panel.getByRole("region", { name: "这次交了 2 样" }).getByRole("button", { name: /^链接/ }).waitFor({ timeout: 5_000 });
+  });
+});

@@ -7,7 +7,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { ArrowLeft, Check, ChevronDown, MousePointer2, RotateCw } from "lucide-react";
 import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
-import { coverPreview, isCovered, registerView, useFloating } from "./cover";
+import { drawn, isCovered, registerView, useFloating, useUnderDialogs } from "./cover";
 import { useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
@@ -16,8 +16,6 @@ import { useEvery, useSteadyRead } from "./steady";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
-/** When what was just asked to be drawn is on the screen. */
-const drawn = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
@@ -84,16 +82,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
-  // A dialog or an enlarged picture anywhere in the application floats over the pane, and the view would lie on top of it.
-  const [floating, setFloating] = useState(false);
-  useEffect(() => {
-    const look = () => setFloating(!!document.querySelector("[role=dialog],[role=alertdialog]"));
-    // They are put at the end of the body and taken from it.
-    const observer = new MutationObserver(look);
-    observer.observe(document.body, { childList: true });
-    look();
-    return () => observer.disconnect();
-  }, []);
+  useUnderDialogs(props.covered);
   // Where the frame is: whatever moves it changes its size or the size of what holds it.
   useEffect(() => {
     show();
@@ -105,11 +94,6 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     document.addEventListener("animationend", show, true);
     return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("animationend", show, true); };
   }, [show, shownPort, width]);
-  useEffect(() => {
-    if (!props.covered && !floating) return;
-    const holding = coverPreview();
-    return () => { void holding.then(release => release()); };
-  }, [props.covered, floating]);
 
   const leave = useCallback(() => {
     now.current.picking = false;
