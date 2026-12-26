@@ -311,8 +311,8 @@ async function canRead({ config, older, newer, env, processEnv, runner, log }) {
   for (const { what, both } of good) if (both) log(`can-read: ${WHAT[what]}: neither version can read ${both.join(", ")}`);
   const unknown = blank.length ? `NOT LOOKED AT: ${blank.map(({ what, why }) => `${WHAT[what]} (${why})`).join(", ")}. Whether the version before can read that is not known.` : null;
   if (unknown) log(`WARN can-read: ${unknown}`);
-  const words = reads.filter(({ said }) => said === "unread").map(({ what, sections, why, starts }) =>
-    `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : what === "teams" ? "start, and fail wherever it reads the team" : "start and go without"}`);
+  const words = reads.filter(({ said }) => said === "unread").map(({ what, sections, why, starts, compared }) =>
+    `${WHAT[what]} (${[sections.join(", "), why].filter(Boolean).join("; ") || "which section is not known"}): it would ${!starts ? "not start" : what === "teams" ? "start, and fail wherever it reads the team" : "start and go without"}${compared === false ? ", which may be so for the newer one too: that one gave no answer" : ""}`);
   return { reads, unread: words.length ? words.join(". ") : null, unknown };
 }
 
