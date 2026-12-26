@@ -339,6 +339,16 @@ test("the test step needs a dedicated test database that is not the live one", a
   assert.equal(seen, "postgres://t@h/evoloop_x_test");
 });
 
+test("the test step runs every unit test, also from a shell in which one group of them was asked for", async t => {
+  const root = await fresh(), config = { ...base(root), skipTests: false }, source = join(root, "rel", "r10"), before = process.env.EVOLOOP_TEST_GROUP;
+  // The real command in a process of its own: what it is handed is what counts, not what the step meant to hand it.
+  await mkdir(source); await writeFile(join(source, "package.json"), JSON.stringify({ scripts: { "test:unit": `node -e "require('fs').writeFileSync('ran', 'group: ' + (process.env.EVOLOOP_TEST_GROUP || 'all') + ', ' + process.env.TEST_DATABASE_URL)"` } }));
+  t.after(() => { if (before === undefined) delete process.env.EVOLOOP_TEST_GROUP; else process.env.EVOLOOP_TEST_GROUP = before; });
+  process.env.EVOLOOP_TEST_GROUP = "1/2";
+  await run({ config, id: "r10", execute: true, only: ["test"], env: { ...ENV, EVOLOOP_RELEASE_TEST_DATABASE_URL: "postgres://t@h/evoloop_x_test" }, log: quiet });
+  assert.equal(await readFile(join(source, "ran"), "utf8"), "group: all, postgres://t@h/evoloop_x_test");
+});
+
 test("duplicate migration numbers are reported with their files", () => {
   assert.deepEqual(duplicateMigrationNumbers(["078_a.mjs", "078_b.mjs", "079_c.mjs"]), [{ number: "078", files: ["078_a.mjs", "078_b.mjs"] }]);
 });
