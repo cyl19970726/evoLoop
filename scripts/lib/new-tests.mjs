@@ -76,7 +76,7 @@ export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds 
       all.over += 1; all.slowest = Math.max(all.slowest, took); if (reds.size) all.red += 1;
       each({ file: path(file), number, reds: [...reds.keys()], ran, skipped, took, load });
       for (const [name, why] of reds) {
-        if (!all.names.has(name)) say(`red: ${path(file)}: ${name}\n${why.split("\n").slice(0, 24).map(line => `      ${line}`).join("\n")}`);
+        say(`red (run ${number}): ${path(file)}: ${name}\n${why.split("\n").slice(0, 8).map(line => `      ${line}`).join("\n")}`);
         all.names.set(name, (all.names.get(name) ?? 0) + 1);
       }
     }
