@@ -9,6 +9,7 @@ import type { ResourceTypes } from "../src/shared/resources";
 import { minute, uuid } from "./fixture/service";
 import { client, see, service, signedIn, tempDir } from "./fixture/setup";
 import { canInterject, profileOf } from "../src/main/resources";
+import { findSent, over, riseFor, sentFromBox } from "../src/renderer/pages/agent/sentWords";
 import { effortSaid, modelName } from "../src/renderer/pages/agent/who";
 import { litAmong, offered, rememberedWay, whenBusy, type Busy } from "../src/renderer/pages/agent/ways";
 import { inLine, placesInLine, wentIn } from "../src/renderer/pages/agent/where";
@@ -164,6 +165,24 @@ test("the model and effort of a Session come with why it is held, from the one r
 });
 
 const capability = (reasonCode: string, more: object = {}) => ({ status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode, observedAt: minute(1), ...more } });
+
+test("words just sent rise where they first show, and the bubble that takes their place takes the motion up", () => {
+  sentFromBox("op-1", "看一下导出", 1_000);
+  // On their way, then in the record while still rising.
+  const first = findSent({ operationId: "op-1" }, 1_010)!;
+  first.drawn = 1_010;
+  assert.equal(findSent({ words: "看一下导出", said: new Date(1_020).toISOString() }, 1_100), first);
+  // Over: nothing drawn later moves.
+  assert.equal(findSent({ words: "看一下导出", said: new Date(1_020).toISOString() }, 1_010 + riseFor), null);
+  sentFromBox("op-2", "再跑一遍", 5_000);
+  const second = findSent({ operationId: "op-2" }, 5_001)!;
+  over(second);
+  assert.equal(findSent({ operationId: "op-2" }, 5_002), null);
+  // Never drawn, it is forgotten after a moment; an earlier line of the same words is not these.
+  sentFromBox("op-3", "再跑一遍", 60_000);
+  assert.equal(findSent({ words: "再跑一遍", said: new Date(1_000).toISOString() }, 60_100), null);
+  assert.equal(findSent({ operationId: "op-3" }, 64_000), null);
+});
 
 /** Longer than the helper waits: the last asking comes some seconds after the first. */
 async function upTo(done: () => boolean, limit = 12_000): Promise<void> {

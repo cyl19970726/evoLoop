@@ -13,7 +13,7 @@ import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
 import { Answering } from "./Answering";
 import { HowToSend, useWay } from "./HowToSend";
-import { sentFromBox } from "./rise";
+import { sentFromBox } from "./sentWords";
 import { offered, whenBusy, type Busy } from "./ways";
 import { modelName, type Engine } from "./who";
 

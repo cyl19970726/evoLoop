@@ -7,7 +7,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
-import { useRise } from "./rise";
+import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
 import { inLine, messageIdOf, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
@@ -50,14 +50,14 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
 // ---- Words ------------------------------------------------------------------------------------------------------------------------------
 
 export function Bubble({ tone, children, below, rise }: { tone?: "queued" | "failed" | "gone" | "landed"; children: ReactNode; below?: ReactNode;
-  /** The words were just sent from the box: they come up out of it. */ rise?: { rising: boolean; risen(): void } }) {
+  /** The words were just sent from the box: they come up out of it. */ rise?: Rise }) {
   const skin = tone === "queued" ? "border border-dashed border-line-strong text-foreground"
     : tone === "landed" ? "border border-running bg-selected text-foreground"
     : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
     : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
   return (
     <div className={`flex flex-col items-end gap-1.5 py-2.5 ${rise?.rising ? "rise-clip" : ""}`}>
-      <div onAnimationEnd={rise?.risen} className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin} ${rise?.rising ? "rise-up" : ""}`}>{children}</div>
+      <div onAnimationEnd={rise?.risen} style={rise?.rising && rise.into ? { animationDelay: `-${rise.into}ms` } : undefined} className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin} ${rise?.rising ? "rise-up" : ""}`}>{children}</div>
       {below}
     </div>
   );
