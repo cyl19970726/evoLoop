@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatTarget } from "../src/shared/bridge";
 import { applyChat, entryPatches } from "../src/shared/chat";
-import { ChatLog, newer } from "../src/main/chat-log";
+import { ChatLog, entryKey, newer } from "../src/main/chat-log";
 import { requestHandler } from "../src/main/requests";
 import { Store } from "../src/main/store";
 import { answer, minute, said, step, turn, uuid, type FakeService } from "./fixture/service";
@@ -502,4 +502,30 @@ test("pictures: the bytes of one, and a plain no for what is not a picture, is t
   await from.close();
   await seeLink(app, spaceId).until(item => item.state === "offline");
   assert.equal((await get(uuid(1))).error!.code, "OFFLINE");
+});
+
+test("a figure says nothing of where a page goes: it can come long before the words around it", () => {
+  const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => answer(`a${from + n}`, "t", `第 ${from + n} 句`));
+  const figure = { id: "page:p1", turnId: "t", nativeItemId: null, nativeKind: "publishedPage", kind: "notice", label: "Page", body: "", state: "completed", origin: null,
+    author: { kind: "session", id: null, label: "Agent" }, occurredAt: minute(1), observedAt: minute(1), freshness: "persisted", truncated: false } as WorkspaceEntry;
+  const shown = (log: ChatLog) => log.native.map(entry => entry === figure || entry.id === figure.id ? "图" : (entry as { body: string }).body);
+  const said = (from: number, to: number) => lines(from, to).map(entry => (entry as { body: string }).body);
+  // Read up to 60 with the figure after 30; the newest page is far on and carries the figure too.
+  const log = new ChatLog();
+  log.merge([...lines(0, 30), figure, ...lines(31, 60)], "end");
+  const newest = [...lines(101, 150), figure];
+  assert.equal(log.touches(newest), false, "only the figure is known there: what lies between is still to be read");
+  log.merge(lines(51, 100), "end");
+  log.merge(newest, "end");
+  assert.deepEqual(shown(log), [...said(0, 30), "图", ...said(31, 150)]);
+  // Further up, of a copy that has the figure after its words: what is above goes above.
+  const late = new ChatLog();
+  late.merge([...lines(101, 150), figure], "end");
+  late.merge([...lines(51, 100), figure], "above");
+  assert.deepEqual(shown(late), [...said(51, 150), "图"]);
+  // Words cut off above what was read are not in the reading because they were not read, not because they were given up.
+  const half = answer("half", "t", "写到一半", { state: "interrupted" }), third = new ChatLog();
+  third.merge([figure, half, ...lines(1, 3)], "end");
+  third.dropGivenUp(new Set([entryKey(half)]), [figure, ...lines(2, 3)], { entries: [], freshness: "live", cursor: "", resetRequired: false, turns: [], activeTurnId: null } as never, false);
+  assert.ok(third.entry(entryKey(half)));
 });
