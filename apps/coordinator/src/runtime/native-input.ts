@@ -15,6 +15,8 @@ const closedReason: Record<string, string> = {
 };
 const notReplyable = (record: NativeInputRecord) => nobodyAnsweredText(record)
   ?? (record.state === "response_saved" ? "这个问题已经有人回答了，答案正在交给席位。" : closedReason[record.reason ?? ""] ?? record.reason ?? "原生请求当前不可回复。");
+/** Says nothing about who may answer: it is over as soon as this service can write again. */
+const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复，过一会儿再答。";
 /** What a reader who is not a person sees of a seat's question. */
 const WITHHELD = "有一个等使用者回答的问题";
 const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
@@ -125,11 +127,13 @@ export class NativeInputBridge {
     // An owner's answer: revalidate the signed respondent and current source grant before the one allowed send attempt.
     if (!record.response.by) {
       const principal = await this.deps.principal(projectId, record.response.actorId);
-      if (!principal || await this.replyReason(principal, { ...record, state: "pending" })) {
+      if (!principal || await this.notTheirs(principal, { ...record, state: "pending" })) {
         await this.deps.service.closed(projectId, record.id, record.connectionId, "authorization_revoked", this.deps.now());
         return;
       }
     }
+    // It stays saved, and goes out once this service can write again.
+    if (!this.deps.canWrite()) return;
     const claimed = await this.deps.service.claimResponse(projectId, record.id, connectionId);
     if (!claimed?.response) return;
     try {
@@ -147,7 +151,12 @@ export class NativeInputBridge {
   }
   detach(): void { this.unsubscribe?.(); this.unsubscribe = null; this.runtime = null; }
 
+  /** Why no answer of this person is taken now, or null. */
   private async replyReason(principal: Principal, record: NativeInputRecord): Promise<string | null> {
+    return await this.notTheirs(principal, record) ?? (this.deps.canWrite() ? null : CANNOT_WRITE_NOW);
+  }
+  /** Why this question is not, or no longer, this person's to answer. That the service cannot write for the moment is no such reason. */
+  private async notTheirs(principal: Principal, record: NativeInputRecord): Promise<string | null> {
     if (!hasPermission(principal, record.projectId, "session") ||
         !mayAccessSession(principal, record.projectId, record.sessionId)) return "当前身份没有本会话的回复权限。";
     if (record.state !== "pending" || !record.supported) return notReplyable(record);
@@ -157,8 +166,7 @@ export class NativeInputBridge {
     if (principal.identityKind !== "human") return "席位的提问只能由使用者本人回答，智能体身份不能代答。";
     if (record.source.actorId !== principal.actorId && !hasDecisionAuthority(principal, record.projectId, "session"))
       return "需要原请求发起者或本项目复核者回复。";
-    if (!this.deps.canWrite() || !this.runtime?.hasPendingInput?.(record.id, record.connectionId))
-      return "原生请求已清理、连接已断开或协调者当前不可写。";
+    if (!this.runtime?.hasPendingInput?.(record.id, record.connectionId)) return "原生请求已清理，或连接已断开。";
     const current = await this.deps.principal(record.projectId, principal.actorId);
     if (!current || current.identityKind !== "human" || !hasPermission(current, record.projectId, "session") ||
         !mayAccessSession(current, record.projectId, record.sessionId) ||
@@ -180,7 +188,8 @@ export class NativeInputBridge {
   async sessionQuestions(principal: Principal, projectId: string): Promise<SessionQuestion[]> {
     const items: SessionQuestion[] = [];
     for (const record of await this.deps.service.pendingQuestions(projectId, 50)) {
-      if (await this.replyReason(principal, record)) continue;
+      // Listed also while no answer can be taken: a list without it would say that nothing is asked.
+      if (await this.notTheirs(principal, record)) continue;
       const first = record.questions[0];
       items.push({ id: record.id, title: (first?.header || "会话在等你回答").slice(0, 120), detail: (first?.question ?? "").slice(0, 400),
         proposedBy: record.source?.actorId ?? "", at: record.createdAt, sessionId: record.sessionId, turnId: record.turnId, version: record.version,

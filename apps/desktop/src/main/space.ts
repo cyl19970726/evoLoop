@@ -249,9 +249,11 @@ export class Space {
         for (const ref of [...afresh, ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
+        this.heardWrites(frame.writable);
         return;
       case "beat":
         store.setPosition(frame.head, frame.at);
+        this.heardWrites(frame.writable);
         return;
       case "reset":
         store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
@@ -280,6 +282,18 @@ export class Space {
     return touched;
   }
 
+  /**
+   * Whether the service could write when it was last heard. False in the beginning: what is kept from the run before may have been read while it
+   * could not. A service from before it said so is taken to be able to.
+   */
+  private writes = false;
+  /** While a service cannot write, what waits for the person may be told without a question that only then cannot be answered. No event says when it is there again. */
+  private heardWrites(writable: boolean | undefined): void {
+    const before = this.writes; this.writes = writable !== false;
+    if (before || !this.writes) return;
+    this.deps.store.keep(() => this.deps.store.markStale("decisions", "", null), false);
+    this.touched({ name: "decisions" }, 0);
+  }
   private wasOffline = false;
   private linkChanged(view: LinkView): void {
     if (this.closed) return;
