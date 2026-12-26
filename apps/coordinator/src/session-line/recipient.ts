@@ -8,6 +8,15 @@ export interface LineRecipientConfig {
   /** The owner's own Sessions name their receiving identity one by one (own-sessions/composition.ts). */
   own?: Array<{ projectId: string; sessionId: string; actorId: string }> | undefined;
 }
+/**
+ * From the private configuration. The Roles' actors are read only when it comes to them: with that section wrong, a Session with an entry of its own still has
+ * its identity, and one that needs the Role's is refused as unread, not as having none.
+ */
+export const lineRecipientConfig = (current: { runtime?: { enabled: boolean; materialCli: LineRecipientConfig["materialCli"] } | undefined;
+  residentQueue?: { enabled: boolean; roleActors: LineRecipientConfig["roleActors"] } | undefined; ownSessionActors: LineRecipientConfig["own"] }): LineRecipientConfig => ({
+  materialCli: current.runtime?.enabled ? current.runtime.materialCli : [], own: current.ownSessionActors,
+  get roleActors() { return current.residentQueue?.enabled ? current.residentQueue.roleActors : []; },
+});
 export type LineRecipient = { actorId: string } | { unresolved: string };
 
 /**

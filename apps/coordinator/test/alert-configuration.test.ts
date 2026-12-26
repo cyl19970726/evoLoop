@@ -15,7 +15,9 @@ const load = async (alerts: unknown, sessionStallMinutes?: number) => {
 test("the Session attention threshold defaults to ten minutes and reads the private override", async () => {
   assert.equal((await load(undefined)).sessionStallMinutes, 10);
   assert.equal((await load(undefined, 2)).sessionStallMinutes, 2);
-  await assert.rejects(load(undefined, 0), /Invalid integration configuration/);
+  const wrong = await load(undefined, 0);
+  assert.equal(wrong.sessionStallMinutes, 10, "a wrong one counts as not written, and is told");
+  assert.deepEqual(wrong.problems.map(problem => [problem.section, problem.state]), [["sessionStallMinutes", "unset"]]);
 });
 
 test("the alert outlet is private configuration: a webhook or an absolute local command, with bounded numbers and defaults", async () => {
@@ -36,7 +38,11 @@ test("the alert outlet is private configuration: a webhook or an absolute local 
     { enabled: true, pollIntervalMs: 10, outlet: { kind: "webhook", url: "https://x.example.test/" } },
     { enabled: true, outlet: { kind: "webhook", url: "https://x.example.test/", extra: 1 } },
     { enabled: true },
-  ]) await assert.rejects(load(bad), /Invalid integration configuration/, JSON.stringify(bad));
+  ]) {
+    const wrong = await load(bad);
+    assert.equal(wrong.alerts, undefined, JSON.stringify(bad));
+    assert.deepEqual(wrong.problems.map(problem => [problem.section, problem.state]), [["alerts", "unset"]], JSON.stringify(bad));
+  }
 });
 
 test("the message names what happened, since when, who is affected and what waits; provider text is redacted and cut; stall and recovery read plainly", () => {

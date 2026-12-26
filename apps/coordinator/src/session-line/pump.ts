@@ -4,6 +4,7 @@ import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
+import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
 const terminalRun = new Set(["completed", "failed", "interrupted"]);
@@ -218,6 +219,8 @@ export class SessionLinePump {
         if (result.status !== "rejected") return { kind: "ok" };
         code = result.code; message = result.message ?? result.code;
       } catch (error) {
+        // Who may do it cannot be read: that refuses nothing. Nothing was saved, and the same step is done again on the next round.
+        if (error instanceof ConfigurationSectionClosed) throw error;
         code = (error as { code?: string }).code ?? "STEP_FAILED"; message = error instanceof Error ? error.message : code;
       }
       // A held provider is a wait, not a failure of the step: no retry is written and the entry is not suspended.

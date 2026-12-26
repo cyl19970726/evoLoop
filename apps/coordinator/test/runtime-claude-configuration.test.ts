@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drivenRuntimeProviders, loadIntegrations } from "../src/configuration.ts";
+import { keepsRuntime } from "./configuration-sections-fixture.js";
 
 test("the claude provider needs its own config directory and excludes Codex-only features", async () => {
   const dir = await mkdtemp(join(tmpdir(), "evoloop-claude-config-")), path = join(dir, "integrations.json");
@@ -33,7 +34,7 @@ test("the claude provider needs its own config directory and excludes Codex-only
         roleSkills: [{ projectId, roleId, paths: [".agents/skills/evoloop-workflow/SKILL.md"], builtinSkills: ["../escape"] }] },
     ]) {
       await write(invalid);
-      await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+      await keepsRuntime(path, explicit, JSON.stringify(invalid));
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -50,7 +51,8 @@ test("one coordinator can drive Codex and Claude together; the default provider 
     assert.equal(both.provider, "codex");
     assert.deepEqual(drivenRuntimeProviders(both), ["codex", "claude"]);
     await write({ provider: "claude", providers: ["claude", "codex"], claude, nativeUserInput: true, protocolVersion: "0.166.0-alpha.6" });
-    assert.deepEqual(drivenRuntimeProviders((await loadIntegrations(path)).runtime!), ["claude", "codex"],
+    const right = (await loadIntegrations(path)).runtime!;
+    assert.deepEqual(drivenRuntimeProviders(right), ["claude", "codex"],
       "Codex-only features stay valid while Codex is driven too");
     for (const invalid of [
       { provider: "codex", providers: ["codex", "claude"] },
@@ -60,7 +62,7 @@ test("one coordinator can drive Codex and Claude together; the default provider 
       { provider: "claude", providers: ["claude"], claude, nativeUserInput: true, protocolVersion: "0.166.0-alpha.6" },
     ]) {
       await write(invalid);
-      await assert.rejects(loadIntegrations(path), /Invalid integration configuration/, JSON.stringify(invalid));
+      await keepsRuntime(path, right, JSON.stringify(invalid));
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

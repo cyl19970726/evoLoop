@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadIntegrations, selectMaterialCli } from "../src/configuration.ts";
+import { closes, keepsRuntime, refused } from "./configuration-sections-fixture.js";
 
 test("native input is a default-off capability of the fixed 0.164 child", async () => {
   const dir = await mkdtemp(join(tmpdir(), "evoloop-input-config-")), path = join(dir, "integrations.json");
@@ -11,9 +12,10 @@ test("native input is a default-off capability of the fixed 0.164 child", async 
     await writeFile(path, JSON.stringify({ runtime: { enabled: true, grants: [] } }));
     assert.equal((await loadIntegrations(path)).runtime?.nativeUserInput, false);
     await writeFile(path, JSON.stringify({ runtime: { enabled: true, nativeUserInput: true, grants: [] } }));
-    assert.equal((await loadIntegrations(path)).runtime?.nativeUserInput, true);
+    const right = (await loadIntegrations(path)).runtime;
+    assert.equal(right?.nativeUserInput, true);
     await writeFile(path, JSON.stringify({ runtime: { enabled: true, nativeUserInput: true, protocolVersion: "0.154.0", grants: [] } }));
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await keepsRuntime(path, right);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -28,8 +30,9 @@ test("private Codex reasoning summary setting defaults to auto and accepts the f
       await write(setting);
       assert.equal((await loadIntegrations(path)).runtime?.reasoningSummary, setting);
     }
+    const right = (await loadIntegrations(path)).runtime;
     await write("verbose");
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await keepsRuntime(path, right);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -49,9 +52,9 @@ test("material CLI entry follows exact Session and recipient across Tasks, with 
     const override = {...entry,taskId:secondTask,command:"/private/other-cli"};
     assert.deepEqual(selectMaterialCli([entry,override],entry.projectId,entry.sessionId,entry.sessionActorId,secondTask),override);
     await writeFile(path, JSON.stringify({runtime:{enabled:true,grants:[],materialCli:[entry,entry]}}));
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await assert.rejects(loadIntegrations(path), refused("runtime.materialCli"));
     await writeFile(path, JSON.stringify({runtime:{enabled:true,grants:[],materialCli:[{...entry,command:"/usr/local/bin/python3 /private/x.py;cat /secret"}]}}));
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await assert.rejects(loadIntegrations(path), refused("runtime.materialCli"));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -69,7 +72,7 @@ test("role-scoped CLI serves another authorized Session while exact bindings ret
     assert.equal(selectMaterialCli(entries,projectId,sessionId,"other",taskId,roleId),null);
     assert.deepEqual(selectMaterialCli(entries,projectId,sessionId,"lead",taskId,"00000000-0000-4000-8000-000000000006"),exact);
     await writeFile(path,JSON.stringify({runtime:{enabled:true,grants:[],materialCli:[{...role,sessionId}]}}));
-    await assert.rejects(loadIntegrations(path),/Invalid integration configuration/);
+    await assert.rejects(loadIntegrations(path),refused("runtime.materialCli"));
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
@@ -93,13 +96,13 @@ test("ordinary message grants have independent bounds, actual receiver identity 
     }
     for (const maxTurns of [0, 1.5, -1]) {
       await writeFile(path, JSON.stringify({ sessionMessages: { enabled: true, grants: [{ ...grant, maxTurns }] } }));
-      await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+      await closes(loadIntegrations(path), "sessionMessages");
     }
     await writeFile(path, JSON.stringify({ sessionMessages: { enabled: true, grants: [grant, grant] } }));
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await closes(loadIntegrations(path), "sessionMessages");
     const { receiverActorId: _receiver, ...missingReceiver } = grant;
     await writeFile(path, JSON.stringify({ sessionMessages: { enabled: true, grants: [missingReceiver] } }));
-    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+    await closes(loadIntegrations(path), "sessionMessages");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -120,13 +123,13 @@ test("Leader result notices require one explicit managed target per project and 
     await writeFile(path,JSON.stringify({leaderResultNotices:{enabled:true,targets:[target]}}));
     assert.deepEqual(loaded.leaderResultNotices?.targets,[target]);
     await writeFile(path,JSON.stringify({leaderResultNotices:{enabled:true,targets:[target,{...target,sessionId:"00000000-0000-4000-8000-000000000004"}]}}));
-    await assert.rejects(loadIntegrations(path),/Invalid integration configuration/);
+    await closes(loadIntegrations(path),"leaderResultNotices");
     await writeFile(path,JSON.stringify({leaderResultNotices:{enabled:true,targets:[]}}));
     assert.deepEqual((await loadIntegrations(path)).leaderResultNotices?.targets,[],
       "a project with only an external Lead can leave notices pending for diagnosis");
     await writeFile(path,JSON.stringify({leaderResultNotices:{enabled:true,targets:[{...target,senderActorId:target.receiverActorId}]}}));
-    await assert.rejects(loadIntegrations(path),/Invalid integration configuration/);
+    await closes(loadIntegrations(path),"leaderResultNotices");
     await writeFile(path,JSON.stringify({leaderResultNotices:{enabled:true,targets:[{...target,receiverRoleId:"external-link"}]}}));
-    await assert.rejects(loadIntegrations(path),/Invalid integration configuration/);
+    await closes(loadIntegrations(path),"leaderResultNotices");
   }finally{await rm(dir,{recursive:true,force:true});}
 });

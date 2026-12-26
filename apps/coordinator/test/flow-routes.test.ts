@@ -34,6 +34,10 @@ test("a declared consumer with a Session in the team has a route without any Flo
   const own = { projectId: P, recipient: "dev-check", sessionId: S2, sender: "acceptance-bot" };
   assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [own], senders: [], leaderSenders }).routes, [own]);
   const none = mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders: [] });
-  assert.deepEqual([none.routes, none.unsent], [[], [P]]);
+  assert.deepEqual([none.routes, none.unsent, none.undecided], [[], [P], []]);
+  // The section that may name the sender cannot be read: it is not known that there is none. With one named elsewhere nothing is open.
+  const unread = mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders: null });
+  assert.deepEqual([unread.routes, unread.unsent, unread.undecided], [[], [P], [P]]);
+  assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [own], senders: [], leaderSenders: null }).undecided, []);
   assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders: [{ projectId: P, sender: "dev-check" }] }).routes, [], "nobody sends to themself");
 });

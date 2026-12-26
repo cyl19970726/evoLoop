@@ -6,6 +6,7 @@ import type { WaitingGroupNoticeDelivery } from "@evoloop/adapter-postgres/group
 import type { Principal } from "@evoloop/contracts";
 import { GroupNoticePump, groupNoticeText, undeliveredText, type GroupNoticeStore } from "../src/group-notices/pump.ts";
 import { principalOf } from "../src/identity-principal.ts";
+import { ConfigurationRefused, ConfigurationSectionClosed } from "../src/configuration-sections.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401", noticeId = "60000000-0000-4000-8000-000000000001";
 const groupA = "50000000-0000-4000-8000-00000000000a", groupB = "50000000-0000-4000-8000-00000000000b", groupC = "50000000-0000-4000-8000-00000000000c";
@@ -74,6 +75,20 @@ test("an unexpected error or a gone author is that group's own: the other groups
   for (let round = 0; round < 4; round++) await pump.tick();
   assert.deepEqual([fixture.failures.get(groupA), fixture.outcome.get(groupA)], [5, "ERROR:OPERATION_REUSED"], "given up after five, with its error");
   assert.equal(errors.length, 5);
+});
+
+test("while the private configuration is wrong a copy is told and waits, however long; corrected, it goes out by itself, once", async () => {
+  for (const wrong of [new ConfigurationSectionClosed("sessionMessages"), new ConfigurationRefused(["runtime.dailyBudget"])]) {
+    const fixture = store([{ groupId: groupA }]), delivered: string[] = [], errors: unknown[] = [];
+    let now: Error | null = wrong;
+    const pump = new GroupNoticePump({ canWrite: () => true, projects: async () => [projectId], store: () => fixture.s, principal: async () => leader,
+      now: () => "2026-12-24T03:01:00.000Z", onError: error => { errors.push(error); },
+      post: async (_sender, _p, sessionId) => { if (now) throw now; delivered.push(sessionId); return { ok: true }; } });
+    for (let round = 0; round < 6; round++) await pump.tick();
+    assert.deepEqual([fixture.failures.get(groupA) ?? 0, fixture.outcome.get(groupA), errors.length, errors.every(error => error === wrong)], [0, undefined, 6, true], wrong.name);
+    now = null; await pump.tick(); await pump.tick();
+    assert.deepEqual([delivered, fixture.outcome.get(groupA)], [["s-a"], "posted s-a"], wrong.name);
+  }
 });
 
 test("routes: the Leader writes a notice (management), members read it, the Leader delivers again to one refused group", async () => {
