@@ -1,5 +1,5 @@
 // Versions: keeping one, going back to one, and seeing what changed between two of them, picture beside picture.
-import { nameOf, noteSize } from "../../board/format.mjs";
+import { boardsOn, bounds, nameOf, noteSize, numbers, overlap } from "../../board/format.mjs";
 import { differences } from "../../board/differ.mjs";
 import { tellPlaces } from "../../board/places.mjs";
 import { INKS, KINDS, kindOf } from "../wall/notes.mjs";
@@ -29,6 +29,19 @@ export async function backTo(n) {
   const one = lastDone();
   toast(`回到第 ${n} 版了`, { label: "退回来", run: () => takeBack(one) }, 9000, "undo");
 }
+/** The wall small, as it was and as it is, for each page something moved on: those that moved are filled. @param {string[]} moved @param {import("../../board/format.mjs").Index} then @param {number} n */
+function mapsOf(moved, then, n) {
+  const many = numbers(S.index), pages = [...new Set(moved.map(path => S.index.boards[path].page))];
+  return pages.flatMap(page => {
+    const here = moved.filter(path => S.index.boards[path].page === page), area = /** @type {{ x: number, y: number, w: number, h: number }} */ (bounds(here.flatMap(path => [then.boards[path], S.index.boards[path]]))), pad = Math.max(area.w, area.h) * 0.02 + 40;
+    const view = { x: area.x - pad, y: area.y - pad, w: area.w + pad * 2, h: area.h + pad * 2 }, one = view.w / 1200;
+    return [then, S.index].map((index, i) => {
+      const drawn = boardsOn(index, page).filter(path => overlap(index.boards[path], view)).map(path => { const at = index.boards[path], n = many.get(path) ?? ""; return `<g class="${here.includes(path) ? "went" : "stays"}"><rect x="${at.x}" y="${at.y}" width="${at.w}" height="${at.h}" rx="${4 * one}"/><text x="${at.x + at.w / 2}" y="${at.y + at.h / 2}" font-size="${Math.min(at.w * 0.42, at.h * 0.5, 26 * one)}">${n}</text></g>`; });
+      const map = h("div.map"); map.innerHTML = `<svg viewBox="${view.x} ${view.y} ${view.w} ${view.h}" role="img" aria-label="${here.map(path => `第 ${many.get(path)} 块`).join("、")}换了位置">${drawn.join("")}</svg>`;
+      return h("div.strip", null, h("div.cap", null, i ? "现在" : `第 ${n} 版`), map);
+    });
+  });
+}
 /** @param {number} n */
 export async function compare(n) {
   await flush();
@@ -50,7 +63,8 @@ export async function compare(n) {
   };
   // What stands loose on the wall: its words then and now.
   const old = then.index.notes ?? {}, same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b), notes = [...new Set([...Object.keys(old), ...Object.keys(S.index.notes)])].filter(id => !same({ ...old[id], x: 0, y: 0 }, { ...S.index.notes[id], x: 0, y: 0 }) || !old[id] !== !S.index.notes[id]);
-  const moved = tellPlaces(then.index, S.index, S.index, 20).filter(one => /^挪了|^改了大小/.test(one)).map(one => one.replace(/^\S+ /, ""));
+  const moved = Object.keys(S.index.boards).filter(path => { const from = then.index.boards[path], to = S.index.boards[path]; return from && (from.page ?? "") === (to.page ?? "") && ["x", "y", "w", "h"].some(key => Math.round(from[key]) !== Math.round(to[key])); });
+  const words = tellPlaces(then.index, S.index, S.index, 200).filter(one => /^挪了|^改了大小/.test(one) && !/第 \d+ 块/.test(one)).length;
   const said = (/** @type {any} */ note, /** @type {string} */ none) => {
     if (!note) return h("div.view.none", { style: { height: "64px" } }, none);
     const kind = kindOf(note), ink = INKS[note.color]?.[0], text = kind === "title1" || kind === "sticky";
@@ -58,7 +72,7 @@ export async function compare(n) {
   };
   const rows = [...pairs.length ? pairs.map(pair) : [],
     ...notes.length ? [h("div.pair", null, h("h3", null, "墙上"), h("div.side", null, h("div.cap", null, `第 ${n} 版`), notes.map(id => said(old[id], "那时还没有"))), h("div.side", null, h("div.cap", null, "现在"), notes.map(id => said(S.index.notes[id], "现在没有了"))))] : [],
-    ...moved.length ? [h("div.pair", null, h("h3", null, `换了位置：${moved.join("、")}`))] : [],
+    ...moved.length || words ? [h("div.pair", null, h("h3", null, `换了位置：${[moved.length ? `${moved.length} 块` : "", words ? `${words} 处字` : ""].filter(Boolean).join("，")}`), ...mapsOf(moved, then.index, n))] : [],
     ...(then.index.title ?? "") !== (S.index.title ?? "") ? [h("div.pair", null, h("h3", null, `画布的名字：${then.index.title ?? "没有"} → ${S.index.title ?? "没有"}`))] : []];
   dialog(`第 ${n} 版和现在`, rows.length ? rows : [h("p.empty", null, "一样，没有变。")], { wide: true });
 }
