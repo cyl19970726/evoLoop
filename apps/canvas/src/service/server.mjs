@@ -149,7 +149,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   idle?.unref();
   return {
     port: at, url: `${origin}/`, key, studio,
-    close: async () => { clearInterval(there); if (idle) clearInterval(idle); unwatch(); for (const answer of open) answer.end(); await studio.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); },
+    close: async () => { clearInterval(there); if (idle) clearInterval(idle); unwatch(); for (const answer of open) answer.end(); await studio.close(); const gone = new Promise(done => server.close(done)); server.closeAllConnections(); await gone; },
   };
 }
 /** @param {import("node:http").IncomingMessage} ask @param {number} most @returns {Promise<Buffer>} */
