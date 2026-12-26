@@ -1077,8 +1077,8 @@ test("today: a row of what went live is come back to with the goal map never rea
 test("today: in a list narrowed by the goals beside it the name stands over what was seen, and a long reason is whole", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), tester = uuid(101), owner = uuid(100);
-  const items = [{ how: "打开", expect: "打得开" }], acceptance = renderAcceptance(items, undefined), line = acceptanceConditions(acceptance)[0]!;
-  // A name long enough to take its whole half wherever the two stand side by side, and a reason of 46 characters.
+  const items = [{ how: "打开", expect: "打得开" }, { how: "导出", expect: "导得出" }, { how: "搜索", expect: "搜得到" }], acceptance = renderAcceptance(items, undefined), lines = acceptanceConditions(acceptance);
+  // A name long enough to take its whole half wherever the two stand side by side, a reason of 46 characters, and the longest words ever put before one.
   const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，财务对账时不用再开两张表来回对", [uuid(412)]: "结算页金额换行" };
   const reason = "苹果手机上没看成：手边没有苹果手机，只在电脑的模拟窗口里看过，字号调大以后会不会换行还不知道";
   assert.equal(reason.length, 46);
@@ -1087,7 +1087,7 @@ test("today: in a list narrowed by the goals beside it the name stands over what
     revision: { id: "rev", content: "", acceptance, createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used", acceptanceItems: items },
     deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), actorId: owner }],
     observations: unchecked ? [{ id: uuid(700), taskId: id, deliveryId: uuid(302), observer: tester, actorId: tester, result: "used", reason: "看过了", evidence: "看过了", createdAt: at(9),
-      conditionReview: { results: [{ number: 1, condition: line, result: "notChecked", seen: unchecked }] } }] : [],
+      conditionReview: { results: lines.map((condition, n) => ({ number: n + 1, condition, result: n ? "notChecked" : "passed", seen: n === 2 ? unchecked : "看过了" })) } }] : [],
     closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null,
     completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" },
       records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: tester, usedAt: at(10), where: "正式站", seen: "安卓上一行放得下", result: "good", createdAt: at(10) }] } } });
@@ -1103,7 +1103,7 @@ test("today: in a list narrowed by the goals beside it the name stands over what
   await page.setViewportSize({ width: 1440, height: 900 });
   await toToday(page);
   const shipped = page.getByRole("region", { name: "今天上线的" });
-  await shipped.getByText(reason).waitFor({ timeout: 5_000 });
+  await shipped.getByText(`2 条没看成。第 3 条：${reason}`, { exact: true }).waitFor({ timeout: 5_000 });
   await page.getByRole("region", { name: "目标" }).waitFor({ timeout: 5_000 });
   const laid = async () => {
     await stood(page);
@@ -1123,8 +1123,8 @@ test("today: in a list narrowed by the goals beside it the name stands over what
   const full = await laid();
   assert.ok(Math.abs(full.list - 1136) <= 2, `with nothing beside it: ${full.list}`);
   assert.deepEqual([full.beside, full.cut], [true, false]);
-  // From 900 inside the frame they are side by side, and there, beside a name that takes its whole half, the reason is still whole in two lines.
-  for (const [list, beside] of [[900, true], [899, false]] as const) {
+  // From 1060 inside the frame they are side by side, and there, beside a name that takes its whole half, the reason is still whole in two lines.
+  for (const [list, beside] of [[1060, true], [1059, false]] as const) {
     await page.setViewportSize({ width: 1440 - (full.inside - list), height: 900 });
     const at = await laid();
     assert.deepEqual([at.inside, at.beside, at.cut], [list, beside, false], JSON.stringify(at));
@@ -1142,15 +1142,28 @@ test("today: at the narrowest window a name just over one row is not left with o
   await toToday(page);
   const name = page.getByRole("region", { name: "今天上线的" }).getByText(title, { exact: true });
   await name.waitFor({ timeout: 5_000 });
-  const widths = await name.evaluate((element: Element) => {
+  // Folded on purpose, in a box one letter narrower than the name is long, and counted in characters: how wide one is differs between machines.
+  const rows = await name.evaluate((element: HTMLElement) => {
     const range = document.createRange();
     range.selectNodeContents(element);
-    const rows = new Map<number, number>();
-    for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
-    return [...rows.values()];
+    element.style.whiteSpace = "nowrap";
+    const long = range.getBoundingClientRect().width;
+    element.style.whiteSpace = "";
+    const sides = parseFloat(getComputedStyle(element).paddingLeft) + parseFloat(getComputedStyle(element).paddingRight);
+    element.style.width = `${Math.floor(long - long / element.textContent!.length + sides)}px`;
+    const text = element.firstChild as Text, on: number[] = [];
+    for (let at = 0, top = -Infinity; at < text.length; at += 1) {
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      const box = range.getBoundingClientRect();
+      if (box.top - top > box.height / 2) { on.push(0); top = box.top; }
+      on[on.length - 1]! += 1;
+    }
+    element.style.width = "";
+    return on;
   });
-  // One character of this size is some 14px: the last one of this name is not left there alone.
-  assert.ok(widths.length === 2 && widths[1]! >= 25, `two rows, the second more than one character: ${widths}`);
+  // Folded the plain way, the last character is left alone there.
+  assert.ok(rows.length === 2 && rows[1]! > 1, `two rows, the second more than one character: ${rows}`);
 });
 
 test("today: one only closed has the dot too once its record is read and is never ticked by it; the row says which condition, and how many", { skip, timeout: 120_000 }, async t => {
@@ -1189,6 +1202,7 @@ test("today: one only closed has the dot too once its record is read and is neve
   await push(page, `resource:task:${late}`, detail(late, both, [["passed", "看到了"], ["notChecked", "要合了才看得到"]]));
   await row(titles[late]!).getByText("第 2 条没看成：要合了才看得到", { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await mark(titles[late]!), "有一条没看成");
+  assert.equal(await mark(titles[two]!), "有几条没看成");
   // Said not to serve, it is no tick for having a record.
   await stood(page);
   assert.equal(await mark(titles[bad]!), "没有真用记录");
