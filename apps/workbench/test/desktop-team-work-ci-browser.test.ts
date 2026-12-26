@@ -11,8 +11,8 @@ const steps = (page: any) => page.getByRole("region", { name: "活停在哪一�
 const list = (page: any, name: string) => page.getByRole("region", { name, exact: true });
 const lines = (page: any, name: string) => list(page, name).getByRole("listitem");
 const column = (page: any, title: string) => page.getByRole("region", { name: `${title}这件活`, exact: true });
-/** Of a part of the column, what each of its lines says. */
-const said = (page: any, title: string, part: string) => column(page, title).getByRole("region", { name: part, exact: true }).getByRole("listitem").evaluateAll((all: HTMLElement[]) => all.map(one => [...one.children].map(each => (each as HTMLElement).innerText.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ")));
+/** Of a part of the column, what each of its lines says. A mark beside one has no words. */
+const said = (page: any, title: string, part: string) => column(page, title).getByRole("region", { name: part, exact: true }).getByRole("listitem").evaluateAll((all: HTMLElement[]) => all.map(one => [...one.children].map(each => ((each as HTMLElement).innerText ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" ")));
 const toWork = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click(); await steps(page).waitFor({ timeout: 5_000 });
@@ -160,7 +160,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await toWork(page); await list(page, "等太久了").getByRole("button", { name: "导出改版" }).click(); await column(page, "导出改版").getByText("已让它先清旧的测试库").waitFor({ timeout: 5_000 });
     assert.equal((await said(page, "导出改版", "走到哪一步")).at(-1), `12:36 ${sentence}`); assert.match(await words(column(page, "导出改版")), /停了 2 小时 6 分/);
     for (const part of ["他们说了什么", "交了什么"]) assert.equal(await column(page, "导出改版").getByRole("region", { name: part }).count(), 0, "nothing was handed over");
-    await list(page, "等太久了").getByRole("button", { name: "退款几天到账，怎么答" }).click(); await column(page, "退款几天到账，怎么答").getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
+    await list(page, "等太久了").getByRole("button", { name: "退款几天到账，怎么答" }).click(); await column(page, "退款几天到账，怎么答").getByText("接了").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await said(page, "退款几天到账，怎么答", "走到哪一步"), ["12:50 B 群助手接了", "12:54 B 群助手在做这件，到 13:49", "现在 在“今天”等你"], "it is asked of the person, who has not got the work");
+    await column(page, "退款几天到账，怎么答").getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("what could not be read is said to be missing, not left out", async t => {
@@ -170,6 +172,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.equal(await column(page, title).getByRole("region", { name: "走到哪一步" }).count(), 0);
     await push(page, one, day.resources[one]); await column(page, title).getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 });
     assert.deepEqual((await said(page, title, "交了什么")).slice(1), ["交以前自己检查过，通过", "PR 的检查没读到"]);
+    // Not heard of again since, whether they are still at the other one is not known.
+    assert.equal((await said(page, title, "走到哪一步")).at(-1), "13:57 独立体验正在忙“登录页移动端修复”");
+    await push(page, "resource:teamDay", { ...day.resources["resource:teamDay"] as object, freshness: "failed", error: unread.error }); await column(page, title).getByText("独立体验在忙“登录页移动端修复”").waitFor({ timeout: 5_000 });
   });
 
   for (const width of [900, 1200, 1440]) await t.test(`one opened in a window of ${width}: beside the list or in its place, and nothing runs over`, async t => {

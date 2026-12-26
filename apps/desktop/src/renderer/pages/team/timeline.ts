@@ -3,13 +3,13 @@
  * on how it is seen to, and what the one it waits for was at meanwhile. What none of them tells is not said. What came before stands on the Task's
  * own page, under 记录.
  */
-import type { ConsumerObservation, TaskDetail, TaskRevision } from "@evoloop/contracts";
+import type { ConsumerObservation, Delivery, TaskDetail, TaskRevision } from "@evoloop/contracts";
 import type { PullRequestStatus } from "@evoloop/contracts/pull-requests";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import type { Handoff } from "@evoloop/contracts/team";
 import { isSeatOf, type Item } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
-import { stretchesOf, turnsOfEach, type TeamDay } from "../../../shared/team-day";
+import { stretchesOf, turnsOfEach, type Stretch, type TeamDay } from "../../../shared/team-day";
 import { deliveryOf, returns, toldByService, wordsOf } from "../task/model";
 
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
@@ -40,12 +40,19 @@ export interface Known {
   /** How many stand still in it: each has a line under these. */
   stops: number;
   now: number;
-  name: (id: string) => string | null;
+  /** Whom an identifier stands for: `id` is that of the member, where it is one of the team. */
+  who: (id: string) => { id: string; name: string | null } | null;
+  /** Who is signed in. */
+  me: string;
   clock: (at: number) => string;
 }
 
 /** As many lines, those of the stops among them. */
 export const most = 6;
+/** The service gives it out anew when the work on it begins: who gave it, when, and that it was taken are gone then. */
+const begun = (given: TaskSessionAssignment): boolean => /^Session line: assigned on the started revision \(|^Runtime dispatch reserved with unchanged Task input$/.test(given.reason);
+/** What was handed back by hand is written down as handed over once it was looked at: whoever did that spoke of no check. */
+export const byHand = (handoffs: readonly Handoff[], deliveryId: string): boolean => handoffs.some(step => step.state === "reviewed" && step.deliveryId === deliveryId);
 /** What the button writes for who takes a hand-off over (task/Mine.tsx). */
 const pressed = "接手了";
 
@@ -71,27 +78,32 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 }
 
 /** What the records say, whenever it was. */
-function recorded({ detail, handoffs, assignment, revisions, followUp, name }: Known): Array<Mark & { at: string }> {
-  const who = (id: string): string => name(id) ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
+function recorded({ detail, handoffs, assignment, revisions, followUp, who: known }: Known): Array<Mark & { at: string }> {
+  const who = (id: string): string => known(id)?.name ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
   const handed: Record<Handoff["state"], (step: Handoff) => [text: string, look: Look]> = {
     assigned: step => [`${who(step.assignedBy)}交给${who(step.recipientActorId)}`, "done"], accepted: step => [`${who(step.recipientActorId)}接了`, "done"],
     returned: step => [`${who(step.recipientActorId)}退回了`, "bad"], submitted: step => [`${who(step.recipientActorId)}交回来了`, "done"],
     released: step => [`${who(step.actorId)}收回了`, "quiet"], reviewed: step => [`${who(step.actorId)}核对过了`, "done"],
   };
+  const own = new Set((detail.deliveries ?? []).map(item => item.taskRevisionId));
+  const handedOver = (item: Delivery): { text: string; look: Look } => {
+    const by = who(authorOf(item)), well = item.technicalResult === "passed";
+    return byHand(handoffs, item.id) ? { text: `${by}${well ? "交回来了" : "退回了"}`, look: well ? "done" : "bad" } : { text: `${by}交了${well ? "" : "，自己检查没过"}`, look: well ? "done" : "bad" };
+  };
   const given = assignment && assignment.state !== "released" ? assignment : null, to = given && (given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId);
   return [
-    ...(detail.deliveries ?? []).map(item => ({ key: item.id, at: item.createdAt, ...item.technicalResult === "passed" ? { text: `${who(authorOf(item))}交了`, look: "done" as const } : { text: `${who(authorOf(item))}交了，自己检查没过`, look: "bad" as const } })),
+    ...(detail.deliveries ?? []).map(item => ({ key: item.id, at: item.createdAt, ...handedOver(item) })),
     ...(detail.observations ?? []).map(item => { const [text, look] = verdict(item, flow); return { key: item.id, at: item.createdAt, text: `${who(item.observer)}${text}`, look }; }),
     ...handoffs.map(step => { const [text, look] = handed[step.state](step); return { key: `handoff ${step.version}`, at: step.at, text, look }; }),
     // Once it was taken, who gave it and when is not in it any more.
-    ...given && to ? [{ key: "assignment", at: given.ack?.at ?? given.updatedAt, text: given.state === "accepted" ? `${who(to)}接了` : `${who(given.actorId)}交给${who(to)}`, look: "done" as const }] : [],
+    ...given && to ? [{ key: "assignment", at: given.ack?.at ?? given.updatedAt, text: begun(given) ? "开工了" : given.state === "accepted" ? `${who(to)}接了` : `${who(given.actorId)}交给${who(to)}`, look: "done" as const }] : [],
     ...detail.completion?.handedOver ? [{ key: "handed over", at: detail.completion.handedOver.handedOverAt, text: "交出去给人用了", look: "done" as const }] : [],
     ...(use?.records ?? []).map(item => ({ key: item.id, at: item.createdAt, ...item.result === "good" ? { text: `${who(item.actorId)}用过，好用`, look: "done" as const } : { text: `${who(item.actorId)}用过，不好用`, look: "bad" as const } })),
     ...(detail.closures ?? []).map(item => ({ key: item.id, at: item.createdAt, text: "办完了", look: "done" as const })),
     ...(revisions ?? []).flatMap((item, index) => {
       const before = revisions![index - 1], text = item.state === "cancelled" ? `${who(item.actorId)}取消了` : !before ? `${who(item.actorId)}写下的` : before.state === "todo" && item.state === "in_progress" ? "开工了"
-        // The service writes it anew for its own ends, too.
-        : item.state === "done" || toldByService(item.reason) ? null : `${who(item.actorId)}改了任务`;
+        // The service writes it anew for its own ends, too, and each time something is handed over.
+        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}改了任务`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
     ...followUp ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
@@ -101,44 +113,68 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, name }: K
 const minute = 60_000;
 /** Taken up by whom it waits for, and put down again, with nothing to show for it. */
 const nothingSaid: Partial<Record<Item["waits"], string>> = { try: "还没说结果", take: "还没说接不接", hand: "还没交", again: "还没交" };
+/** It waits for whoever makes it, or makes it again. */
+const toMake: ReadonlySet<Item["waits"]> = new Set(["take", "turn", "work", "unsure", "hand", "again"]);
+/** A word is said in less. Longer than that at nothing that is told, they may have been at this. */
+const wordMs = 10 * minute;
 
 /** What the one it waits for was at since, and who else was at it; and where it lies, if they are at nothing now. */
-function meanwhile({ detail, began, item, late, day, members, awaited, now, clock }: Known): { marks: Mark[]; going: boolean; lies: Mark | null } {
+function meanwhile({ detail, began, item, late, day, members, awaited, now, clock, who, me }: Known): { marks: Mark[]; going: boolean; lies: Mark | null } {
   if (!item || !day) return { marks: [], going: false, lies: null };
-  const delivery = deliveryOf(detail), from = Math.max(time(began), day.start), turns = turnsOfEach(day, members), flow = detail.proposal?.flowName;
-  const makers = [delivery && authorOf(delivery), delivery?.actorId, detail.task.owner, item.step === "试" ? item.from : null];
+  const delivery = deliveryOf(detail), from = Math.max(time(began), day.start), turns = turnsOfEach(day, members), flow = detail.proposal?.flowName, consumer = detail.proposal?.consumer;
+  const is = (member: TeamMember, id: string | null | undefined): boolean => !!id && (isSeatOf(member, id) || who(id)?.id === member.id);
+  const makers = [delivery && authorOf(delivery), detail.task.owner, item.step === "试" ? item.from : toMake.has(item.waits) ? item.by : null], makes = (member: TeamMember): boolean => makers.some(id => is(member, id));
   // Nobody was written down to try it: it lies with who made it.
-  const lone = !!awaited && item.step === "试" && [item.from, delivery && authorOf(delivery)].some(id => !!id && (awaited.sessionIds.includes(id) || id === awaited.roleId && isSeatOf(awaited, item.from)));
-  // Said of what was handed over, before then: it is made again after it went back, and tried until then.
-  const said = (detail.observations ?? []).filter(each => delivery && each.deliveryId === delivery.id).map(each => ({ at: each.createdAt, back: returns(each, flow) })).sort(inOrder);
+  const lone = !!awaited && item.step === "试" && [item.from, delivery && authorOf(delivery)].some(id => !!id && (awaited.sessionIds.includes(id) || who(id)?.id === awaited.id || id === awaited.roleId && isSeatOf(awaited, item.from)));
+  const seen = (detail.observations ?? []).filter(each => delivery && each.deliveryId === delivery.id);
+  const person = consumer === me || detail.proposal?.acceptanceMode === "human_required" || item.yours && item.step === "试";
+  // Who was asked to try it, or did: where that is told as one of the team, the others only speak of it, as in the list (`atNow`).
+  const asked = members.filter(member => member === awaited && item.step === "试" && !lone || !makes(member) && [consumer, item.step === "试" ? item.by : null, ...seen.map(each => each.observer)].some(id => is(member, id)));
+  const tries = (member: TeamMember): boolean => asked.length ? asked.includes(member) : !makes(member) && !member.lead && !person;
+  // Handed over it is tried, until it came back: sent back, found bad in use, or by its own check. From then on it is made again, whatever others say of it.
+  const back = [...seen.filter(each => returns(each, flow)).map(each => each.createdAt), ...(detail.completion?.liveUse?.records ?? []).filter(each => each.deliveryId === delivery?.id && each.result === "bad").map(each => each.createdAt),
+    ...delivery?.technicalResult === "failed" ? [delivery.createdAt] : []].map(time);
+  // It did come back, and by what is not among these.
+  if (!back.length && item.step === "做" && item.since && !item.yours && !item.stop) back.push(time(item.since));
+  const good = seen.filter(each => each.result === "used").map(each => time(each.createdAt));
   const doing = (at: number): "试" | "做" | "办" => {
-    const before = said.filter(each => time(each.at) <= at).at(-1);
-    return !delivery || before?.back ? "做" : before && item.step !== "试" && item.step !== "做" ? "办" : "试";
+    const returned = Math.max(...back.filter(each => each <= at)), passed = Math.max(...good.filter(each => each <= at));
+    if (!delivery || returned > -Infinity && (item.step === "做" || returned > passed)) return "做";
+    return passed > -Infinity && item.step !== "试" ? "办" : "试";
   };
-  // `free`: until when they were at something. `untold`: they are not at it any more, and since when was never told.
-  let going = false, touched = false, free = 0, untold = false;
+  // Theirs since then, which may be later than when it was handed over.
+  const since = time(item.since && !item.yours && !item.stop ? item.since : began);
+  // `free`: until when they were at something, and whether that was this. `untold`: they are not at it any more, and since when was never told. `aside`: at something nobody wrote down.
+  let going = false, touched = -1, free = 0, freeOf: string | null = null, untold = false, aside = false;
   const marks = members.flatMap((member): Mark[] => {
-    const theirs = member === awaited, tries = theirs && item.step === "试" && !lone, makes = makers.some(id => isSeatOf(member, id)), all = turns.get(member.id) ?? [];
+    const theirs = member === awaited, made = makes(member), all = turns.get(member.id) ?? [];
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
-    const bars = stretchesOf(all, { start: from, at: now, whole: day.whole, works: session => session !== member.sessionId || member.state === "working" });
-    return bars.flatMap((bar): Mark[] => {
-      const here = bar.taskId === item.taskId, what = doing(bar.from), on = bar.look === "now", ended = !all.some(turn => turn.to === null && turn.taskId === bar.taskId && time(turn.last) === bar.to);
-      if (theirs) { free = Math.max(free, on ? Infinity : bar.to); untold ||= !on && !ended; }
-      // Who made it does not try it, and the lead has a word about everything: only where it was asked of them are they trying it.
-      if (here ? what === "试" ? !tries && (makes || member.lead) : what === "做" ? !makes && !theirs : !theirs : !theirs || !bar.taskId || !on && ended && bar.to - bar.from < minute) return [];
-      if (here && theirs) touched = true;
+    const bars = (of: typeof all) => stretchesOf(of, { start: from, at: now, whole: day.whole, works: session => session !== member.sessionId || member.state === "working" });
+    const ended = (bar: Stretch): boolean => !all.some(turn => turn.to === null && turn.taskId === bar.taskId && time(turn.last) === bar.to);
+    if (theirs) for (const bar of bars(all)) {
+      const on = bar.look === "now", to = on ? Infinity : bar.to;
+      if (to >= free) { free = to; freeOf = bar.taskId; }
+      untold ||= !on && !ended(bar); aside ||= !bar.taskId && bar.to > since && bar.to - bar.from >= wordMs;
+    }
+    // The Turn in which it was handed over ends a little later: it is not at it again.
+    return bars(delivery && made ? all.filter(turn => turn.taskId !== item.taskId || time(turn.from) >= time(began)) : all).flatMap((bar): Mark[] => {
+      const here = bar.taskId === item.taskId, what = doing(bar.from), on = bar.look === "now", over = ended(bar);
+      if (here ? what === "试" ? !tries(member) : what === "做" ? !made && !theirs : !theirs : !theirs || !bar.taskId || !on && over && bar.to - bar.from < minute) return [];
+      if (here && theirs && bar.to >= since) touched = bar.from;
       if (here && on) going = true;
-      const until = on || !ended ? "" : clock(bar.to);
+      const until = on || !over ? "" : clock(bar.to);
       return [{ key: `${member.id} ${bar.from}`, at: new Date(bar.from).toISOString(), look: on ? "now" : "quiet",
         text: `${member.name}${on ? "正在" : "在"}${here ? `${what}这件` : bar.title ? `忙“${bar.title}”` : "忙别的活"}${until && `，到 ${until}`}` }];
     });
   }).sort(inOrder);
   const left = nothingSaid[item.waits];
   if (!awaited || !left || item.stop || item.yours || item.going || item.over || !day.whole || awaited.state !== "idle" || free === Infinity) return { marks, going, lies: null };
-  // From before today it is not told whether they looked at it then.
-  const never = time(began) >= day.start && !lone ? "，没接这件" : "", since = free && !untold ? new Date(free).toISOString() : null;
-  return { marks, going, lies: { key: "lies", at: since, look: late ? "late" : "quiet",
-    text: `${awaited.name}${touched ? `停下了，${left}` : `${since ? "手上空了" : "手上空着"}${never}`}` } };
+  // Nothing is held against them where they did say something of it, where it never left them, or where it is not told what they were at: before today, or for long.
+  const spoke = item.waits === "try" ? Math.max(...seen.filter(each => is(awaited, each.observer)).map(each => time(each.createdAt))) : -Infinity;
+  const short = touched >= 0 ? spoke >= touched ? "" : `，${left}` : lone || item.why === "unsound" || aside || spoke >= since || since < day.start ? "" : "，没接这件";
+  // At nothing since before it was theirs, that is how it is, and not since when.
+  const at = !untold && free > since ? new Date(free).toISOString() : null;
+  return { marks, going, lies: { key: "lies", at, look: late ? "late" : "quiet", text: `${awaited.name}${!at ? "手上空着" : freeOf === item.taskId && short && touched >= 0 ? "停下了" : "手上空了"}${short}` } };
 }
 
 /** As it is now, where nothing above says it. */
@@ -174,6 +210,7 @@ export function checksOf({ stale, snapshot }: Pick<PullRequestStatus, "stale" | 
   if (stale || !snapshot) return { text: "PR 的检查没读到", look: "unread" };
   const { checks, headSha } = snapshot, failed = checks.filter(check => check.status === "failure" || check.status === "cancelled").length;
   if (!checks.length) return null;
-  const since = /^[0-9a-f]{40}$/i.test(revision) && headSha.toLowerCase() !== revision.toLowerCase() ? "，交了以后又改过" : "";
+  // It may be written down short.
+  const since = /^[0-9a-f]{7,40}$/i.test(revision) && !headSha.toLowerCase().startsWith(revision.toLowerCase()) ? "，交了以后又改过" : "";
   return failed ? { text: `PR 的检查，${failed} 项没过${since}`, look: "bad" } : checks.some(check => check.status === "pending") ? { text: `PR 的检查还在跑${since}`, look: "going" } : { text: `PR 的检查全过${since}`, look: "good" };
 }

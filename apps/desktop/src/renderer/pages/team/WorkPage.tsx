@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import { atNow, flowOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
+import { atNow, flowOf, isSeatOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded } from "../../../shared/waiting";
@@ -144,8 +144,15 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   const settled = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = settled && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
   const places = new Map(map?.tasks.map(task => [task.id, task])), members = team?.members ?? [], lead = members.find(member => member.lead);
+  const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
+  /** An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again. */
+  const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
+  const seated = (work?.tasks ?? []).map(task => {
+    const { by, waits } = task.at, seat = waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? calledSo(heardOf(places.get(task.id))) : null;
+    return seat?.sessionId ? { ...task, at: { ...task.at, by: seat.sessionId } } : task;
+  });
   const flow = flowOf(work?.tasks ?? [], stops.map(({ id, member, since, taskId }) => ({ id, memberId: member.id, since, ...taskId !== undefined && { taskId } })),
-    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(work?.tasks ?? [], turns ?? [], members), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
+    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   // Of those that wait too long, as many as are listed at first: each is one more thing to ask for.
@@ -159,17 +166,15 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
   const who = (id: string | null, heard?: string | null): Who | null => {
     if (id === LEAD) return lead ? agent(lead) : { id, name: "统筹", it: "它" };
-    // An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again.
-    const called = heard ? members.filter(each => each.name === heard) : [];
-    if (!id) return heard ? called.length === 1 ? agent(called[0]!) : { id: heard, name: heard, it: "对方" } : null;
+    const called = calledSo(heard);
+    if (!id) return heard ? called ? agent(called) : { id: heard, name: heard, it: "对方" } : null;
     if (id === actorId) return you;
     const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
     if (of.length === 1) return agent(of[0]!);
-    if (!of.length && called.length === 1) return agent(called[0]!);
+    if (!of.length && called) return agent(called);
     const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? null;
     return { id, name, it: "对方" };
   };
-  const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
@@ -189,12 +194,14 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   };
   const opened = () => {
     const item = all.find(each => each.taskId === task) ?? null, of = item && told(item), place = places.get(task!), dayOld = rest[2]!.trust === "old", readTo = dayRead.readAt ? Date.parse(dayRead.readAt) : now;
-    // Who it is by the line of it, first: there it is told by more than the identifier.
-    const known = (id: string): Who | null => item && of && id === item.by && of.to ? of.to : item && of && id === item.from && of.from ? of.from : who(id, place?.checkedBy?.id === id ? place.checkedBy.name : null);
+    // The map gives those that tried something their names. In the line of it who it waits for may be told by more than the identifier; of one that stands
+    // still, or waits for the person, the line names somebody else.
+    const names = new Map(map?.tasks.flatMap(({ checkedBy }) => checkedBy?.name ? [[checkedBy.id, checkedBy.name] as const] : []));
+    const known = (id: string): Who | null => of && id !== actorId && !of.item.yours && !of.stop && (id === of.item.by ? of.to : id === of.item.from ? of.from : null) || who(id, names.get(id));
     return <One key={task} taskId={task!} item={item} title={of?.title ?? titleOf(task!) ?? null} from={of?.from ?? null} to={of?.to ?? null} words={of?.words ?? ""} long={!!of?.long} ms={item && waitedMs(item, of!.long, now)}
-      stops={stops.filter(stop => stop.taskId === task)} awaited={!item || item.stop || item.yours ? null : members.find(member => member.id === of?.to?.id) ?? null}
-      day={zone && dayRead.data && !turned(dayRead.data, now, zone) ? { ...dayRead.data, start: midnightOf(now, zone).getTime() } : null} dayAt={dayOld ? Math.min(readTo, now) : now} dayMissed={!!item && !item.yours && !notThere(dayRead) && (!turns || dayOld && !offline)}
-      members={members} who={known} now={now} onClose={shut} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} onToday={onToday} />;
+      stops={stops.filter(stop => stop.taskId === task).sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999"))} awaited={!item || item.stop || item.yours ? null : members.find(member => member.id === of?.to?.id) ?? null}
+      day={zone && dayRead.data && !turned(dayRead.data, now, zone) ? { ...dayRead.data, whole: dayRead.data.whole && (!dayOld || offline), start: midnightOf(now, zone).getTime() } : null} dayAt={dayOld ? Math.min(readTo, now) : now} dayMissed={!!item && !item.yours && !notThere(dayRead) && (!turns || dayOld && !offline)}
+      members={members} who={known} ranBy={place?.workSessionId ?? null} now={now} onClose={shut} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} onToday={onToday} />;
   };
   // Read before today, or not again since, it does not say that nothing was used today.
   const mapOf = mapRead.readAt && zone ? dayOf(mapRead.readAt, zone) : null, thisDay = zone ? dayOf(clock, zone) : null;

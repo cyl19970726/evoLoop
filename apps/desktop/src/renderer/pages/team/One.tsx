@@ -26,7 +26,7 @@ import { Face, Named, type Who } from "./Face";
 import { followWords, longWords } from "./handed";
 import { StopWords } from "./StopWords";
 import { Tell } from "./Tell";
-import { beganAt, checksOf, marksOf, saidOf, type Known, type Look } from "./timeline";
+import { beganAt, byHand, checksOf, marksOf, saidOf, type Known, type Look } from "./timeline";
 import { Words } from "./Words";
 
 const Part = ({ name, beside, children }: { name: string; beside?: ReactNode; children: ReactNode }) => (
@@ -77,7 +77,7 @@ function Checked({ look, children }: { look: keyof typeof looks; children: React
 /** Beside the main piece there is always one, so that this one is told by the same rule as one of several. */
 const besides: DeliveryPart = { kind: "link", name: "", artifactRef: "", artifactRevision: "" };
 
-function HandedOver({ detail, now, onOpen }: { detail: TaskDetail; now: number; onOpen: () => void }) {
+function HandedOver({ detail, checked, now, onOpen }: { detail: TaskDetail; /** Whoever handed it over looked at it first, and said how that went. */ checked: boolean; now: number; onOpen: () => void }) {
   const { id: spaceId } = useSpace(), online = useLink().state === "online", handed = deliveryOf(detail)!, taskId = detail.task.id;
   const number = pullRequestNumberOf(handed.artifactRef) ?? detail.completion?.pullRequest ?? null;
   const read = useResourceIf("taskPullRequests", number === null ? null : taskId), lost = useTrust(read) === "old", items = read.data?.items ?? [];
@@ -94,7 +94,7 @@ function HandedOver({ detail, now, onOpen }: { detail: TaskDetail; now: number; 
     <Part name="交了什么">
       <ul className="overflow-hidden rounded-lg border border-line-strong bg-card">
         {[...pieces, ...unlisted].map(piece => <Thing key={`${piece.key} ${piece.held.artifactRef}`} piece={piece} onOpen={onOpen} />)}
-        <Checked look={handed.technicalResult === "passed" ? "good" : "bad"}>{handed.technicalResult === "passed" ? "交以前自己检查过，通过" : "交以前自己检查过，没通过"}</Checked>
+        {checked && <Checked look={handed.technicalResult === "passed" ? "good" : "bad"}>{handed.technicalResult === "passed" ? "交以前自己检查过，通过" : "交以前自己检查过，没通过"}</Checked>}
         {checks && <Checked look={checks.look}>{checks.text}</Checked>}
       </ul>
     </Part>
@@ -120,25 +120,33 @@ export interface OneProps {
   day: Known["day"]; dayAt: number; dayMissed: boolean;
   members: readonly TeamMember[];
   who: (id: string) => Who | null;
+  /** The Session of the Run that what was handed over last came out of. */
+  ranBy: string | null;
   now: number;
   onClose: () => void; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void;
 }
 
-export function One({ taskId, item, title: listed, from, to, words, ms, long, stops, awaited, day, dayAt, dayMissed, members, who, now, onClose, onOpenAgent, onOpenTask, onToday }: OneProps) {
-  const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", me = useResource("me").data;
+export function One({ taskId, item, title: listed, from, to, words, ms, long, stops, awaited, day, dayAt, dayMissed, members, who, ranBy, now, onClose, onOpenAgent, onOpenTask, onToday }: OneProps) {
+  const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", me = useResource("me").data;
   const read = useResource("task", taskId), detail = read.data, handed = detail && deliveryOf(detail);
   // Each only where it can say something: its wordings until it was handed over, its hand-offs to a person where it had any.
   const givenRead = useResourceIf("taskAssignment", detail ? taskId : null), wordings = useResourceIf("taskRevisions", detail && !handed ? taskId : null);
   const stepsRead = useResourceIf("taskHandoffs", detail?.personalHandoff ? taskId : null), followRead = useResourceIf("taskFollowUp", stops.length ? null : taskId);
   const partial = [useLost(givenRead, offline), useLost(wordings, offline), useLost(stepsRead, offline), useLost(followRead, offline), dayMissed].some(Boolean);
-  const title = listed ?? detail?.task.title ?? "任务", close = useRef<HTMLButtonElement>(null);
+  const called = listed ?? detail?.task.title, title = called ?? "任务", close = useRef<HTMLButtonElement>(null);
   // Opened over what was pressed: the keyboard would be nowhere.
   useEffect(() => { if (document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, []);
 
-  const name = (id: string) => who(id)?.name ?? null, handoffs = stepsRead.data?.items ?? [], assignment = givenRead.data?.assignment ?? null;
+  const handoffs = stepsRead.data?.items ?? (detail?.personalHandoff ? [detail.personalHandoff] : []), assignment = givenRead.data?.assignment ?? null;
+  // What an agent hands in is signed with an identity the team does not list: it is the one whose Session it came out of, or that was given the work under it.
+  const whoever = (id: string): Who | null => {
+    const plain = who(id), session = handed?.runId && handed.submittedByActorId === id && ranBy ? ranBy : assignment?.target.kind === "owned" && assignment.recipientActorId === id ? assignment.target.sessionId : null;
+    if (!session || plain && plain.it !== "对方") return plain;
+    const seat = who(session); return seat && seat.it !== "对方" ? seat : plain;
+  };
   const began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, began) : null;
-  const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, name,
-    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, name(seen.by), zone, now, followRead.freshness === "current") } : null, clock: at => clockTime(at, zone) });
+  const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
+    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, whoever(seen.by)?.name ?? null, zone, now, followRead.freshness === "current") } : null, clock: at => clockTime(at, zone) });
   const said = detail && began ? saidOf(detail, handoffs, began) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
   return (
@@ -167,12 +175,12 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
         )}
         {said.length > 0 && <Part name="他们说了什么">
           <ul className="flex flex-col gap-3.5">{said.map(({ key, by, at, words }) => {
-            const speaker = who(by), called = speaker?.name ?? "没认出是谁";
+            const speaker = whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
                 {speaker?.name ? <Face id={speaker.id} name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <p className="flex items-baseline gap-2"><b className="truncate font-semibold">{called}</b><span className="flex-none text-label tabular-nums text-text-secondary">{zone && readTime(at, zone, now)}</span></p>
+                  <p className="flex items-baseline gap-2"><b className="truncate font-semibold">{speaker?.name ?? "没认出是谁"}</b><span className="flex-none text-label tabular-nums text-text-secondary">{zone && readTime(at, zone, now)}</span></p>
                   {/* A picture it names is not among what was handed over: it is only named. */}
                   <PlaceImage.Provider value={null}><Words marked>{words}</Words></PlaceImage.Provider>
                 </div>
@@ -180,9 +188,9 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
             );
           })}</ul>
         </Part>}
-        {handed && detail && <HandedOver detail={detail} now={now} onOpen={open} />}
+        {handed && detail && <HandedOver detail={detail} checked={!byHand(handoffs, handed.id)} now={now} onOpen={open} />}
       </div>
-      {lead?.chat && me?.mayMessage !== false && <Tell about={{ key: `task:${taskId}`, name: title, label: `关于${title}要怎么办`, asks: "要怎么办，直接说" }} lead={lead} onOpenAgent={onOpenAgent} />}
+      {called && lead?.chat && me?.mayMessage !== false && <Tell about={{ key: `task:${taskId}`, name: called, label: `关于${title}要怎么办`, asks: "要怎么办，直接说" }} lead={lead} onOpenAgent={onOpenAgent} />}
     </section>
   );
 }

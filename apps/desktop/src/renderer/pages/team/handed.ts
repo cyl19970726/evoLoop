@@ -13,8 +13,9 @@ export function waitedFor(ms: number): string {
 
 /** How long it waits. Null: not told since when, or it is no wait: before its day, or on it, what is to be used is none. */
 export const waitedMs = (item: Item, long: boolean, now: number): number | null => item.since && (long || item.yours || item.waits !== "use") ? Math.max(0, now - Date.parse(item.since)) : null;
-/** Over the opened one: that it waits, or what is done with it, and how long. */
+/** Over the opened one: that it waits, or what is done with it, and how long. Of what others are at it is told since when it lay there, not since when they are at it. */
 export function longWords(item: Item, words: string, ms: number | null): string {
+  if (item.going && !item.stop && item.waits !== "work") return words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
   if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
   const long = waitedFor(ms);
