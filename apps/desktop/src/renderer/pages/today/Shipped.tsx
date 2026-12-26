@@ -40,8 +40,10 @@ function Row({ item, detail, now, onSeen }: { item: ShippedItem; detail: TaskDet
   // Of a used one, what was seen is in its own record.
   useEffect(() => { if (item.used && !detail) onSeen(item.id); }, [item.used, item.id, detail, onSeen]);
   // Not read yet, nothing is ticked.
-  const mark = unchecked !== null ? "unchecked" : last ? "used" : item.used && !detail ? "unread" : "none";
-  const words = unchecked ?? last?.seen ?? (item.used && !detail ? "还没读到" : item.standing ? placeOf(item.standing) : "还没读到");
+  // Of a used one its record is what has to come; of one only closed, the map's word of where it stands.
+  const unread = item.used ? !detail : !item.standing;
+  const mark = unchecked !== null ? "unchecked" : last ? "used" : unread ? "unread" : "none";
+  const words = unchecked ?? last?.seen ?? (unread || !item.standing ? "还没读到" : placeOf(item.standing));
   return (
     <li className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
       <Mark mark={mark} />
