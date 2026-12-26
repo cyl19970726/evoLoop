@@ -141,7 +141,8 @@ test("an older page never brings a drawing that the end of the conversation had,
 });
 
 test("what was drawn while nobody was reading is in the pages from the end up to what is known", async () => {
-  // Read up to entry 60; the Turn went on to 110 and drew, and another one began: the desktop reads page by page until one has something it knows.
+  // Read up to entry 60; the Turn went on to 110 and drew, and another one began: a client reads page by page until one has words it
+  // knows. A drawing does not count: it stands before the next words that have a time, however many came after the page that first had it.
   for (let more = 1; more <= 120; more += 1) for (const minute of [61.5, 90.5, 109.5]) {
     const talk = claude(111 + more, [0, 111], [drawing("d", minute)]), { read, close } = open(talk, true);
     try {
@@ -173,13 +174,19 @@ test("what was drawn after the first page was read comes with the older page tha
   } finally { close(); }
 });
 
-test("when the drawings could not be read for the newest page, the next one brings them", async () => {
+test("what could not be read for the newest page comes when that page is read again, and never with an older one", async () => {
+  // With an older one it would be there twice, and the words before it would go to where the client has it by then.
   const talk: Talk = { entries: forty, drawings: between, fails: true }, { read, close } = open(talk);
   try {
     const first = await read(10);
     assert.deepEqual(drawn(first.names), []);
     talk.fails = false;
-    assert.deepEqual(drawn((await read(10, first.next)).names), between.slice(21).map(item => item.title));
+    const again = await read(10), older = await read(10, first.next);
+    assert.deepEqual(drawn(again.names), between.slice(31).map(item => item.title));
+    assert.deepEqual(drawn(older.names), between.slice(21, 31).map(item => item.title));
+    // An older page is read once: what it could not have comes with the next.
+    talk.fails = true; const third = await read(10, older.next); talk.fails = false;
+    assert.deepEqual([drawn(third.names), drawn((await read(10, third.next)).names)], [[], between.slice(0, 21).map(item => item.title)]);
   } finally { close(); }
 });
 
