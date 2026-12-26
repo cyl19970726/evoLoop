@@ -3,7 +3,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { INDEX, numbers } from "../board/format.mjs";
-import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
 import { goesAlong } from "../service/share.mjs";
 
@@ -18,7 +17,7 @@ export async function bundle(folder, studio, words = false) {
   const others = (await folder.list()).filter(path => path !== INDEX && !files[path] && (unread[path] || TYPES[extname(path).toLowerCase()] && said.includes(basename(path))));
   return [
     { path: "index.html", body: Buffer.from(page) },
-    { path: `canvas/${INDEX}`, body: Buffer.from(folder.withUnread(index, await readText(folder.at(INDEX)))) },
+    { path: `canvas/${INDEX}`, body: Buffer.from(folder.withUnread(index, await folder.text(INDEX))) },
     ...boards.map(path => ({ path: `canvas/${path}`, body: Buffer.from(files[path].text) })),
     ...await Promise.all(others.map(async path => ({ path: `canvas/${path}`, body: await readFile(folder.at(path)) }))),
     ...(await goesAlong(folder, { words })).map(({ path, body }) => ({ path: `canvas/${path}`, body })),

@@ -2,29 +2,21 @@
 // words away without either of them seeing it. Each board the person touched is remembered here as the agent knew it and as the person left it, till
 // something the agent wrote has the person's change in it. A writing that lacks it gets it put back; what has no place in the new text stays in a
 // version, and both are told. All of it runs under the folder's lock.
-import { rm, stat } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { INDEX, nameOf, numbers } from "../board/format.mjs";
 import { joinIndex, tellPlaces, withNames } from "../board/places.mjs";
 import { differences, tellDifference, tellDifferences } from "../board/differ.mjs";
 import { merge, tokens } from "../board/merge.mjs";
 import { parse, walk, words } from "../board/parse.mjs";
-import { hash, parsed, readText, writeWhole } from "./files.mjs";
+import { atRest, hash, parsed, readText, writeWhole } from "./files.mjs";
 
 /** `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, place?: any }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
 
+/** So often a change is begun again when somebody else has written in the same moment. */
+export const TRIES = 40;
 /** So many of the person's earlier writings of one board are known again. */
 const STEPS = 24;
-/** A file that was written this lately may still be being written. */
-const SETTLES = 120;
-/** @param {string} path */
-async function atRest(path) {
-  for (let i = 0; i < 20; i++) { const age = await stat(path).then(is => Date.now() - is.mtimeMs, () => SETTLES); if (age >= SETTLES || age < 0) break; await new Promise(done => setTimeout(done, SETTLES - age + 5)); }
-  const text = await readText(path);
-  // Some take a file away and write it anew: gone is what is still gone a moment later.
-  if (text === null) { await new Promise(done => setTimeout(done, SETTLES)); return readText(path); }
-  return text;
-}
 
 export class Hand {
   /** @param {import("./folder.mjs").Folder} folder */
@@ -60,7 +52,8 @@ export class Hand {
   }
   /** Puts back what somebody else's writing has taken away. */
   async guard() {
-    const all = await this.all(), paths = Object.keys(all.files);
+    await this.folder.late();
+    const all = await this.all(), paths = Object.keys(all.files), tries = paths.length + TRIES;
     if (!paths.length) return;
     let any = false;
     for (const path of paths) {
@@ -82,15 +75,16 @@ export class Hand {
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
+      const n = lost.length ? await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }) : 0;
+      // Written once more since it was read: that one is what the person's change goes into.
+      if (text !== now && !await this.folder.put(path, now, text)) { if (paths.length < tries) paths.push(path); continue; }
       if (lost.length) {
-        const n = await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine });
         all.lost = [...all.lost, { file: path, words: lost[0].replace(/^(“[^”]*”)：[\w-]+: .*$/s, "$1的样子"), version: n, at: new Date().toISOString() }].slice(-6);
         all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${lost.join("；")}。他那时的样子在第 ${n} 版。`);
       }
       if (text === now) { await this.drop(all, path); continue; }
       const told = all.files[path].told, places = (await this.folder.read()).index;
       if (back.length) all.said.push(`你写${name}用的是旧稿，盖掉了使用者自己改的，已经替你放回去：${(path === INDEX ? back.map(one => withNames(one, places)) : back).join("；")}。${told ? "是他让你换掉的，就再写一次，这回算数。" : "接着改之前，先读现在的文件。"}`);
-      await writeWhole(this.folder.at(path), text);
       // Knowing of it and writing it away again is meant: the next time it stands.
       if (told) await this.drop(all, path); else await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
     }
@@ -103,6 +97,8 @@ export class Hand {
     for (const path of mine) { if (!all.files[path].told) all.said.push(...await this.lines(path)); await this.drop(all, path); }
     await this.put(all);
   }
+  /** For the agent, with the next thing it hears. @param {string} line */
+  async say(line) { const all = await this.all(); all.said.push(line); await this.put(all); }
   /** As a person reads it. @param {string} path */
   async called(path) { return (await this.name(path)).replace(/（[^（）]*）$/, ""); }
   /** @param {string} path */
