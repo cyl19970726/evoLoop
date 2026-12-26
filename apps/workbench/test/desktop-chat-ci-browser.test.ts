@@ -469,6 +469,20 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
   });
 
+  await t.test("a withdrawal turned away at the door says what the service said, not that it may have been read", async t => {
+    const messageId = uuid(73), queued = { operationId: messageId, messageId, content: "排着要撤的", createdAt: at(30), state: "waiting", queued: true, error: { code: "SESSION_BUSY", message: "x" } };
+    const { page } = await open(t, dist, { clock: now(), chat: chatOf([words("q", "看一下")], [turn()], { outgoing: [queued] }) });
+    const press = async (error: { code: string; message: string }) => {
+      await page.evaluate((value: unknown) => { (window as any).refuse = value; }, error);
+      await page.getByRole("button", { name: "撤回" }).click();
+    };
+    await press({ code: "UNAVAILABLE", message: "服务现在只能看，不能写。" });
+    await page.getByRole("alert").filter({ hasText: "服务现在只能看，不能写。" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("可能已经读到了", { exact: false }).count(), 0);
+    await press({ code: "MESSAGE_NOT_PENDING", message: "x" });
+    await page.getByRole("alert").filter({ hasText: "没撤回成，它可能已经读到了。" }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("a saved message is queued only when it is known to wait", async t => {
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
