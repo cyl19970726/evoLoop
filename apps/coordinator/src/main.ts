@@ -1,4 +1,4 @@
-import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
+import { leaderAttentionRecipient, requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
@@ -58,7 +58,7 @@ import { SchedulingPump } from "./scheduling/pump.js";
 import { readDocumentOriginal } from "./documents/read-original.js";
 import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
 import { ProviderRoutedRuntime } from "./runtime/routed.js";
-import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import { sessionProvider, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { CompactionMaintenance } from "./runtime/compaction.js";
 import { supportsFixedHandoff, supportsMaterialCli } from "./runtime/material-cli-capability.js";
 import { PreflightError } from "./runtime/preflight-report.js";
@@ -1359,7 +1359,7 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 // With an alert outlet the operations on-call gets a lost child first (ops-alerts/pump.ts, child_loss_block); the requirements Session or Leader
-// hears of it only if the alert has not got through by then. Without an outlet nothing waits.
+// hears of it if the alert has not got through by then, or if it is not over half an hour after it did. Without an outlet nothing waits.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never, { onCallFirstMs: async () => {
     const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE).catch(() => null))?.alerts;
     return alerts?.enabled ? Math.max(60_000, 2 * alerts.pollIntervalMs) : 0;
@@ -1403,6 +1403,13 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
     const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
     return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
+  leader: async projectId => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
+    return uow.read(projectId, async reader => {
+      const recipient = await leaderAttentionRecipient(reader, config, identities, projectId), session = recipient && await reader.getRuntimeSession(recipient.sessionId);
+      return session ? { sessionId: session.id, provider: sessionProvider(session) } : null;
+    });
   },
   onNote: line => console.log(line),
   onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;
