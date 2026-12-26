@@ -127,6 +127,19 @@ test("a board the person has just written on, its file taken away by the agent: 
   const dir = await fresh(), at = join(dir, "A.dc.html"), from = board("<p>一句</p>"), mine = board("<p>人写的</p>"); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(at, from); const folder = await Folder.open(dir); await folder.save({ files: [{ path: "A.dc.html", text: mine, base: hash(from), from }] });
   await rm(at); const looked = folder.guard(); setTimeout(() => void writeFile(at, from.replace("12", "13")), 40); await looked; assert.deepEqual(await folder.lost(), []); assert.match(await readFile(at, "utf8"), /人写的/);
 });
+test("the agent is quicker than what is noted beside the person's writing: a board it takes away is still told by its name and with its place", async () => {
+  const dir = await fresh(), was = board(), mine = was.replace("退款", "我的退款"), at = join(dir, "canvas.json"), index = { v: 3, boards: { "a.dc.html": { x: 40, y: 80, w: 600, h: 300, title: "退款那一页" } }, order: ["a.dc.html"], notes: {}, pages: [] };
+  await writeFile(at, JSON.stringify(index)); await writeFile(join(dir, "a.dc.html"), was);
+  const folder = await Folder.open(dir), wrote = folder.hand.wrote.bind(folder.hand), put = folder.hand.put.bind(folder.hand);
+  folder.hand.wrote = async (...given) => { await writeFile(at, JSON.stringify({ ...index, boards: {}, order: [] })); return wrote(...given); };
+  await folder.save({ files: [{ path: "a.dc.html", text: mine, base: hash(was), from: was }] }); await rm(join(dir, "a.dc.html"));
+  folder.hand.put = async all => { await new Promise(done => setTimeout(done, 150)); return put(all); };
+  // Asked in the moment in which its version is there already.
+  const guarding = folder.guard(); while (!existsSync(join(dir, ".canvas", "versions", "1.json"))) await new Promise(done => setTimeout(done, 2));
+  assert.deepEqual((await folder.lost()).map(({ words, gone }) => [words, gone]), [["退款那一页", true]]); await guarding;
+  const { x, y } = (await folder.version(1)).index.boards["a.dc.html"]; assert.deepEqual([x, y], [40, 80]);
+});
+
 test("two write the same words at the same time: one stands, and what gave way is kept for as long as one wants it", async () => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); const from = board("<p>一句</p>"), at = join(dir, "A.dc.html"); await writeFile(at, from); const folder = await Folder.open(dir), save = text => folder.save({ files: [{ path: "A.dc.html", text, base: hash(from), from }] });
   assert.equal((await save(board("<p>甲写的</p>"))).ok, true); assert.deepEqual((await save(board("<p>乙写的</p>"))).clash, ["A.dc.html"]); assert.match(await readFile(at, "utf8"), /甲写的/);

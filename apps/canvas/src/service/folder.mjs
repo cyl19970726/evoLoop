@@ -160,10 +160,10 @@ export class Folder {
       }
       const wasIndex = await readText(join(this.root, INDEX)), index = given.index && given.index.base === hash(wasIndex ?? "") && parsed(wasIndex ?? "{}", null) ? given.index : null;
       if (given.index && !index) clash.push(INDEX);
-      const hashes = /** @type {Record<string, string | null>} */ ({});
+      const hashes = /** @type {Record<string, string | null>} */ ({}), places = parsed(wasIndex, {})?.boards ?? {};
       for (const { path, text, was } of ready) {
         if (text === null) { await rm(this.at(path), { force: true }); hashes[path] = null; } else { await writeWhole(this.at(path), text); hashes[path] = hash(text); }
-        await this.hand.wrote(path, was, text);
+        await this.hand.wrote(path, was, text, places[path]);
       }
       let indexHash;
       if (index) { const text = this.withUnread(index.value, wasIndex, index.gone); await writeWhole(join(this.root, INDEX), text); indexHash = hash(text); await this.hand.wrote(INDEX, wasIndex, text); }
@@ -184,8 +184,8 @@ export class Folder {
   guard() { return this.alone(() => this.hand.guard()); }
   /** What the agent has not heard yet of what the person did by hand. @returns {Promise<string[]>} */
   byHand() { return this.alone(async () => { await this.hand.guard(); return this.hand.tell(); }); }
-  /** What of it found no place, for the page. */
-  async lost() { return (await this.hand.all()).lost; }
+  /** What of it found no place, for the page. Not while it is being put down: its version stands there a moment earlier, and the page asks but once. */
+  lost() { return this.alone(async () => (await this.hand.all()).lost); }
 
   // -------------------------------------------------------------------------------------------------------------------
   // What was said

@@ -38,8 +38,11 @@ export class Hand {
   /** @param {All} all @param {string} path */
   async drop(all, path) { delete all.files[path]; await Promise.all((/** @type {const} */ (["base", "mine", "steps"])).map(which => rm(this.file(path, which), { force: true }))); }
 
-  /** The page wrote this over that. @param {string} path @param {string | null} was @param {string | null} now */
-  async wrote(path, was, now) {
+  /**
+   * The page wrote this over that. `stood`: its title and its place before it was written, for when an agent takes it from the wall and away; read after,
+   * the agent may have been quicker. @param {string} path @param {string | null} was @param {string | null} now @param {any} [stood]
+   */
+  async wrote(path, was, now, stood) {
     if (was === now) return;
     const all = await this.all();
     if (was === null || now === null) { if (!all.files[path]) return; await this.drop(all, path); return this.put(all); }
@@ -50,8 +53,7 @@ export class Hand {
       const before = all.files[path] ? await readText(this.file(path, "mine")) : null;
       if (before !== null && before !== now) await writeWhole(this.file(path, "steps"), JSON.stringify([...parsed(await readText(this.file(path, "steps")), []), before].slice(-STEPS)));
       await writeWhole(this.file(path, "mine"), now);
-      // Its title and its place, for when an agent takes it from the wall and away.
-      const place = path === INDEX ? undefined : parsed(await readText(this.folder.at(INDEX)), {})?.boards?.[path] ?? all.files[path]?.place;
+      const place = stood ?? all.files[path]?.place;
       all.files[path] = { told: false, ...place ? { place } : {} };
     }
     await this.put(all);
