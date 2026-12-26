@@ -232,13 +232,16 @@ test("what is not clear, or is somebody's to decide, stays for a person", async 
   const settings = await open(); await turnedAway(settings);
   await pool.query("UPDATE session_execution_profile SET activation_state='pending' WHERE project_id=$1 AND session_id=$2", [p, settings]);
   stays.push(["its model settings are not confirmed", settings, 6 * MINUTE]);
-  const old = await open(); await turnedAway(old); stays.push(["closed over a day ago", old, 24 * HOUR]);
-  const oldDone = await open(), sight = await lostSight(oldDone); await foundDone(oldDone, sight.turn); stays.push(["done, but closed over a day ago", oldDone, 24 * HOUR]);
-  for (const [why, s, later] of stays) {
+  const staysClosed = async () => { for (const [why, s, later] of stays.splice(0)) {
     await roundAt(await closedAt(s) + later);
     assert.equal((await gate(s)).phase, "blocked", why); assert.deepEqual(await opened(s), [], why);
     if (later < HOUR) assert.doesNotMatch((await readRecoveryHold(pool, p, s))!.reason, /自动恢复/, why);
-  }
+  } };
+  await staysClosed();
+  // After the others: a look at those a few minutes on would open these two, which nothing but their age keeps closed.
+  const old = await open(); await turnedAway(old); stays.push(["closed over a day ago", old, 24 * HOUR + 1000]);
+  const oldDone = await open(), sight = await lostSight(oldDone); await foundDone(oldDone, sight.turn); stays.push(["done, but closed over a day ago", oldDone, 24 * HOUR + 1000]);
+  await staysClosed();
   // Done since, and left to a person: it is no longer called unknown, or nobody could release it.
   const left = (await readRecoveryHold(pool, p, stopped))!;
   assert.equal(left.canRelease, true); assert.match(left.reason, /放行/); assert.equal((await gate(stopped)).causeState, "completed");
@@ -253,7 +256,7 @@ test("what is not clear, or is somebody's to decide, stays for a person", async 
 
 test("the thread is in use by another program: the saved proof that nothing was sent opens nothing, however long it waits", async () => {
   const s = await open("in_use_elsewhere"), { roundAt } = recovery();
-  const id = await post(s), next = await post(s); await look(s);
+  const id = await post(s); time += 1; const next = await post(s); await look(s);
   const since = await closedAt(s);
   // Well past the ten minutes after which a start whose answer was lost is proved never to have begun.
   for (const later of [0, 6 * MINUTE, 11 * MINUTE, 3 * HOUR, 23 * HOUR]) {

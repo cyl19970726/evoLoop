@@ -1020,7 +1020,10 @@ test('ordinary message recovery verifies which Turn owns live thread activity be
       }
       await pump.tick();
       assert.deepEqual(await local.detail(projectId,message.id),result);
-      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      // Nobody touched the gate; one read back as done is no longer called unknown.
+      assert.equal(gateBefore?.causeState,'unknown');
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),
+        scenario==='duplicate'?gateBefore:{...gateBefore,causeState:'completed'});
       assert.equal((await runtime.inspect(binding) as {turnStarts:number}).turnStarts,0);
       assert.deepEqual(errors,[]);
     });
