@@ -60,9 +60,9 @@ const run = { projectId, id: "10000003-0000-4000-8000-000000000003", sessionId: 
 
 for (const [name, form] of [["the run list", Reconcile], ["a task's run records", ReconcileRun]] as const) {
   test(`a run check that failed can be tried again from ${name}`, async t => {
-    let asked = 0;
+    let asked = 0, reread = 0;
     t.mock.method(globalThis, "fetch", async () => { asked += 1; return reply({ message: "网关超时" }, 504); });
-    const render = hookRunner(() => (form as (props: object) => unknown)({ context: contextWith(), run }));
+    const render = hookRunner(() => (form as (props: object) => unknown)({ context: contextWith({ onChanged: () => { reread += 1; } }), run }));
     const find = (tree: unknown, has: (props: Record<string, unknown>) => boolean) => [...elements(tree)].find(element => has(element.props))!;
     const reason = (tree: unknown) => find(tree, props => typeof props.onChange === "function");
     const button = (tree: unknown) => find(tree, props => props.type === "submit");
@@ -75,9 +75,34 @@ for (const [name, form] of [["the run list", Reconcile], ["a task's run records"
     const after = render(undefined);
     assert.equal(asked, 1);
     assert.match(words(after), /网关超时/);
+    assert.equal(reread, 1, "the run is read again: the write may have landed and only its answer was lost");
     assert.equal(button(after).props.disabled, false, "the button can be pressed again");
     assert.equal(reason(after).props.readOnly, false);
     await send(after);
+    assert.equal(asked, 2);
+  });
+}
+
+// The service records a review and hands the run back unchanged when what it reads is what is already recorded (core runtime service).
+for (const [name, form] of [["the run list", Reconcile], ["a task's run records", ReconcileRun]] as const) {
+  test(`a check that finds the record already right is done, from ${name}`, async t => {
+    let version = run.version, asked = 0, reread = 0;
+    t.mock.method(globalThis, "fetch", async () => { asked += 1; return reply({ ...run, version }); });
+    const check = async () => {
+      const render = hookRunner(() => (form as (props: object) => unknown)({ context: contextWith({ onChanged: () => { reread += 1; } }), run }));
+      const find = (tree: unknown, has: (props: Record<string, unknown>) => boolean) => [...elements(tree)].find(element => has(element.props))!;
+      (find(render(undefined), props => typeof props.onChange === "function").props.onChange as (event: object) => void)({ target: { value: "对一下" } });
+      await (find(render(undefined), props => typeof props.onSubmit === "function").props.onSubmit as (event: object) => Promise<void>)({ preventDefault() {} });
+      await settle();
+      const after = render(undefined);
+      return { said: words(after), disabled: find(after, props => props.type === "submit").props.disabled };
+    };
+    const same = await check();
+    assert.match(same.said, /核对过了，和记下的一样/);
+    assert.equal(same.disabled, true, "another press would only add another review record");
+    assert.equal(reread, 1);
+    version = run.version - 1;
+    assert.match((await check()).said, /核对响应与当前运行不符/);
     assert.equal(asked, 2);
   });
 }
