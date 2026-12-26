@@ -24,7 +24,9 @@ export async function withdrawMessage(spaceId: string, messageId: string): Promi
   if (reply.ok && reply.value.status === "rejected" && reply.value.currentVersion !== null) reply = await run(reply.value.currentVersion);
   if (!reply.ok) return refusalWords(reply.error, "没撤回成");
   if (reply.value.status === "unconfirmed") return "还没确认撤回，正在核对。";
-  return reply.value.status === "rejected" ? "没撤回成，它可能已经读到了。" : null;
+  if (reply.value.status !== "rejected") return null;
+  // Turned away at the door the service did not look at it: nothing says it was read.
+  return reply.value.error.code === "UNAVAILABLE" ? refusalWords(reply.value.error, "没撤回成") : "没撤回成，它可能已经读到了。";
 }
 
 /** Words the seat still keeps. */

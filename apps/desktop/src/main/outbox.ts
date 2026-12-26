@@ -57,6 +57,12 @@ const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIREC
   "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS", "TURN_UNSETTLED"]);
 /** No answer, or an answer that does not say whether it was done. */
 const unclear = (error: unknown): boolean => !(error instanceof ServiceError) || error.status >= 500 || error.status === 408 || error.status === 429;
+/**
+ * The service turned it away before anything was written down. Of a closed section of its configuration that is so for a chat message only: a
+ * command may have got further before it met it.
+ */
+const shutOut = (error: unknown, kind: "chat" | "command"): boolean => error instanceof ServiceError && error.status === 503
+  && (error.code === "UNAVAILABLE" || kind === "chat" && error.code === "CONFIGURATION_SECTION_CLOSED");
 
 /**
  * What the person sends: chat messages and commands. Each is written down with its IDs before it goes out, so an answer that is lost can be asked for
@@ -256,10 +262,11 @@ export class Outbox {
     catch (error) {
       if (this.closed) return;
       const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept(this.deps.store.trouble) : failureOf(error);
-      if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
-      // Not allowed now says nothing about the time before.
+      const shut = shutOut(error, "chat");
+      if (never) this.put({ ...now, state: "refused", error: unclear(error) && !shut && !(error instanceof NotKept) ? notSent : failure });
+      // Not allowed now says nothing about the time before, and no more does being turned away now.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
-      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
+      else if (unclear(error) && (before || !shut)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
       else this.put({ ...now, state: "refused", error: failure });
       if (error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code);
     } finally { this.busyRows.delete(row.operationId); }
@@ -377,7 +384,8 @@ export class Outbox {
       this.remove(row);
       return { ok: true, value: outcome(result) };
     } catch (error) {
-      if (!this.closed && !unclear(error)) {
+      // Turned away at the door it was not done, unless the very same went out before and may still arrive.
+      if (!this.closed && (!unclear(error) || shutOut(error, "command") && !earlier)) {
         this.answered(earlier);
         this.remove(row);
         if ((error as ServiceError).status === 401) this.deps.onUnauthenticated((error as ServiceError).code);

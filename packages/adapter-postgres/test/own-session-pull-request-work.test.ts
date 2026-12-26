@@ -123,7 +123,7 @@ const check = (name: string, status: string) => ({ name, status, detailsUrl: nul
 const green = [check("unit", "success"), check("lint", "skipped")];
 const sha = () => createHash("sha1").update(randomUUID()).digest("hex");
 const pullRequest = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({ state: "open", headRefOid: sha(), mergedAt: null, mergeCommit: null, isDraft: false, title: "导出的文件名带日期",
-  body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, checks: green, ...over });
+  body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, size: { files: 1, added: 2, removed: 0 }, checks: green, ...over });
 
 let numbers = 100;
 /** An own Session that is open, with a pull request recorded for it. */
@@ -970,6 +970,33 @@ test("one that is being ended is waited for: another is opened once it is over, 
   await pool.query("UPDATE own_session SET state='ending',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, one.id]);
   await look(one, {}, 2, 10 * MINUTE);
   assert.deepEqual([(await service.list(owner, projectId)).filter(value => value.pullRequest?.number === one.number).length, told], [1, []]);
+});
+
+test("how much is on the pull request is what GitHub says of it, not what lies in the working directory", async () => {
+  const one = await opened({ size: { files: 3, added: 12, removed: 4 }, checks: [check("unit", "pending")] }), { cwd } = (await liveOwnSessions(pool)).find(value => value.id === one.id)!;
+  for (const name of ["a", "b", "c", "d"]) writeFileSync(join(cwd, `${name}.txt`), "没推\n");
+  const both = async () => { const { changes, work } = await service.get(owner, projectId, one.id); return [changes?.files, work!.size]; };
+  assert.deepEqual(await both(), [4, null], "not read yet, and what is here does not stand in for it");
+  await look(one);
+  assert.deepEqual(await both(), [4, { files: 3, added: 12, removed: 4 }]);
+  // Another commit was pushed and its checks fail as well: the clients hear of the numbers, and since when they fail stays.
+  const before = await look(one, { checks: [check("unit", "failure")] }); assert.equal(before.step, "checks_failed"); assert.ok(before.since);
+  const events = async () => Number((await pool.query("SELECT count(*) FROM project_event WHERE project_id=$1 AND session_id=$2 AND object_type='seat'", [projectId, one.sessionId])).rows[0].count);
+  const heard = await events();
+  let at = await look(one, { headRefOid: sha(), size: { files: 5, added: 20, removed: 4 } });
+  assert.deepEqual([at.step, at.since, at.size], [before.step, before.since, { files: 5, added: 20, removed: 4 }]);
+  assert.ok(await events() > heard, "the clients still show the old numbers");
+  // A look that failed knows nothing new: it stays what was read last.
+  let failed = 0; service["deps"].pullRequestDetails = async () => { failed++; throw new Error("no network"); };
+  try { at = await look(one); assert.deepEqual([failed, at.size?.files], [1, 5]); } finally { service["deps"].pullRequestDetails = deps.pullRequestDetails!; }
+  // Merged, it is not asked about again: what was read last stays, until the service is started anew.
+  at = await look(one, { state: "merged", mergedAt: now() }, 1, 10 * MINUTE);
+  assert.deepEqual([at.step, at.size, await recordedState(one)], ["to_install", { files: 5, added: 20, removed: 4 }, "merged"]);
+  restart();
+  assert.deepEqual([(await shown(one)).step, (await shown(one)).size], ["to_install", null]);
+  // So with one that was closed.
+  const shut = await opened(); await look(shut);
+  assert.deepEqual([(await look(shut, { state: "closed" })).size, await recordedState(shut)], [{ files: 1, added: 2, removed: 0 }, "closed"]);
 });
 
 test("the clients hear of every step, and of nothing in between", async () => {

@@ -47,7 +47,8 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
   };
 
   const stands = seen?.stands, changes = stands?.changes?.files ? stands.changes : null;
-  const request = !!session.branch && session.state !== "failed" && !!(changes || stands?.unpushed);
+  // Without its working directory (`changes` is null) nothing can be committed or pushed there.
+  const request = !!session.branch && session.state !== "failed" && !!stands?.changes && !!(changes || stands.unpushed);
   const off = !seen || busy || offline;
   const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.more ?? 0), partial = gone?.partial ?? [];
   // What was not read is said so: left out, it would be taken for there being none. Only one with code of its own has a copy of it.
