@@ -332,8 +332,8 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const waitsSigner = !!session?.ready && signer !== plan.assistantActorId;
     steps.push({ key: "team", title: STEP_TITLES.team, by: "evoLoop",
       status: teamDone ? "done" : teamMoved ? "refused" : refused("team") ? "refused" : (session && !session.ready) || waitsSigner || (inTeam && plan.team) ? "waiting" : "todo",
-      detail: teamDone ? `团队里已经有 ${plan.memberName} 和清单上的通道` : teamMoved ? `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamNow!.version}），这份清单作废：同样填一遍，加上 --resume ${record.planId} 重新出一份接着做`
-        : inTeam && plan.team ? `团队里有 ${plan.memberName}，但清单上的路线或通道没有都在：由统筹用 team.configure 补齐（照清单的团队配置），或者加 --resume ${record.planId} 重新出一份清单`
+      detail: teamDone ? `团队里已经有 ${plan.memberName}，清单上的路线、通道和组都在` : teamMoved ? `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamNow!.version}），这份清单作废：同样填一遍，加上 --resume ${record.planId} 重新出一份接着做`
+        : inTeam && plan.team ? `团队里有 ${plan.memberName}，但清单上的路线、通道或组没有都在：由统筹用 team.configure 补齐（照清单的团队配置），或者加 --resume ${record.planId} 重新出一份清单`
         : !plan.team ? `出清单时会话是成员 ${plan.memberName}，现在不在团队里了：重新出一份清单`
         : waitsSigner ? `会话签名的身份还不是 ${plan.assistantActorId}：先做“群助手身份”那一步，再 apply` :
         refused("team") ?? `${session?.ready ? "apply 时" : "会话 ready 以后"}在团队里加上：${plan.team?.lines.join("；")}` });
