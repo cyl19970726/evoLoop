@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import test, { after } from "node:test";
 import { pageHeaders, pageProblems, withTheme } from "@evoloop/contracts/published-pages";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
@@ -89,6 +90,27 @@ test("page checks refuse what the page origin would block, and the theme is inje
     assert.ok(csp.includes(part), part);
   assert.equal(headers["referrer-policy"], "no-referrer");
   assert.equal(headers["x-content-type-options"], "nosniff");
+});
+
+test("in its frame, a page says that the reader is scrolling on it: only that, at most ten times a second, and only for a real hand", () => {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(withTheme("<p>fragment</p>"))![1]!;
+  const inside = (framed: boolean) => {
+    const heard = new Map<string, (event: { isTrusted: boolean }) => void>(), options: unknown[] = [], sent: unknown[] = [];
+    let now = 0;
+    const window = {};
+    runInNewContext(script, { window, parent: framed ? { postMessage: (...message: unknown[]) => sent.push(message) } : window, performance: { now: () => now },
+      addEventListener: (kind: string, listener: (event: { isTrusted: boolean }) => void, how: unknown) => { heard.set(kind, listener); options.push(how); } });
+    const move = (kind: string, at: number, isTrusted = true) => { now = at; heard.get(kind)?.({ isTrusted }); };
+    return { heard, options, sent, move };
+  };
+  const page = inside(true);
+  assert.deepEqual([...page.heard.keys()].sort(), ["touchmove", "wheel"]);
+  // Heard before the page's own handlers can stop it, and never holding the scroll back.
+  assert.deepEqual(JSON.parse(JSON.stringify(page.options)), [{ capture: true, passive: true }, { capture: true, passive: true }]);
+  page.move("wheel", 5); page.move("wheel", 50); page.move("touchmove", 104); page.move("touchmove", 105); page.move("wheel", 300, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.sent)), [[{ type: "evoloop-scrolling" }, "*"], [{ type: "evoloop-scrolling" }, "*"]]);
+  // Opened by itself (the command line's preview), there is nobody around to tell.
+  assert.equal(inside(false).heard.size, 0);
 });
 
 test("PR numbers and checks map from what the host reports", () => {

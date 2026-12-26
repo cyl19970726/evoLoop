@@ -44,12 +44,20 @@ export function pageProblems(html: string): string[] {
 }
 
 const themeStyle = `<style id="evoloop-theme">:root{color-scheme:light dark;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b7280;--accent:#2563eb;--border:#e5e7eb;--surface:#f6f7f9;--good:#15803d;--warn:#b45309;--bad:#b91c1c}@media (prefers-color-scheme:dark){:root{--bg:#16181d;--fg:#eceef2;--muted:#9aa3b2;--accent:#6ea8fe;--border:#2c313a;--surface:#1e2229;--good:#4ade80;--warn:#fbbf24;--bad:#f87171}}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}</style>`;
+/**
+ * A scroll that starts on the page's frame is heard by nobody around it: the frame's document takes the wheel and the touch, and the conversation
+ * moves without knowing it was the reader. So the page says it, to whoever framed it: only that there is scrolling, only for a real hand, at most
+ * ten times a second. Opened by itself (the command line's preview), it says nothing.
+ */
+export const PAGE_SCROLLING = "evoloop-scrolling";
+const scrollWord = `<script>(()=>{if(parent===window)return;let at=-100;const say=e=>{if(!e.isTrusted||performance.now()-at<100)return;at=performance.now();parent.postMessage({type:"${PAGE_SCROLLING}"},"*")};for(const kind of["wheel","touchmove"])addEventListener(kind,say,{capture:true,passive:true})})()</script>`;
 export function withTheme(html: string): string {
+  const added = themeStyle + scrollWord;
   const head = /<head[^>]*>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + themeStyle + html.slice(head.index + head[0].length);
+  if (head) return html.slice(0, head.index + head[0].length) + added + html.slice(head.index + head[0].length);
   const doc = /<html[^>]*>/i.exec(html);
-  if (doc) return html.slice(0, doc.index + doc[0].length) + `<head>${themeStyle}</head>` + html.slice(doc.index + doc[0].length);
-  return themeStyle + html;
+  if (doc) return html.slice(0, doc.index + doc[0].length) + `<head>${added}</head>` + html.slice(doc.index + doc[0].length);
+  return added + html;
 }
 /** Directives of the page origin's policy; the preview applies the ones a <meta> can carry so the author sees the same refusals. */
 export const PAGE_CSP = ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:", "font-src data:", "media-src data:", "connect-src 'none'", "form-action 'none'", "base-uri 'none'"];
