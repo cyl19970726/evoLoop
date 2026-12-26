@@ -29,3 +29,12 @@ test("of several left unlooked at, the last written is said; with no words of it
   assert.equal(uncheckedOut(task([looked(12, [2, "notChecked", "金额没核"]), looked(20, [1, "notChecked", "手机上没开过"])])), "手机上没开过");
   assert.equal(uncheckedOut(task([looked(12, [1, "notChecked"])])), "有一条没看成");
 });
+
+test("with written items, a record keeps the condition's whole line as the service wrote it, not the short 怎么试", () => {
+  const line = "怎么试：导出一份；应该看到：对得上";
+  const detail = { task: { id: "t", state: "done", currentRevisionId: "rev" }, revision: { id: "rev", acceptance: `1. ${line}` }, proposal: { acceptanceItems: [{ how: "导出一份", expect: "对得上" }] },
+    deliveries: [{ id: "d", taskRevisionId: "rev", technicalResult: "passed", createdAt: at(1) }],
+    observations: [{ id: "o", deliveryId: "d", observer: "tester", createdAt: at(12), conditionReview: { results: [{ number: 1, result: "notChecked", condition: line, seen: "手边没有电脑" }] } }],
+    closures: [], completion: { handedOver: { handedOverAt: at(10) } } } as unknown as Facts;
+  assert.equal(uncheckedOut(detail), "手边没有电脑");
+});

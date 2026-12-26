@@ -887,27 +887,34 @@ test("today: back from a Task that no longer waits, its row says so in grey and 
 test("today: what went live today stands in one list, and is ticked only where it was used and nothing is left unlooked at", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const used = uuid(311), closedUsed = uuid(312), closedOnly = uuid(313), before = uuid(314), doing = uuid(315), half = uuid(316), bad = uuid(317), tester = uuid(101);
-  const titles = { [used]: "登录页移动端修复", [closedUsed]: "商家导出退款记录", [closedOnly]: "订单搜索支持手机号", [before]: "昨天就用上的那件", [doing]: "设置页加搜索", [half]: "结算页金额换行", [bad]: "刚说了不好用的那件" };
+  const used = uuid(311), closedUsed = uuid(312), closedOnly = uuid(313), before = uuid(314), doing = uuid(315), half = uuid(316), bad = uuid(317), tester = uuid(101), oldClosed = uuid(318), unread = uuid(319);
+  const titles = { [used]: "登录页移动端修复", [closedUsed]: "商家导出退款记录", [closedOnly]: "订单搜索支持手机号", [before]: "昨天就用上的那件", [doing]: "设置页加搜索", [half]: "结算页金额换行", [bad]: "刚说了不好用的那件",
+    [oldClosed]: "昨天用过今天才关的那件", [unread]: "记录还没读到的那件" };
+  // One condition, written as an item: the record keeps the whole line the service makes of it.
+  const line = "怎么试：打开；应该看到：打得开";
   const mapped = (id: string, place: string, since: string, closed = false) => ({ id, title: titles[id], goalId: null, stageId: null, place, since, waitingOn: null, waitingTaskId: null,
     owner: uuid(100), forYou: false, closed, useDueAt: null, sessionId: null, pullRequest: null });
   const map = (tasks: unknown[]) => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks, truncated: false });
-  const work = (id: string, state = "in_progress") => ({ id, title: titles[id], state, owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
+  const work = (id: string, state = "in_progress", owner = uuid(100)) => ({ id, title: titles[id], state, owner, updatedAt: at(1), createdAt: at(1) });
   /** Handed over at minute 4; `looks`: what was written of its one condition, and when. */
-  const detail = (id: string, minute: number, seen: string, looks: Array<[number, string, string]> = [], result = "good") => read({
+  const detail = (id: string, minute: number, seen: string, looks: Array<[number, string, string]> = [], result = "good", usedAt = at(minute)) => read({
     task: { id, title: titles[id], state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
-    revision: { id: "rev", content: "", acceptance: "1. 打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used" },
+    revision: { id: "rev", content: "", acceptance: `1. ${line}`, createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used", acceptanceItems: [{ how: "打开", expect: "打得开" }] },
     deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), actorId: uuid(100) }],
     observations: looks.map(([when, outcome, words]) => ({ id: uuid(700 + when), taskId: id, deliveryId: uuid(302), observer: tester, actorId: tester, result: "used", reason: "看过了", evidence: "看过了", createdAt: at(when),
-      conditionReview: { results: [{ number: 1, condition: "打得开", result: outcome, seen: words }] } })),
+      conditionReview: { results: [{ number: 1, condition: line, result: outcome, seen: words }] } })),
     closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null,
     completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" },
-      records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: tester, usedAt: at(minute), where: "正式站", seen, result, createdAt: at(minute) }] } } });
+      records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: tester, usedAt, where: "正式站", seen, result, createdAt: usedAt }] } } });
   const tasks = [mapped(used, "used", at(10)), mapped(closedUsed, "used", at(5), true), mapped(closedOnly, "handed_over", at(6), true), mapped(half, "used", at(9)), mapped(bad, "used", at(8)),
-    mapped(before, "used", "2025-12-30T02:00:00Z"), mapped(doing, "doing", at(7))];
+    mapped(before, "used", "2025-12-30T02:00:00Z"), mapped(doing, "doing", at(7)), mapped(oldClosed, "used", "2025-12-31T02:00:00Z", true), mapped(unread, "used", at(12))];
+  const member = (id: string, name: string, roleId: string, session: string, state: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
   const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
-    "resource:goalMap": map(tasks), "resource:openWork": read({ tasks: [work(used), work(before), work(doing), work(bad)], more: false }),
-    "resource:closings": read({ day: "2026-01-01", tasks: [work(closedUsed, "done"), work(closedOnly, "done")], more: false }),
+    // 开发乙 is at something, and its one Task is among what went live: it is still shown as at work.
+    "resource:team": read({ members: [member("m1", "开发甲", uuid(100), sessionId, "idle"), member("m2", "开发乙", uuid(102), uuid(202), "working")] }),
+    "resource:goalMap": map(tasks), "resource:openWork": read({ tasks: [work(used, "in_progress", uuid(102)), work(before), work(doing), work(bad)], more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [work(closedUsed, "done"), work(closedOnly, "done"), work(oldClosed, "done")], more: false }),
+    [`resource:task:${oldClosed}`]: detail(oldClosed, 0, "昨天就对过了", [], "good", "2025-12-31T02:20:00.000Z"),
     // Unlooked at before it was out: nothing against it.
     [`resource:task:${used}`]: detail(used, 40, "手机上键盘弹出来，按钮停在键盘上面", [[2, "notChecked", "要合了才看得到"]]),
     // Unlooked at once out, and seen later.
@@ -921,15 +928,25 @@ test("today: what went live today stands in one list, and is ticked only where i
   await shipped.getByText("手机上键盘弹出来，按钮停在键盘上面").waitFor({ timeout: 5_000 });
   await shipped.getByText("导出 1,200 行，表格打得开").waitFor({ timeout: 5_000 });
   // The used ones by since when, then what was only closed. Yesterday's is not of today; what was said not to serve is not here.
-  assert.deepEqual((await rows.allInnerTexts()).map(text => Object.values(titles).find(title => text.includes(title))), ["商家导出退款记录", "结算页金额换行", "登录页移动端修复", "订单搜索支持手机号"]);
-  assert.deepEqual(await Promise.all([0, 1, 2, 3].map(n => rows.nth(n).getByRole("img").getAttribute("aria-label"))), ["用过了", "有一条没看成", "用过了", "没有真用记录"]);
-  assert.match(await rows.nth(0).innerText(), /16:20/);
-  assert.doesNotMatch(await rows.nth(1).innerText(), /安卓上对/);
-  assert.match(await shipped.locator("h2").innerText(), /4 件/);
+  assert.deepEqual((await rows.allInnerTexts()).map(text => Object.values(titles).find(title => text.includes(title))), ["昨天用过今天才关的那件", "商家导出退款记录", "结算页金额换行", "登录页移动端修复", "记录还没读到的那件", "订单搜索支持手机号"]);
+  assert.deepEqual(await Promise.all([0, 1, 2, 3, 4, 5].map(n => rows.nth(n).getByRole("img").getAttribute("aria-label"))), ["用过了", "用过了", "有一条没看成", "用过了", "还没读到", "没有真用记录"]);
+  // A time alone is of today.
+  assert.match(await rows.nth(0).innerText(), /昨天$/);
+  assert.match(await rows.nth(1).innerText(), /16:20/);
+  assert.doesNotMatch(await rows.nth(2).innerText(), /安卓上对/);
+  assert.match(await shipped.locator("h2").innerText(), /6 件/);
   // As the board has it: what went live stands above what is being done.
   assert.deepEqual(await page.getByRole("main").getByRole("region").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")).filter(name => name === "正在做" || name === "今天上线的")), ["今天上线的", "正在做"]);
   const busy = page.getByRole("region", { name: "正在做" });
   await busy.getByText(titles[doing]!).waitFor();
   assert.equal(await busy.getByText(titles[used]!).count(), 0);
   assert.equal(await busy.getByText(titles[bad]!).count(), 1);
+  await busy.getByText("开发乙", { exact: true }).waitFor({ timeout: 5_000 });
+  // What is used and still open is read off the goal map: cut short or not read again, no number is given and it is said.
+  await push(page, "resource:goalMap", read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks, truncated: true }));
+  await shipped.getByText("还有更多").waitFor({ timeout: 5_000 });
+  assert.doesNotMatch(await shipped.locator("h2").innerText(), /件/);
+  await push(page, "resource:goalMap", { ...map(tasks), freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } });
+  await shipped.getByText("没读到最新的").waitFor({ timeout: 5_000 });
+  assert.doesNotMatch(await shipped.locator("h2").innerText(), /件/);
 });

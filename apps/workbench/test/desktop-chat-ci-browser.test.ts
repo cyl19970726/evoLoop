@@ -707,7 +707,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByText("没有等你的事").waitFor();
     for (const name of ["正在做", "今天上线的", "目标"]) await page.getByRole("region", { name }).getByText("没读到").waitFor({ timeout: 5_000 });
     const counted = await page.locator("dl").innerText();
-    assert.equal(counted.includes("在做") || counted.includes("今天办完"), false, counted);
+    assert.equal(counted.includes("在做") || counted.includes("今天上线"), false, counted);
   });
 
   await t.test("today: an old copy is never taken for \"nothing waits\"", async t => {
