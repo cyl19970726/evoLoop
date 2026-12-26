@@ -170,7 +170,7 @@ const commands = {
     if (must.length) say(`必须改 ${must.length} 处：\n${lines(must)}`);
     if (look.length) say(`看一眼 ${look.length} 处：\n${lines(look)}`);
     if (!found.length) say("程序没挑出毛病。");
-    say("程序只看得见裁掉、叠住、太小、看不清；讲没讲清楚，要截图自己看。");
+    say("程序只看得见裁掉、叠住、撑破、太小、看不清；讲没讲清楚，要截图自己看。");
     return must.length ? 1 : 0;
   },
   async shot(folder, words, flags) {

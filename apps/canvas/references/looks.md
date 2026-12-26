@@ -1,59 +1,64 @@
-# 怎么画得好看
+# Making it look good
 
-好看是为了一眼看懂：先看见的那一处，就是标题说的那件事。
+People have made up their mind about a board before they read a word of it. What goes wrong is nearly always the same page: a title, small grey words below it, then equal boxes in faint colours. Making it good takes no more words and no more parts, only one strong colour, one picture, and letters of very different sizes.
 
-## 动手前先定样子
+## Choose one look before you draw
 
-**整面墙只用一种样子，说得出名字。** 讲的东西自己有颜色，就用它的：公司的牌子、已有的界面（照它现在的样子画）、票据、地图。没有，从下面四种里挑一种。
+**One look for the whole wall, one you can name.** If the subject has colours of its own, those come first: a company's brand, an app that exists (take the exact values from its source, not from memory), a ticket, a map. Otherwise take one of these five and say in a line which one it is.
 
-| 样子 | 适合 | 底 | 字 | 主色，铺大片 | 重点，只给一处 | 安静的 |
+| Look | For | Ground | Letters | Main colour, large | Accent | Quiet |
 | --- | --- | --- | --- | --- | --- | --- |
-| 蓝黄 [paper](looks/paper.dc.html) | 选方案、前后对比 | `#ffffff` | `#12151c` | `#0b3b8c` | `#ffd23f` | `#f1f4f9` |
-| 夜台 [night](looks/night.dc.html) | 看进度、哪里卡住 | `#0d1016` | `#eef1f6` | `#171b24`，边 `#2c3341` | `#ff8a7a` | 好 `#5cc794`，在做 `#7ea8ff` |
-| 图纸 [plan](looks/plan.dc.html) | 讲结构、谁连着谁 | `#f7f7f2` | `#16211d` | `#0e4a3c` | `#f26b3a` | `#dfe9e2` |
-| 账本 [ledger](looks/ledger.dc.html) | 讲数字、讲变化 | `#fde9d9` | `#2a1512` | `#7a1f3d` | 主色就是重点 | `#d9a78c`，线 `#e3c3ae` |
+| Map [map](looks/map.dc.html) | who does what, how one thing goes. Read [diagrams.md](diagrams.md) first | `#f3f5f9`, rows `#fbfcfe` | `#141a24` | by kind: people `#eceff4`, work `#dcf3e8`, system `#fdeadb`, checks `#fbe6ea`, records `#ece7fb` | `#c02645` | edges `#c6cedb`, lines `#5b6980` |
+| Plan [plan](looks/plan.dc.html) | layers, what is missing. Read [diagrams.md](diagrams.md) first | `#f7f7f2` | `#16211d` | `#0e4a3c` | `#c8461a`, half done `#fbe3d3` | `#e3eae4` |
+| Blue and yellow [paper](looks/paper.dc.html) | choosing, before and after | `#ffffff` | `#12151c` | `#0b3b8c` | `#ffd23f` | `#f1f4f9` |
+| Night [night](looks/night.dc.html) | progress, where it is stuck | `#0d1016` | `#eef1f6` | `#171b24`, edge `#2c3341` | `#ff8a7a` | good `#5cc794`, under way `#7ea8ff` |
+| Ledger [ledger](looks/ledger.dc.html) | figures, change over time | `#fde9d9` | `#2a1512` | `#7a1f3d` | the main colour is the accent | `#d9a78c`, lines `#e3c3ae` |
 
-四种摆在一起是 [looks/four.png](looks/four.png)，先用看图工具看它，挑定了再读那一个样板的源码：字多大、隔多远、线多粗，照它；版面按你要讲的事重新排，不要把内容硬塞进它的格子。
+A wall often holds more than one kind of board: a flow, then a choice. Take the colours and letters of one look for all of it, and only the arrangement from the sample that fits each board.
 
-字体：`Inter,'PingFang SC','Noto Sans SC',sans-serif`；账本的标题用 `'Songti SC','Noto Serif SC',serif`，900 粗。
+[looks/all.png](looks/all.png) shows the five side by side. Open it with your image tool, pick one, then read the source of that one sample. Take letter sizes, distances and line weights from it. Lay the content out the way your subject wants.
 
-## 每块画
+Typeface: `Inter,'PingFang SC','Noto Sans SC',sans-serif`. Ledger titles: `'Songti SC','Noto Serif SC',serif` at weight 900.
 
-1. **有一幅图，占三到五成。** 先想这幅图是什么，再写字。只有框和字的，不算图。图要是那件事本身：86 位客人就画 86 个人。茶壶、叶子、花边是摆设，不算，整面墙最多一处。
-2. **主色铺成一大片，顶到边。** 薄薄的浅底加灰线，远看是一张白纸。
-3. **重点色只给一处**，就是标题说的那一处。画完数一数，两件事都亮着，就等于没有重点。
-4. **大小拉开。** 标题 40 到 50，最要紧的数 58 到 92，小标题 20 到 26，正文 17、18。中间不加别的号。每块最大的那个字，就是要人记住的那一个，紧挨着写明它是什么；价钱、日期这些别的数，都比它小。
-5. **一边重一边轻。** 四六分、三七分，不要平均切成几个一样的框。每列的顶和底对齐；空着半边，就把图放大。
-6. **底色也在说话。** 数放在哪片底色里，就会被当成那一片的：全天的条数放进“晚上”那片深色，看的人就当是晚上的。放不进去的，挪到外面，不靠一行小字解释。
+## Every board
 
-## 每种东西有自己的样子
+1. **One picture, a third to a half of the board.** Decide what it is before you write a word. It is the thing itself: 86 guests are 86 small people. Teapots, leaves and borders are ornament, not a picture; one on a whole wall at most. Boxes with words in them are not a picture either, except in a structure, where the grid, the lines and the marks are the picture.
+2. **The main colour covers a large field and runs to the edge.** Pale fills and grey lines look like an empty sheet from afar. (In Map, the field is the one band that says what to remember.)
+3. **The accent has one meaning**, the one in the title. Usually that is one place. Five things that really are alike may all carry it, but then nothing else does.
+4. **Letters differ a lot in size.** Title 32 to 50px, the figure that matters 58 to 92, headings 20 to 30, names on cards and text 17 to 19, labels 15. Five sizes on a wall at most. The largest letters are what a person should remember, with what it is written right beside them. If there is no such figure, the title is the largest: do not make one up.
+5. **Heavy on one side, light on the other.** 40 to 60 or 30 to 70, not equal boxes in a row. Columns start and end on the same lines. If half the board is empty, enlarge the picture.
+6. **Leave room.** 56px or more inside the edge, 40px or more between groups. Crowding spoils good colours sooner than anything else.
+7. **The ground speaks too.** A figure on a coloured field is taken to belong to that field. If it does not, move it off, rather than explain it in small print.
 
-| 说的是 | 画成 |
+## What a thing looks like
+
+| It is | Draw |
 | --- | --- |
-| 几个 | 一格一个的方块，数得出来 |
-| 多和少、前和后 | 并排的条，长短按真的比例 |
-| 一份里各占多少 | 叠起来的一根条 |
-| 先后、流过去多少 | 一条线，粗细跟着数量走 |
-| 时间 | 一根横轴，条的长短就是真用掉的时间；停着等的那段画成空的，写上谁在等谁；要紧的那一刻竖一道虚线，写上发生了什么 |
-| 谁包着谁 | 套着的盒子，外面浅，里面白 |
-| 一屏界面、一段对话、一封信 | 缩小的那个东西：手机、气泡、信封 |
-| 做完、停住、没开始 | 勾、整块换色、空框；旁边都要有字 |
+| how many | one cell or figure for each, so that one can count them |
+| more and less, before and after | bars side by side, lengths in true proportion |
+| shares of a whole | one stacked bar |
+| what comes after what, and how much gets through | one line whose thickness follows the amount |
+| time | one axis; the length of a bar is the time really taken; waiting is drawn empty, with who waits for whom; a dashed upright line at the moment that matters |
+| what is inside what | nested boxes, pale outside, white inside |
+| a screen, a conversation, a letter | a small one of it: phone, bubble, envelope |
+| done, stuck, not begun | a tick, a solid change of colour, an empty box, each with a word beside it |
+| two options | only what differs between them, drawn alike and placed so that one can point at the difference |
 
-这些小图用几个矩形和线就够，写成行内 SVG，直接标字，不另做图例。同一种东西全墙用同一个图。
+A few rectangles and lines in inline SVG are enough. Write the words onto the thing, not into a key. The same thing looks the same all over the wall.
 
-## 细处
+## Details
 
-- 角要么全是直的，要么全是同一个圆角。线只用两种粗细。不加阴影。
-- 深底上的字用接近白的，浅底上用接近黑的。要写灰字的地方，多半不用写。
-- 同一句话不写进十几个格子：写一次，格子里只留记号。每块同一个角上贴同一个小图，一看就是套版。
-- 不用：渐变、表情符号、卡片左边一道彩条、每个框一种颜色、标题里挑一个字换色。
+- Corners all square, or all with one radius. Two line weights. No shadows.
+- Letters need a contrast of 4.5 to 1 against what is behind them, 3 to 1 from 24px. What colours tell apart must also differ in lightness; blue and orange rather than red and green. Where you want to write small and in grey, the line can mostly go; column headings and labels that stay are as dark as the text.
+- One sentence stands once, not in a dozen cells; a cell holds only its mark. The same ornament in the same corner of every board looks like a template.
+- Leave out: gradients, emoji, a coloured bar down the left of a card, a random colour for each box, one coloured word in a title, `01 / 02 / 03`, small capitals above a heading.
 
-## 画完看
+## Look at the picture
 
-`shot` 出图，缩到三成，看改完以后新拍的：
+Take it anew with `shot` after the last change, and look at it at a third of its size.
 
-1. 先看见的是哪一处？跟标题说的是不是同一件事？
-2. 把字都遮住，还看得出在讲什么吗？
-3. 跟旁边几块像不像一套？
+1. What do you see first? Is it what the title says?
+2. Cover the words: can you still tell what it is about?
+3. Does it belong with its neighbours?
 
-再把给你的材料读一遍：要紧的数、要人定的事，少了哪个？
+Then read the material once more: which figure that matters, which decision, is not there?

@@ -1,43 +1,49 @@
-# 怎么画，人才看得懂
+# Drawing so that a person understands
 
-## 先定这几件事
+## Settle these first
 
-- **给谁看，看完要做什么决定。** 写不出这句话，就先别画。
-- **每块一个结论。** 标题就是结论，是一句完整的话：“退款要走三步，第二步常卡住”，不是“退款流程”。只看一排标题，应当能把整件事说一遍。手机这样窄的块，墙上的名字 8 个字以内，长了会被截掉。
-- **先全貌，再细节。** 第一块让人看见整件事有几部分、怎么连着、现在到哪了。后面的块各放大一处。
-- **一排讲一层意思。** 用 `title1` 便条给每排起个大标题。一排 3 到 4 块，排头是最要紧的。
+- **Who reads it, and what will they decide afterwards?** If you cannot write that sentence, do not draw yet.
+- **One finding for each board.** The title is the finding, a whole sentence: "A refund takes three steps, and the second one sticks", not "Refund flow". Read alone, the titles of a row tell the whole story. On a narrow board, a phone, the name on the wall has room for eight characters.
+- **The whole first, then the parts.** The first board shows how many parts there are, how they connect and how far things have come. Each later one enlarges one place.
+- **One row, one level.** Give each row a heading with a `title1` note. Three or four boards in a row, the weightiest first.
+- **Nothing to fill space.** Every element answers a question the reader has. If a board feels empty, enlarge the picture. If you think something should be added that nobody asked for, say so in words instead of drawing it.
 
-## 每一块
+## Every board
 
-- **图先于字。** 能画成关系、对照、先后、多少的，就别写成段落。同一种东西用同一种形状，全墙一致。
-- **一样的东西排成行列**，让人能横着比、竖着比。少一格、多一格，一眼就看见。
-- **做到哪一步，用固定几种记号**，例如：真用过、做好了没真用过、还没有。同一面墙上记号和颜色只有一个意思，并且不能只靠颜色分，形状或字也要不同。
-- **数是真的。** 写清从哪数来的、什么时候数的。不知道就写不知道，不拿样子好看的数填。同一个人、同一笔、同一个时间，在每块里都一样；写“3 件”，下面就真有 3 件。编的例子也要对得上。
-- **用读者的话。** 不用内部代号、英文缩写、自己起的名字。非用不可，第一次出现时就地说明白。
-- **不写小字解释。** 需要一行小字来解释，说明图没画对，或者标题没说清。改图，改标题。
-- **界面原型画真实内容**：真实长度的名字、真实的条数，空的、很长的、出错的各画一块。不画乱数假文。
+- **Show how it works, not what it is called.** A box labelled "cache" says less than a sentence does. The path something takes, what it passes, and the line that disappears without it say what words cannot.
+- **Structures and flows have a page of their own.** Who is connected to whom, layers, how one thing goes from start to end: read [diagrams.md](diagrams.md) before you write any of it.
+- **Options are drawn as their difference.** The same drawing twice with one thing changed, so that a person can point at what they are choosing. Two to four options, each differing in something you can name; they keep their names from then on.
+- **Things alike stand in rows and columns**, so that one can compare across and down, and a missing one is seen.
+- **Marks have one meaning on a wall**: in use, built but not used, not there. Never by colour alone; the shape or a word differs too.
+- **Figures are real.** Say where and when they were counted. What you do not know is written as not known, `[price?]`, never filled in to look good. One person, one order, one time is the same on every board; "3 items" has three items under it. Made-up examples add up too.
+- **The reader's own words.** No internal names, no abbreviations, no names you made up. If one cannot be avoided, say what it is where it first stands.
+- **No small print that explains.** When a grey line seems needed, the picture is wrong or the title says too little. Change those.
+- **Screens show real content**: names of real length, a real number of rows; the empty, the very long and the failed state each get a board. An app that exists is drawn from its source or its screenshot, with its exact colours, sizes and words. Use real `<button>`, `<input>` and `<a>`, 44px high or more where a finger goes.
 
-## 大小和排布
+## Tables
 
-- 宽 1280 上下，高按内容；同一排高度尽量一致，差得多就拆。手机 390 × 844，幻灯片 1920 × 1080。
-- 正文不小于 15px，图里的标注不小于 13px，标题 26px 以上。人多半先在缩小的墙上看见它，标题在三成大小时也要认得出。
-- 块与块左右隔 80，上下隔 120；大标题在一排上方，离块的上沿至少 60，因为块的名字写在那条缝里。
-- 颜色、字号、每种东西画成什么样，照 [looks.md](looks.md)：先挑定一种样子，全墙用它。严谨，不卡通。
+Records, figures and comparisons by feature are a real `<table>`: people can add, move and drag its columns by hand.
 
-## 连线
+- One header row. No merged cells, and no row shorter than the others. Figures to the right, words to the left.
+- Rows 40px or more, one thin line between them, no box round each cell. Column headings are as dark as the text.
+- One row or column carries the main colour: the one the title is about. Marks in cells are a filled dot, a ring and a dash, with a word only where the mark does not say it all.
+- More than seven columns, or a sentence in each cell: it is two boards, or not a table.
 
-- 箭头只表示一种关系（先后、谁调用谁、谁给谁），一张图里不混用。要两种就用两种线型，并在图里写明。
-- 箭头从给的那一方的边上出来，到接的那一方的边上为止。悬在空处起头的，看不出是谁给的。
-- 线不穿过字，不从别的方块下面钻过去。线上的字放在线的空处，垫一层底色。
-- 用一个铺满的 SVG 画所有的线，三层叠好：圈住一片的大底框在最下，SVG 在中间，小方块在最上。大底框有底色又放在 SVG 上面，线就全没了。三层用同一套坐标；改了方块，记得改线。
+## Sizes and places
 
-## 查自己的画
+- About 1280 wide, 1600 for a structure, height by content; boards in a row are about equally high. Phone 390 × 844, slide 1920 × 1080.
+- Text 17px, labels 15px, nothing below 13px, titles 32px and up. People mostly see a board first on a wall made small: the title must still be read at a third of its size.
+- 80px between boards, 120px between rows. A row's heading stands at least 60px above the boards, because their names are written in that gap.
+- To be printed: A4 is 794 × 1123, with 72px kept clear inside the edge, text 16px, lines 1px or more, and it must still read in greys. A poster has one line one can read across a room.
+- Colours, letter sizes and what each thing looks like come from [looks.md](looks.md). Precise, never cute.
 
-`check` 只能看见裁掉、叠住、太小、看不清、整条被盖住的线。下面这些要看图：
+## Look at your own drawing
 
-1. 缩到看见整面墙：先看见的是不是最要紧的？几排之间分得开吗？
-2. 一块一块放到原大：线有没有对上方块的边？该齐的齐了吗？有没有大片空着、有没有挤？贴在底部的条有没有挡住按钮？
-3. 只读标题，把整件事说一遍。说不下去的地方就是缺一块，或标题没写结论。
-4. 找一个不知道背景的读者（另起一个智能体，只给它截图），让它说每块讲了什么、哪里不懂。它说错的地方，改图，不要去解释。
+`check` sees only what is cut off, overlapping, too small, too pale or wholly covered. The rest you have to see yourself:
 
-改一块之后，把整套再看一遍：同样的东西别的块也有，常常要一起改。
+1. The whole wall: is what you see first what matters most? Are the rows apart?
+2. Each board at full size: do lines meet the middle of the edges they join? Is everything that should line up on one line? Is any place empty, any place crowded? Does a bar at the bottom cover a button?
+3. The titles alone: do they tell the whole story? Where it breaks, a board is missing or a title states no finding.
+4. A reader who knows nothing of it: start another agent, give it only the pictures, and let it say what each board tells and what it does not understand. Where it is wrong, change the drawing instead of explaining.
+
+After changing one board, look at all of them again: the same thing often stands on others too.

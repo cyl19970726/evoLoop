@@ -1,17 +1,17 @@
-# 文件怎么写
+# How the files are written
 
-## 文件夹
+## The folder
 
 ```
-canvas.json          位置表
-Main.dc.html         一块画板；放在子目录里也行
-assets/…             图片、视频、字体
-.canvas/             版本、说过的话、人在看哪儿、截图。程序管，不用手改，不进 git
+canvas.json          where everything is
+Main.dc.html         one board; may lie in a subfolder
+assets/…             pictures, videos, fonts
+.canvas/             versions, what was said, what the person is looking at, screenshots. The program's own: not edited by hand, not in git
 ```
 
-文件名用字母、数字、汉字、`-`、`_`。文件在而位置表里没有的，会自动找个空位放上。
+File names take letters, digits, Chinese characters, `-` and `_`. A board that lies in the folder but not in the index is given an empty place by itself.
 
-## 位置表
+## The index
 
 ```json
 {
@@ -25,27 +25,27 @@ assets/…             图片、视频、字体
 }
 ```
 
-- `boards` 每块：`x y w h` 是墙上的位置和大小，画板内容就按 `w × h` 画，超出的看不见。`title` 必须有。可选：`page`；`is_interactive: true`（名字旁边出现“在这里用”）；`radius`；`frameless: true`（不要边和底）；`locked: true`；`print: "a4"`（或 `"a4-wide"`，存成 PDF 时按纸分页，墙上画出断在哪）；`guides: [{ "kind": "columns", "count": 12, "gutter": 24, "margin": 48 }]`（也有 `rows`、`grid`）。
-- `order` 靠后的在上面。`launch.file` 是打开时先看的那块。
-- `pages` 可以没有；没写 `page` 的都算第一页。
-- `notes` 是直接放在墙上的东西，`kind` 有：
+- `boards`, each: `x y w h` is place and size on the wall. Draw the board for exactly `w × h`; what goes past it is not seen. `title` is required. Optional: `page`; `is_interactive: true` (puts “在这里用” beside the name, so that people can click through it); `radius`; `frameless: true` (no edge, no ground); `locked: true`; `print: "a4"` or `"a4-wide"` (cut into sheets as a PDF, the wall shows where); `guides: [{ "kind": "columns", "count": 12, "gutter": 24, "margin": 48 }]`, also `rows` and `grid`.
+- `order`: later ones lie on top. `launch.file` is the board looked at first.
+- `pages` may be left out. A board without `page` is on the first one.
+- `notes` lie on the wall itself. By `kind`:
 
-| kind | 用来 | 自己的字段 |
+| kind | for | its own fields |
 | --- | --- | --- |
-| `title1` | 一排的大标题 | `text size color`，`maxW` 限宽 |
-| 不写 | 便签 | `text w fill color size bold` |
-| `section` | 圈住一片，挪它里面的跟着走 | `w h name color` |
-| `rect` `oval` | 方框、圆 | `w h color weight` |
-| `line` `arrow` | 线、箭头 | `w h from color weight`；`from` 是起点在哪个角：`tl tr bl br` |
-| `pen` | 手画 | `w h d color weight` |
-| `image` `video` | 图片、视频 | `src`（`assets/…`）`w h alt` |
-| `link` | 链接 | `href title w h` |
+| `title1` | the heading of a row | `text size color`, `maxW` to keep it narrow |
+| none | a sticky note | `text w fill color size bold` |
+| `section` | an area; what lies in it moves along with it | `w h name color` |
+| `rect` `oval` | a box, a circle | `w h color weight` |
+| `line` `arrow` | a line, an arrow | `w h from color weight`; `from` is the corner it starts in: `tl tr bl br` |
+| `pen` | drawn by hand | `w h d color weight` |
+| `image` `video` | a picture, a video | `src` (`assets/…`) `w h alt` |
+| `link` | a link | `href title w h` |
 
-颜色写名字：`gray red orange green teal blue purple pink`。
+Colours by name: `gray red orange green teal blue purple pink`.
 
-## 画板
+## A board
 
-最简单的就是一个普通 HTML 文件，行内样式。**能让人直接改字、改颜色的，是写在文件里的字和行内样式**；脚本算出来的字，人改不了。所以能写死的就写死。
+At its simplest a plain HTML file with inline styles. **People can change by hand only the words and inline styles that stand in the file**; words worked out by a script they cannot. So write out whatever can be written out: every row, every card.
 
 ```html
 <!doctype html>
@@ -53,18 +53,21 @@ assets/…             图片、视频、字体
 <head><meta charset="utf-8"><title>退款要走三步</title>
 <style>body{margin:0} .step{border:1px solid #d6d9df;border-radius:10px;padding:16px}</style></head>
 <body>
-<div style="width:1280px;height:720px;box-sizing:border-box;padding:48px;background:#fff;color:#1a1d24;font:16px/1.6 system-ui,'PingFang SC',sans-serif">
-  <h1 style="margin:0 0 24px;font-size:30px">退款要走三步，第二步常卡住</h1>
+<div style="width:1280px;height:720px;box-sizing:border-box;padding:48px;background:#fff;color:#1a1d24;font:16px/1.6 Inter,'PingFang SC','Noto Sans SC',sans-serif">
+  <h1 style="margin:0 0 24px;font-size:36px">退款要走三步，第二步常卡住</h1>
   …
 </div>
 </body></html>
 ```
 
-最外面一个铺满的盒子是这块的底；人点它，等于点这块。带 `data-group` 的盒子是人合成的一组，改它里面的，别拆掉它。画成滚到一半的列表，在那个框上写 `data-scrolled`：框外看不见的字就不算毛病。图片用 `assets/x.png` 这样的相对路径。外面的网址打不开，Google 字体除外。
+- The outermost box fills the board and is its ground; clicking it is clicking the board.
+- Place things with flex or grid and `gap`, so that a longer word pushes its neighbours instead of lying over them. Structures and flows are the exception: their cards stand at fixed places.
+- A box with `data-group` was put together by the person: change what is in it, keep the box. A list drawn as scrolled halfway carries `data-scrolled` on its frame, and words outside the frame are then no fault.
+- Pictures by relative path, `assets/x.png`. Addresses outside do not open, except Google Fonts.
 
-### 能点能用的原型
+### Boards that can be clicked through
 
-同一个文件里放一个 `<x-dc>` 和一段逻辑：
+One `<x-dc>` and one piece of logic in the same file:
 
 ```html
 <body><x-dc>
@@ -90,10 +93,10 @@ class Component extends DCLogic {
 </script></body>
 ```
 
-- `{{ }}` 里只能写名字和点（`row.name`），不能写算式；要算的在 `renderVals` 里算好。
-- `<sc-for list as>` 里有 `$index`；`<sc-if value>`；`<dc-import name="Card" title="…">` 把 `Card.dc.html` 放进来，属性当作它的 `this.props`。
-- 事件写 `onClick="{{ 名字 }}"`。`componentDidMount`、`componentDidUpdate`、`componentWillUnmount` 都有。
-- `data-props` 里声明的，会成为旁边面板里的“调节”：`editor` 有 `color`、`boolean`、`range`（`min max step unit`）、`enum`（`options`）、`text`。
-- 链接写画板的文件名，演示时就跳到那块。不用这套写法时，普通 `<script>` 也能跑。
+- `{{ }}` takes names and dots only (`row.name`), no sums; work things out in `renderVals`.
+- Inside `<sc-for list as>` there is `$index`. `<sc-if value>`. `<dc-import name="Card" title="…">` puts `Card.dc.html` in place, its attributes arrive as that board's `this.props`.
+- Events are `onClick="{{ name }}"`. `componentDidMount`, `componentDidUpdate` and `componentWillUnmount` exist.
+- What `data-props` names becomes a control in the side panel: `editor` is `color`, `boolean`, `range` (`min max step unit`), `enum` (`options`) or `text`.
+- A link to a board's file name goes to that board while presenting. Without any of this a plain `<script>` works too.
 
-格式和 Claude 的 Design 画布的文件是同一种排法，文件夹两边能互相拿去用；这里没有它的设计系统组件。
+The files are laid out the way Claude's Design canvas lays out its own, so a folder can be used on either side; its design-system components are not here.

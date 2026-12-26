@@ -30,7 +30,8 @@ export function lookAtPage({ w, h, small }) {
   const shown = (/** @type {Element} */ el) => { let seen = 1; for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity); return seen; };
 
   const away = /** @type {Map<Element, { el: Element, text: string, side: string, n: number }>} */ (new Map());
-  for (const { el, boxes, text, node } of texts) {
+  const over = /** @type {Map<Element, { el: Element, text: string, side: string, far: number }>} */ (new Map());
+  for (const { el, boxes, text, node, size } of texts) {
     if (/\{\{[^}]*\}\}/.test(text)) add("没填上", `“${short(text)}” 还是空位的写法`, el);
     const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
     if (el.closest("[data-scrolled]")) continue;
@@ -50,9 +51,20 @@ export function lookAtPage({ w, h, small }) {
     if (right > w + 1 || left < -1 || bottom > (grows ? Math.max(h, 0) : h) + 1 || top < -1) { const [side, far] = past({ left: 0, top: 0, right: w, bottom: h }); add("出框", `“${short(text)}” 伸到画框${side}外面 ${Math.ceil(far)}px`, el); continue; }
     // Words that run out of the box they stand in, onto what is beside it.
     const holder = /** @type {HTMLElement} */ (node.parentElement), box = holder.getBoundingClientRect();
-    if (getComputedStyle(holder).display !== "inline" && right > box.right + 2 && getComputedStyle(holder).overflowX === "visible" && box.width > 0) add("撑破", `“${short(text)}” 比它的框宽 ${Math.round(right - box.right)}`, el);
+    if (getComputedStyle(holder).display !== "inline" && right > box.right + 2 && getComputedStyle(holder).overflowX === "visible" && box.width > 0) { add("撑破", `“${short(text)}” 比它的框宽 ${Math.round(right - box.right)}`, el); continue; }
+    // And out of the card it stands on, by any edge: the letters, not the line they stand in. What is placed on an edge by its own position is meant so.
+    for (let at = /** @type {HTMLElement | null} */ (el); at && at !== document.body; at = at.parentElement) {
+      const look = getComputedStyle(at), card = at.getBoundingClientRect(); if (card.width > w - 2 && card.height > h - 2) break;
+      if (look.backgroundImage !== "none" || !/rgba\(.*, 0\)|transparent/.test(look.backgroundColor) || parseFloat(look.borderTopWidth) && parseFloat(look.borderBottomWidth) && parseFloat(look.borderLeftWidth)) {
+        const spare = Math.max(0, boxes[0].height - size) / 2, [side, far] = [/** @type {[string, number]} */ (["下边", bottom - spare - card.bottom]), /** @type {[string, number]} */ (["上边", card.top - top - spare]), /** @type {[string, number]} */ (["右边", right - card.right]), /** @type {[string, number]} */ (["左边", card.left - left])].sort((a, b) => b[1] - a[1])[0];
+        if (far > Math.max(2, over.get(at)?.far ?? 0)) over.set(at, { el, text, side, far });
+        break;
+      }
+      if (/absolute|fixed/.test(look.position)) break;
+    }
   }
 
+  for (const { el, text, side, far } of over.values()) add("撑破", `“${short(text)}” 伸到它那张卡片的${side}外面 ${Math.ceil(far)}px：把卡片放大，或把字减少`, el);
   for (const { el, text, side, n } of away.values()) add("切断", `“${short(text)}”${n > 1 ? `等 ${n} 处` : ""} 整个看不见：在外面那一层的${side}以外，被它裁掉了。画的就是往下滚的一页，在那一层写 data-scrolled`, el);
 
   for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
@@ -94,6 +106,8 @@ export function lookAtPage({ w, h, small }) {
     }
     return [255, 255, 255, 1];
   };
+  // What lets the pointer through is painted all the same.
+  const reach = document.createElement("style"); reach.textContent = "*{pointer-events:auto!important}"; document.head.append(reach);
   for (const { el, text, size, boxes } of texts) {
     if (el.closest("svg")) continue;
     if (size < small) add("太小", `“${short(text)}” 只有 ${size}px`, el, { like: `只有 ${size}px`, at: short(text) });
@@ -105,7 +119,7 @@ export function lookAtPage({ w, h, small }) {
     if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el, { like: `${hex(ink)} 的字在 ${hex(ground)} 上，对比只有 ${ratio.toFixed(1)}，要 ${need}`, at: short(text) });
   }
   // A line whose whole length lies under something filled: drawn, and never seen.
-  const reach = document.createElement("style"); reach.textContent = "*{pointer-events:auto!important}svg path,svg line,svg polyline{pointer-events:stroke!important}"; document.head.append(reach);
+  reach.textContent += "svg path,svg line,svg polyline{pointer-events:stroke!important}";
   for (const line of /** @type {NodeListOf<SVGGeometryElement>} */ (document.querySelectorAll("svg path, svg line, svg polyline"))) {
     const look = getComputedStyle(line), svg = line.ownerSVGElement, box = line.getBoundingClientRect(), long = Math.max(box.width, box.height), to = line.getScreenCTM();
     if (!svg || !to || line.closest("defs, marker, symbol, clipPath, mask") || look.fill !== "none" || look.stroke === "none" || look.visibility === "hidden" || long < 24 || shown(line) < 0.1) continue;
@@ -142,7 +156,9 @@ export function lookAtPage({ w, h, small }) {
       else if (!/^(img|canvas|video)$/.test(el.localName)) { const color = parts(getComputedStyle(el).backgroundColor); if (!color || color[3] < 0.1 || el.textContent?.trim() || el.querySelector("svg, img") || Math.min(wide, tall) < 5 || wide * tall > w * h * 0.25) continue; }
       drawn += Math.max(wide, 12) * Math.max(tall, 12);
     }
-    if (drawn < w * h * 0.025) add("没有图", "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", null, { like: "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", at: "整块" });
+    // Each arrow a drawing of its own: small one by one, a flow together.
+    const arrows = [...document.querySelectorAll("svg path, svg line, svg polyline")].filter(one => getComputedStyle(one).markerEnd !== "none").length;
+    if (drawn < w * h * 0.025 && arrows < 4) add("没有图", "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", null, { like: "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", at: "整块" });
   }
   return out;
 }
