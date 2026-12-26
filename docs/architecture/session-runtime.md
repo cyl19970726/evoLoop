@@ -158,6 +158,8 @@
 
 每一步的操作 ID 由“队伍项 + 第几次尝试 + 重试次数”决定，重放安全。动手前先查已发生的事实：分派已是当前修订就不再分派，确认请求消息已在就不再发，确定的 Run ID 已存在就只补记 `line.started`，所以崩溃或丢回复后不会开第二个 Run。Run 结束时写一次 `entry.runEnded`（带 `runState`），下一项才会开始；需要等验收的前后依赖用 `task_dependency` 表达，不是队伍规则。调度程序每轮只读未结束的项（排队、挂起、进行中，以及已开始但还没记 Run 结束的项），历史项不再每 2 秒全部读一遍。
 
+**递给 Claude 的话照原文。** 递过去的话跟写的一样。每个 Claude 进程都从 `startClaude()` 起，由它打开 `verbatimPrompts`。Claude Code 太旧（下限写在 `OLDEST_CLAUDE_CODE`）或报不出版本的，不开始：建 Session、派 Run 以前先问一遍（`unfitEngine`），不行就什么都不记，Session 留在 `reserved`、Run 照原样留着，执行状态的 `faults` 写明是哪一版、要哪一版，换好以后自动接着做；消息留在队列里，写明原因。席位有哪些 skill、工作目录的 `CLAUDE.md` 照旧随话带到，`scripts/claude-conformance.mjs` 里有必过的检查守着，换 Claude Code 版本以前先跑它。
+
 **发给 Session 的文字。** 执行确认请求和 Run 指令由 `apps/coordinator/src/session-line/dispatch-text.ts` 生成，Claude 与 Codex 共用。两段文字都不写 Task 修订号：开 Run 时派发会生成一个新修订，Run 绑定的是它；确认请求让执行者读当前修订（`revision.id`）填 `expectedRevisionId`，Run 指令写“以本 Run 交接信息里的 `taskRevisionId` 为准”。**返工项**（`source=rework`）的两段文字都写明“返工”、针对的交付编号、观察编号、观察者与结果，并引用观察的 `evidence` 与 `reason` 原文；放不下时截断（Run 指令总长不超过 `runtime.run.reserve` 的 4000 字上限），并给出读全文的命令（`evoloop task TASK --project PROJECT`，在 `observations` 里找编号）；观察读不到时仍写“返工”和读法。普通项不出现返工字样。
 
 **直接分派的通知。** 不经队伍、直接 `task.assignment.set` 给一个会话时，系统在同一事务里写一条分派通知（普通会话消息，`operationId` 是派活命令的），文字由 `packages/core/src/session-assignments/notice.ts` 生成，和队伍的确认请求一样不写修订号。对方在这一轮里确认、动手、交付，不开 Run；要按 Run 做，用 `line.append`。没有 Run 的交付被退回时，系统不会自动排返工，要重新派，重派会再通知一次。通知没送到前分派或任务变了，就作废（见[合同](contracts.md#具体承接与职责分开)），送出前准入检查也会认出过时的通知，以 `ASSIGNMENT_NOTICE_STALE` 取消、不送。限流退回等重发的通知，对方已经确认的，免“分派版本是不是通知那一版”这一条（确认会让版本加一），别的照查；没确认、版本又变了，说明中间重派过，由新的那条去问，旧的不送。通知因派的人的执行设定（`EXECUTION_PROFILE_NOT_ALLOWED:`）或额度（`MESSAGE_BUDGET_EXHAUSTED:`）卡住时，不挡同一会话后面的消息。席位换主会话时，分派通知和分派一起留在原会话；真人按停以后的分派通知不算“接着做”，不解除停止。
@@ -264,7 +266,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - **自动试调。** 额度类暂停记下提供方给的恢复时间（`quota_reset_at`），到时间后再过 1 分钟，协调服务（`provider-recovery/pump.ts`）自己发一次最小请求：用触发暂停的那个 Session 的模型，在空目录里开一个临时只读会话，不属于任何 Session，也不留历史。通了就以 `system:provider-recovery` 提交下面那条普通放行；没通或问不到，暂停保留，按 5、10、20、30、60、60、120、120、240、240、240 分钟顺延，提供方给了更晚的恢复时间就等到那时。没给恢复时间的，30 分钟后试第一次；自动放行后一小时内又用完的，至少等 30 分钟；连续两次都这样，说明最小请求能通而真实工作不行，第三条暂停起不再自动试调，只等人放行，人放行后重新计数。一条暂停最多试 12 次，次数在发请求前就记上，用完后只等人。每次的时间、模型和结果在 `runtime_provider_hold_probe`，暂停列表带 `nextProbeAt`、`probeAttempts` 和 `lastProbe`。鉴权失败不试调；排空期间、没有写入租约或运行时未就绪时也不试。
 - **放行。** 人随时可以放行，不必等试调。额度恢复后，复核者提交一次 `runtime.providerHold.release`，必须带暂停编号 `holdId`；暂停被放行后又新开的暂停编号不同，旧命令被拒（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停。放行解除暂停，并把被该类失败（消息或 Run）关闭的各 Session 的恢复门逐个经审计过的恢复路径放行，每个 Session 各留一条恢复决定。每个 Session 的恢复在各自的保存点里执行，任何错误（含数据库错误）只记入该 Session 的 `release_summary.skipped` 并保持关闭，不让整次放行回滚；带未释放队列认领、必须显式重试的 Run 也记入 `skipped`，由各自的决定处理。列表读取之后才被该类失败关闭的门，放行前再读一次（最多三轮）补上。
 - **放行后仍被挡住的会话。** 记进 `skipped` 的会话恢复门还关着，消息照样排队，但暂停已经解除，暂停的告警也发了“已放行”。额度类失败关上的这种门由告警泵单独告诉运营值守，一段一条（门关上一次算一段），门打开后再发一条恢复（[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)，`session_quota_block`）。
-- **停久了，告诉统筹。** 排着的工作在暂停期间只是等，不挂起，也就不另发通知。所以同一条暂停满 1 小时还没放行，`provider-recovery/pump.ts` 发给统筹会话一句：哪家、额度用完还是登录失效、从几点停的、在等它的几件活和几句话、几点自己再试；不会再自己试的，写明要有人放行（登录失效的，先重新登录）。放行满 5 分钟又没再停，再说一句恢复了，一共停了多久，停下那一刻正在做的不会自己重做；中间放开又马上停的，算在一起说。统筹会话自己就在停着的那一家时读不到，只在恢复以后说一句，放行超过 1 小时就不补了。这条暂停的告警（`hold:<编号>`）已经送出去的，两句都不说；先说了停着、告警后来才送到的，恢复照说。两条消息的编号由暂停编号推出，重启不会重发；没有统筹会话时记一行日志。
+- **停久了，告诉统筹。** 排着的工作在暂停期间只是等，不挂起，也就不另发通知。所以同一条暂停满 1 小时还没放行，`provider-recovery/pump.ts` 发给统筹会话一句：哪家、额度用完还是登录失效、从几点停的、在等它的几件活和几句话、几点自己再试；不会再自己试的，写明要有人放行（登录失效的，先重新登录）。放行满 5 分钟又没再停，再说一句恢复了，一共停了多久，停下那一刻正在做的不会自己重做；中间放开又马上停的，算在一起说。统筹会话自己就在停着的那一家时读不到，只在恢复以后说一句，放行超过 1 小时就不补了。这条暂停的告警（`hold:<编号>`）送没送到，这两句都照说：送到不等于有人看了。两条消息的编号由暂停编号推出，重启不会重发；没有统筹会话时记一行日志。
 - **读取。** `GET /api/projects/:id/runtime/provider-holds`。工作台的“运行受阻”横幅列出受影响的会话，恢复面板对消息和 Run 失败都显示四类说明；读不到暂停列表时写“暂时读不到，这不表示没有暂停”，并把服务端 5xx 与连接中断分开说明。
 
 ### 宿主失联
@@ -557,6 +559,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 关闭了没有 evoLoop 对应入口、或效果会超出单个 Turn 进程的工具：`AskUserQuestion`、`CronCreate`／`CronDelete`／`CronList`、`ScheduleWakeup`、`RemoteTrigger`、`PushNotification`、`SendMessage`、`ListAgents` | `DEFAULT_DISALLOWED_TOOLS` |
 | 关闭账号连接器，拒绝跨 Session 的原生消息；Session 之间只能经 evoLoop 的授权消息通信 | `CHILD_SETTINGS`（`crossSessionInbound: "refuse"`、`disableClaudeAiConnectors: true`），子进程环境另设 `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
 | 自动记忆关闭 | 子进程环境 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
+| 递过去的话跟写的一样 | `startClaude()` 中 `verbatimPrompts: true` |
 | 使用协调服务专用的配置目录，不读用户个人的设置、MCP、插件和记忆；需要在该目录单独登录，或由服务环境提供凭据 | `runtime.claude.configRoot` 作为 `CLAUDE_CONFIG_DIR`；子进程只接收白名单内的环境变量 |
 | Role 选中的 skill 以本地插件加载，并关闭插件的 MCP 发现，插件不能借此加入 MCP 服务 | `turnOptions()` 中 `skipMcpDiscovery: true` |
 | 权限模式固定为跳过确认（DEC-033） | `permissionMode: "bypassPermissions"` |
