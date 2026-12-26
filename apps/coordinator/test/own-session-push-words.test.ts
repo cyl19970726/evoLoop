@@ -23,6 +23,8 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   const said = async () => { const facts = await pullRequestFacts(app, "work/money"); assert.equal(facts.pushed, null, "nothing here got there"); return facts.missing; };
   assert.equal(await said(), "推送没成功，GitHub 上还没有这条分支。");
   git(app, "push", "-q", "origin", "work/money");
+  writeFileSync(join(app, "money.js"), "没提交\n");
+  assert.equal(await said(), "还有没提交的改动。");
   commit("第二版");
   assert.equal(await said(), "推送没成功，GitHub 上还是旧的一版。");
   // Somebody else pushed to the branch meanwhile: what is there is not an older one of ours.

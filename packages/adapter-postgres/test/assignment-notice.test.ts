@@ -319,7 +319,7 @@ test("the notice in work was given again to the same Session, then the provider 
 });
 
 const observation = new SessionObservationService({ uow });
-const words = { none: "没有通知到", undelivered: "还没送到", delivered: "已送到，等对方确认", confirmed: "对方确认接手了" };
+const words = { none: "没有通知到", undelivered: "没确定送到", delivered: "已送到", confirmed: "对方确认接手了" };
 /** What every reading of the assignment says about the notice; all of them must say the same. */
 async function told(taskId: string) {
   const detail = (await workflow.getTask(lead, p, taskId)).assignment, work = await readLeaderWorkTask(pool, p, taskId), session = await observation.assignment(lead, p, taskId);
