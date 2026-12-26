@@ -146,7 +146,8 @@ test("a picture or stylesheet from outside, stopped by the policy, is named", ()
   // Written without a scheme it takes the view's own, and is outside all the same; fonts and sounds too.
   assert.equal(blockedFrom(`Loading the image 'evoloop-webdoc://cdn.example.com/a.png' violates the following Content Security Policy directive: "img-src 'self' data:".`), "//cdn.example.com/a.png");
   assert.equal(blockedFrom(`Loading the font 'https://x.example/f.woff2' violates the following Content Security Policy directive: "font-src 'self' data:".`), "https://x.example/f.woff2");
-  assert.equal(blockedFrom(`Loading media from 'https://x.example/a.mp4' violates the following Content Security Policy directive: "media-src 'self' data:".`), "https://x.example/a.mp4");
+  // Said of sound and film with two spaces (seen in Electron).
+  assert.equal(blockedFrom(`Loading media from  'https://x.example/a.mp4' violates the following Content Security Policy directive: "media-src 'self' data:".`), "https://x.example/a.mp4");
 });
 
 test("from inside the Document only its own address is asked for", () => {

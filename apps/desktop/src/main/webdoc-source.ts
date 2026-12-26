@@ -122,7 +122,7 @@ export function answerWebdoc(doc: Webdoc, url: string, method: string, accept = 
  * without a scheme (`//host/…`) takes the view's own, and is outside all the same.
  */
 export const blockedFrom = (message: string): string | null =>
-  /^Loading (?:the )?(?:image|stylesheet|font|media(?: from)?) '((?:https?|evoloop-webdoc):[^']+)' violates/.exec(message)?.[1]!.replace(`${webdocScheme}:`, "") ?? null;
+  /^Loading (?:the )?(?:image|stylesheet|font|media(?: from)?) +'((?:https?|evoloop-webdoc):[^']+)' violates/.exec(message)?.[1]!.replace(`${webdocScheme}:`, "") ?? null;
 
 /** What may be asked for from inside the view: its own address, and what is written out in the Document itself. */
 export const allowedFrom = (own: string, url: string): boolean => url === own || url.startsWith(`${own}/`) || url.startsWith("data:");
