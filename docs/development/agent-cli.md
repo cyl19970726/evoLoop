@@ -43,10 +43,10 @@ node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，
 
 ## 画给人看（画布）
 
-要把一件事画出来、并排几个方案、做能点的界面原型，用项目技能 `evoloop-canvas`（`.agents/skills/evoloop-canvas/SKILL.md`）。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
+要把一件事画出来、并排几个方案、做能点的界面原型，用画布。它是独立的程序，在 `apps/canvas`，画法和命令写在 `apps/canvas/SKILL.md`；席位从项目技能 `evoloop-canvas` 用它，那里另写了放在哪、怎么存成文档、怎么挂任务。一张画布是一个文件夹，每块画板是一个 HTML 文件；人在网页里拖、改字、圈着说话，智能体改文件，两边的改动合到一起：
 
 ```bash
-C=.agents/skills/evoloop-canvas/canvas.mjs
+C=apps/canvas/bin/canvas.mjs    # 人和智能体都用这一条
 D=.local/canvas/refund    # 画布目录：git 不收，会话结束跟着工作目录没
 node $C new $D --title "退款改版"
 node $C add $D Main.dc.html --title "退款要走三步"
@@ -55,7 +55,7 @@ node $C check $D          # 裁掉、叠住、太小、看不清
 node $C said $D           # 人在墙上说的话
 ```
 
-它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome。定稿用 `pack` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
+它不加依赖，只听 `127.0.0.1`；别的网站、画板自己的脚本都写不进画布。截图和自查用本机的 Chrome（`CANVAS_CHROME` 可指定）。定稿用技能里的 `pack.mjs` 做成一份 HTML 文档，入口是 `target.html`，任务会把它认作目标画稿；用 `original` 取回后能再打开。
 
 ## 先发现能力，再读任务
 
