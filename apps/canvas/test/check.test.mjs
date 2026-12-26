@@ -18,6 +18,27 @@ test("the same fault in many places is one line that says how many and where; ot
   assert.match(lines[2], /第 3 块（3\.dc\.html，元素 0\.1） 看不清：“丁”/);
 });
 
+test("words on a field of colour laid under them are judged by that field, also when it is drawn; large figures close to their caption do not collide", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
+  if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
+  const dir = await fresh(), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:16px sans-serif;background:#fff">${inside}</div></body></html>\n`, word = color => `<h1 style="position:absolute;left:40px;top:40px;margin:0;color:${color}">退款</h1>`, field = color => `<div style="position:absolute;left:0;top:0;width:800px;height:200px;background:${color}"></div>`, drawn = color => `<svg width="800" height="500" style="position:absolute;left:0;top:0"><rect width="800" height="200" fill="${color}"></rect></svg>`;
+  const files = { "Field.dc.html": page(field("#0b3b8c") + word("#fff")), "Drawn.dc.html": page(drawn("#0b3b8c") + word("#fff")), "Pale.dc.html": page(field("#eef") + word("#fff")), "Dim.dc.html": page(drawn("#0b3b8c") + word("#123")), "Bare.dc.html": page(word("#fff")), "Big.dc.html": page(`<b style="display:block;font-size:20px">一周</b><b style="display:block;font-size:92px;line-height:1.05">24</b><span style="font-size:20px">原来 60</span>`), "Over.dc.html": page(`<b style="position:absolute;left:0;top:0;font-size:40px">一周退款</b><b style="position:absolute;left:0;top:16px;font-size:40px">二十四单</b>`) };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+  await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "查", pages: [], notes: {}, order: Object.keys(files), boards: Object.fromEntries(Object.keys(files).map((name, i) => [name, { x: i * 900, y: 0, w: 800, h: 500, title: name }])) }));
+  const service = await serve(await Folder.open(dir));
+  try { const all = await service.studio.check(), of = kind => all.filter(one => one.kind === kind).map(one => one.file).sort(); assert.deepEqual(of("看不清"), ["Bare.dc.html", "Dim.dc.html", "Pale.dc.html"]); assert.deepEqual(of("叠字"), ["Over.dc.html"]); } finally { await service.close(); }
+});
+
+test("a board of nothing but words in boxes is told; cells one can count, bars, lines between things, a picture are pictures; a screen is what it is", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
+  if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
+  const dir = await fresh(), card = (x, text, look = "") => `<div style="position:absolute;left:${x}px;top:120px;width:200px;height:160px;background:#eef;${look}"><b>${text}</b><p>说一句</p></div>`, cards = card(40, "甲") + card(280, "乙") + card(520, "丙"), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:16px sans-serif;background:#fff"><h1>一个结论</h1>${inside}</div></body></html>\n`;
+  const files = { "Words.dc.html": page(cards), "Icons.dc.html": page(`${cards}<svg width="24" height="24" style="position:absolute;left:600px;top:20px"><circle cx="12" cy="12" r="10"></circle></svg><div style="position:absolute;left:0;top:300px;width:800px;height:200px;background:#0b3b8c"></div>`),
+    "Cells.dc.html": page(cards + Array.from({ length: 20 }, (_, i) => `<i style="position:absolute;left:${40 + i * 30}px;top:340px;width:24px;height:24px;background:#0b3b8c"></i>`).join("")), "Lines.dc.html": page(`${cards}<svg width="800" height="500" style="position:absolute;inset:0"><path d="M240 200H280M480 200H520" stroke="#333" stroke-width="2"></path><path d="M140 280V400H620V280" fill="none" stroke="#333" stroke-width="2"></path></svg>`),
+    "Screen.dc.html": page(`${cards}<button>退款</button>`), "Phone.dc.html": page(cards) };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+  await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "查", pages: [], notes: {}, order: Object.keys(files), boards: Object.fromEntries(Object.keys(files).map((name, i) => [name, { x: i * 900, y: 0, w: name[0] === "P" ? 390 : 800, h: 500, title: name }])) }));
+  const service = await serve(await Folder.open(dir));
+  try { const all = (await service.studio.check()).filter(one => one.kind === "没有图"); assert.deepEqual(all.map(one => one.file).sort(), ["Icons.dc.html", "Words.dc.html"]); assert.ok(all.every(one => !one.blocking)); } finally { await service.close(); }
+});
 test("a line that lies whole under a filled box is told, so are words half under one, unless a veil lies between; one that is seen is not; a list drawn half way down is no fault, words cut off are", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
   if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
   const dir = await fresh(), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:16px sans-serif;background:#fff">${inside}</div></body></html>\n`;

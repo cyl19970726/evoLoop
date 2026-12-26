@@ -1,35 +1,44 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<title>退好了</title>
-<style></style>
-</head>
+<head><meta charset="utf-8"><title>退好了 · 手机</title><style>body{margin:0}</style></head>
 <body>
-<div style="position:relative;width:960px;height:600px;box-sizing:border-box;background:#ffffff;color:#1a1d24;font-family:system-ui,'PingFang SC',sans-serif;font-size:16px;line-height:1.6;overflow:hidden">
-  <header style="display:flex;align-items:center;height:64px;padding:0 40px;border-bottom:1px solid #dfe3ea">
-    <b style="font-size:18px">示例店铺</b>
-    <span style="margin-left:32px;color:#5b6270">我的订单</span>
-  </header>
-  <main style="padding:36px 40px">
-    <h1 style="margin:0 0 24px;font-size:28px;line-height:1.3">退好了</h1>
-    <p style="margin:0 0 8px;font-size:44px;line-height:1.2;font-weight:600;color:#0e7a55">¥117</p>
-    <div style="width:520px">
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">退到哪</span>
-        <span style="font-weight:400;color:#1a1d24">原来付款的卡</span>
+<!-- 黑的一圈是手机的边 -->
+<div style="width:390px;height:844px;box-sizing:border-box;padding:12px;background:#12151c;color:#12151c;font:18px/1.5 Inter,'PingFang SC','Noto Sans SC',sans-serif">
+  <div style="position:relative;height:820px;border-radius:44px;background:#ffffff;overflow:hidden">
+    <section style="height:408px;padding:0 24px;box-sizing:border-box;background:#ffd23f">
+      <svg style="display:block" width="318" height="56" viewBox="0 0 318 56" aria-hidden="true">
+        <rect x="107" y="12" width="104" height="30" rx="15" fill="#12151c"/>
+        <g fill="#12151c"><rect x="246" y="26" width="5" height="8"/><rect x="254" y="22" width="5" height="12"/><rect x="262" y="18" width="5" height="16"/><rect x="278" y="20" width="22" height="12"/></g>
+        <rect x="275" y="17" width="28" height="18" rx="4" fill="none" stroke="#12151c" stroke-width="2"/>
+      </svg>
+
+      <!-- 刚收到的短信，从顶上落下来 -->
+      <div style="display:grid;grid-template-columns:40px 1fr;gap:12px;margin:4px -12px 0;padding:14px 16px;border-radius:10px;background:#ffffff">
+        <svg width="40" height="40" viewBox="0 0 40 40" aria-label="短信"><rect width="40" height="40" rx="10" fill="#0b3b8c"/><path d="M9 11 H31 V26 H20 L13 32 V26 H9 Z" fill="#ffffff"/></svg>
+        <div><div style="display:flex;justify-content:space-between"><b>示例店铺</b><span>短信</span></div>退款 ¥108 已经办好，1 到 3 天回到你付款的那张卡。</div>
       </div>
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">几天到</span>
-        <span style="font-weight:400;color:#1a1d24">1 到 3 天</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid #dfe3ea">
-        <span style="color:#5b6270">短信</span>
-        <span style="font-weight:400;color:#1a1d24">已经发了</span>
-      </div>
-    </div>
-    <div style="margin-top:32px"><a href="Main.dc.html" style="display:inline-block;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:600;border:1px solid #dfe3ea;color:#1a1d24">回到订单</a></div>
-  </main>
+
+      <div style="display:flex;align-items:center;gap:14px;margin-top:36px;font-size:26px;font-weight:700"><svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22" fill="#12151c"/><path d="M12 23 L19 30 L32 15" fill="none" stroke="#ffffff" stroke-width="4"/></svg>退款办好了</div>
+      <b style="display:block;font-size:92px;line-height:1.25;font-weight:800">¥108</b>
+    </section>
+
+    <!-- 钱走到哪了 -->
+    <section style="position:relative;padding:36px 24px 0 72px;font-size:20px;line-height:36px">
+      <svg style="position:absolute;left:24px;top:36px" width="32" height="204" viewBox="0 0 32 204" aria-hidden="true">
+        <path d="M16 18 V102" stroke="#0b3b8c" stroke-width="4"/>
+        <path d="M16 102 V186" stroke="#b9c4d6" stroke-width="4" stroke-dasharray="7 6"/>
+        <circle cx="16" cy="18" r="14" fill="#0b3b8c"/><path d="M9 18 L14 23 L23 13" fill="none" stroke="#ffffff" stroke-width="3"/>
+        <circle cx="16" cy="102" r="14" fill="#0b3b8c"/><circle cx="16" cy="102" r="5" fill="#ffffff"/>
+        <circle cx="16" cy="186" r="12" fill="#ffffff" stroke="#b9c4d6" stroke-width="4"/>
+      </svg>
+      <div style="height:84px">点了退款</div>
+      <b style="display:block;height:84px">钱在路上，1 到 3 天</b>
+      <div>回到付款的那张卡</div>
+    </section>
+
+    <a href="Main.dc.html" style="position:absolute;left:24px;right:24px;bottom:40px;border-radius:10px;background:#f1f4f9;color:#12151c;font-size:22px;font-weight:700;line-height:64px;text-align:center;text-decoration:none">回到订单</a>
+    <div style="position:absolute;left:116px;bottom:12px;width:134px;height:5px;border-radius:3px;background:#12151c"></div>
+  </div>
 </div>
 </body>
 </html>

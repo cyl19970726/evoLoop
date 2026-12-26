@@ -145,3 +145,16 @@ test("an agent's copy from between two of the person's writings takes neither aw
   await person(now => now.replace("人写的三", "人写的四")); await writeFile(at, (await text()).replace("人写的四", "照他说的改").replace("<li>二</li>", "<li>二</li><li>三</li>")); await folder.guard();
   assert.match(await text(), /照他说的改[\s\S]*<li>三<\/li>/);
 });
+
+test("what a page is told last is what was read last, however long an earlier reading took", async () => {
+  const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
+  const folder = await Folder.open(dir), service = await serve(folder), stop = new AbortController(), origin = new URL(service.url).origin, told = /** @type {string[]} */ ([]), lost = folder.lost.bind(folder);
+  try {
+    void (async () => { let rest = ""; for await (const bit of (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream())) { rest += bit; const parts = rest.split("\n\n"); rest = parts.pop() ?? ""; for (const part of parts) if (part.startsWith("event: side\n")) told.push(JSON.parse(part.slice(part.indexOf("data: ") + 6)).threads.map(one => one.replies.length).join()); } })().catch(() => undefined);
+    await new Promise(done => setTimeout(done, 200));
+    await folder.say({ text: "改短一点" }, "使用者"); await new Promise(done => setTimeout(done, 400));
+    let slow = true; folder.lost = async () => { if (slow) { slow = false; await new Promise(done => setTimeout(done, 1200)); } return lost(); };
+    await folder.told([1]); await new Promise(done => setTimeout(done, 400)); await folder.reply(1, "改好了", "智能体"); await new Promise(done => setTimeout(done, 1800));
+    assert.equal(told.at(-1), "1", told.join(" "));
+  } finally { stop.abort(); await service.close(); }
+});

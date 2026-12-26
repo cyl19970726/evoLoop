@@ -165,6 +165,13 @@ test("which areas and boards there are, where words stand; boards go into an are
   await canvas("add", dir, "New.dc.html", "--title", "新的", "--w", "600", "--h", "300", "--in", "现在的"); assert.deepEqual([(await at()).boards["New.dc.html"].x, (await at()).boards["New.dc.html"].y], [1460, 100]);
   await assert.rejects(canvas("move", dir, "1", "--in", "没有这片"), error => error.code === 2 && /没有哪一片叫/.test(error.stderr));
 });
+test("a picture taken before its board was changed is not left to be taken for how it is now", { skip: chrome ? false : "no Chrome on this machine", timeout: 60_000 }, async () => {
+  const dir = join(await fresh(), "旧图"), canvas = async (...args) => (await run(process.execPath, [program, ...args], { env })).stdout, there = async () => (await readdir(join(dir, ".canvas/shots"))).sort(), old = async (name, ago) => { const at = new Date(Date.now() - ago); await utimes(join(dir, name), at, at); };
+  await canvas("new", dir); for (const name of ["A", "B"]) { await writeFile(join(dir, `${name}.dc.html`), board()); await canvas("add", dir, `${name}.dc.html`, "--w", "600", "--h", "300"); } for (const name of ["A.dc.html", "B.dc.html", "canvas.json"]) await old(name, 60_000);
+  await canvas("shot", dir, "--wall"); await canvas("shot", dir); assert.deepEqual(await there(), ["1-A.png", "2-B.png", "墙.png"]);
+  await writeFile(join(dir, "B.dc.html"), board("<p>改了</p>")); for (const name of await there()) await old(join(".canvas/shots", name), 30_000);
+  assert.match(await canvas("shot", dir, "1"), /去掉了 2 张改动以前拍的图：(2-B\.png、墙\.png|墙\.png、2-B\.png)/); assert.deepEqual(await there(), ["1-A.png"]);
+});
 test("boards written first and added one by one stand in the order they are added, beside what is named; a board may be told by its place on the disk", async () => {
   const dir = join(await fresh(), "先写后加"), canvas = (...args) => run(process.execPath, [program, ...args], { env }), xs = async () => { const { boards, order } = JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); return order.map(path => [path[0], boards[path].x, boards[path].w]); };
   await canvas("new", dir); for (const name of ["A", "B", "C", "Z"]) await writeFile(join(dir, `${name}.dc.html`), board("", { w: 390, h: 844 }));
@@ -272,7 +279,17 @@ test("a board too big to be read is there all the same: whichever side has it, p
     assert.match(await text(mine, "A"), /我写的/, "mine is not written over"); assert.equal(await text(mine, "B"), page("一", "二", "三"), "mine is not taken away"); assert.match(await text(mine, "C"), /他改的丙/, "the rest comes");
     assert.deepEqual([await title(mine, "A.dc.html"), await title(mine, "B.dc.html")], ["甲", "乙"]); assert.doesNotMatch(said, /撤掉了/); assert.match(said, /要人定的 2 处/);
     assert.match(said, /“甲”（A\.dc\.html）：你这边的超过 2 MB，读不了.*对方改过/); assert.match(said, /“乙”（B\.dc\.html）：对方那边的超过 2 MB，读不了/);
+    // Made short again on either side, each is judged from where the two parted, not from what was left lying.
+    await writeFile(at(mine, "A"), page("一", "二", "我写的")); await writeFile(at(theirs, "B"), page("一", "二", "他写的")); const then = await back(how);
+    assert.equal(await text(mine, "A"), page("他改的", "二", "我写的")); assert.equal(await text(mine, "B"), page("一", "二", "他写的")); assert.doesNotMatch(then, /要人定/); assert.match(then, /改了 第 2 块“乙”/);
   }
+});
+test("where both changed one place, what the other had is a version too, and his picture is there beside mine", { timeout: 60_000 }, async () => {
+  const { mine, theirs, page, canvas, back, title } = await apart([["A", "甲"], ["B", "乙"]], { "assets/图.png": "旧的图" }), img = "<img src=\"assets/图.png\">", at = (dir, name) => join(dir, `${name}.dc.html`), text = (dir, name) => readFile(at(dir, name), "utf8");
+  await writeFile(at(mine, "A"), page(img, "一", "我的二", "三")); await writeFile(at(theirs, "A"), page(img, "他的一", "他的二", "三")); await writeFile(join(mine, "assets/图.png"), "我换的图"); await writeFile(join(theirs, "assets/图.png"), "他换的图");
+  const said = await back("zip"), n = /他那份在第 (\d+) 版/.exec(said)?.[1], kept = /assets\/图\.png：两边都换了这个文件，留的是你这边的，对方的放在 (\S+)/.exec(said)?.[1]; assert.ok(n && kept, said);
+  assert.match(await text(mine, "A"), /他的一[\s\S]*我的二/); assert.equal(await readFile(join(mine, "assets/图.png"), "utf8"), "我换的图"); assert.equal(await readFile(join(mine, kept), "utf8"), "他换的图");
+  await canvas("restore", mine, n, "1"); assert.equal(await text(mine, "A"), await text(theirs, "A")); assert.equal(await text(mine, "B"), await text(theirs, "B")); assert.equal(await title(mine, "A.dc.html"), "甲");
 });
 test("a picture the other side changed under the same name: the one that was here is kept, and it is said where", { timeout: 60_000 }, async () => {
   const { mine, theirs, back } = await apart([["A", "甲"]], { "assets/图.png": "旧的图" }); await writeFile(join(theirs, "assets/图.png"), "他换的图");

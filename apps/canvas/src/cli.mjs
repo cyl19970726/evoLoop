@@ -3,7 +3,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, openSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -176,12 +176,12 @@ const commands = {
   async shot(folder, words, flags) {
     if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, version: undefined, out: flags.out ?? join(folder.side, "shots", `第 ${flags.version} 版`) }));
     const dir = resolve(flags.out ?? join(folder.side, "shots")), only = await chosen(folder, words), { index } = await folder.read(), many = numbers(index);
-    await folder.ownSide(); await mkdir(dir, { recursive: true });
+    await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out) await oldAway(folder, dir, many);
     await with_(folder, async studio => {
       if (flags.wall || !only.length && !words.length && flags.page) { const at = join(dir, "墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
       if (flags.in) { const area = called(index, flags.in), at = join(dir, `${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }
       const files = only.length ? only : [...many.keys()];
-      for (const file of files) { const { body, trouble } = await studio.shot(file, Number(flags.scale) || 1, { el: flags.el }), at = join(dir, `${many.get(file) ?? 0}-${file.replace(/[/\\]/g, "_").replace(/(\.dc)?\.html?$/, "")}${flags.el ? `-${String(flags.el).replace(/[^\w.]/g, "_")}` : ""}.png`); await writeFile(at, body); say(`${at}　${nameOf(index, file)}${trouble.length ? `　出错：${trouble[0]}` : ""}`); }
+      for (const file of files) { const { body, trouble } = await studio.shot(file, Number(flags.scale) || 1, { el: flags.el }), at = join(dir, `${pictureOf(file, many)}${flags.el ? `-${String(flags.el).replace(/[^\w.]/g, "_")}` : ""}.png`); await writeFile(at, body); say(`${at}　${nameOf(index, file)}${trouble.length ? `　出错：${trouble[0]}` : ""}`); }
     });
   },
   async said(folder, _words, flags) {
@@ -265,6 +265,13 @@ const commands = {
   async page(folder, [file]) { const { files, index } = await folder.read(); if (!files[file]) throw new CanvasError(`没有 ${file} 这一块`, "GONE"); process.stdout.write(stillPage(files[file].text, { title: nameOf(index, file) })); },
 };
 
+const pictureOf = (/** @type {string} */ file, /** @type {Map<string, number>} */ many) => `${many.get(file) ?? 0}-${file.replace(/[/\\]/g, "_").replace(/(\.dc)?\.html?$/, "")}`;
+/** Pictures taken before what they show was changed: whoever opens one takes it for how it is now. @param {Folder} folder @param {string} dir @param {Map<string, number>} many */
+async function oldAway(folder, dir, many) {
+  const at = async (/** @type {string} */ path) => (await stat(path).catch(() => null))?.mtimeMs ?? 0, times = new Map(await Promise.all([...many.keys()].map(async file => /** @type {[string, number]} */ ([`${pictureOf(file, many)}.png`, await at(folder.at(file))])))), last = Math.max(await at(folder.at(INDEX)), ...times.values()), gone = [];
+  for (const name of await readdir(dir)) if (name.endsWith(".png") && await at(join(dir, name)) < (times.get(name) ?? last)) { await rm(join(dir, name), { force: true }); gone.push(name); }
+  if (gone.length) say(`去掉了 ${gone.length} 张改动以前拍的图：${gone.join("、")}`);
+}
 /** What was said on a canvas may not be meant for the one who gets it. @param {Folder} folder @param {Record<string, any>} flags */
 const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); const { unread, odd } = await folder.read(); for (const [path, why] of Object.entries(unread)) say(`${path} ${why}，图里没有，文件带上了`); for (const path of odd) say(`${path} 没有带：文件名里只能有字母、数字、汉字、- 和 _`); };
 /** After these an agent reads what came of it. */

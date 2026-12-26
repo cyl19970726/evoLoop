@@ -19,7 +19,7 @@ const drafts = new Map();
 export function startComments(/** @type {HTMLElement} */ stageEl) {
   stage = stageEl;
   on("camera", stand); on("pressed", () => shut()); on("page", () => shut());
-  on("said", () => { if (open?.id) { const thread = S.threads.find(item => item.id === open?.id); if (thread) showThread(thread.id); else shut(); } });
+  on("said", () => { if (open?.id) { const thread = S.threads.find(item => item.id === open?.id); if (thread) showThread(thread.id, false, open.over); else shut(); } });
 }
 export function shut() { if (!open) return; const area = /** @type {HTMLTextAreaElement | null} */ (open.box.querySelector("textarea")); if (area?.dataset.key) area.value.trim() ? drafts.set(area.dataset.key, area.value) : drafts.delete(area.dataset.key); const { at } = open; open.box.remove(); open = null; if (area?.dataset.key && at) remember(area.dataset.key, at); setPin(0); }
 const SHELF = "canvas-begun";
@@ -130,7 +130,8 @@ export function sayChosen(words = "") {
   return true;
 }
 
-export function showThread(/** @type {number} */ id, go = false) {
+/** @param {number} id @param {boolean} [go] take one there @param {boolean} [over] it stands over the list, and stays there when an answer comes */
+export function showThread(id, go = false, over = go) {
   const thread = S.threads.find(item => item.id === id);
   if (!thread) return;
   if (thread.page && S.index.pages.some(page => page.id === thread.page) && (S.page ?? S.index.pages[0]?.id) !== thread.page && !thread.file) { S.page = thread.page; emit("page"); }
@@ -145,7 +146,7 @@ export function showThread(/** @type {number} */ id, go = false) {
     h("div.thread", null, said(thread.by, thread.at, thread.text), (thread.replies ?? []).map(reply => said(reply.by, reply.at, reply.text)), standing(thread)),
     field, h("div.acts", null, h("span", { style: { flex: "1" } }), button));
   put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread); return onStage(el && thread.file ? boxOf(thread.file, el) : null); });
-  if (go && open) { open.over = true; stand(); }
+  if (over && open) { open.over = true; stand(); }
   setPin(id);
   const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight;
 }

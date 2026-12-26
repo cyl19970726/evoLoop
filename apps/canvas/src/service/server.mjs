@@ -57,7 +57,9 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   /** Its folder was moved: whoever looks is told, and this service ends, so that nothing goes on at the old place. */
   let moved = false;
   const there = setInterval(async () => { if (moved || !await folder.gone()) return; moved = true; tell("moved", null); setTimeout(onIdle, 300); }, 1500); there.unref();
-  const unwatch = folder.watch(what => { news(what).catch(error => log(`读新内容出错：${error.message}`)); });
+  // One after the other: of two side by side, the one that read earlier could be told later, and the page would stay at what was.
+  let telling = Promise.resolve();
+  const unwatch = folder.watch(what => { telling = telling.then(() => news(what)).catch(error => log(`读新内容出错：${error.message}`)); });
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
   const writes = {

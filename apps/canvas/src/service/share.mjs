@@ -57,15 +57,17 @@ export async function takeIn(folder, other, who) {
   const { n } = await folder.sure("合进对方改的之前", "智能体"), came = /** @type {string[]} */ ([]), clash = /** @type {string[]} */ ([]), had = await folder.list(), brought = await other.list(), listed = parsed(await readText(folder.at(INDEX)), {})?.boards ?? {}, sent = parsed(await readText(other.at(INDEX)), {})?.boards ?? {};
   const called = (/** @type {string} */ path) => { const title = listed[path]?.title ?? sent[path]?.title; return title ? `“${title}”（${path}）` : path; };
   const label = (/** @type {string} */ path, /** @type {import("../board/format.mjs").Index} */ index) => { const at = numbers(index).get(path); return at ? `第 ${at} 块“${nameOf(index, path)}”` : path; };
+  let left = /** @type {string[]} */ ([]);
   await folder.changeIndex(async now => {
-    const wrote = /** @type {Array<[string, string | null]>} */ ([]);
+    const wrote = /** @type {Array<[string, string | null]>} */ ([]), his = /** @type {Record<string, string>} */ ({}), met = /** @type {string[]} */ ([]);
     const joined = joinIndex(JSON.stringify(base.index), JSON.stringify(given.index), JSON.stringify(now.index)), index = /** @type {import("../board/format.mjs").Index} */ (JSON.parse(joined.text));
     // There and not read, on either side, is not gone: nothing is done to it, and a person looks.
-    for (const path of new Set([...Object.keys(now.unread), ...Object.keys(given.unread)])) {
-      const [mine, his] = await Promise.all([readText(folder.at(path)), readText(other.at(path))]), why = now.unread[path] ? `你这边的${now.unread[path]}` : `对方那边的${given.unread[path]}`;
+    left = [...new Set([...Object.keys(now.unread), ...Object.keys(given.unread)])];
+    for (const path of left) {
+      const [mine, other_] = await Promise.all([readText(folder.at(path)), readText(other.at(path))]), why = now.unread[path] ? `你这边的${now.unread[path]}` : `对方那边的${given.unread[path]}`;
       if (now.unread[path]) delete index.boards[path]; else if (now.index.boards[path]) index.boards[path] = now.index.boards[path]; else delete index.boards[path];
-      if (his === mine || his === (base.texts[path] ?? null)) continue;
-      clash.push(`${called(path)}：${why}，读不了，两边都没动。${his === null ? "对方那边没有这一块" : mine === null ? "你这边没有这一块，没有放进来" : base.texts[path] === undefined ? "两边的不一样" : "对方改过"}`);
+      if (other_ === mine || other_ === (base.texts[path] ?? null)) continue;
+      clash.push(`${called(path)}：${why}，读不了，两边都没动。${other_ === null ? "对方那边没有这一块" : mine === null ? "你这边没有这一块，没有放进来" : base.texts[path] === undefined ? "两边的不一样" : "对方改过"}`);
     }
     for (const path of given.odd) clash.push(`${path}：对方这一块的文件名不行，没有放进来。让他把名字改成只有字母、数字、汉字、- 和 _`);
     for (const path of new Set([...Object.keys(base.texts), ...Object.keys(given.files)])) {
@@ -77,16 +79,18 @@ export async function takeIn(folder, other, who) {
       if (own === null) { index.boards[path] ??= given.index.boards[path]; wrote.push([path, new_]); clash.push(`${label(path, given.index)}：你这边撤掉了，对方改过。先放回来了`); continue; }
       const both = merge(was ?? "", own, new_), text = both ?? merge(was ?? "", own, new_, true) ?? own;
       if (text !== own) wrote.push([path, text]);
-      if (both === null) clash.push(`${label(path, now.index)}：两边改了同一处，留的是你这边的。对方改的是：${tellDifferences(was ?? "", new_).join("；")}`); else came.push(`改了 ${label(path, now.index)}：${tellDifferences(was ?? "", new_).join("；")}`);
+      if (both === null) { his[path] = new_; met.push(`${label(path, now.index)}：两边改了同一处，留的是你这边的。对方改的是：${tellDifferences(was ?? "", new_).join("；")}`); } else came.push(`改了 ${label(path, now.index)}：${tellDifferences(was ?? "", new_).join("；")}`);
     }
+    if (met.length) { const kept = await folder.keepAs(`${who}那边的 ${met.length} 块，和这边改了同一处`, who, his); clash.push(...met.map(one => `${one}。他那份在第 ${kept} 版`)); }
     for (const path of brought.filter(beside)) {
+      // No version holds pictures: the one that gives way is put beside the canvas.
+      const asideOf = async (/** @type {string} */ name, /** @type {Buffer} */ what) => { const at = `${SIDE}/replaced/${name}-${basename(path)}`; await writeWhole(join(folder.root, at), what); return at; };
       const body = await readFile(other.at(path)), own = had.includes(path) ? hash(await readFile(folder.at(path))) : null, new_ = hash(body);
       if (own === new_ || base.assets[path] === new_) continue;
       if (own !== null && own === base.assets[path]) {
-        // No version holds pictures: the one that was here is put beside the canvas.
-        const kept = `${SIDE}/replaced/${own}-${basename(path)}`; await writeWhole(join(folder.root, kept), await readFile(folder.at(path))); came.push(`换了 ${path}，原来的留在 ${kept}`);
+        came.push(`换了 ${path}，原来的留在 ${await asideOf(own, await readFile(folder.at(path)))}`);
       }
-      if (own === null || own === base.assets[path]) await writeWhole(folder.at(path), body); else clash.push(`${path}：${base.assets[path] ? "两边都换了这个文件" : "两边的这个文件不一样"}，留的是你这边的`);
+      if (own === null || own === base.assets[path]) await writeWhole(folder.at(path), body); else clash.push(`${path}：${base.assets[path] ? "两边都换了这个文件" : "两边的这个文件不一样"}，留的是你这边的，对方的放在 ${await asideOf(new_, body)}`);
     }
     index.order = [...new Set([...index.order ?? [], ...Object.keys(index.boards)])].filter(path => index.boards[path]);
     const walls = joined.back.filter(one => !/^(加了|去了) \{/.test(one)).map(one => withNames(one, index)); if (walls.length) came.push(`墙上：${walls.slice(0, 12).join("；")}${walls.length > 12 ? `；还有 ${walls.length - 12} 样` : ""}`);
@@ -95,6 +99,8 @@ export async function takeIn(folder, other, who) {
     now.index = index;
   });
   const words = await takeWords(folder, other, who), at = await asItIs(other);
+  // What was left lying is still where the two parted.
+  for (const path of left) if (base.texts[path] === undefined) delete at.now.texts[path]; else at.now.texts[path] = base.texts[path];
   await remember(folder, at.name, at.now);
   return { came, clash, words, version: n };
 }

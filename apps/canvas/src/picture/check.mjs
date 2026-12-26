@@ -59,9 +59,10 @@ export function lookAtPage({ w, h, small }) {
     const a = texts[i], b = texts[j];
     if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
     for (const one of a.boxes) for (const two of b.boxes) {
-      const x = Math.min(one.right, two.right) - Math.max(one.left, two.left), y = Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top);
-      // Lines of text are taller than their letters: only a real overlap counts.
-      if (x > 3 && y > Math.min(one.height, two.height) * 0.4 && shown(a.el) > 0.1 && shown(b.el) > 0.1) {
+      // Lines of text are taller than their letters, large ones by a lot: the letters are what counts.
+      const spare = (/** @type {DOMRect} */ box, /** @type {number} */ size) => Math.max(0, box.height - size) / 2, p = spare(one, a.size), q = spare(two, b.size);
+      const x = Math.min(one.right, two.right) - Math.max(one.left, two.left), y = Math.min(one.bottom - p, two.bottom - q) - Math.max(one.top + p, two.top + q);
+      if (x > 3 && y > Math.min(one.height - 2 * p, two.height - 2 * q) * 0.3 && shown(a.el) > 0.1 && shown(b.el) > 0.1) {
         const top = document.elementFromPoint((Math.max(one.left, two.left) + Math.min(one.right, two.right)) / 2, (Math.max(one.top, two.top) + Math.min(one.bottom, two.bottom)) / 2);
         // One lies on a card that covers the other: that is a layer, not a collision, unless both still show.
         const covers = top && !(a.el.contains(top) || top.contains(a.el)) !== !(b.el.contains(top) || top.contains(b.el));
@@ -79,21 +80,26 @@ export function lookAtPage({ w, h, small }) {
   const parts = (/** @type {string} */ color) => { const found = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+%?))?/.exec(color); return found ? [Number(found[1]), Number(found[2]), Number(found[3]), found[4] === undefined ? 1 : parseFloat(found[4]) / (found[4].endsWith("%") ? 100 : 1)] : null; };
   const hex = (/** @type {number[]} */ color) => `#${color.slice(0, 3).map(c => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
   const light = (/** @type {number[]} */ [r, g, b]) => { const line = (/** @type {number} */ c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b); };
-  for (const { el, text, size } of texts) {
+  /** What is painted right behind the words, whoever it belongs to: a field of colour laid under them is often no parent of theirs. @param {HTMLElement} el @param {DOMRect} box @returns {number[] | null} */
+  const behind = (el, box) => {
+    const pile = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2), from = pile.indexOf(el), under = /** @type {Element[]} */ (from < 0 ? [] : pile.slice(from));
+    if (from < 0) for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) under.push(at);
+    for (const at of under) {
+      const look = getComputedStyle(at), drawn = at instanceof SVGElement;
+      if (drawn && at.localName === "svg" && look.backgroundImage === "none" && !parts(look.backgroundColor)?.[3]) continue;
+      if (!drawn && look.backgroundImage !== "none" || Number(look.opacity) < 0.98) return null;
+      const color = parts(drawn && at.localName !== "svg" ? look.fill : look.backgroundColor);
+      if (color && color[3] > 0.98) return color;
+      if (color && color[3] > 0 || drawn && at.localName !== "svg") return null;
+    }
+    return [255, 255, 255, 1];
+  };
+  for (const { el, text, size, boxes } of texts) {
     if (el.closest("svg")) continue;
     if (size < small) add("太小", `“${short(text)}” 只有 ${size}px`, el, { like: `只有 ${size}px`, at: short(text) });
     // A whole sentence in caption size: an explanation nobody reads.
     else if (size <= 12.5 && [...text.trim()].length >= 18) add("小字长句", `“${short(text)}” 是 ${size}px 的一整句`, el, { like: `${size}px 的一整句`, at: short(text) });
-    const ink = parts(getComputedStyle(el).color);
-    let ground = null;
-    for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) {
-      const look = getComputedStyle(at);
-      if (look.backgroundImage !== "none") { ground = null; break; }
-      const color = parts(look.backgroundColor);
-      if (color && color[3] > 0.98) { ground = color; break; }
-      if (color && color[3] > 0) { ground = null; break; }
-      if (!at.parentElement) ground = [255, 255, 255, 1];
-    }
+    const ink = parts(getComputedStyle(el).color), ground = behind(el, boxes[0]);
     if (!ink || !ground || ink[3] < 0.98) continue;
     const a = light(ink), b = light(ground), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), need = size >= 24 || size >= 18.5 && Number(getComputedStyle(el).fontWeight) >= 700 ? 3 : 4.5;
     if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el, { like: `${hex(ink)} 的字在 ${hex(ground)} 上，对比只有 ${ratio.toFixed(1)}，要 ${need}`, at: short(text) });
@@ -127,6 +133,17 @@ export function lookAtPage({ w, h, small }) {
   reach.remove();
   for (const img of document.images) if (img.complete && !img.naturalWidth) add("没图", `图片 ${short(img.getAttribute("src") ?? "")} 没有出来`, img);
   if (!document.body.innerText.trim() && !document.querySelector("img, svg, canvas, video")) add("空白", "这一块什么都没有", null);
+  // Words in boxes are read, not seen. A picture is what is drawn: shapes, lines between things, cells one can count; icons and rules are too small to be one. Screens and tables are what they are.
+  if (w >= 700 && h >= 400 && texts.length > 3 && !document.querySelector("button, input, select, textarea, table")) {
+    let drawn = 0;
+    for (const el of document.body.querySelectorAll("svg, img, canvas, video, :not(svg *)")) {
+      const svg = el instanceof SVGSVGElement, box = el.getBoundingClientRect(); let wide = box.width, tall = box.height;
+      if (svg) { if (el.ownerSVGElement) continue; const all = el.getBBox(), to = el.getScreenCTM(); wide = Math.min(wide, all.width * (to?.a ?? 1)); tall = Math.min(tall, all.height * (to?.d ?? 1)); if (Math.max(wide, tall) < 48) continue; }
+      else if (!/^(img|canvas|video)$/.test(el.localName)) { const color = parts(getComputedStyle(el).backgroundColor); if (!color || color[3] < 0.1 || el.textContent?.trim() || el.querySelector("svg, img") || Math.min(wide, tall) < 5 || wide * tall > w * h * 0.25) continue; }
+      drawn += Math.max(wide, 12) * Math.max(tall, 12);
+    }
+    if (drawn < w * h * 0.025) add("没有图", "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", null, { like: "只有框和字。把要讲的画出来：几个就画几个，多少画成条，先后画成线。本来就是界面、文字稿的不用管", at: "整块" });
+  }
   return out;
 }
 

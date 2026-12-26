@@ -24,11 +24,12 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await press(".tb.all"); await fly(); assert.notEqual(await stood(), was); assert.equal(await text(".tb.all"), "回刚才那里"); await press(".tb.all"); await fly(); assert.equal(await stood(), was);
     await key("f", { code: "KeyF", modifiers: cmd, windowsVirtualKeyCode: 70 }); await type("7"); await till(async () => await text(".find .where") === "7 · 第 7 件事", "board 7 to be found first");
   }, wall)),
-  t.test("in a narrow window what was spoken of is seen, not covered by the list or by the box", () => onPage(async ({ page, folder, press, many }) => {
+  t.test("in a narrow window what was spoken of is seen, not covered by the list or by the box, also when an answer comes", () => onPage(async ({ page, folder, press, many, text }) => {
     await folder().say({ file: "11.dc.html", text: "这里再大一点" }, "使用者"); await folder().say({ text: "整面墙说的", spot: { x: 6000, y: 3000 } }, "使用者"); await till(async () => await many(".pin") === 2, "both marks");
     const box = what => page.run(`(() => { const b = document.querySelector(${JSON.stringify(what)}).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()`), rows = () => page.run(`[...document.querySelectorAll(".panel .list-row")].map(one => one.innerText)`);
     await press(".bar.corner button"); await press(".panel .list-row", { nth: (await rows()).findIndex(one => one.includes("这里再大一点")) }); await pause(600);
     const [left, top, right, bottom] = await box('.board[data-file="11.dc.html"]'), [, list] = await box(".panel"), [, say] = await box(".say"); assert.ok(left >= 0 && right <= 390 && top >= 60 && bottom <= list && right - left > 250 && say >= list, `${[left, top, right, bottom]} ${list} ${say}`);
+    await folder().reply(1, "大了一号", "智能体"); await till(async () => (await text(".say .thread")).includes("大了一号"), "the answer"); const [, stays] = await box(".say"); assert.ok(stays >= list, `${stays} ${list}`);
     await page.run(`[...document.querySelectorAll(".panel .list-row")].find(one => one.innerText.includes("整面墙说的")).click()`); await pause(600); const seen = await box('.board[data-file="1.dc.html"]'); assert.ok(seen[0] >= 0 && seen[1] >= 0 && seen[3] <= list, "not an empty piece of wall");
   }, { ...wall, size: { width: 390, height: 780 } })),
   t.test("areas are found by their names, whatever the space in them; far off a board is one thing, and a double click goes to it", () => onPage(async ({ page, press, text, key, type, many, click }) => {
