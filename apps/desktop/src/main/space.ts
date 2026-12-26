@@ -10,10 +10,11 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "../shared/local";
-import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
+import { readWebdoc, type WebdocRead } from "./webdoc-source";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import { stopTurn } from "./stop";
+import { stopCurrent, stopTurn, type Stopped } from "./stop";
 import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
@@ -239,7 +240,10 @@ export class Space {
         this.chats.interrupted();
         this.outbox.resumed();
         this.scenes.missed();
-        for (const ref of afresh) { store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0); }
+        // Troubles live in the memory of the service: one that was cut off had no time to say they are gone.
+        for (const ref of [...afresh, ...this.held<TeamView>("team")?.members.some(member => member.troubles) ? [{ name: "team" } as const] : []]) {
+          store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
+        }
         return;
       case "beat":
         store.setPosition(frame.head, frame.at);
@@ -262,8 +266,10 @@ export class Space {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
     if (event.kind === "session.state") {
-      const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
-      if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
+      const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, next = team && withSessionState(team, event.sessionId, event.state);
+      // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
+      const again = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
+      if (next) { this.patch({ name: "team" }, next); if (again) touched.push({ name: "team" }); }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     }
     return touched;
@@ -550,10 +556,11 @@ export class Space {
     catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** One press of "停下" (main/stop.ts). */
-  async stop(sessionId: string, runId?: string, seen?: string): Promise<Reply<{ turnId: string | null }>> {
+  async stop(sessionId: string, what: { runId?: string | undefined; seen?: string | undefined; current?: { since: string } | undefined }): Promise<Reply<Stopped>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有停。" } };
     try {
-      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId, seen) };
+      const { api, info: { projectId } } = this.deps;
+      return { ok: true, value: await (what.current ? stopCurrent(api, projectId, sessionId, what.current.since) : stopTurn(api, projectId, sessionId, what.runId, what.seen)) };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
@@ -618,6 +625,19 @@ export class Space {
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A web-format Document, read for a view of its own (main/webdoc.ts). */
+  webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {
+    const online = () => !this.closed && this.mayRead();
+    return readWebdoc(async <T>(path: string) => {
+      // A project that was left is read no further.
+      if (!online()) throw new UnreachableError("offline");
+      // Up to 16 MiB in one answer, 22 as it travels: two minutes, not the quarter of one other reads have.
+      return this.deps.api.read<T>(path, 120_000);
+    }, this.deps.info.projectId, documentId, revisionId, online).catch(error => {
+      if (error instanceof ServiceError && error.status === 401 && !this.closed) this.deps.onRefused("identity", { code: error.code, message: "这个令牌不能用了。" });
+      return { problem: failureOf(error).message, offline: false };
+    });
   }
   pictures(taskId: string): Promise<Reply<TaskPictures>> { return taskPictures(this.pictureDeps(), taskId); }
   documentPictures(documentId: string, revisionId: string): Promise<Reply<TaskPictures>> { return documentPictures(this.pictureDeps(), documentId, revisionId); }

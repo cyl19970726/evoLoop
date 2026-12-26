@@ -1,4 +1,5 @@
 import type { PreviewHost } from "./preview-host";
+import type { WebdocHost } from "./webdoc-host";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,6 +41,8 @@ const fail = <T>(error: Failure): Reply<T> => ({ ok: false, error });
 export interface ClientDeps {
   /** The preview views; none where there is no window (checks). */
   preview?: PreviewHost;
+  /** The views of web-format Documents; none where there is no window. */
+  webdoc?: WebdocHost;
   /** The application's own data directory. */
   dir: string;
   vault: Vault;
@@ -188,6 +191,7 @@ export class Client {
     if (!space) return;
     this.live.delete(spaceId); this.waiting.delete(spaceId);
     this.deps.preview?.drop(spaceId);
+    this.deps.webdoc?.drop(spaceId);
     space.engine.close(deleting); space.store.close();
     for (const watcher of this.watchers.values()) if (watcher.topic.kind !== "app" && watcher.topic.spaceId === spaceId) watcher.leave = null;
   }
@@ -451,12 +455,14 @@ export class Client {
     else if (topic.kind === "chat") watcher.leave = space.engine.watchChat(topic.target, send);
     else if (topic.kind === "scene") watcher.leave = space.engine.watchScene(topic.sessionId, send);
     else if (topic.kind === "preview") watcher.leave = this.deps.preview?.watch(spaceId, topic.sessionId, send) ?? null;
+    else if (topic.kind === "webdoc") watcher.leave = this.deps.webdoc?.watch({ spaceId, documentId: topic.documentId, revisionId: topic.revisionId }, send) ?? null;
     else if (topic.kind === "terminal") watcher.leave = space.engine.watchTerminal(topic.sessionId, topic.id, send);
     else watcher.leave = space.engine.watchOperations(send);
   }
   private publishApp(): void { const view = this.view(); for (const { topic, send } of this.watchers.values()) if (topic.kind === "app") send(view); }
   private publishLink(spaceId: string, view: LinkView): void { for (const { topic, send } of this.watchers.values()) if (topic.kind === "link" && topic.spaceId === spaceId) send(view); }
   get preview(): PreviewHost | undefined { return this.deps.preview; }
+  get webdoc(): WebdocHost | undefined { return this.deps.webdoc; }
   /** The space the page means, when it is still signed in. */
   opened(spaceId: string): { info: SpaceInfo; engine: Space; store: Store } | null { return this.live.get(spaceId) ?? null; }
   /** For checks: whether anything of a space is left on disk. */

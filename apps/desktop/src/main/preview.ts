@@ -1,30 +1,22 @@
 /**
- * The preview views. Each session's is a page of its own in a partition of its own, kept in memory: sandboxed, without Node, without a preload, so
- * that it can ask nothing of this application; every permission refused, no window opened, nothing downloaded; and no way out but its proxy
- * (main/preview-proxy.ts). It lies over our page, where the page says; what has to lie on top of it asks for a still picture first.
+ * The preview views. Each session's is a page of its own, shut as every view of another's page is (main/shut-view.ts); no window opened, and no way
+ * out but its proxy (main/preview-proxy.ts). It lies over our page, where the page says; what has to lie on top of it asks for a still picture first.
  */
-import { BrowserWindow, session as sessions, WebContentsView, type Session, type WebContents } from "electron";
+import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
+import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 
 /** Views not on screen are kept, so that coming back finds the page as it was; only so many. */
 const kept = 4;
-/** A page whose own thread does not answer within this is taken for stuck. */
-const answerMs = 3000;
 /**
  * `window.print` does nothing to begin with. The page may still write over it or declare its own: a preview behaves as a browser does, and that
  * matters more than the dialog. A frame of another site is not reached by this, and can open it.
  */
 const unprintable = 'Object.defineProperty(window, "print", { value: () => undefined, writable: true, configurable: true });';
-
-/** `undefined` when it failed, or did not come in time. */
-const soon = <T>(work: Promise<T>, ms = answerMs): Promise<T | undefined> => new Promise(done => {
-  const late = setTimeout(() => done(undefined), ms);
-  work.then(value => { clearTimeout(late); done(value); }, () => { clearTimeout(late); done(undefined); });
-});
 
 interface Entry {
   spaceId: string; sessionId: string; state: PreviewState; listeners: Set<(state: PreviewState) => void>;
@@ -226,12 +218,11 @@ export class Previews implements PreviewHost {
   private make(entry: Entry): Promise<{ view: WebContentsView; proxy: PreviewProxy }> {
     return entry.made ??= (async () => {
       const proxy = await startProxy({ tunnel: port => this.deps.tunnel(entry.spaceId, entry.sessionId, port), refused: message => { entry.refusal = message; } });
-      const partition = entry.partition ??= this.partition();
+      const partition = entry.partition ??= shutPartition(`preview-${++this.count}`);
       // Connections kept from the view before go to a proxy that is gone.
       await partition.closeAllConnections();
       await partition.setProxy({ proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-      const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false,
-        spellcheck: false, navigateOnDragDrop: false, disableDialogs: true } });
+      const view = new WebContentsView({ webPreferences: shutPreferences(partition) });
       view.setVisible(false);
       view.setBackgroundColor("#ffffff");
       this.wire(entry, view, proxy);
@@ -246,21 +237,10 @@ export class Previews implements PreviewHost {
     })().catch(error => { entry.made = null; throw error; });
   }
 
-  private partition(): Session {
-    // No "persist:": what the page stores is in memory, and goes with the application.
-    const partition = sessions.fromPartition(`preview-${++this.count}`);
-    partition.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
-    partition.setPermissionCheckHandler(() => false);
-    partition.setDevicePermissionHandler(() => false);
-    partition.on("will-download", event => event.preventDefault());
-    return partition;
-  }
-
   private wire(entry: Entry, view: WebContentsView, proxy: PreviewProxy): void {
     const contents = view.webContents;
     const say = (more: Partial<PreviewState>) => { if (entry.view === view) this.tell(entry, more); };
-    // Traffic that does not go through the proxy does not go at all.
-    contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    shutContents(contents);
     contents.on("login", (event, _details, auth, callback) => {
       if (!auth.isProxy || auth.host !== "127.0.0.1" || auth.port !== proxy.port) return;
       event.preventDefault();
@@ -271,9 +251,6 @@ export class Previews implements PreviewHost {
     contents.on("will-navigate", event => { if (!local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.on("will-redirect", event => { if (event.isMainFrame && !local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.setWindowOpenHandler(({ url }) => { if (local(url)) void contents.loadURL(url).catch(() => undefined); else stay(url); return { action: "deny" }; });
-    contents.on("will-attach-webview", event => event.preventDefault());
-    // A site that asks who this computer is gets no certificate; left alone, the first one found would be given.
-    contents.on("select-client-certificate", (event, _url, _list, answer) => { event.preventDefault(); (answer as () => void)(); });
     // Seen only when somebody clicks or types into it. It is said, and left alone: it may be busy and come back.
     const stuck = "页面没有响应。点刷新会停掉它重开。";
     contents.on("unresponsive", () => say({ message: stuck }));

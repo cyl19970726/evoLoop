@@ -7,6 +7,7 @@
 import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
 import type { TerminalPush, TerminalRunning } from "./terminal";
 import { previewPath, previewPort, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
+import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { ImageType } from "@evoloop/contracts/session-media";
@@ -184,6 +185,8 @@ export const topicSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("scene"), spaceId, sessionId: z.uuid() }),
   /** Where one session's preview stands: its address, its title, whether it is loading. */
   z.strictObject({ kind: z.literal("preview"), spaceId, sessionId: z.uuid() }),
+  /** How one web-format Document's view stands: read or not, and which of its pictures are missing. */
+  z.strictObject({ kind: z.literal("webdoc"), spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /** One terminal's output. Watching attaches to it; leaving detaches and ends nothing. */
   z.strictObject({ kind: z.literal("terminal"), spaceId, sessionId: z.uuid(), id: z.uuid() }),
 ]);
@@ -196,6 +199,7 @@ export type TopicMessage<T extends Topic> =
   : T extends { kind: "operations" } ? PendingOperation[]
   : T extends { kind: "scene" } ? ScenePush
   : T extends { kind: "preview" } ? PreviewState
+  : T extends { kind: "webdoc" } ? WebdocState
   : T extends { kind: "terminal" } ? TerminalPush
   : never;
 
@@ -280,9 +284,11 @@ export const requestSchemas = {
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes), operationId: z.uuid().optional() }) }),
   /**
    * Stops what the Session is doing now (`session.message.interrupt`; `runId`: the Task's run). Pressed before the Turn has begun, it is stopped as soon
-   * as it has. `turnId`: the Turn asked to stop, null when none could be told (a run, or nothing was being answered).
+   * as it has. `turnId`: the Turn asked to stop, null when none could be told (a run, which `runId` then names, or nothing was being answered).
+   * `current`: from a page that does not have the conversation: whatever the Session is at now, and nothing that has not begun. `since` is when what
+   * the person saw of it was so already: what began later is something else, and is not stopped.
    */
-  "turn.stop": z.strictObject({ spaceId, sessionId: z.uuid(), runId: z.uuid().optional(), /** The Turn the page saw running; none when the words just sent have no Turn yet. */ turnId: z.string().max(200).optional() }),
+  "turn.stop": z.strictObject({ spaceId, sessionId: z.uuid(), runId: z.uuid().optional(), /** The Turn the page saw running; none when the words just sent have no Turn yet. */ turnId: z.string().max(200).optional(), current: z.strictObject({ since: z.iso.datetime() }).optional() }),
   /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
   "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
   /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
@@ -300,6 +306,11 @@ export const requestSchemas = {
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
   "preview.live": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  /** A web-format Document (shared/webdoc.ts), placed like the preview: `still`, then `hide`, lets something of the page lie on top. */
+  "webdoc.show": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid(), rect: previewRect, zoom: webdocZoom }),
+  "webdoc.hide": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  "webdoc.retry": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  "webdoc.still": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /** Opens the page on show in the person's own browser. No address goes with it. `agreed`: they were asked, and said yes to the page they pressed on. */
   "preview.outside": z.strictObject({ spaceId, sessionId: z.uuid(), agreed: z.boolean() }),
   /** Terminals (contracts/terminal.ts). What is typed and the size go over the connection that watching made. */
@@ -374,6 +385,10 @@ export interface RequestValues {
   "preview.still": PreviewStill | null;
   "preview.at": PickedElement | null;
   "preview.live": null;
+  "webdoc.show": null;
+  "webdoc.hide": null;
+  "webdoc.retry": null;
+  "webdoc.still": PreviewStill | null;
   "preview.outside": PreviewOutside;
   "terminal.list": TerminalList;
   "terminal.open": Terminal;
@@ -399,7 +414,7 @@ export interface RequestValues {
   "chat.edit": { text: string };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
-  "turn.stop": { turnId: string | null };
+  "turn.stop": { turnId: string | null; runId?: string };
   "operation.look": OperationStanding;
   "draft.read": { text: string };
   "draft.under": { drafts: Array<{ key: string; text: string }> };
