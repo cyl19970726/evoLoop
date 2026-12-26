@@ -161,8 +161,11 @@ test("made again without a new wording: after a bad use, a check of its own that
   const again = { item: item({ step: "做", waits: "again", by: "s-开发", back: true, since: at("13:00") }), awaited: dev, late: false }, redone = [turn("开发", "11:00", "11:58", "t1"), turn("开发", "13:10", "13:40", "t1")];
   const after = [["13:10", "开发在做这件，到 13:40", "quiet"], ["13:40", "开发停下了，还没交", "quiet"]];
   const badUse = task({ observations: [saw("used", "12:10")], completion: { liveUse: { handedOver: null, plan: null, records: [{ id: "u", deliveryId: "d1", actorId: "me", seen: "用着卡。", result: "bad", createdAt: at("13:00") }] } } });
-  assert.deepEqual(seen({ ...again, detail: badUse, turns: redone }).slice(-2), after);
-  const own = { ...again, item: item({ step: "做", waits: "again", by: "s-开发", why: "unsound", since: at("11:55") }), detail: task({ deliveries: [made({ technicalResult: "failed" })] }) };
+  // Of a bad use the list does not say since when.
+  const worse = { ...again, item: item({ step: "做", waits: "again", by: "s-开发", back: true, since: null }), detail: badUse };
+  assert.deepEqual(seen({ ...worse, turns: redone }).slice(-2), after);
+  assert.deepEqual(seen({ ...worse, turns: redone.slice(0, 1) }).slice(-2), [["13:00", "me用过，不好用", "bad"], [null, "开发手上空着，没接这件", "quiet"]], "it was theirs again from then on only");
+  const own = { ...again, item: item({ step: "做", waits: "again", by: "s-开发", since: at("11:55") }), detail: task({ deliveries: [made({ technicalResult: "failed" })] }) };
   assert.deepEqual(seen({ ...own, turns: redone }), [["11:55", "开发交了，自己检查没过", "bad"], ...after], "the Turn that handed it over is no new one");
   assert.deepEqual(seen({ ...own, turns: redone.slice(0, 1) }).at(-1), ["11:58", "开发手上空了", "quiet"], "it never left them");
   const heard = task({ observations: [saw("failed", "12:40"), saw("notUsed", "12:50", { observer: "someone", conditionReview: { results: [{ result: "notChecked" }] } })] });
@@ -203,10 +206,14 @@ test("who has it to make is making it, also while it stands still or waits for t
 
 test("handed back by hand, and written down after it was looked at: nobody spoke of a check", () => {
   const step = (version: number, state: string, time: string, note: string, more: object = {}) => ({ taskId: "t1", version, state, at: at(time), note, assignedBy: "role-统筹", recipientActorId: "me", actorId: "me", ...more }) as unknown as Known["handoffs"][number];
-  const of = (state: string, technicalResult: string) => { const handoffs = [step(3, "reviewed", "11:55", "看过了。", { actorId: "role-统筹", deliveryId: "d1" }), step(2, state, "11:00", "没有权限，做不了。")];
-    return seen({ handoffs, detail: task({ deliveries: [made({ technicalResult, submittedByActorId: "me" })] }), who: id => ({ id, name: id === "me" ? "你" : "统筹" }), awaited: null, item: null }); };
-  assert.deepEqual(of("returned", "failed"), [["11:55", "你退回了", "bad"], ["11:55", "统筹核对过了", "done"]]);
-  assert.deepEqual(of("submitted", "passed")[0], ["11:55", "你交回来了", "done"]);
+  const reviewed = step(3, "reviewed", "11:55", "看过了。", { actorId: "role-统筹", deliveryId: "d1" }), detailOf = (technicalResult: string) => task({ deliveries: [made({ technicalResult, technicalEvidence: "没有权限，做不了。", submittedByActorId: "me" })] });
+  const of = (state: string, technicalResult: string, handoffs = [reviewed, step(2, state, "9:30", "没有权限，做不了。"), step(1, "assigned", "9:00", "把单子理一下。")]) => seen({ handoffs, detail: detailOf(technicalResult), who: id => ({ id, name: id === "me" ? "你" : "统筹" }), awaited: null, item: null });
+  assert.deepEqual(of("returned", "failed"), [["09:30", "你退回了", "bad"], ["11:55", "统筹核对过了", "done"]], "when they did it, not when it was looked at");
+  assert.deepEqual(of("submitted", "passed"), [["09:30", "你交回来了", "done"], ["11:55", "统筹核对过了", "done"]]);
+  const handoffs = [reviewed, step(2, "returned", "9:30", "没有权限，做不了。")], detail = detailOf("failed");
+  assert.deepEqual(saidOf(detail, handoffs, beganAt(detail, handoffs, null)).map(({ at, words }) => [at.slice(11, 16), words]), [["09:30", "没有权限，做不了。"], ["11:55", "看过了。"]], "once, when they said it");
+  // What came before it was not read: it is not told by the wrong hour.
+  assert.deepEqual(of("returned", "failed", [reviewed]), [["11:55", "统筹核对过了", "done"]]);
 });
 
 test("a wording the service wrote for its own ends, and an assignment it wrote anew at the start, say what they are", () => {
@@ -223,4 +230,37 @@ test("over the opened one: how long only where it is told since when", () => {
   assert.equal(longWords(item({ going: true }), "正在试", 45 * 60_000), "正在试", "that long ago it was handed over, not taken up");
   assert.equal(longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000), "正在做 45 分钟");
   assert.equal(longWords(item(), "等它试", 45 * 60_000), "等了 45 分钟");
+});
+
+test("it was at it, and has handed nothing over: whichever of two clocks was read first, and also in the Turn it handed over in", () => {
+  const ms = (time: string, more: number) => new Date(Date.parse(at(time)) + more).toISOString(), ran = { ...turn("开发", "12:00", "12:30", "t1"), to: ms("12:30", 12), last: ms("12:30", 12) };
+  const hand = { detail: task({ deliveries: [] }), item: item({ step: "做", waits: "hand", by: "s-开发", from: null, since: ms("12:30", 21) }), awaited: dev };
+  assert.deepEqual(seen({ ...hand, turns: [ran] }).slice(-2), [["12:00", "开发在做这件，到 12:30", "quiet"], ["12:30", "开发停下了，还没交", "late"]]);
+  assert.deepEqual(seen({ ...hand, item: item({ step: "做", waits: "again", by: "s-开发", from: null, since: ms("12:30", 21) }), turns: [ran] }).at(-1), ["12:30", "开发停下了，还没交", "late"]);
+  assert.equal(seen(hand).at(-1)![1], "开发手上空着，还没交", "it did take that one up");
+  // Sent back while the Turn it was handed over in still went on.
+  const back = { detail: task({ observations: [saw("failed", "12:40")] }), item: item({ step: "做", waits: "again", by: "s-开发", from: "role-独立体验", back: true, since: at("12:40") }), awaited: dev };
+  assert.deepEqual(seen({ ...back, turns: [turn("开发", "11:00", "13:30", "t1")] }).at(-1), ["13:30", "开发停下了，还没交", "late"]);
+});
+
+test("whom it waits for is only making it, or trying it, where that is what is waited for", () => {
+  const architect = seat("架构"), team = [dev, tester, architect, lead], about = (who: string) => [turn(who, "12:21", "12:26", "t1")], none = task({ deliveries: [] });
+  const does = (who: string, more: Partial<Item>, detail = none) => seen({ members: team, detail, awaited: team.find(each => each.name === who)!, turns: about(who), item: item({ from: "s-开发", ...more }) }).map(([, text]) => text).filter(text => text!.includes("这件，"));
+  assert.deepEqual(does("架构", { step: "做", waits: "answer", by: null }), ["架构在办这件，到 12:26"]);
+  assert.deepEqual(does("统筹", { step: "做", waits: "check", by: "leader" }), ["统筹在办这件，到 12:26"]);
+  assert.deepEqual(does("统筹", { step: "写清", waits: "assign", by: "leader" }), ["统筹在办这件，到 12:26"]);
+  assert.deepEqual(does("统筹", { step: "试", waits: "held", why: "ended", over: true, by: "leader" }, task()), ["统筹在办这件，到 12:26"]);
+});
+
+test("who gave their word on it and speaks of it once more is not trying it again", () => {
+  const architect = seat("架构", { state: "working" }), team = [dev, tester, architect, lead];
+  const of = { members: team, detail: task({ observations: [saw("used", "12:00", { observer: "role-架构" })] }), turns: [turn("架构", "11:56", "12:01", "t1"), turn("架构", "14:30", null, "t1")] };
+  assert.deepEqual(seen(of), [["11:55", "开发交了", "done"], ["11:56", "架构在试这件，到 12:01", "quiet"], ["12:00", "架构试过，通过", "done"], [null, "独立体验手上空着，没接这件", "late"]]);
+});
+
+test("by an old reading of the day nobody is said to be at it now", () => {
+  const busy = { ...tester, state: "working" as const }, of = { members: [dev, busy, lead], awaited: busy, whole: false, turns: [turn("独立体验", "13:57", null, "t1")], words: "正在试", late: false };
+  assert.deepEqual(seen({ ...of, item: item({ going: true }) }), [["11:55", "开发交了", "done"], ["13:57", "独立体验在试这件", "quiet"]]);
+  // That a Run is under way the list itself tells.
+  assert.deepEqual(seen({ ...of, detail: task({ deliveries: [] }), awaited: dev, turns: [], words: "正在做", item: item({ step: "做", waits: "work", by: "s-开发", going: true }) }).at(-1), [null, "正在做", "now"]);
 });
