@@ -57,7 +57,7 @@ const readRecovery: Source["read"] = async (api, projectId, id) => {
   return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
 };
-/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure. */
+/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure, and is asked for again. */
 async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
   if (!causeId || causeKind !== "run" && causeKind !== "message") return null;
   try {
@@ -120,7 +120,7 @@ export const sources: Record<ResourceName, Source> = {
   ownOptions: { read: from(() => "/own-sessions/options") },
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
-  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
+  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && body.causeTaskId === undefined },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   discussion: { read: from(id => `/discussions/${id}`) },

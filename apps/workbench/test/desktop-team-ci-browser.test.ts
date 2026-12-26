@@ -53,6 +53,12 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("12:30") } }));
     await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });
     assert.match((await said.innerText()).replace(/\s+/g, " "), /测试库起不来。 看它怎么处理$/);
+    // Not known who sees to it, because the Task it stopped in, or what was written on it, is not read: that is not nobody. In no Task, there is nothing to read.
+    const stopped = aDay().resources[`resource:recovery:${uuid(206)}`] as any, inTask = (causeTaskId?: string | null) => push(page, `resource:recovery:${uuid(206)}`, { ...stopped, data: { ...stopped.data, causeTaskId } });
+    await inTask(undefined); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await inTask(null); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
+    await inTask(uuid(499)); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
+    await inTask(uuid(408)); await said.getByText("谁在管还没读到。").waitFor({ state: "detached", timeout: 3_000 });
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));

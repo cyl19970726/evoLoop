@@ -44,6 +44,24 @@ test("the Task a Session stopped in is the one of the Run that closed the gate, 
   }
 });
 
+test("the Task it stopped in could not be read: not read is not none, and it is asked for again by itself, also by a client opened later on what one before it kept", async t => {
+  const from = await service(t), dir = tempDir(t), sessionId = uuid(200), ref = { name: "recovery", id: sessionId } as const, down = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } };
+  let asked = 0, up = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/runtime/runs/${uuid(1)}` ? ++asked < 3 || !up ? down : { status: 200, body: { taskId: uuid(7) } } : null;
+  const first = client(t, dir), spaceId = await signedIn(first, from), read = see<ResourceTypes["recovery"]>(first, spaceId, ref);
+  await read.until(item => !!item.data?.gate);
+  assert.equal("causeTaskId" in read.last!.data!, false, "not read is left out, and is not null");
+  await read.until(() => asked >= 3, "asked again without anything happening");
+  first.stop();
+  // Opened again, with nothing having happened meanwhile: what is kept has no Task in it, as what a client from before this wrote has none.
+  up = true;
+  const second = client(t, dir); await second.start();
+  const again = see<ResourceTypes["recovery"]>(second, spaceId, ref);
+  assert.equal(again.last!.data!.gate!.phase, "blocked", "what was kept is shown meanwhile");
+  await again.until(item => item.data?.causeTaskId === uuid(7), "read by the one opened later");
+});
+
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   let code = "PROVIDER_HELD", busy = 2, canRelease: boolean | undefined;
