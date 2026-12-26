@@ -220,51 +220,67 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     // The 现在在做 card folds to one line once the reader leaves the live end, and opens again at the live end.
     const log = page.getByRole("log");
     await log.hover();
-    const list = page.locator(".workspace-timeline-scroll");
-    // At rest: the list has stood and measured the same for six frames, so no fold is under way and no move is still to be drawn.
-    const atRest = async () => {
-      await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
-      await page.waitForFunction(() => {
-        const node = document.querySelector(".workspace-timeline-scroll")!, held = window as unknown as { still: { now: string; times: number } | null };
-        const now = [node.scrollTop, node.clientHeight, node.getBoundingClientRect().top].join(" ");
-        held.still = { now, times: held.still?.now === now ? held.still.times + 1 : 0 };
-        return held.still.times >= 6;
-      }, undefined, { polling: "raf" });
-    };
-    await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+    await page.mouse.wheel(0, -99999); await page.waitForTimeout(400);
     assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "open");
     await page.mouse.wheel(0, 150); await page.waitForTimeout(100); await page.mouse.wheel(0, 150);
     await page.locator("[data-now-fold=collapsed]").first().waitFor();
     await page.locator("[data-now-line]").first().waitFor();
     await shot("now-folded");
-    // With the fold at rest (the list keeps its reading position while it grows), stand in the middle of the history.
-    await atRest();
-    await list.evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });
-    await atRest();
-    await page.mouse.wheel(0, -80); await atRest();
+    // Wait for the 200ms fold to settle (the list keeps its reading position while it grows), then stand in the middle of the history.
+    await page.waitForTimeout(500);
+    await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });
+    await page.waitForTimeout(200);
+    await page.mouse.wheel(0, -80); await page.waitForTimeout(150);
     assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "collapsed", `${viewport.width}: reading back up keeps it folded ${JSON.stringify(await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => ({ top: n.scrollTop, h: n.scrollHeight, c: n.clientHeight })))}`);
     await page.mouse.wheel(0, 99999);
     await page.locator("[data-now-fold=open]").first().waitFor();
-    // A reader who goes on scrolling while the card folds keeps every step. The place from before the fold was once put back over them: what they had
-    // wheeled was lost, or they went back up. The fold is played ten times slower here, so that the steps land in it on any machine.
+    // A reader who goes on scrolling while the card folds or opens keeps every step. The place from before was once put back over them: what they had
+    // wheeled was lost, or they went back up.
     {
+      const list = page.locator(".workspace-timeline-scroll");
+      const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      // At rest: the list has stood and measured the same for six frames, so nothing is folding and no move is still to be drawn.
+      const atRest = async () => {
+        await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
+        await page.waitForFunction(() => {
+          const node = document.querySelector(".workspace-timeline-scroll")!, held = window as unknown as { still: { now: string; times: number } | null };
+          const now = [node.scrollTop, node.clientHeight, node.getBoundingClientRect().top].join(" ");
+          held.still = { now, times: held.still?.now === now ? held.still.times + 1 : 0 };
+          return held.still.times >= 6;
+        }, undefined, { polling: "raf" });
+      };
+      // Where one line of the conversation stands on the screen is what the reader sees move.
+      const line = list.locator("[data-workspace-entry]:visible").last(), at = async () => (await line.boundingBox())!.y;
+      const fromTheTop = async () => { await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest(); };
+      const reached = async (before: number, distance: number, what: string) => {
+        await atRest();
+        const moved = before - await at();
+        assert.ok(Math.abs(moved - distance) <= 2, `${viewport.width}: ${what}: ${distance} scrolled moved the text by ${moved}`);
+      };
+      const folding = () => page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0);
+
+      // As fast as it really folds: six steps from the top go all the way.
+      await fromTheTop();
+      let before = await at();
+      for (let step = 0; step < 6; step++) { await page.mouse.wheel(0, 150); await frames(); }
+      await reached(before, 900, "six steps from the top");
+
+      // Ten times slower, so that the steps land in the fold on any machine; then the same while it opens again at the top.
       const animations = await context.newCDPSession(page);
       await animations.send("Animation.enable");
-      await page.mouse.wheel(0, -99999); await atRest();
-      await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
-      await page.mouse.wheel(0, 150);
-      await page.locator("[data-now-fold=collapsed]").first().waitFor();
-      // Where one line of the conversation stands on the screen: what the reader sees move.
-      const line = list.locator("[data-workspace-entry]:visible").last(), before = (await line.boundingBox())!.y;
-      for (let step = 0; step < 3; step++) {
-        await page.mouse.wheel(0, 150);
-        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      for (const [opening, what] of [[false, "while it folds"], [true, "while it opens"]] as const) {
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await fromTheTop();
+        if (opening) { await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await page.mouse.wheel(0, 750); await atRest(); }
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+        if (opening) { await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); }
+        else { await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor(); }
+        before = await at();
+        for (let step = 0; step < 3; step++) { await page.mouse.wheel(0, 150); await frames(); }
+        assert.ok(await folding(), `${viewport.width}: the steps landed ${what}`);
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await reached(before, 450, what);
       }
-      assert.ok(await page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0), `${viewport.width}: the steps landed while the card was folding`);
-      await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-      await atRest();
-      const moved = before - (await line.boundingBox())!.y;
-      assert.ok(Math.abs(moved - 450) <= 2, `${viewport.width}: every step scrolled during the fold is kept: three steps of 150 moved the text by ${moved}`);
       await page.mouse.wheel(0, 99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
     }

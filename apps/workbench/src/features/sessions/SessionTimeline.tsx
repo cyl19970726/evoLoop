@@ -114,11 +114,21 @@ function keepPlace(scope: string, node: HTMLElement, follow: boolean) {
   readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, follow));
   while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
 }
-/** The reader moved while the list was changing height: the place held moves with them, so that putting it back does not undo what they did. */
-function movePlace(scope: string, moved: number, follow: boolean) {
+/**
+ * The list was scrolled while its height was changing, and not by the page putting it back: the place held moves by as much, or putting it back would
+ * undo it. What the browser scrolled because something above grew is not a move. False when nothing moved.
+ */
+function movePlace(scope: string, node: HTMLElement, scrolled: number, follow: boolean): boolean {
   const held = readingPositions.get(scope);
-  if (held) readingPositions.set(scope, { ...held, follow, top: held.top + moved, pageTop: held.pageTop === null ? null : held.pageTop - moved,
+  if (!held) return false;
+  const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === held.id);
+  const offset = entry ? entry.getBoundingClientRect().top - node.getBoundingClientRect().top : held.offset;
+  // Where the held entry stands in all that is listed: it changes only when what is above it grows or shrinks.
+  const moved = scrolled - (entry ? offset + node.scrollTop - (held.offset + held.top) : 0);
+  if (Math.abs(moved) < 1) return false;
+  readingPositions.set(scope, { ...held, follow, top: node.scrollTop, offset, pageTop: held.pageTop === null ? null : held.pageTop - moved,
     after: held.after.map(item => ({ id: item.id, pageTop: item.pageTop - moved })) });
+  return true;
 }
 /**
  * Opening an agent shows its last reply from its beginning, with the line that says where the round came from just above it
@@ -827,8 +837,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const cacheGeneration = useRef(viewCacheGeneration);
   /** Where the list was last put back to after a change of size: the scroll event that follows is the page's own, not the reader's. */
   const putBack = useRef<number | null>(null);
-  /** Where the list stood when last read or set: what the reader moved during a change of height is counted from here. */
-  const lastTop = useRef(0);
+  /** Where the list stood when last read or set by the page: what it was scrolled during a change of height is counted from here. Null while hidden. */
+  const lastTop = useRef<number | null>(null);
   /** Whether a reading place may be kept now: the list is drawn, reading is allowed, and the kept places were not cleared since (a sign-out). */
   const mayKeep = useRef<(node: HTMLElement) => boolean>(() => false);
   mayKeep.current = node => !!node.clientHeight && !timeline.denied && cacheGeneration.current === viewCacheGeneration;
@@ -869,7 +879,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }, 300);
     };
     const observer = new ResizeObserver(() => {
-      if (node.clientHeight === 0) { hidden = true; return; }
+      if (node.clientHeight === 0) { hidden = true; lastTop.current = null; return; }
       const position = readingPositions.get(scope);
       const changed = viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight;
       // On the way to a message (a link, 还没选): the size change is the page's own doing (回到最新内容 appearing, the 现在 card folding), not a
@@ -902,6 +912,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       const left = node.scrollHeight - node.scrollTop - node.clientHeight;
       follow.current = left < 4; setNearBottom(left < 90);
       keepPlace(scope, node, follow.current);
+      lastTop.current = node.scrollTop;
     };
     node.addEventListener(placing, leave);
     node.addEventListener(placed, land);
@@ -1211,15 +1222,15 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!mayKeep.current(node)) return;
-      const moved = node.scrollTop - lastTop.current; lastTop.current = node.scrollTop;
+      const before = lastTop.current; lastTop.current = node.scrollTop;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again), so
-      // the place is not read here. What the reader moved is added to the place held instead: the 现在 card folds over many frames, and a wheel or a
-      // key during them was otherwise put back over. A list that grew is also drawn back from its end by the browser: that is not the reader.
+      // the place is not read here. What it was scrolled meanwhile is added to the place held instead: the 现在 card folds and opens over many
+      // frames, and what a wheel, a key, the scroll bar or a jump moved during them was otherwise put back over. Whoever scrolled it, it stays:
+      // only the page's own putting back (counted from above), a list that grew being drawn back from its end, and growth above are not moves.
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) {
-        const end = node.scrollHeight - node.scrollTop - node.clientHeight;
-        if (userScroll.current && moved && viewportSize.current.width === node.clientWidth && node.dataset.revealing === undefined && !(moved < 0 && end < 1)) {
-          follow.current = end < 4; movePlace(scope, moved, follow.current);
-        }
+        const end = node.scrollHeight - node.scrollTop - node.clientHeight, scrolled = before === null ? 0 : node.scrollTop - before;
+        if (scrolled && viewportSize.current.width === node.clientWidth && node.dataset.revealing === undefined && !(scrolled < 0 && end < 1)
+          && movePlace(scope, node, scrolled, end < 4)) follow.current = end < 4;
         return;
       }
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
