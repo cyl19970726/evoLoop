@@ -4,8 +4,12 @@ import { readFile, statfs } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { minimumFreeBytes } from "@evoloop/contracts";
 
-/** `lastRunAt`: when it last came to its end, also when what it found to do failed; null: not since the start. `on` false: this service does not run it. */
+/**
+ * `lastRunAt`: when it last came to its end, also when what it found to do failed; null: not since the start. `on` false: this service has no such loop. One that
+ * goes round with nothing to do, because it is switched off, because its engine is away or because the service may not write, is `on` and looks as fresh.
+ */
 export interface LoopHealth { on: boolean; lastRunAt: string | null }
+/** `unknown`: nobody asked it yet, or it answered with something that says neither. */
 export interface GatewayHealth { state: "ok" | "unreachable" | "unknown" | "off"; at: string | null }
 export interface MoreHealth {
   loops: Record<string, LoopHealth>;
@@ -28,28 +32,30 @@ export class Loops {
     if (!loop) return;
     const run = loop[method];
     // One that is asked again while it still runs often answers at once, "busy": that is not the end of a run, and one that hangs must not look fresh.
-    let running: Promise<unknown> | null = null;
+    let running = false;
     loop[method] = (() => {
       const answer = run.call(loop);
-      if (!running) {
-        const ended = () => { running = null; health.lastRunAt = this.now(); };
-        running = answer.then(ended, ended);
-      }
-      return answer;
+      if (running) return answer;
+      running = true;
+      const ended = () => { running = false; health.lastRunAt = this.now(); };
+      // Handed on, not only looked at: a failure that nobody takes must stay one that nobody took, and not go quiet here.
+      return answer.then(value => { ended(); return value; }, error => { ended(); throw error; });
     }) as typeof run;
   }
   read(): Record<string, LoopHealth> { return Object.fromEntries([...this.loops].map(([name, health]) => [name, { ...health }])); }
 }
 
 /** Notes how the gateway answered whoever asked it last. Nothing is asked for this alone. */
-export function watchGateway<G extends { call(method: never, params: never): Promise<{ state: string; code?: string }> }>(gateway: G | null, now: () => string): () => GatewayHealth {
+export function watchGateway<G extends { call(method: never, params: never): Promise<{ state: string; code?: string; correlationId: string | null }> }>(gateway: G | null, now: () => string): () => GatewayHealth {
   if (!gateway) return () => ({ state: "off", at: null });
   let health: GatewayHealth = { state: "unknown", at: null };
   const call = gateway.call;
   gateway.call = (async (method: never, params: never) => {
     const outcome = await call.call(gateway, method, params);
-    // It refused, so it is there; `backend_unavailable` is its word for what stands behind it being away.
-    health = { state: outcome.state === "ok" || outcome.state === "rejected" && outcome.code !== "backend_unavailable" ? "ok" : "unreachable", at: now() };
+    // Without an id the answer is the client's own, which never got to the gateway: a setting of it that cannot be read is a refusal too. With one, whoever
+    // refused is there; `backend_unavailable` is its word for what stands behind it being away.
+    const state = outcome.correlationId === null || outcome.state === "rejected" && outcome.code === "backend_unavailable" ? "unreachable" : outcome.state === "unknown" ? "unknown" : "ok";
+    health = { state, at: now() };
     return outcome;
   }) as G["call"];
   return () => ({ ...health });

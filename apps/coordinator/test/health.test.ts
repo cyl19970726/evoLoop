@@ -1,5 +1,6 @@
 // What /health says beside `status` (src/health.ts): what cannot be read is said as not known, never as good, and nothing keeps the answer waiting.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,18 +42,31 @@ test("a run that fails has ended, and whoever asked for it still gets the failur
   assert.equal(loops.read().one!.lastRunAt, at(1));
 });
 
-test("the gateway is what it answered last: a refusal is an answer, silence and a backend that is away are not", async () => {
+test("a failure that nobody takes ends the process as it did before, and does not go quiet because it was noted", () => {
+  const code = `import { Loops } from ${JSON.stringify(new URL("../src/health.ts", import.meta.url).href)};
+    const loop = { tick: async () => { throw new Error("nobody takes this"); } }, loops = new Loops(() => "now");
+    if (process.argv[1] === "noted") loops.watch("one", loop, "tick");
+    void loop.tick(); setTimeout(() => console.log("still here"), 200);`;
+  for (const how of ["plain", "noted"]) {
+    const done = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code, how], { encoding: "utf8", cwd: new URL("../../..", import.meta.url) });
+    assert.deepEqual([done.status, done.stdout], [1, ""], how); assert.match(done.stderr, /nobody takes this/);
+  }
+});
+
+test("the gateway is what it answered last: a refusal is an answer, silence, a client that never got there and a backend that is away are not", async () => {
   assert.deepEqual(watchGateway(null, clock())(), { state: "off", at: null });
-  const answers: Array<{ state: string; code?: string }> = [], asked: unknown[] = [];
+  const answers: Array<{ state: string; code?: string; correlationId: string | null }> = [], asked: unknown[] = [];
   const gateway = { name: "g", call(this: { name: string }, method: string, params: unknown) { asked.push([this.name, method, params]); return Promise.resolve(answers.shift()!); } };
   const health = watchGateway(gateway as never, clock()) , call = gateway.call as (method: string, params: unknown) => Promise<unknown>;
   assert.deepEqual(health(), { state: "unknown", at: null }, "nobody asked it yet, so nothing is known");
   const seen: string[] = [];
-  for (const answer of [{ state: "ok" }, { state: "unknown" }, { state: "rejected", code: "not_found" }, { state: "rejected", code: "backend_unavailable" }]) {
+  for (const answer of [{ state: "ok", correlationId: "1" }, { state: "unknown", correlationId: null }, { state: "rejected", code: "not_found", correlationId: "2" }, { state: "rejected", code: "backend_unavailable", correlationId: "3" },
+    // What the client says when it cannot read its own settings: it never asked anybody.
+    { state: "rejected", code: "invalid_request", correlationId: null }, { state: "unknown", correlationId: "4" }]) {
     answers.push(answer); assert.equal(await call("binding", 1), answer); seen.push(health().state);
   }
-  assert.deepEqual(seen, ["ok", "unreachable", "ok", "unreachable"]);
-  assert.equal(health().at, at(4)); assert.deepEqual(asked[0], ["g", "binding", 1]);
+  assert.deepEqual(seen, ["ok", "unreachable", "ok", "unreachable", "unreachable", "unknown"]);
+  assert.equal(health().at, at(6)); assert.deepEqual(asked[0], ["g", "binding", 1]);
 });
 
 test("the last good backup: only its time, none when nobody said where, and never good when it cannot be read", async t => {
