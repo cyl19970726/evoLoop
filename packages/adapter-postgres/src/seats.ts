@@ -7,7 +7,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { SeatLeftReason, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
   SeatWorkItem } from "@evoloop/contracts/seats";
-import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { readTeam, type Team } from "@evoloop/contracts/team-spec";
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
@@ -130,7 +130,7 @@ export class PgSeats implements SeatTransaction {
   }
   async teamHistory() {
     const r = await this.client.query("SELECT version,spec,actor_id,reason,at FROM team_revision WHERE project_id=$1 ORDER BY version", [this.projectId]);
-    return r.rows.map(row => ({ version: row.version as number, spec: row.spec === null ? null : teamSchema.parse(row.spec),
+    return r.rows.map(row => ({ version: row.version as number, ...readTeam(row.spec),
       actorId: row.actor_id as string, reason: row.reason as string, at: iso(row.at) }));
   }
   async liveSessions() {

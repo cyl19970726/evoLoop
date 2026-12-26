@@ -78,7 +78,7 @@ import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
 import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
-import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
+import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
 import { DomainError } from "@evoloop/contracts/ports";
 import { DrainControl, isInstanceMaintainer } from "./drain/service.js";
@@ -247,12 +247,15 @@ let teamSnapshot: TeamComposition[] = [];
 let roleSnapshot: RoleComposition[] = [];
 let teamSourcesLogged = "";
 const refreshTeams = async () => {
-  try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool), readRoleCompositions(pool)]); } catch { return; }
+  const unreadable: UnreadableTeam[] = [];
+  try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool, unreadable), readRoleCompositions(pool)]); } catch { return; }
   const report = compositionReport(teamSnapshot);
   const roleLine = roleSnapshot.map(r => `${r.projectId}/${r.roleId}:${Object.keys(r.settings).sort().join("+")}`).sort();
-  const line = JSON.stringify([report, roleLine]);
+  const line = JSON.stringify([report, roleLine, unreadable]);
   if (line === teamSourcesLogged) return;
   teamSourcesLogged = line;
+  for (const u of unreadable) console.warn(`Team composition for project ${u.projectId}: revision ${u.version} has a part this version cannot read (${u.part}); ` +
+    "its messages, notices and Role actors come from the private file until a revision it can read is applied.");
   if (!report.length) console.info("Team composition: every project uses the private integrations file for grants, notices and Role actors.");
   for (const r of report) console.info(`Team composition for project ${r.projectId}: messages and steering from ${r.messages === "team" ? "team.yml channels" : "the private file"}, ` +
     `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors ` +

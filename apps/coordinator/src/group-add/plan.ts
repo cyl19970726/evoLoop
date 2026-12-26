@@ -4,7 +4,7 @@
 import { posix } from "node:path";
 import { planUuid } from "@evoloop/adapter-postgres/group-add";
 import type { MessageGroup, MessageGroupAudience } from "@evoloop/contracts/message-groups";
-import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { squadLabel, teamChannels, teamSchema, type Team } from "@evoloop/contracts/team-spec";
 import { changeLine } from "./config-changes.js";
 import { z } from "zod";
 
@@ -101,7 +101,7 @@ export function plannedCwd(templateCwd: string, short: string, given?: string): 
 
 /**
  * The team with the new member added as the template member is: the same Role and identity, its own Session; each route and channel the
- * template has, the new member has too; and, if not already so, a message-only channel to its superior and from its superior and the harness.
+ * template has, the new member has too, and the template's squad is its squad; and, if not already so, a message-only channel to its superior and from its superior and the harness.
  * Never more than that: a channel to the superior that also steers or starts is not joined, a new message-only one is made instead.
  */
 export function teamWithMember(spec: Team, template: Team["members"][number], added: { name: string; sessionId: string }, superior: Team["members"][number],
@@ -132,15 +132,16 @@ export function teamWithMember(spec: Team, template: Team["members"][number], ad
     fixed.push({ from: [superior.actorId], to: added.name, steer: false, start: false });
   if (harnessActorId && harnessActorId !== template.actorId && !reachesBy(fixed, added.name, [], harnessActorId))
     fixed.push({ from: [harnessActorId], to: added.name, steer: false, start: false });
-  const next = { ...spec, members: [...spec.members, member], routes, ...(fixed.length ? { channels: fixed } : {}) };
+  const squads = spec.squads?.map(s => s.lead === template.name || s.members.includes(template.name) ? { ...s, members: [...s.members, added.name] } : s);
+  const next = { ...spec, members: [...spec.members, member], routes, ...(fixed.length ? { channels: fixed } : {}), ...(squads ? { squads } : {}) };
   const parsed = teamSchema.safeParse(next);
   if (!parsed.success) refuse(`加上新成员以后团队配置不成立：${parsed.error.issues.slice(0, 3).map(i => `${i.path.join(".")}: ${i.message}`).join("；")}`);
   return parsed.data!;
 }
 
 /**
- * Whether the team now has everything the plan added for this member: the member on its Session, and each planned route and channel that
- * names it, with at least the planned senders and exactly the planned rights. A member alone, without its channels, is not done.
+ * Whether the team now has everything the plan added for this member: the member on its Session, its squad, and each planned route and channel
+ * that names it, with at least the planned senders and exactly the planned rights. A member alone, without its channels, is not done.
  */
 export function teamHasPlanned(current: Team | null, planned: Team, name: string, sessionId: string): boolean {
   if (!current?.members.some(m => m.name === name && m.sessionId === sessionId)) return false;
@@ -151,20 +152,22 @@ export function teamHasPlanned(current: Team | null, planned: Team, name: string
     if (c.to !== name && !c.from.includes(name)) return true;
     return (current.channels ?? []).some(k => !("between" in k) && k.to === c.to && k.steer === c.steer && k.start === c.start && c.from.every(f => k.from.includes(f)));
   });
-  return routesDone && channelsDone;
+  const squadsDone = (planned.squads ?? []).filter(s => s.members.includes(name))
+    .every(s => (current.squads ?? []).some(k => k.name === s.name && k.members.includes(name)));
+  return routesDone && channelsDone && squadsDone;
 }
 
 /**
  * What an identity may do to each other member under a team, by every rule that names it: channels naming the identity or any member that
  * signs as it (authorization is by identity, so a channel written for another assistant of the same identity counts), `between` channels it is
- * in, and routes. Members of the identity itself are left out.
+ * in, the lines its squad brings, and routes. Members of the identity itself are left out.
  */
 export function reachOf(spec: Team, actorId: string): Map<string, Set<string>> {
   const own = new Set(spec.members.filter(m => m.actorId === actorId).map(m => m.name));
   const signsAs = (f: string) => f === actorId || own.has(f);
   const out = new Map<string, Set<string>>();
   const add = (to: string, right: string) => { if (!own.has(to)) out.set(to, (out.get(to) ?? new Set()).add(right)); };
-  for (const c of spec.channels ?? []) {
+  for (const c of teamChannels(spec)) {
     if ("between" in c) { if (c.between.some(signsAs)) for (const n of c.between) add(n, c.within === "project" ? "随时互发消息" : "同一任务里互发消息"); continue; }
     if (!c.from.some(signsAs)) continue;
     add(c.to, "发消息");
@@ -178,7 +181,7 @@ export function reachOf(spec: Team, actorId: string): Map<string, Set<string>> {
 export function reachedBy(spec: Team, name: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (from: string, right: string) => { if (from !== name) out.set(from, (out.get(from) ?? new Set()).add(right)); };
-  for (const c of spec.channels ?? []) {
+  for (const c of teamChannels(spec)) {
     if ("between" in c) { if (c.between.includes(name)) for (const n of c.between) add(n, c.within === "project" ? "随时互发消息" : "同一任务里互发消息"); continue; }
     if (c.to !== name) continue;
     for (const f of c.from) { add(f, "发消息"); if (c.steer) add(f, "打断正在跑的一轮"); if (c.start) add(f, "开一轮"); }
@@ -192,10 +195,12 @@ const said = (m: Map<string, Set<string>>) => [...m].map(([who, rights]) => `${w
 export function teamLines(before: Team, after: Team, name: string, actorId: string): { lines: string[]; gains: string[] } {
   const was = reachOf(before, actorId), now = reachOf(after, actorId);
   const gains = [...now].flatMap(([to, rights]) => [...rights].filter(r => !was.get(to)?.has(r)).map(r => `${to}：${r}`));
+  const squad = after.squads?.find(s => s.members.includes(name));
   return { gains, lines: [
     `${name}（身份 ${actorId}）能找：${said(now)}`,
     `能找 ${name} 的：${said(reachedBy(after, name))}`,
     gains.length ? `身份 ${actorId} 多出的（共用这个身份的其他群助手也会有）：${gains.join("；")}` : `身份 ${actorId} 不会多出权限：共用这个身份的其他群助手不受影响`,
+    ...(squad ? [`${name} 归在${squadLabel(squad)}里${squad.lead === undefined ? "，这个组没有组长" : `，组长是 ${squad.lead}`}`] : []),
   ] };
 }
 

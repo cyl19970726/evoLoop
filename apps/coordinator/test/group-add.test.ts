@@ -9,7 +9,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { MessageGroup } from "@evoloop/contracts/message-groups";
 import type { Team } from "@evoloop/contracts/team-spec";
 import { planUuid, type GroupAddPlanRecord, type GroupAddStepRecord } from "@evoloop/adapter-postgres/group-add";
-import { APPROVE, DECLINE, approvalQuestion, plannedCwd, workOutPlan, type GroupAddInput } from "../src/group-add/plan.ts";
+import { APPROVE, DECLINE, approvalQuestion, plannedCwd, teamHasPlanned, workOutPlan, type GroupAddInput } from "../src/group-add/plan.ts";
 import { registerGroupAddRoutes, type GroupAddDeps, type GroupAddStore, type GroupAddView } from "../src/group-add/routes.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000001", templateGroup = "20000000-0000-4000-8000-000000000001";
@@ -47,6 +47,27 @@ test("the plan copies the template: Role, identity, model, directory beside it, 
   assert.equal(plan.team!.expectedVersion, 3);
   assert.match(approvalQuestion(plan, "lead", "p-1"), /照「甲群」的样子加一个群「乙群」[\s\S]*目录 \/work\/groups\/b[\s\S]*act/);
   assert.deepEqual([APPROVE, DECLINE], ["同意照这份做", "先不加"]);
+});
+
+test("the new assistant joins the template's squad, and the plan says what the squad brings it", () => {
+  const spec: Team = { ...team, members: [...team.members, { name: "desk", roleId: "40000000-0000-4000-8000-000000000002", actorId: "desk-id", sessionId: "30000000-0000-4000-8000-000000000003" }],
+    notices: { to: "lead", sender: "notice-bot", level: "all" }, squads: [{ name: "groups", title: "群助手", members: ["group-a"] }] };
+  const joined = workOutPlan(input(), { ...facts, team: { version: 3, spec } });
+  assert.deepEqual(joined.team!.spec.squads, [{ name: "groups", title: "群助手", members: ["group-a", "group-b"] }]);
+  assert.match(joined.team!.lines.at(-1)!, /group-b 归在「群助手」里，这个组没有组长/);
+  assert.deepEqual(joined.team!.lines.slice(0, 3), workOutPlan(input(), { ...facts, team: { version: 3, spec: { ...spec, squads: undefined } as never } }).team!.lines,
+    "a squad without a leader changes nobody's reach");
+
+  const led = workOutPlan(input(), { ...facts, team: { version: 3, spec: { ...spec, squads: [{ name: "groups", lead: "desk", members: ["group-a"] }] } } });
+  assert.match(led.team!.lines[0]!, /desk（随时互发消息）/);
+  assert.match(led.team!.lines[1]!, /desk（随时互发消息）/);
+  assert.match(led.team!.lines.at(-1)!, /group-b 归在组 groups 里，组长是 desk/);
+
+  // In the team but not in its squad: not all that was planned is there.
+  const planned = joined.team!.spec, added = planned.members.at(-1)!;
+  assert.equal(teamHasPlanned(planned, planned, added.name, added.sessionId!), true);
+  assert.equal(teamHasPlanned({ ...planned, squads: spec.squads }, planned, added.name, added.sessionId!), false);
+  assert.equal(workOutPlan(input(), facts).team!.lines.length, 3, "a team without squads is told what it always was");
 });
 
 test("the plan is refused, nothing written, when the group is already on the roster, the template unusable, a name taken, or the directory outside", () => {

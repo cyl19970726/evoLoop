@@ -187,7 +187,7 @@
 
 装上这版不会自动登记任何席位。
 
-1. `seat plan`：每个 `team.yml` 成员提议一个同名席位；从历次团队修订里读出这个成员先后绑过哪些会话，作历任（`source: history`），这样以前换过会话的聊天也连得上。没被任何席位认领的就绪会话列出来。
+1. `seat plan`：每个 `team.yml` 成员提议一个同名席位；从历次团队修订里读出这个成员先后绑过哪些会话，作历任（`source: history`），这样以前换过会话的聊天也连得上。没被任何席位认领的就绪会话列出来。历次修订里有这个版本读不懂的，列在 `unreadableTeam`（第几版、哪一段），那一版里换过的会话不在历任里；最新一版读不懂就整个拒绝（`TEAM_UNREADABLE`）。
 2. 看过后 `seat apply --hash`。团队在这之间改过就拒绝（`SEAT_PLAN_CHANGED`），重新预览。
 3. 没用 `team.yml` 的项目，用 `seat register --role --name --session` 逐个登记。
 
