@@ -96,6 +96,9 @@ test("reading what was moved aside fails, or there is no room: the board is wher
 });
 test("a program that had the board open for minutes writes into the one that is gone: it is still found; what is kept has its bounds", async () => {
   { const { folder, at, dir, text, save } = await canvas(), file = fs.openSync(at(A), "r+"); await save(mine, was); await older(dir, KEPT / 2); await folder.guard(); fs.ftruncateSync(file, 0); fs.writeSync(file, theirs, 0); fs.closeSync(file); await folder.guard(); assert.equal(await text(A), both); }
+  // Another agent has written it since, and the person's words are in that one: the newer one stays.
+  { const { folder, at, dir, text, save } = await canvas(), file = fs.openSync(at(A), "r+"), stands = page("我写的话", "预览这样开"); await save(first, was); await writeFile(at(A), theirs); await folder.guard(); assert.equal(await text(A), stands);
+    fs.ftruncateSync(file, 0); fs.writeSync(file, later, 0); fs.closeSync(file); const said = (await folder.byHand()).join("\n"), where = /另一份放在 (\S+)/.exec(said)?.[1]; assert.equal(await text(A), stands); assert.ok(where, said); assert.equal(readFileSync(join(dir, where), "utf8"), later); }
   // Over what a merge or a command has written, where nobody would put that back: beside it, and said. The program goes on writing into just that one.
   { const { folder, at, dir, text, index } = await canvas(), file = fs.openSync(at(LIST), "a+"), agents = list({ title: "它的" }); await folder.changeIndex(({ index }) => { index.boards[B].y = 900; }); fs.ftruncateSync(file, 0); fs.appendFileSync(file, JSON.stringify(agents)); const said = (await folder.byHand()).join("\n"), where = /另一份放在 (\S+)/.exec(said)?.[1];
     assert.equal((await index()).boards[B].y, 900); assert.ok(where, said); fs.appendFileSync(file, "\n还在写"); fs.closeSync(file); assert.match(readFileSync(join(dir, where), "utf8"), /它的.*还在写/s); assert.equal(await text(A), was); }
