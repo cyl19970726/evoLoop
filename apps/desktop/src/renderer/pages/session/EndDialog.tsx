@@ -1,5 +1,5 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
@@ -18,7 +18,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
   const [seen, setSeen] = useState<{ stands: Ending; version: number } | null>(null);
   // `doing` is the way that was pressed and is not answered yet; `unreadable`, why what stands could not be read.
   const [trouble, setTrouble] = useState<string | null>(null), [doing, setDoing] = useState<How | null>(null), [discarding, setDiscarding] = useState(false), [again, setAgain] = useState(0);
-  const [unreadable, setUnreadable] = useState<string | null>(null), busy = doing !== null;
+  const [unreadable, setUnreadable] = useState<string | null>(null), [toKeep, setToKeep] = useState(false), busy = doing !== null;
   useEffect(() => {
     let gone = false;
     // What was shown stays while it is read again, so that the dialog does not fold up and open again.
@@ -29,21 +29,27 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     });
     return () => { gone = true; };
   }, [spaceId, session.id, session.version, again]);
+  // It is put aside before its terminals are closed and the answer comes, and also where no answer comes.
+  const isKept = toKeep && session.state === "kept";
+  useEffect(() => { if (isKept) onClose(); }, [isKept, onClose]);
+  // Closed before the answer came, it does not close the one that is open by then.
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   const end = async (how: How) => {
     // Kept, nothing is taken away: it is not asked for what was seen, and works also when that cannot be read.
     if (busy || !seen && how !== "keep") return;
-    const expectedTree = seen?.stands.tree ?? null, expectedVersion = seen?.version ?? session.version;
+    const expectedTree = seen?.stands.tree ?? null, expectedVersion = how !== "keep" && seen ? seen.version : session.version;
     // Ending these two ways takes back the words that are waiting: the ones shown here, and the service refuses if there are others by now.
     const dropUnsent = how === "plain" || how === "discard" ? (seen?.stands.unsent ?? []).map(item => item.messageId) : [];
     const operationId = operationFor(`end:${session.id}:${expectedVersion}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
-    setDoing(how); setTrouble(null);
+    setDoing(how); setTrouble(null); setToKeep(how === "keep");
     const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
     setDoing(null);
     // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
     if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
     else if (reply.ok) committedToEnd.delete(session.sessionId);
-    if (reply.ok) return onClose();
+    if (reply.ok) return here.current ? onClose() : undefined;
     if (reply.error.code === "UNREACHABLE") return setTrouble("没收到回话，再按一次，不会做两遍。");
     setTrouble(reply.error.message);
     // Something moved meanwhile: show it as it is now.
@@ -63,10 +69,11 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     onConfirm={() => { setDiscarding(false); void end("discard"); }} onCancel={() => setDiscarding(false)} />;
   // On the one that was pressed, in place of what it says at its side.
   const under = (how: How) => doing === how && (working ? "正在停它" : "正在办");
+  const reread = <Way icon={RotateCw} name="再读一次" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
   const keep = (side: string) => session.state === "open" && <Way icon={Clock} name="先留着，下次接着改" side={under("keep") || side} disabled={busy || offline} onClick={() => void end("keep")} />;
   return (
-    // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else.
-    <Dialog open onOpenChange={next => { if (!next && !busy) onClose(); }}>
+    // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else. With no connection none comes.
+    <Dialog open onOpenChange={next => { if (!next && (!busy || offline)) onClose(); }}>
       {/* Taller than the smallest window when much is left standing. */}
       <DialogContent className="max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] overflow-y-auto [&>*]:flex-none">
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
@@ -77,9 +84,9 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
         {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
         {!stands && !unreadable && <p role="status" className="text-text-secondary">正在看还有什么没处理</p>}
         {!stands && unreadable && <>
-          <p role="alert" className="text-label text-warning">{trouble ?? unreadable}</p>
+          <p role="alert" className="text-label text-warning">{trouble}{unreadable}</p>
           <div className="flex flex-col gap-2">
-            <Way icon={RotateCw} name="再读一次" first disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />
+            {reread}
             {keep("开着的终端会关掉")}
           </div>
         </>}
@@ -115,8 +122,10 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
               </div>
             </li>}
           </ul>
-          {(trouble ?? unreadable) && <p role="alert" className="text-label text-warning">{trouble ?? unreadable}</p>}
+          {(trouble || unreadable) && <p role="alert" className="text-label text-warning">{trouble}{unreadable}</p>}
           <div className="flex flex-col gap-2">
+            {/* What is listed is from before: it could not be read since. */}
+            {unreadable && reread}
             {request && <Way icon={GitBranch} name={session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"} side={under("pull_request") || <span className="font-mono">{session.branch}</span>} first disabled={off} onClick={() => void end("pull_request")} />}
             {!changes && <Way icon={X} name="结束会话" side={under("plain")} first={!request} disabled={off} onClick={() => void end("plain")} />}
             {keep("在“接着做”里")}

@@ -611,7 +611,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       assert.equal(await dialog.getByRole("button", { name: /正在停它/ }).count(), 0);
       assert.equal((await sent("own.end")).at(-1).end.how, how);
     }
-    await page.keyboard.press("Escape");
+    // Without a Turn there is nothing to be stopped. It is put aside before its terminals are closed and the answer comes.
+    const now = (more: object) => push(page, "resource:ownSessions", read([session(5, "核对口径", more)]));
+    await now({ version: 2 });
+    await dialog.getByRole("button", { name: /先留着，下次接着改/ }).click();
+    await dialog.getByRole("button", { name: "先留着，下次接着改 正在办" }).waitFor({ timeout: 5_000 });
+    assert.ok(await dialog.getByRole("button", { name: /丢掉这些改动/ }).isDisabled());
+    await now({ version: 3, state: "kept" });
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
   });
 
@@ -635,14 +641,27 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await again.click();
     await box.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
     assert.equal(await box.getByRole("alert").count(), 0);
-    await box.getByRole("button", { name: "关闭" }).click();
+    // Something moved, and it could not be read again: both are said, for what is listed is from before.
+    await page.evaluate(() => { (window as any).slow = true; (window as any).moved = true; });
+    await box.getByRole("button", { name: /提交并创建 PR/ }).click();
+    const both = box.getByRole("alert").filter({ hasText: "又变了" }).filter({ hasText: "服务没有回话。" });
+    await both.waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).slow = false; (window as any).moved = false; });
+    await again.click();
+    await both.waitFor({ state: "detached", timeout: 5_000 });
+    // The version it was read at is an old one by now, and it cannot be read again: putting it aside asks for the one it has.
     await page.evaluate(() => { (window as any).slow = true; });
+    await push(page, "resource:ownSessions", read([session(5, "核对口径", { version: 2 })]));
+    await again.waitFor({ timeout: 5_000 });
+    await box.getByRole("button", { name: /先留着，下次接着改/ }).click();
+    await box.waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual((await sent("own.end")).slice(1).map((asked: any) => [asked.end.how, asked.end.expectedVersion]), [["keep", 2]]);
     await page.getByRole("button", { name: "结束会话" }).click();
     await again.waitFor({ timeout: 5_000 });
     await box.getByRole("button", { name: "先留着，下次接着改 开着的终端会关掉" }).click();
     await box.waitFor({ state: "detached", timeout: 5_000 });
-    const { operationId, ...end } = (await sent("own.end"))[0].end;
-    assert.deepEqual([typeof operationId, end], ["string", { expectedVersion: 1, expectedTree: null, how: "keep" }]);
+    const { operationId, ...end } = (await sent("own.end")).at(-1).end;
+    assert.deepEqual([typeof operationId, end], ["string", { expectedVersion: 2, expectedTree: null, how: "keep" }]);
   });
 
   await t.test("what else goes with it is said, and ending without a pull request takes back the words that were shown", async t => {
