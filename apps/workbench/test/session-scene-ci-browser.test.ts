@@ -1156,7 +1156,7 @@ test("preview: 在浏览器里打开 is asked about once, over the picture, and 
   assert.ok(await out.isDisabled());
   await say({ state: "loading" });
   assert.ok(await out.isDisabled());
-  await say({ port: 4318, path: "/", state: "failed", message: "这个端口不是这个会话起的。" });
+  await say({ port: 8080, path: "/", state: "failed", message: "这个端口不是这个会话起的。" });
   await page.getByRole("alert").filter({ hasText: "不是这个会话起的" }).waitFor();
   assert.ok(await out.isDisabled());
   await say({});
