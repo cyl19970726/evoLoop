@@ -5,6 +5,7 @@ import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } 
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { committedToEnd } from "../scene/asked";
 import { operationFor } from "./operation";
 
 type How = OwnSessionEndRequest["how"];
@@ -35,6 +36,9 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     setBusy(true); setTrouble(null);
     const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion: seen.version, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
     setBusy(false);
+    // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
+    if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
+    else if (reply.ok) committedToEnd.delete(session.sessionId);
     if (reply.ok) return onClose();
     if (reply.error.code === "UNREACHABLE") return setTrouble("没收到回话，再按一次，不会做两遍。");
     setTrouble(reply.error.message);
@@ -59,7 +63,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
         <DialogDescription className="sr-only">结束前要处理的事</DialogDescription>
         {/* Why it is open again after ending was asked: what changed, to be looked at before it is asked once more. */}
-        {session.problem && session.state !== "failed" && <p role="status" className="text-label text-warning">{session.problem}</p>}
+        {session.problem && session.state !== "failed" && <p role="status" className="text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>}
         {working && <p role="status" className="text-label text-warning">它正在干活，结束会打断它。</p>}
         {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
         {!stands ? <p role="status" className="text-text-secondary">{trouble ?? "正在看还有什么没处理"}</p> : <>
@@ -96,7 +100,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
           </ul>
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
           <div className="flex flex-col gap-2">
-            {request && <Way icon={GitBranch} name="提交并创建 PR" side={<span className="font-mono">{session.branch}</span>} first disabled={off} onClick={() => void end("pull_request")} />}
+            {request && <Way icon={GitBranch} name={session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"} side={<span className="font-mono">{session.branch}</span>} first disabled={off} onClick={() => void end("pull_request")} />}
             {!changes && <Way icon={X} name="结束会话" first={!request} disabled={off} onClick={() => void end("plain")} />}
             {session.state === "open" && <Way icon={Clock} name="先留着，下次接着改" side="在“接着做”里" disabled={off} onClick={() => void end("keep")} />}
             {changes && <Way icon={X} name="丢掉这些改动" side="会再问一次" danger disabled={off} onClick={() => setDiscarding(true)} />}
