@@ -32,8 +32,8 @@ export function lookAtPage({ w, h, small }) {
   // The letters themselves: a line is as high as its fonts want it, above a large figure there is nothing in it.
   const pen = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
   const bare = (/** @type {Element} */ el, /** @type {string} */ text, /** @type {number} */ high) => {
-    const look = getComputedStyle(el); pen.font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`;
-    // As it is written on the board, where a look may have made capitals of it.
+    const look = getComputedStyle(el); pen.font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`; pen.fontVariantCaps = /** @type {CanvasFontVariantCaps} */ (look.fontVariantCaps);
+    // As it is written on the board, where a look may have made capitals of it, large or small.
     const seen = { uppercase: text.toUpperCase(), lowercase: text.toLowerCase(), capitalize: text + text.toUpperCase() }[look.textTransform] ?? text, ink = pen.measureText(seen.trim()), up = ink.fontBoundingBoxAscent, down = ink.fontBoundingBoxDescent, times = high / (up + down);
     return times > 0.5 && times < 2 ? { above: Math.max(0, up - ink.actualBoundingBoxAscent) * times, below: Math.max(0, down - ink.actualBoundingBoxDescent) * times } : { above: 0, below: 0 };
   };

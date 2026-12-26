@@ -107,6 +107,8 @@ test("what was spoken of is followed also when it says something else now; what 
     [page("加一", "加二", "退款三天到账", "谁来核对，这一段说清楚", "联系我们"), "3 changed"], [page("加一", "加二", "退款三天到账", "谁来核对，这一段说清楚", "联系我们").replaceAll("<p>", '<p class="big">'), "3 changed"],
     // Nothing in it is as it was: between the two that stayed there is one place for it. With more in that place nobody can tell; nor when it is gone.
     [page("加一", "退款三天到账", "财务点头才算", "联系我们"), "2 changed"], [page("退款三天到账", "加一", "加二", "财务点头才算", "联系我们"), "gone"], [page("加一", "加二", "退款三天到账", "联系我们"), "gone"], [page("加一", "联系我们"), "gone"],
+    // As many as there were, and none like it: that is no proof, least of all with two put in where two were.
+    [page("加一", "加二", "联系我们", "财务点头才算"), "gone"], [page("加一", "加二", "联系我们", "谁来核对，这一段说清楚"), "gone"],
     // Moved into another box, and to the end.
     [`${page("退款三天到账", "联系我们")}<section><p>这一段说的是谁来核对</p></section>`, "2"], [page("联系我们", "退款三天到账", "这一段说的是谁来核对"), "2"],
   ]) assert.equal(went(was, now, 1), expected, now);
