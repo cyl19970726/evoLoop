@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { findChrome } from "../src/picture/chrome.mjs";
+import { Chrome, findChrome } from "../src/picture/chrome.mjs";
 import { tellFaults } from "../src/picture/check.mjs";
 import { Folder } from "../src/service/folder.mjs";
 import { serve } from "../src/service/server.mjs";
@@ -69,4 +69,16 @@ test("a line that lies whole under a filled box is told, so are words half under
   try { const said = {}, all = await service.studio.check(); for (const { file, kind, blocking } of all) if (blocking) (said[file] ??= new Set()).add(kind); assert.deepEqual(Object.keys(said).sort(), ["Cut.dc.html", "Under.dc.html"], JSON.stringify(all.filter(one => one.file === "Sheet.dc.html"))); assert.deepEqual([...new Set(all.filter(one => one.kind === "盖住").map(one => one.file))].sort(), ["Bar.dc.html", "Label.dc.html"]); assert.deepEqual([...said["Under.dc.html"]], ["线没了"]);
     const cut = all.filter(one => one.file === "Cut.dc.html").map(one => one.say); assert.ok(cut.some(say => /^“第 2 行” 上边被切掉 \d+px$/.test(say)) && cut.some(say => /^“第 0 行”等 \d+ 处 整个看不见：.*data-scrolled/.test(say)), cut.join("\n")); assert.match(all.find(one => one.kind === "盖住").say, /“我来接” 有一截被“提醒”那一块盖住了/); }
   finally { await service.close(); }
+});
+
+test("Chrome that says nothing for half a minute: told with what it was asked", { skip: findChrome() ? false : "no Chrome on this machine", timeout: 60_000 }, async t => {
+  if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
+  const chrome = await Chrome.start();
+  try {
+    await chrome.page({ width: 300, height: 200 }, async page => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const never = assert.rejects(page.run("new Promise(() => {\n  /* a script without an end */ })"), /三十秒了（没有回话的是 Runtime\.evaluate new Promise\(\(\) => \{ \/\* a script/);
+      t.mock.timers.tick(30_000); t.mock.timers.reset(); await never;
+    });
+  } finally { await chrome.close(); }
 });
