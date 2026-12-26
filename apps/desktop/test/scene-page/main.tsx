@@ -25,7 +25,9 @@ const io: SceneIO = {
     const key = input === null ? "" : keyOf(name, input);
     const value = useSyncExternalStore(subscribe, () => reads.get(key));
     const again = () => note("again", key);
-    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
+    // One the test refuses says so with the code the service would.
+    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again }
+      : value.refused ? { ...none, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
   undo: async input => {
@@ -38,6 +40,18 @@ const io: SceneIO = {
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); return null; },
   openExternal: url => note("openExternal", url),
+  // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
+  media: async (mediaId, variant) => {
+    note("media", mediaId, variant);
+    const found = given.media?.[mediaId];
+    return !found ? { code: "NOT_FOUND", message: "读不到。" } : found.code ? { code: found.code, message: found.message ?? "" }
+      : { bytes: Uint8Array.from(atob(found.base64), letter => letter.charCodeAt(0)), mediaType: found.mediaType ?? "image/png" };
+  },
+  keep: {
+    copy: async png => { note("copy", png.length, [...png.slice(0, 4)]); return (window as any).h.copyFails ?? null; },
+    save: async (name, bytes) => { note("save", name, bytes.length); return (window as any).h.saveFails ? { message: (window as any).h.saveFails } : { id: "saved-1", name }; },
+    reveal: id => note("reveal", id),
+  },
   useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
   terminals: given.noTerminals ? null : {
     list: async () => {

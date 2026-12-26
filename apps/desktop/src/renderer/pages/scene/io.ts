@@ -7,6 +7,7 @@ import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evolo
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { TerminalPush } from "../../../shared/terminal";
+import type { Keep, Loaded } from "../view/keep";
 import type { PickedElement } from "./pointed";
 
 export type { PreviewState };
@@ -15,6 +16,8 @@ export interface Read<T> {
   /** Null: not read yet, or not to be had. Kept while it is read again. */
   data: T | null;
   error: string | null;
+  /** The code the refusal came with, where there is one. */
+  code?: string | null;
   reading: boolean;
   /** Read it once more now. */
   again(): void;
@@ -73,6 +76,10 @@ export interface SceneIO {
   restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
   pullRequest(): Promise<Refused | null>;
   openExternal(url: string): void;
+  /** The bytes of a picture the service keeps for this Session (`scene.file` says which). */
+  media(mediaId: string, variant: "thumb" | "original"): Promise<Loaded>;
+  /** Copying a picture and keeping one. */
+  keep: Keep;
   /** Words half typed, kept by Session on this computer. */
   useKept(key: string): [string, (text: string) => void];
   /** Null: the service does not open terminals, or not for this Session. */

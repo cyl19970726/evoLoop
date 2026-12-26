@@ -57,14 +57,17 @@ export function FileButton({ onClick, className = "", children }: { onClick: () 
   );
 }
 
+/** Where the page opens addresses in the person's browser some other way than asking for it itself. */
+export const OpenOutside = createContext<((url: string) => void) | null>(null);
+
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
-  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
+  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed), outside = useContext(OpenOutside);
   if (!openable(href)) {
     const path = openFile && linkedFile(href, changed);
     return path ? <FileButton onClick={() => openFile(path)}>{children}</FileButton> : <span>{children}</span>;
   }
-  const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
+  const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
     <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
     {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
